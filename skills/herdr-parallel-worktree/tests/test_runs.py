@@ -207,6 +207,119 @@ class RunsTest(unittest.TestCase):
         self.assertFalse(b1["worktree_exists"])
         self.assertEqual([w["name"] for w in out["workers"]], ["b1", "a1"])
 
+    # --- the repository, by its main checkout --------------------------------------------------------------------
+
+    def linked(self, name="orch"):
+        """A linked worktree of self.repo on a new branch, like an orchestrator session working in one."""
+        wt = os.path.join(self.tmp, name)
+        self.git("worktree", "add", "-q", "-b", name, wt, "main")
+        return wt
+
+    def save_registry(self, runs):
+        with open(os.path.join(self.tmp, "data", "herdr-parallel-worktree", "runs.json"), "w") as f:
+            json.dump(runs, f)
+
+    def legacy(self, name, root):
+        """Worker `name` of self.repo recorded the old way, under `root` as given (`add` now records the main
+        checkout, so the record is rewritten in place)."""
+        wt = self.worker(name)
+        self.save_registry([dict(r, root=root) if r["name"] == name else r for r in self.registry()])
+        return wt
+
+    def test_root_names_the_main_checkout_and_the_checkout(self):
+        orch = self.linked()
+        os.makedirs(os.path.join(orch, "sub"))
+        self.assertEqual(self.runs("root", "--path", os.path.join(orch, "sub")),
+                         {"root": self.repo, "checkout": orch})
+        self.assertEqual(self.runs("root", "--path", self.repo), {"root": self.repo, "checkout": self.repo})
+
+    def test_add_from_a_linked_worktree_records_the_main_checkout(self):
+        orch = self.linked()
+        base = self.git("rev-parse", "HEAD", cwd=orch)
+        wt = os.path.join(self.tmp, "repo-w")
+        self.git("worktree", "add", "-q", "-b", "w", wt, base, cwd=orch)
+        r = self.runs("add", "--name", "w", "--root", orch, "--branch", "w", "--base", base, "--from-branch", "orch",
+                      "--worktree", wt, "--workspace", "w1", "--pane", "w1:p1", "--placement", "workspace")
+        self.assertEqual(r["root"], self.repo)
+        for where in (orch, self.repo):
+            with self.subTest(root=where):
+                self.assertEqual([x["name"] for x in self.runs("show", "--root", where)], ["w"])
+                self.assertEqual(self.entry("w", "--root", where)["root"], self.repo)
+        self.assertIn("already exists", self.runs("add", "--name", "w", "--root", self.repo, "--branch", "w2",
+                                                  "--base", base, "--from-branch", "main", "--worktree", wt,
+                                                  "--workspace", "w1", "--pane", "w1:p1", "--placement", "workspace",
+                                                  ok=False))
+        self.assertEqual(self.runs("relocate", "--root", orch, "--name", "w", "--workspace", "w2",
+                                   "--pane", "w2:p1")["workspace"], "w2")
+        self.runs("mark-cleaned", "--root", orch, "--name", "w")
+        self.assertEqual(self.runs("show", "--root", self.repo, "--name", "w")[0]["state"], "cleaned")
+        self.assertEqual(self.runs("mark-open", "--root", orch, "--name", "w", "--workspace", "w3",
+                                   "--pane", "w3:p1")["state"], "open")
+
+    def test_scan_from_a_linked_worktree_lists_the_main_checkouts_workers(self):
+        orch = self.linked()
+        self.worker("a1")
+        other = self.make_repo("other")
+        self.worker("b1", repo=other)
+        out = self.scan("--root", orch)
+        self.assertEqual([(w["name"], w["root"]) for w in out["workers"]], [("a1", self.repo)])
+        self.assertEqual(out["open_elsewhere"], 1)
+
+    def test_old_record_under_a_linked_worktree_counts_as_the_main_checkouts(self):
+        # runs.json from before: a run started by a session in a linked worktree recorded that worktree as root
+        orch = self.linked()
+        wt_old = self.legacy("old", orch)
+        wt_new = self.worker("new")
+        worktrees = json.dumps([{"path": wt_old, "branch": "old"}, {"path": wt_new, "branch": "new"}])
+        for args in (("--root", self.repo), ("--root", orch), ("--all",)):
+            with self.subTest(scan=args):
+                out = self.scan(*args, WORKTREES=worktrees)
+                self.assertEqual(sorted((w["name"], w["root"]) for w in out["workers"]),
+                                 [("new", self.repo), ("old", self.repo)])
+                self.assertEqual((out["open_elsewhere"], out["untracked_worktrees"]), (0, []))
+        self.assertEqual([x["name"] for x in self.runs("show", "--root", self.repo, "--name", "old")], ["old"])
+        self.runs("mark-cleaned", "--root", self.repo, "--name", "old")
+        self.assertEqual([(r["name"], r["root"], r["state"]) for r in self.registry()],
+                         [("old", orch, "cleaned"), ("new", self.repo, "open")])   # read that way, never rewritten
+
+    def test_old_record_whose_root_is_gone_stays_as_recorded(self):
+        orch = self.linked()
+        self.legacy("old", orch)
+        self.git("worktree", "remove", orch)
+        self.assertEqual(self.scan()["workers"], [])
+        self.assertEqual(self.runs("show", "--root", self.repo), [])
+        out = self.scan("--all")
+        self.assertEqual([(w["name"], w["root"], w["work"]["text"]) for w in out["workers"]],
+                         [("old", orch, "unknown: repository not found")])
+        self.assertEqual(self.registry()[0]["root"], orch)
+
+    def test_a_root_that_is_gone_is_not_its_parent_repository(self):
+        # a missing path inside a checkout is not that checkout
+        gone = os.path.join(self.repo, ".worktrees", "gone")
+        self.assertIn("not a git repository", self.runs("show", "--root", gone, ok=False))
+        self.assertIn("not a git repository", self.runs("root", "--path", os.path.join(self.tmp, "bin"), ok=False))
+
+    def test_a_bare_repository_has_no_root(self):
+        bare, bwt = os.path.join(self.tmp, "bare.git"), os.path.join(self.tmp, "bwt")
+        subprocess.run(["git", "clone", "-q", "--bare", self.repo, bare], check=True, env=self.env)
+        self.git("worktree", "add", "-q", bwt, "main", cwd=bare)
+        for path in (bwt, bare):
+            for cmd in (("root", "--path", path), ("show", "--root", path), ("scan", "--root", path)):
+                with self.subTest(cmd=cmd):
+                    self.assertIn("bare repository", self.runs(*cmd, ok=False))
+
+    def test_separate_git_dir_keeps_the_helpers_answers(self):
+        # owners.main_checkout_of: the main checkout names itself; from its linked worktree git lists the git
+        # directory as the main worktree, so there is no main checkout to name
+        sep, sepdir = os.path.join(self.tmp, "sep"), os.path.join(self.tmp, "sep.gitdir")
+        subprocess.run(["git", "init", "-q", "-b", "main", "--separate-git-dir", sepdir, sep], check=True,
+                       env=self.env)
+        self.commit(sep, "a", "a\n")
+        sepwt = os.path.join(self.tmp, "sepwt")
+        self.git("worktree", "add", "-q", "-b", "s", sepwt, cwd=sep)
+        self.assertEqual(self.runs("root", "--path", sep), {"root": sep, "checkout": sep})
+        self.assertIn("cannot tell the main checkout", self.runs("root", "--path", sepwt, ok=False))
+
     # --- where the work stands -----------------------------------------------------------------------------------
 
     def work(self, name="w", *args):

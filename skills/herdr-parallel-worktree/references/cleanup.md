@@ -15,13 +15,13 @@ Never at any other time: not when a worker finishes, not with its results (step 
 
 ## 1. Scan
 
-Scan the current repository: the git checkout this session works in, the top level of its working directory (step 0's `ROOT` when the user named no other repository).
+Scan the current repository: the repository this session works in, named by its main checkout, also when the session works in a linked worktree of it (step 0's `ROOT` when the user named no other repository). `runs.py` takes any checkout of a repository as `--root` and scans the workers recorded under its main checkout, so the working directory itself will do.
 
-When that is not inside a git repository, there is no current repository, and the scan covers every repository:
+When the working directory is not inside a git repository, or in one with no main checkout (a bare repository), there is no current repository, and the scan covers every repository:
 
 ```bash
-if CUR="$(git -C "<this session's working directory>" rev-parse --show-toplevel 2>/dev/null)"; then
-  python3 "<skill directory>/scripts/runs.py" scan --root "$CUR"
+if python3 "<skill directory>/scripts/runs.py" root --path "<this session's working directory>" >/dev/null 2>&1; then
+  python3 "<skill directory>/scripts/runs.py" scan --root "<this session's working directory>"
 else
   python3 "<skill directory>/scripts/runs.py" scan --all
 fi
@@ -44,7 +44,7 @@ It only looks at runs recorded in `runs.json` (SKILL.md step 3 records each work
 | `work` | where its work stands against the branch it came from (below); `work.text` is the wording for the table |
 | `cleanable`, `blockers` | whether it can be cleaned up now, and if not, what blocks it |
 | `worktree_exists` | `false` when the worktree is already gone and only the record is left |
-| `root`, `remove_command`, `agent`, `session_id` | for step 3; not shown in the table |
+| `root`, `remove_command`, `agent`, `session_id` | for step 3; not shown in the table. `root` is the worker's repository by its main checkout, or the root it was recorded with when that directory is gone |
 
 `work.state` is the first of these that holds, checked against `from_branch` and then `origin/<from_branch>` (the matching one is `work.into`):
 

@@ -18,12 +18,12 @@ Contents: [1. Pick the template](#1-pick-the-template) · [2. Filling rules](#2-
 Use the first one found, top to bottom:
 
 1. A template file the user pointed to in this request
-2. Repository template: `$ROOT/.claude/herdr-brief-template.md` — kept in the repository and shared by the team
+2. Repository template: `$CHECKOUT/.claude/herdr-brief-template.md` — kept in the repository and shared by the team
 3. User template: `$DATA_DIR/brief-template.md` — personal; survives skill updates
 4. Default template: the skill's `assets/brief-template.md`
 
 ```bash
-for T in "$ROOT/.claude/herdr-brief-template.md" "$DATA_DIR/brief-template.md" "<skill directory>/assets/brief-template.md"; do [ -f "$T" ] && break; done
+for T in "$CHECKOUT/.claude/herdr-brief-template.md" "$DATA_DIR/brief-template.md" "<skill directory>/assets/brief-template.md"; do [ -f "$T" ] && break; done
 echo "$T"
 ```
 
@@ -130,7 +130,7 @@ On failure the file is left unchanged. Fix the reported lines and run it again.
 ## 5. Changing the template
 
 - **"Show the template"**: find the template that currently applies (section 1 order) and show its path and content. If it is the default, add one line on how to change it.
-- **"Change the template"**: if there is no user template, copy the default to `$DATA_DIR/brief-template.md`, then edit it together with the user. Show the changes and get confirmation before saving. For a team-wide template, suggest `$ROOT/.claude/herdr-brief-template.md`; it is a committed file, so the user commits it.
+- **"Change the template"**: if there is no user template, copy the default to `$DATA_DIR/brief-template.md`, then edit it together with the user. Show the changes and get confirmation before saving. For a team-wide template, suggest `$CHECKOUT/.claude/herdr-brief-template.md`; it is a committed file, so the user commits it.
 - **"Reset the template"**: after confirmation, delete `$DATA_DIR/brief-template.md`. Never touch the repository template.
 - **Different for this run only**: apply the request's instructions while filling. Leave template files alone.
 - Do not offer to create a template on first use. The default template works on its own.

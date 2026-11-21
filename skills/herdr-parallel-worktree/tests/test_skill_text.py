@@ -2,8 +2,9 @@
 references/config.schema.json, SKILL.md points to the dispatch guide and names both ways a dispatching skill is
 loaded (the `Skill` tool and a `/name` prompt), brief-filling.md documents the finalize-brief.py options that
 write a brief's Environment and On completion sections, every `runs.py` call in the docs uses a real subcommand and
-real options, cleanup.md explains every `work.state` that `runs.py scan` can report, and every worker start line
-passes `--add-dir "$BRIEFS"` only when the worker's arguments do not bypass permissions.
+real options, cleanup.md explains every `work.state` that `runs.py scan` can report, every worker start line
+passes `--add-dir "$BRIEFS"` only when the worker's arguments do not bypass permissions, and SKILL.md and cleanup.md
+name the repository by its main checkout while a new worker starts from the checkout the session works in.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
 import json
@@ -120,7 +121,7 @@ class SkillTextTest(unittest.TestCase):
                     self.assertIn("--placement", line)
 
     def test_runs_py_calls_in_docs_exist(self):
-        subs = {"add", "scan", "mark-cleaned", "mark-open", "relocate", "show"}
+        subs = {"root", "add", "scan", "mark-cleaned", "mark-open", "relocate", "show"}
         offered = {s: set(OPTION.findall(help_text(RUNS, s))) for s in subs}
         used = set()
         for path in doc_paths():
@@ -135,6 +136,36 @@ class SkillTextTest(unittest.TestCase):
         scans = [rest for sub, rest in RUNS_CALL.findall(read(CLEANUP)) if sub == "scan"]
         self.assertTrue(any("--root" in r for r in scans), scans)
         self.assertTrue(any("--all" in r for r in scans), scans)
+
+    def test_root_is_the_main_checkout_and_workers_start_from_the_checkout(self):
+        # ROOT names the repository by its main checkout, also from a linked worktree (records, the cleanup list,
+        # relative conventions); BASE, FROM_BRANCH and the uncommitted-changes check come from CHECKOUT
+        text = read(SKILL_MD)
+        pre = section(text, "0. Preconditions")
+        self.assertIn('runs.py" root --path "<target path>"', pre)
+        self.assertIn("the repository's main checkout, also when this session works in a linked worktree", pre)
+        self.assertIn("remember `ROOT`, `CHECKOUT` and", pre)
+        self.assertNotIn("--show-toplevel)", text)
+        from_checkout = [l for l in text.splitlines()
+                         if re.match(r"(BASE|FROM_BRANCH)=", l) or re.match(r"git -C \S+ (status|cat-file)", l)]
+        self.assertEqual(len(from_checkout), 4, from_checkout)
+        for line in from_checkout:
+            with self.subTest(line=line):
+                self.assertIn('git -C "$CHECKOUT"', line)
+        self.assertIn("- Base: defaults to `CHECKOUT`'s current `HEAD`", text)
+        self.assertIn("relative conventions resolve against ROOT", section(text, "1. Create the worktree"))
+        # the repository template is read from the checkout the worker is based on, as before
+        filling = read(BRIEF_FILLING)
+        self.assertIn('"$CHECKOUT/.claude/herdr-brief-template.md"', filling)
+        self.assertNotIn("$ROOT/.claude/", filling)
+
+    def test_cleanup_scans_the_repository_by_its_main_checkout(self):
+        scan = section(read(CLEANUP), "1. Scan")
+        self.assertIn("the repository this session works in, named by its main checkout, also when the session "
+                      "works in a linked worktree of it", scan)
+        self.assertNotIn("--show-toplevel", scan)
+        self.assertIn("by its main checkout, also from a linked worktree of it", section(read(SKILL_MD),
+                                                                                      "4. Wait and watch"))
 
     def test_list_after_start_leaves_out_this_runs_workers(self):
         # user decision: workers started a moment ago are not candidates for anything, so the list shown after
