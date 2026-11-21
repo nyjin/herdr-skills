@@ -2,7 +2,8 @@
 references/config.schema.json, SKILL.md points to the dispatch guide and names both ways a dispatching skill is
 loaded (the `Skill` tool and a `/name` prompt), brief-filling.md documents the finalize-brief.py options that
 write a brief's Environment and On completion sections, every `runs.py` call in the docs uses a real subcommand and
-real options, and cleanup.md explains every `work.state` that `runs.py scan` can report.
+real options, cleanup.md explains every `work.state` that `runs.py scan` can report, and every worker start line
+passes `--add-dir "$BRIEFS"` only when the worker's arguments do not bypass permissions.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
 import json
@@ -24,6 +25,14 @@ OPTION = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
 # `place.py <sub> <args>` up to the end of that command: a closing `)`, a pipe, `;`, `&&` or the end of the line
 PLACE_CALL = re.compile(r'place\.py"?\s+([a-z]+)\b([^\n`)|;&]*)')
 RUNS_CALL = re.compile(r'runs\.py"?\s+([a-z][a-z-]*)\b([^\n`)|;&]*)')
+# a worker start: a `herdr agent start … --kind` command, or step 3's argument list quoted on its own
+START = re.compile(r'herdr agent start .*--kind|-- "\$\{ARGS\[@\]\}"')
+# the one condition every start uses: `--add-dir "$BRIEFS"` unless ARGS bypass permissions
+ADD_BLOCK = """ADD=()
+case " ${ARGS[*]} " in
+  *" --dangerously-skip-permissions "*|*" --permission-mode bypassPermissions "*|*" --permission-mode=bypassPermissions "*) ;;
+  *) ADD=(--add-dir "$BRIEFS") ;;
+esac"""
 
 
 def read(path):
@@ -158,6 +167,43 @@ class SkillTextTest(unittest.TestCase):
         for state in runs.WORK_STATES:
             with self.subTest(state=state):
                 self.assertIn(f"| `{state}` |", text)
+
+    def test_start_lines_pass_add_dir_only_without_bypass(self):
+        # user decision (2026-11-21): under bypass, `--add-dir` adds no access and brings Claude Code's directory
+        # trust question, whose default "No, exit" closes the worker, so every start passes `"${ADD[@]}"` from the
+        # same condition: written out where the start's block reads its arguments, or taken from step 3
+        starts = []
+        for path in doc_paths():
+            text = read(path)
+            lines = [l for l in text.splitlines() if START.search(l)]
+            starts += lines
+            for line in lines:
+                with self.subTest(doc=os.path.basename(path), line=line):
+                    self.assertIn('"${ADD[@]}"', line)
+                    self.assertNotIn("--add-dir", line)
+                    self.assertTrue(ADD_BLOCK in text or "with `ADD` set as step 3 sets it" in line, line)
+            self.assertEqual(text.count("ADD=(--add-dir"), text.count(ADD_BLOCK), os.path.basename(path))
+        self.assertGreaterEqual(len(starts), 3, starts)
+        for path in (SKILL_MD, RESUME):
+            self.assertIn(ADD_BLOCK, read(path), os.path.basename(path))
+
+    def test_add_block_leaves_out_add_dir_only_under_bypass(self):
+        import subprocess
+        cases = {
+            (): True,
+            ("--enable-auto-mode",): True,
+            ("--permission-mode", "acceptEdits"): True,
+            ("--allow-dangerously-skip-permissions",): True,
+            ("--dangerously-skip-permissions",): False,
+            ("--model", "opus", "--dangerously-skip-permissions"): False,
+            ("--permission-mode", "bypassPermissions"): False,
+            ("--permission-mode=bypassPermissions",): False,
+        }
+        script = 'BRIEFS=/briefs; ARGS=("$@")\n' + ADD_BLOCK + '\nprintf "%s\\n" "${ADD[@]}"'
+        for args, passed in cases.items():
+            with self.subTest(args=args):
+                r = subprocess.run(["bash", "-c", script, "_", *args], capture_output=True, text=True, check=True)
+                self.assertEqual(r.stdout.split(), ["--add-dir", "/briefs"] if passed else [])
 
     def test_finalize_options_documented(self):
         text = read(BRIEF_FILLING)

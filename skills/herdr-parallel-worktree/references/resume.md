@@ -70,10 +70,16 @@ Handle its output as SKILL.md step 3 says. When its place still exists and only 
 
 ```bash
 BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-parallel-worktree/briefs"
-herdr agent start <name> --kind <agent> --pane "$P" --timeout 20000 -- <worker args, if they apply to this agent> --add-dir "$BRIEFS" <resume arguments you found>
+ARGS=(<worker args, if they apply to this agent>)
+ADD=()
+case " ${ARGS[*]} " in
+  *" --dangerously-skip-permissions "*|*" --permission-mode bypassPermissions "*|*" --permission-mode=bypassPermissions "*) ;;
+  *) ADD=(--add-dir "$BRIEFS") ;;
+esac
+herdr agent start <name> --kind <agent> --pane "$P" --timeout 20000 -- "${ARGS[@]}" "${ADD[@]}" <resume arguments you found>
 ```
 
-The tab's `HERDR_PW_WORKER` marks the resumed claude as worker `<name>`, exactly as for a new worker. `--add-dir "$BRIEFS"` lets it read follow-up files (`references/deliver.md`); drop it for an agent that has no such option.
+The tab's `HERDR_PW_WORKER` marks the resumed claude as worker `<name>`, exactly as for a new worker. `--add-dir "$BRIEFS"` lets it read follow-up files (`references/deliver.md`). It is left out when `ARGS` bypass permissions, as in SKILL.md step 3: bypass already reaches `BRIEFS`, and `--add-dir` would add Claude Code's trust question, whose default answer, "No, exit", closes the worker. Leave `"${ADD[@]}"` out for an agent that has no such option.
 
 `config.json`'s `workerArgs` were written for the agent the worker was started with; pass them only if they belong to this agent. If there is a follow-up instruction ("resume proj-101 and fix the failing test", or a handoff for this worker), resume without it first, then deliver it with `references/deliver.md` steps 2, 4 and 5: a file plus one line, which a resumed worker follows with its earlier conversation intact (tested). Handle `timeout`, `agent_pane_busy`, `blocked` and `agent_not_ready` exactly as in SKILL.md step 3.
 

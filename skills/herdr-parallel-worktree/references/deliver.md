@@ -21,7 +21,7 @@ BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-paralle
 FOLLOWUP="$BRIEFS/<name>-followup-$(date +%Y%m%d-%H%M%S).md"
 ```
 
-Write `$FOLLOWUP` with the Write tool: the block's `goal`, its `steps`, and its `done:` (what was already changed, and where, so the worker does not redo or fight it). Then finalize it like a brief: `python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"`, adding `--workdir "<its directory>"` for a worker without a worktree. Workers started by this skill can read `BRIEFS` (`--add-dir`).
+Write `$FOLLOWUP` with the Write tool: the block's `goal`, its `steps`, and its `done:` (what was already changed, and where, so the worker does not redo or fight it). Then finalize it like a brief: `python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"`, adding `--workdir "<its directory>"` for a worker without a worktree. Workers started by this skill can read `BRIEFS`, through `--add-dir` or through `workerArgs` that bypass permissions (SKILL.md step 3).
 
 ## 3. Make sure a claude is running there
 
