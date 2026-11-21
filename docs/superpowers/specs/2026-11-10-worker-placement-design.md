@@ -36,6 +36,8 @@ Checked with two temporary repositories (repoA, repoB) and a lab space. Everythi
 
 Placement is decided by the target repo `ROOT` and this session's space `CUR` (`HERDR_WORKSPACE_ID`).
 
+`ROOT` is the repository's main checkout (SKILL.md step 0, `runs.py root`), also when the session works in a linked worktree of it; the new worker's base, its `from_branch` and the uncommitted-changes check come from that checkout the session works in (`CHECKOUT`). herdr's `worktree list --cwd` reports the same source (repo key, repo name, space) for every checkout of a repository (checked live on 2026-11-21), so the rule below places a worker the same way whichever checkout it is given.
+
 1. If `CUR` is tied to `ROOT`'s repo (same repo_key) → under `CUR` (same as today).
 2. Otherwise, if `source_workspace_id` from `herdr worktree list --cwd ROOT` exists → under that space (`--workspace`). If it is `CUR`, this is the same as 1.
 3. Otherwise → do not create a new space. Launch in a **tab of `CUR`**.
@@ -62,7 +64,7 @@ Handles the placement decision and worktree creation. Three docs (SKILL.md step 
 - `place.py reopen --root ROOT --name N --worktree WT`: used when the worktree is still there but its place (space or tab) is gone. For `workspace` it runs `herdr worktree open --workspace`. For `tab` it opens nothing and only returns the place.
 - Output (JSON): `placement` (`workspace`|`tab`), `workspace` (the space to create the worker tab in), `worktree`, `since`, `why`.
 - It overwrites nothing. If the path is occupied, the branch exists, or herdr or git fails, it prints that error to stderr and exits 1.
-- If `--path` is relative, it is resolved against `ROOT`. For `tab` without `--path`, the herdr default path (P5) is used.
+- If `--path` is relative, it is resolved against `ROOT`, the main checkout, so a session in a linked worktree does not nest new worktrees inside it. For `tab` without `--path`, the herdr default path (P5) is used.
 
 The hook blocks the main session's `git worktree add` (branch). The worktree for tab placement is created by this script. The hook's rejection message already says "load the skill to launch a worker, the skill creates the worktree", so this is the same path. The hook judges by command text, so it does not see git calls inside the script. The hook needs no change.
 

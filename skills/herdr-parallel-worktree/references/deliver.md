@@ -10,7 +10,7 @@ Deliver without asking first, like starting a worker (SKILL.md step 0): the hand
 python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
 ```
 
-`ROOT` is the repository the worker belongs to (its record's `root`; for a handoff, the block's `repo:`). No record: if `herdr agent get <name>` finds a worker without a worktree that this skill started (SKILL.md, "A worker without a worktree"), it has none by design: skip step 3, and finalize the follow-up with `--workdir` in step 2. Otherwise tell the user that `<name>` is not a worker this skill started, and handle the block as `owner: none` only if they agree.
+`ROOT` is the repository the worker belongs to (its record's `root`; for a handoff, the block's `repo:`). Any checkout of it will do: `runs.py` names a repository by its main checkout and finds its workers from a linked worktree too. No record: if `herdr agent get <name>` finds a worker without a worktree that this skill started (SKILL.md, "A worker without a worktree"), it has none by design: skip step 3, and finalize the follow-up with `--workdir` in step 2. Otherwise tell the user that `<name>` is not a worker this skill started, and handle the block as `owner: none` only if they agree.
 
 ## 2. Write the follow-up
 

@@ -6,7 +6,16 @@ herdr does not know which worktrees this skill created, so cleanup only ever con
 Which workers to clean up is the user's choice: `scan` reports every open run with where its work stands and what,
 if anything, blocks cleaning it up now; it never decides that a worker is finished.
 
+A repository is named by its main checkout (scripts/hooks/owners.py main_checkout_of, which the hooks use too):
+every `--root` may be any checkout of it, the main checkout or a linked worktree, and is normalized to the main
+checkout, so the runs of one repository are found from wherever the orchestrator works. A bare repository, or one
+whose main checkout git does not name, has none: `--root` there exits 1. A record written before roots were main
+checkouts may name a linked worktree: while that worktree exists, the record counts as its main checkout's run
+(read that way, never rewritten); a recorded root that no longer exists stays as it is.
+
 Usage:
+  runs.py root --path P                   the repository P belongs to: {"root": its main checkout, "checkout": the
+                                          checkout P is in (git rev-parse --show-toplevel)}
   runs.py add --name N --root ROOT --branch B --base SHA --from-branch FB --worktree WT --workspace W --pane P
               --placement workspace|tab [--brief PATH] [--summary TEXT]
   runs.py scan (--root ROOT | --all) [--fetch]
@@ -38,6 +47,9 @@ import os
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
+import owners  # noqa: E402
 
 
 def data_dir():
@@ -120,15 +132,45 @@ def git(root, *args):
     return run(["git", "-C", root, *args])
 
 
+def git_out(args):
+    """owners.git with a longer timeout: the hooks fail open after 2 seconds, this script waits and fails clearly."""
+    return owners.git(args, timeout=60)
+
+
+def main_checkout(path):
+    """The main checkout of the repository holding the existing directory `path`, or None (owners.main_checkout_of)."""
+    return owners.main_checkout_of(path, git_out) if os.path.isdir(path) else None
+
+
 def norm_root(root):
-    rc, out = git(root, "rev-parse", "--show-toplevel")
-    if rc != 0:
+    """The repository `root` belongs to, named by its main checkout. Exits 1 when there is none to name."""
+    main = main_checkout(root)
+    if main:
+        return main
+    if not os.path.isdir(root) or git(root, "rev-parse", "--git-dir")[0] != 0:
         die(f"not a git repository: {root}")
-    return out
+    entries = owners.worktree_list(root, git_out)
+    if entries and entries[0]["bare"]:
+        die(f"{root} belongs to a bare repository: it has no main checkout to record workers under")
+    die(f"cannot tell the main checkout of {root}: git names no checkout as the repository's main worktree "
+        "(a --separate-git-dir repository seen from a linked worktree, for example)")
+
+
+REPOS = {}
+
+
+def repo_of(root):
+    """The repository a recorded root counts under: its main checkout while the directory exists and git names one
+    (a record written before roots were main checkouts may name a linked worktree), else the root as recorded.
+    Resolved once per root and process."""
+    if root not in REPOS:
+        REPOS[root] = main_checkout(root) or root
+    return REPOS[root]
 
 
 def find(runs, root, name, state=None):
-    hits = [r for r in runs if r["root"] == root and r["name"] == name and (state is None or r["state"] == state)]
+    hits = [r for r in runs
+            if r["name"] == name and (state is None or r["state"] == state) and repo_of(r["root"]) == root]
     return hits[-1] if hits else None
 
 
@@ -393,7 +435,8 @@ def classify(r):
 
 
 def cmd_scan(a):
-    open_runs = [r for r in load() if r["state"] == "open"]
+    # Each run under its repository (repo_of), so a record that names a linked worktree joins its main checkout's.
+    open_runs = [dict(r, root=repo_of(r["root"])) for r in load() if r["state"] == "open"]
     if a.all:
         roots = list(dict.fromkeys(r["root"] for r in open_runs))
     else:
@@ -470,13 +513,23 @@ def cmd_relocate(a):
 
 def cmd_show(a):
     root = norm_root(a.root)
-    runs = [r for r in load() if r["root"] == root and (a.name is None or r["name"] == a.name)]
+    runs = [r for r in load() if (a.name is None or r["name"] == a.name) and repo_of(r["root"]) == root]
     print(json.dumps(runs, ensure_ascii=False, indent=2))
+
+
+def cmd_root(a):
+    """SKILL.md step 0: the repository (its main checkout) and the checkout the session works in."""
+    root = norm_root(a.path)
+    rc, checkout = git(a.path, "rev-parse", "--show-toplevel")
+    if rc != 0:
+        die(f"not inside a checkout: {a.path}")
+    print(json.dumps({"root": root, "checkout": checkout}, ensure_ascii=False))
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("root"); s.add_argument("--path", required=True)
     s = sub.add_parser("add")
     for k in ("name", "root", "branch", "base", "from-branch", "worktree", "workspace", "pane"):
         s.add_argument(f"--{k}", required=True)
@@ -496,7 +549,7 @@ def main():
         s.add_argument("--placement", choices=PLACEMENTS)
     s = sub.add_parser("show"); s.add_argument("--root", required=True); s.add_argument("--name")
     a = p.parse_args()
-    {"add": cmd_add, "scan": cmd_scan, "mark-cleaned": cmd_mark_cleaned,
+    {"root": cmd_root, "add": cmd_add, "scan": cmd_scan, "mark-cleaned": cmd_mark_cleaned,
      "mark-open": cmd_mark_open, "relocate": cmd_relocate, "show": cmd_show}[a.cmd](a)
 
 

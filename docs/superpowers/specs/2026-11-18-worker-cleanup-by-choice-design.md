@@ -14,7 +14,7 @@ User decisions (2026-11-18):
 
 1. The skill stops deciding which workers may go. It lists the open workers with the facts needed to decide, and the user picks. Only the picked workers are cleaned up, as before: the worktree is removed, the branch is kept, and the resume clues are reported.
 2. The list appears at two moments only: in the report after new workers start, and when the user asks to clean up. Nothing is cleaned up at any other time.
-3. The list covers the current repository: the git checkout the orchestrator session works in, the top level of its working directory (SKILL.md step 0's `ROOT` when the user named no other repository). When the session is not inside a git repository, or the user asks for every repository's workers, it covers every repository. There is no repository column. One line under the table gives the number of open workers in other repositories, only when there are any, and says that asking to clean up all workers shows them. This keeps leftovers elsewhere from being forgotten without adding a column (an assumption the user can drop).
+3. The list covers the current repository: the repository the orchestrator session works in, named by its main checkout, also when the session works in a linked worktree of it (SKILL.md step 0's `ROOT` when the user named no other repository). When the session is not inside a git repository (or in one with no main checkout, such as a bare one), or the user asks for every repository's workers, it covers every repository. There is no repository column. One line under the table gives the number of open workers in other repositories, only when there are any, and says that asking to clean up all workers shows them. This keeps leftovers elsewhere from being forgotten without adding a column (an assumption the user can drop).
 4. Each row shows what the worker is for: the one-line task summary the orchestrator wrote when it started it. Nothing is interpreted.
 5. The table lists only workers that can be cleaned up now, so it needs no cleanable column. The others are named in one line under the table, each with its reason. A worker with uncommitted changes cannot be cleaned up until they are committed, and hiding it would let it pile up unnoticed again.
 6. The table's heading is just "Cleanable workers", written in the user's language like the rest of the report. The cleanup report afterwards already says that branches stay and how to resume.
@@ -27,7 +27,8 @@ User decisions (2026-11-18):
 runs.py scan (--root ROOT | --all) [--fetch]
 ```
 
-- `--root ROOT`: the open runs of that repository. `ROOT` must be a git repository, as before.
+- `--root ROOT`: the open runs of that repository. `ROOT` may be any checkout of a git repository, the main checkout or a linked worktree: every `--root` of `runs.py` is normalized to the main checkout (`scripts/hooks/owners.py` `main_checkout_of`, shared with the hooks), and `add` records that. A bare repository, or one whose main checkout git does not name (a `--separate-git-dir` repository seen from a linked worktree), exits 1.
+- A record written before roots were main checkouts may name a linked worktree. While that worktree exists, `scan`, `show` and the name lookups count it as its main checkout's run; a recorded root that no longer exists stays as it is. The registry is read that way, never rewritten.
 - `--all`: the open runs of every repository in the registry. A recorded root that is no longer a repository does not stop the scan: its runs are reported with `work.state: unknown`.
 - `--fetch` fetches each repository once, before its runs are judged.
 
@@ -39,7 +40,7 @@ Output (JSON):
 | `open_elsewhere` | with `--root`: the number of open runs in other repositories; `0` with `--all` |
 | `untracked_worktrees` | linked worktrees of the scanned repositories that the registry does not record, each with its `root`; shown, never removed |
 
-Each entry keeps `root` for the commands that need it (`remove_command`, `mark-cleaned --root`); the list does not show it.
+Each entry keeps `root`, the repository's main checkout (the recorded root when that directory is gone), for the commands that need it (`remove_command`, `mark-cleaned --root`); the list does not show it.
 
 | Field | Content |
 |---|---|
@@ -103,7 +104,7 @@ A run whose worktree is already gone has no worktree checks and `remove_command:
 ## 4. The flow
 
 - **When**: right before the report after new workers start (SKILL.md step 4), and when the user asks to clean up. Not in step 0 any more (the statuses it showed were stale by the time of the report), not after results come in, and not to free a name.
-- **Scan**: `scan --root "$CUR"` for the current repository (`git rev-parse --show-toplevel` of the session's working directory), falling back to `scan --all` in one guarded command when that fails; `scan --all` when the session has no current repository or the user asks for every repository.
+- **Scan**: `scan --root "<working directory>"` for the current repository, guarded by `runs.py root --path` on the same directory and falling back to `scan --all` in one command when that fails (outside git, or a repository with no main checkout); `scan --all` when the session has no current repository or the user asks for every repository.
 - **Show**: under the heading "Cleanable workers", one numbered table of the `cleanable` entries in the scan's order: status, `#`, name, what it is for (`summary`), branch, last activity, where its work stands. Under it, only when there are any: one line naming the others with their reasons (`Left out: cli-run-impl (working), proj-7 (3 uncommitted changes)`), the line with `open_elsewhere`, and the untracked worktrees. With nothing cleanable, one line says so instead of the table, followed by the left-out line, and nothing is asked. The list after starting workers leaves out every worker this run started, from the table, the left-out line and the `open_elsewhere` count: they were started a moment ago and are not candidates for anything (user decision, follow-up 5). The scan still reports them; the orchestrator knows their `root` and `name` and filters them, as it filters the left-out ones. A cleanup the user asks for lists every worker.
 - **Ask**: with one to four cleanable workers, one multiple-choice question that allows several answers, one option per worker, plus "None" while there is room (with four, the question says that answering "none" keeps them all); with more, ask for the numbers. "None" is always a valid answer, and the orchestrator never suggests which to pick.
 - **Clean up**: numbers map to the entries of the table that was shown, by `root` and `name` (a name can repeat across repositories). Scan again right before removing, clean up each picked worker that is still cleanable (its `remove_command`, then `mark-cleaned --root <its root>`), and report the ones that no longer are with their blockers. A run whose worktree is gone is only marked.
@@ -112,10 +113,11 @@ A run whose worktree is already gone has no worktree checks and `remove_command:
 ## 5. What does not change
 
 - Cleanup still considers only runs recorded in `runs.json`, removes with `remove_command` (which refuses uncommitted changes), keeps branches, briefs and session history, and never closes the space a tab worker runs in.
-- `mark-cleaned`, `mark-open`, `relocate` and `show` keep their arguments; `mark-cleaned --root` takes the entry's own root.
+- `mark-cleaned`, `mark-open`, `relocate` and `show` keep their arguments; `mark-cleaned --root` takes the entry's own root. Their `--root` is normalized to the main checkout like `scan`'s.
 - The hooks are untouched.
 
 ## 6. Tests
 
 - `tests/test_runs.py`: `--root` lists one repository and counts the others in `open_elsewhere`; `--all` lists every repository and survives a recorded root that is gone; each work state (no commits, merged, merged into `origin/main` only, cherry-pick, a one-commit squash, a two-commit squash, a cherry-pick followed by merging the target back, a later target change that breaks the content match, empty commits, pushed, not merged with its count, a deleted branch); `last_activity`; an unmerged worker is cleanable; each blocker (working, blocked, viewed, uncommitted changes, git status failed, detached-HEAD commits, herdr unavailable, a working reviewer tab); a run whose worktree is gone, with and without a live blocker; untracked worktrees; the summary from `--summary`, from an older run's brief title, and none when the brief is gone. The existing placement and reviewer-tab tests read `workers` instead of `candidates` and `keep`.
-- `tests/test_skill_text.py`: every `runs.py` call in the docs uses a real subcommand and real options, `references/cleanup.md` scans with both `--root` and `--all`, the step 3 `add` call passes `--summary`, and `references/cleanup.md` documents every `work.state` the script can report.
+- `tests/test_runs.py`, the repository by its main checkout: `root` names the main checkout and the checkout; `add`, `show`, `scan` and `mark-cleaned` given a linked worktree record and find the main checkout's runs; a record whose root is a linked worktree is matched while that worktree exists (in `--root` and `--all` scans, with no false untracked worktrees) and stays under its recorded root once it is gone; a missing path inside a checkout is not that checkout; a bare repository and a `--separate-git-dir` repository's linked worktree exit 1, while that repository's main checkout names itself.
+- `tests/test_skill_text.py`: every `runs.py` call in the docs uses a real subcommand and real options, `references/cleanup.md` scans with both `--root` and `--all`, SKILL.md step 0 takes `ROOT` from `runs.py root` and `BASE`, `FROM_BRANCH` and the uncommitted-changes check from `CHECKOUT`, `references/cleanup.md` names the current repository by its main checkout, the step 3 `add` call passes `--summary`, and `references/cleanup.md` documents every `work.state` the script can report.

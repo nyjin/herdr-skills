@@ -86,18 +86,23 @@ Before `on` or `remove`, tell the user it edits `~/.claude/settings.json` (a bac
 ## 0. Preconditions
 
 ```bash
-test "${HERDR_ENV:-}" = 1 && ROOT="$(git -C "<target path>" rev-parse --show-toplevel)" && echo "$ROOT"
+test "${HERDR_ENV:-}" = 1 && python3 "<skill directory>/scripts/runs.py" root --path "<target path>"
 ```
 
-On failure, say that this is not inside herdr or not a git repository, and stop. Read the config (Configuration above: a missing file means the first-run notice, an invalid one means stop).
+On failure, say that this is not inside herdr, or what `runs.py` reports (not a git repository, or a repository with no main checkout, such as a bare one), and stop. Read the config (Configuration above: a missing file means the first-run notice, an invalid one means stop).
 
-**Decide the target repository (`ROOT`) once, here.** Unless the user names a repository, `<target path>` is this session's working directory. From then on, run every git command as `git -C "$ROOT"` instead of relying on the current directory: a `cd` or a cwd reset in between could otherwise create worktrees from the wrong repository. Shell variables do not survive between Bash calls, so remember `ROOT` and each task's `BASE`, `FROM_BRANCH`, `SINCE`, `WT`, `W`, `PLACEMENT`, `P` and `BRIEF`, and put the values directly into later commands.
+**Decide the target repository (`ROOT`) and the source checkout (`CHECKOUT`) once, here.** Unless the user names a repository, `<target path>` is this session's working directory. The output gives both:
+
+- `ROOT` is its `root`: the repository's main checkout, also when this session works in a linked worktree of it. It names the repository: every `--root`, the records in `runs.json`, the cleanup list's current repository, and a relative worktree convention, which resolves against it.
+- `CHECKOUT` is its `checkout`: the checkout `<target path>` is in (`git rev-parse --show-toplevel`), the main checkout itself or the linked worktree this session works in. A new worker starts from it: its `HEAD` (`BASE`), its branch (`FROM_BRANCH`) and its uncommitted changes.
+
+From then on, run every git command as `git -C "$ROOT"` or, for `HEAD`, the branch and uncommitted changes, `git -C "$CHECKOUT"`, instead of relying on the current directory: a `cd` or a cwd reset in between could otherwise create worktrees from the wrong repository. Shell variables do not survive between Bash calls, so remember `ROOT`, `CHECKOUT` and each task's `BASE`, `FROM_BRANCH`, `SINCE`, `WT`, `W`, `PLACEMENT`, `P` and `BRIEF`, and put the values directly into later commands.
 
 **Check for uncommitted changes.** Worktrees are created from the base commit, so uncommitted files do not exist in a worker's worktree. If a task targets such a file, the worker cannot find its work or works from the wrong baseline.
 
 ```bash
-git -C "$ROOT" status --porcelain --untracked-files=all
-git -C "$ROOT" cat-file -e "HEAD:<path the task touches>" 2>/dev/null || echo "not in HEAD"
+git -C "$CHECKOUT" status --porcelain --untracked-files=all
+git -C "$CHECKOUT" cat-file -e "HEAD:<path the task touches>" 2>/dev/null || echo "not in HEAD"
 ```
 
 If a path the task touches is missing from HEAD or modified (` M`, `??`), start from `HEAD` anyway. Say in the brief that this path has changes in the source checkout the worker cannot see, so the worker raises it in its own pane if it needs them, and put it in the report (step 4): to include them, the user commits and you deliver a follow-up (`references/deliver.md`). The orchestrator never commits or stashes on the user's behalf. Changes unrelated to the tasks need no mention.
@@ -129,7 +134,7 @@ If `done:` lists changes already made somewhere, they are uncommitted changes th
 
 - Name: `[a-z][a-z0-9_-]{0,31}`, unique. Used as the worker name and as the label of its workspace or tab in the sidebar (e.g. `proj-101`)
 - Branch: follow the repository's branch convention (e.g. `feature/PROJ-101`)
-- Base: defaults to `ROOT`'s current `HEAD`
+- Base: defaults to `CHECKOUT`'s current `HEAD`
 - Worktree path: follow the repository's convention (below)
 - Brief: pick a template and fill it with the goal, references, steps and rules taken from the user's request (step 2). The worker must be able to finish from the brief alone
 
@@ -145,8 +150,8 @@ More tasks means more concurrent claude sessions, which hit usage limits sooner.
 ## 1. Create the worktree in its place
 
 ```bash
-BASE="$(git -C "$ROOT" rev-parse HEAD)"
-FROM_BRANCH="$(git -C "$ROOT" symbolic-ref --short -q HEAD || echo "$BASE")"   # cleanup checks whether the work was merged back here
+BASE="$(git -C "$CHECKOUT" rev-parse HEAD)"
+FROM_BRANCH="$(git -C "$CHECKOUT" symbolic-ref --short -q HEAD || echo "$BASE")"   # cleanup checks whether the work was merged back here
 PATH_ARG=(--path "<absolute path from the repository's convention>")   # relative conventions resolve against ROOT; PATH_ARG=() when there is none
 OUT="$(python3 "<skill directory>/scripts/place.py" worktree --root "$ROOT" --name <name> --branch <branch> --base "$BASE" "${PATH_ARG[@]}")"
 WT="$(printf '%s' "$OUT" | jq -r .worktree)"
@@ -158,7 +163,7 @@ SINCE="$(printf '%s' "$OUT" | jq -r .since)"   # herdr plugins that react to thi
 `place.py` decides where the worker goes, by one rule it shares with the hooks (`scripts/hooks/spaces.py`), so that every worker lands under its repository's space:
 
 - **Under this session's space**, when that space is bound to `ROOT`'s repository: herdr opens the worktree as a workspace under it (`placement: workspace`).
-- **Under the space herdr already shows for the repository**, when this session's space belongs to something else (for example, this session runs in a tab of another repository's space with its cwd in `ROOT`): the same, under that space.
+- **Under the space herdr already shows for the repository**, when this session's space belongs to something else (for example, this session runs in a tab of another repository's space with its cwd in `ROOT`'s repository): the same, under that space.
 - **As a tab in this session's space**, when herdr shows no space for the repository. herdr would otherwise make a new top-level space for it. Instead `place.py` creates the worktree with git, at the convention's path or herdr's default path (`~/.herdr/worktrees/<repo>/<branch>`), and the worker gets a tab here (`placement: tab`; `W` is this session's space). herdr's sidebar does not list that worktree as a workspace. Do not open it from herdr's worktree view while the worker runs there, or herdr makes a workspace for the same checkout.
 
 - Always take `WT`, `W` and `PLACEMENT` from the output, whichever path was used. herdr and git both create missing parent directories for `--path`, inside or outside the repository.
@@ -252,10 +257,10 @@ If `session_id` in the output is `null` (not reported yet), that is fine: cleanu
 Once all workers are started, report in one message, then wait on each. The report is where the user checks your decisions while the workers already run, so it must stand on its own:
 
 - First line, the template: `Template: default (say "change the brief template" to customize)` for the default, otherwise `Template: <path>`. This line is how the user learns the template can be changed.
-- The target repository (`ROOT`) and, per task: where it landed in the sidebar (the `<name>` workspace and which space it is under, or a tab in this session's space because herdr shows no space for that repository: step 1's `why`), the `<name>` tab the worker runs in (name the plugins that laid out the workspace, if any, and one still running), branch, base, worktree path (with the convention it came from, or "herdr default"), worker arguments, the brief's path and its steps section, so the user can see that every step they asked for made it in.
+- The target repository (`ROOT`, and `CHECKOUT` when the workers start from a linked worktree of it) and, per task: where it landed in the sidebar (the `<name>` workspace and which space it is under, or a tab in this session's space because herdr shows no space for that repository: step 1's `why`), the `<name>` tab the worker runs in (name the plugins that laid out the workspace, if any, and one still running), branch, base, worktree path (with the convention it came from, or "herdr default"), worker arguments, the brief's path and its steps section, so the user can see that every step they asked for made it in.
 - Everything that would once have been a question: assumptions written into a brief, uncommitted changes a worker cannot see, a worktree directory missing from `.gitignore`, five or more workers, a `main-checkout` handoff.
 - How to change course: tell you, and you deliver it to the running worker (`references/deliver.md`); or step into its tab directly.
-- Last, **Cleanable workers** (the heading in the user's language): scan right before the report and show the workers of the current repository (the checkout this session works in; every repository's when it is in none) that can be cleaned up now, the ones left out with their reasons, and how many are open in other repositories, leaving out every worker this run started, then let the user pick (`references/cleanup.md` sections 1 and 2). Clean up only what they pick (its sections 3 and 4) before waiting on the new workers. This and a user's request are the only times cleanup comes up.
+- Last, **Cleanable workers** (the heading in the user's language): scan right before the report and show the workers of the current repository (the repository this session works in, by its main checkout, also from a linked worktree of it; every repository's when it is in none) that can be cleaned up now, the ones left out with their reasons, and how many are open in other repositories, leaving out every worker this run started, then let the user pick (`references/cleanup.md` sections 1 and 2). Clean up only what they pick (its sections 3 and 4) before waiting on the new workers. This and a user's request are the only times cleanup comes up.
 
 ```bash
 herdr agent wait <name> --timeout 1800000
