@@ -197,20 +197,25 @@ P="$(printf '%s' "$PANE" | jq -r .pane)"
 herdr pane run "$P" "cat $(printf '%q' "$BRIEF")"
 herdr pane wait-output "$P" --match "Do not push or open a pull request." --source recent-unwrapped --timeout 15000
 ARGS=(); while IFS= read -r a; do ARGS+=("$a"); done < <(jq -r '(.workerArgs // [])[]' "$CONFIG")
+ADD=()
+case " ${ARGS[*]} " in
+  *" --dangerously-skip-permissions "*|*" --permission-mode bypassPermissions "*|*" --permission-mode=bypassPermissions "*) ;;
+  *) ADD=(--add-dir "$BRIEFS") ;;
+esac
 SUMMARY="$(cat <<'EOF'
 <one-line task summary>
 EOF
 )"
 LINE="$(printf '[%s] %s. Read the brief at %s and follow it.' "<name>" "$(printf '%s' "$SUMMARY" | tr '\n\t' '  ')" "$BRIEF")"
-herdr agent start <name> --kind claude --pane "$P" --timeout 20000 -- "${ARGS[@]}" --add-dir "$BRIEFS" -- "$LINE"
+herdr agent start <name> --kind claude --pane "$P" --timeout 20000 -- "${ARGS[@]}" "${ADD[@]}" -- "$LINE"
 ```
 
 - **Why a tab of its own**: herdr plugins react to a new worktree and may lay out their own tabs and start programs in them, the root pane included (a layout that starts claude there, for example). Whether a pane is free cannot be told from a moment's look: a plugin's command can still be waiting in the shell's input. So the worker never types into those panes. `worker-pane.py` waits until the plugin handlers for this worktree have finished (`herdr plugin log list`; a tab created earlier makes some plugins skip their layout), creates a tab labelled `<name>` with `HERDR_PW_WORKER=<name>` in its environment, and waits until its shell is at the prompt. Leave the plugins' tabs as they are, even an idle claude one of them started; the report says which tab the worker is in. In a tab placement, `W` is this session's space, so that tab sits next to this session's own.
 - **`worker-pane.py` output**: `settled: false` means a plugin was still running after 15 seconds (`still_running`), or the plugin log could not be read (`log_error`): carry on and mention it in the report. `shell_ready: false` means the new tab's shell did not reach its prompt: look at it with `herdr pane read "$P" --source visible --lines 20`, report what it shows, and stop. A non-zero exit means the tab could not be created: report herdr's error and stop.
 - **Why `cat` the brief first**: so the user sees the task as soon as they open the worker's tab. Asking the worker to "echo the full brief in your reply" is unreliable; workers often summarize or skip it. So the orchestrator prints it in the tab's shell before claude starts, and it stays just above claude's start screen. `wait-output` waits until the output is done and the shell prompt is back before `agent start`; it matches the brief's last line (the closing paragraph). If `wait-output` times out, run `herdr pane read "$P" --source recent-unwrapped --lines 5`: if the brief's last line is there, the shell is just slow to report it, so carry on; if it is not, report what the pane shows and stop.
 - **One-line summary**: it stays at the top of the screen as the first user message. Take it through a `<<'EOF'` heredoc: written straight inside double quotes, `` `code` `` (common in ticket titles) would be run by bash as a command and `$VAR` replaced with its value. herdr rejects newlines and tabs, so `tr` turns them into spaces.
-- **`--add-dir "$BRIEFS"`**: the brief lives outside the worktree. This lets the worker read it whatever its permission settings.
-- **The final `--`**: `--add-dir` takes multiple values. Without the `--` right after it, the instruction line is swallowed as another path and the worker starts with no instructions at all.
+- **`ADD`, `--add-dir "$BRIEFS"` unless `ARGS` bypass permissions**: the brief lives outside the worktree, and so do the reports a dispatched worker writes under `BRIEFS` (`references/dispatch.md`). `--add-dir` lets the worker read and write there whatever its permission settings. A worker whose `ARGS` bypass permissions (`--dangerously-skip-permissions`, `--permission-mode bypassPermissions` or `--permission-mode=bypassPermissions`; the `case` joins `ARGS` with spaces, so the two-argument form matches too) reaches `BRIEFS` without it, and for that worker `--add-dir` only adds a stop: Claude Code asks whether to trust a directory added with `--add-dir` that workspace trust does not cover, bypassing permissions does not skip that question, and its default answer, "No, exit", closes the worker. Workers have closed on an Enter there, or waited on it until the user answered in their tab. So `ADD` stays empty for them.
+- **The final `--`**: `--add-dir` takes multiple values. Without the `--` right after it, the instruction line is swallowed as another path and the worker starts with no instructions at all. It stays when `ADD` is empty, where it does no harm.
 - **`HERDR_PW_WORKER=<name>`**: marks the worker. `herdr agent start` has no environment option, but it starts claude from this tab's shell, and herdr put the variable into that shell's environment (`tab create --env`), so claude, its subagents and its hooks inherit it. The hooks and step 0 use it to stop a worker from starting workers. It stays set in that tab, so a claude the user later starts there by hand is treated as that worker too, which is right for that worktree.
 
 Workers start working immediately, so doing this step task by task still runs them all concurrently. Handle the result like this, then record the worker (below):

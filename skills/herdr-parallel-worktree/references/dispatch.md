@@ -28,7 +28,7 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
 
   Then the rest of SKILL.md step 3 with `<plan>-rev` as the name. Do not record it with `runs.py add`: the worktree is `<plan>-impl`'s. Re-reviews go to this tab too.
 - **The reviewer tab cannot write in the implementer's worktree**: the hooks stop its `Write`/`Edit` there. It writes its verdicts in `$BRIEFS/<plan>/`.
-- **A model the dispatch names** goes to that tab's claude, in step 3's `agent start`: `-- "${ARGS[@]}" --model <model> --add-dir "$BRIEFS" -- "$LINE"`.
+- **A model the dispatch names** goes to that tab's claude, in step 3's `agent start`: `-- "${ARGS[@]}" --model <model> "${ADD[@]}" -- "$LINE"`, with `ADD` set as step 3 sets it.
 
 | The other skill says | You do |
 |---|---|
@@ -59,7 +59,7 @@ mkdir -p "$BRIEFS/<plan>"
 
 Shell variables do not survive between Bash calls: set `BRIEFS` again in each call that uses it.
 
-- Reports, review packages and verdicts go in `$BRIEFS/<plan>/`. Every tab can read and write there (`--add-dir "$BRIEFS"`), and it is outside git. Name files by task and round so they never repeat; this guide writes that as `<n>`, where `t3-1` is task 3, round 1 (`report-t3.md`, `review-t3-1.md`).
+- Reports, review packages and verdicts go in `$BRIEFS/<plan>/`. Every tab can read and write there (through `--add-dir "$BRIEFS"`, or through `workerArgs` that bypass permissions: SKILL.md step 3), and it is outside git. Name files by task and round so they never repeat; this guide writes that as `<n>`, where `t3-1` is task 3, round 1 (`report-t3.md`, `review-t3-1.md`).
 - **Every review names its verdict file**, `$BRIEFS/<plan>/review-<n>.md`: the hop (section 5) and your wait (section 6) rely on it. When the other skill's reviewer prompt names none (it asks for the verdict as the final reply), add one line to that brief or follow-up: `Also write your verdict to <BRIEFS>/<plan>/review-<n>.md.`, with the absolute path.
 - Where the other skill's prompt puts a report or verdict anywhere else, point that path into `$BRIEFS/<plan>/`: the hooks stop a tab that writes in a checkout that is not its own.
 - Anything every tab must read that is not committed at the plan's base (a spec written after it, for example) goes there too.
