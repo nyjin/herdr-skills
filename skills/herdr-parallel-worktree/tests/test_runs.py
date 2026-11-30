@@ -17,7 +17,7 @@ RUNS_PY = os.path.join(os.path.dirname(HERE), "scripts", "runs.py")
 # the tab `<ws>:t<n>` for pane `<ws>:p<n>` (pane_not_found for panes listed in $CLOSED); `tab get` reports
 # focused for tabs listed in $FOCUSED_TABS; `workspace get` a workspace whose status is $WS_STATUS (default idle),
 # focused when listed in $FOCUSED_WS; $WS_STATUS_MAP ({workspace: status or null}) sets it per workspace.
-# $HERDR_DOWN makes every call print something that is not JSON.
+# `agent list` reports $AGENTS. $HERDR_DOWN makes every call print something that is not JSON.
 FAKE_HERDR = r'''#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
@@ -53,6 +53,8 @@ if cmd == ["workspace", "get"]:
     status = by_ws[args[2]] if args[2] in by_ws else os.environ.get("WS_STATUS", "idle")
     out({"workspace": {"workspace_id": args[2], "agent_status": status,
                        "focused": args[2] in os.environ.get("FOCUSED_WS", "").split()}})
+if cmd == ["agent", "list"]:   # $AGENTS: [{"pane_id", "tab_id", "workspace_id", "cwd", "agent_status", "name"?}]
+    out({"agents": json.loads(os.environ.get("AGENTS") or "[]")})
 if cmd == ["worktree", "list"]:   # $WORKTREES: [{"path", "branch"}], every one a linked worktree
     out({"worktrees": [{"is_linked_worktree": True, "open_workspace_id": None, **w}
                        for w in json.loads(os.environ.get("WORKTREES") or "[]")]})
@@ -75,7 +77,8 @@ class RunsTest(unittest.TestCase):
                         PATH=bin_dir + os.pathsep + os.environ["PATH"], GIT_CONFIG_GLOBAL=empty,
                         GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-        for k in ("HERDR_DOWN", "WS_STATUS", "WS_STATUS_MAP", "FOCUSED_WS", "FOCUSED_TABS", "TABS", "CLOSED", "WORKTREES"):
+        for k in ("HERDR_DOWN", "WS_STATUS", "WS_STATUS_MAP", "FOCUSED_WS", "FOCUSED_TABS", "TABS", "CLOSED", "WORKTREES",
+                  "AGENTS"):
             self.env.pop(k, None)
         self.repo = self.make_repo("repo")
 
@@ -488,6 +491,73 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(e["blockers"], ["herdr could not be queried (herdr_unavailable)"])
         self.assertEqual((e["cleanable"], e["remove_command"]), (False, None))
         self.assertEqual(e["work"]["state"], "no_commits")              # git facts are still reported
+
+    def agents(self, wt, *specs):
+        """$AGENTS for herdr's agent list: (pane, status, cwd) each, the pane's tab and workspace from its id."""
+        return json.dumps([{"pane_id": p, "tab_id": p.replace(":p", ":t"), "workspace_id": p.split(":")[0],
+                            "agent_status": st, "cwd": cwd, "foreground_cwd": cwd} for p, st, cwd in specs])
+
+    def test_an_agent_outside_the_registry_working_in_the_worktree_blocks(self):
+        # another session's worker in this worktree: not in runs.json, and its directory would be pulled away
+        wt = self.worker()
+        os.makedirs(os.path.join(wt, "sub"))
+        for status, blocks in (("working", True), ("blocked", True), ("idle", False), ("done", False)):
+            with self.subTest(status=status):
+                e = self.entry(AGENTS=self.agents(wt, ("w9:p3", status, os.path.join(wt, "sub"))))
+                self.assertEqual(e["blockers"], [f"t1 is {status} in its worktree"] if blocks else [])
+        e = self.entry(AGENTS=json.dumps([{"pane_id": "w9:p3", "tab_id": "w9:t3", "workspace_id": "w9",
+                                           "name": "hko-writer", "agent_status": "working", "cwd": wt}]))
+        self.assertEqual(e["blockers"], ["hko-writer is working in its worktree"])
+        e = self.entry(AGENTS=self.agents(wt, ("w9:p3", "working", self.tmp),        # elsewhere
+                                          ("w9:p4", "working", wt + "-other")))      # a sibling, not inside
+        self.assertTrue(e["cleanable"], e)
+
+    def test_agents_the_run_already_judged_are_not_counted_again(self):
+        wt = self.worker()
+        # the worker's own workspace: its status already says working, once
+        e = self.entry(WS_STATUS="working", AGENTS=self.agents(wt, ("w1:p1", "working", wt), ("w1:p2", "working", wt)))
+        self.assertEqual(e["blockers"], ["working"])
+        # a tab worker's own tab and its plan's reviewer tab are judged by their tabs
+        twt = self.tab_worker("p-impl", pane="w2:p5")
+        tabs = json.dumps([{"tab_id": "w2:t7", "label": "p-rev", "cwd": twt, "agent_status": "idle"}])
+        agents = self.agents(twt, ("w2:p5", "working", twt), ("w2:p7", "working", twt))
+        c = self.entry("p-impl", TABS=tabs, DEFAULT_LABEL="p-impl", AGENTS=agents)
+        self.assertTrue(c["cleanable"], c)
+        # once the recorded pane's tab is not the worker's, an agent there is someone else's
+        c = self.entry("p-impl", DEFAULT_LABEL="notes", AGENTS=self.agents(twt, ("w2:p5", "working", twt)))
+        self.assertEqual(c["blockers"], ["notes is working in its worktree"])
+
+    def test_agent_list_failure_blocks_like_any_herdr_failure(self):
+        wt = self.worker()
+        e = self.entry(AGENTS="not json")
+        self.assertEqual((e["cleanable"], e["remove_command"]), (False, None))
+        self.assertEqual(len(e["blockers"]), 1, e)
+        self.assertTrue(e["blockers"][0].startswith("herdr could not be queried"), e)
+        self.assertTrue(os.path.isdir(wt))
+
+    # --- what goes with the worktree -----------------------------------------------------------------------------
+
+    def test_ignored_files_are_reported_not_blocking(self):
+        # the worker's own notes in ignored files go with the worktree; caches are counted apart so they don't
+        # bury them, and untracked files that are not ignored stay an "uncommitted change" blocker
+        self.commit(self.repo, ".gitignore", ".superpowers/\n.env\n*.md\n__pycache__/\n.venv/\nnode_modules/\n")
+        self.commit(self.repo, "m.py", "x\n")
+        wt = self.worker()
+        self.assertEqual(self.entry()["ignored"],
+                         {"files": 0, "bytes": 0, "paths": [], "caches": [], "text": None})
+        for path, text in ((".superpowers/sdd/ledger.md", "0123456789"), (".superpowers/sdd/node_modules/x", "y"),
+                           (".env", "abc"), ("café.md", "e"), ("__pycache__/m.pyc", "c"), (".venv/lib/y", "d")):
+            os.makedirs(os.path.dirname(os.path.join(wt, path)), exist_ok=True)
+            self.write(wt, path, text)
+        e = self.entry()
+        self.assertEqual((e["cleanable"], e["blockers"]), (True, []))
+        ig = e["ignored"]
+        self.assertEqual((ig["files"], ig["bytes"]), (3, 14))
+        self.assertEqual(sorted(ig["paths"]), [".env", ".superpowers/", "café.md"])
+        self.assertEqual(sorted(ig["caches"]), [".superpowers/sdd/node_modules/", ".venv/", "__pycache__/"])
+        self.assertRegex(ig["text"], r"^3 ignored files \(14 B\): ")
+        self.write(wt, "new.txt", "x\n")
+        self.assertEqual(self.entry()["blockers"], ["1 uncommitted change"])
 
     def test_worktree_gone_is_only_a_record(self):
         wt = self.worker()

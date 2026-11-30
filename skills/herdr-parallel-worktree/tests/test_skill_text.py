@@ -199,6 +199,17 @@ class SkillTextTest(unittest.TestCase):
             with self.subTest(state=state):
                 self.assertIn(f"| `{state}` |", text)
 
+    def test_cleanup_names_every_cache_the_scan_leaves_uncounted(self):
+        # the user reads in cleanup.md which ignored files the list does not count; it must match runs.CACHES
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("runs", RUNS)
+        runs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runs)
+        text = read(CLEANUP)
+        for name in sorted(runs.CACHES) + [f"*{s}" for s in runs.CACHE_SUFFIXES]:
+            with self.subTest(cache=name):
+                self.assertIn(f"`{name}`", text)
+
     def test_start_lines_pass_add_dir_only_without_bypass(self):
         # user decision (2026-11-21): under bypass, `--add-dir` adds no access and brings Claude Code's directory
         # trust question, whose default "No, exit" closes the worker, so every start passes `"${ADD[@]}"` from the

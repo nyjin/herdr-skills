@@ -4,7 +4,8 @@
 The registry is DATA_DIR/runs.json (DATA_DIR = ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree).
 herdr does not know which worktrees this skill created, so cleanup only ever considers entries recorded here.
 Which workers to clean up is the user's choice: `scan` reports every open run with where its work stands and what,
-if anything, blocks cleaning it up now; it never decides that a worker is finished.
+if anything, blocks cleaning it up now (an agent herdr lists working in the worktree, recorded or not, blocks too),
+and which ignored files would go with the worktree; it never decides that a worker is finished.
 
 A repository is named by its main checkout (scripts/hooks/owners.py main_checkout_of, which the hooks use too):
 every `--root` may be any checkout of it, the main checkout or a linked worktree, and is normalized to the main
@@ -381,6 +382,99 @@ def summary(r):
     return first[len(head):].strip() or None
 
 
+# Directories and files a tool makes again from tracked files or a lock file: dependencies, bytecode, tool caches,
+# OS litter. They are counted apart, so that what only the worker made (notes, ledgers, .env) is not buried under
+# thousands of cache files. Build outputs (build/, dist/, target/) are not here: the names are generic, and what is
+# in them may have taken long to make or not be reproducible.
+CACHES = {".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
+          ".nox", ".cache", ".gradle", ".next", ".turbo", ".parcel-cache", ".eggs", ".DS_Store"}
+CACHE_SUFFIXES = (".pyc", ".pyo", ".egg-info")
+
+
+def is_cache(name):
+    return name in CACHES or name.endswith(CACHE_SUFFIXES)
+
+
+def size_text(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+def ignored_files(wt):
+    """What git ignores in the worktree and removing it deletes: {files, bytes, paths, caches, text}, or None when
+    git cannot tell. Never a blocker: the user decides knowing it. Untracked files that are not ignored are already
+    an "uncommitted change" blocker. `paths` are git's entries (a directory once, ending in /), `caches` the entries
+    under a cache name (CACHES), which are not walked or counted."""
+    rc, out = run(["git", "-C", wt, "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=normal"])
+    if rc != 0:
+        return None
+    files = size = 0
+    paths, caches = [], []
+    for item in out.split("\0"):
+        if not item.startswith("!! "):
+            continue
+        rel = item[3:]
+        if any(is_cache(part) for part in rel.rstrip("/").split("/")):
+            caches.append(rel)
+            continue
+        paths.append(rel)
+        full = os.path.join(wt, rel)
+        if not rel.endswith("/"):
+            files += 1
+            try:
+                size += os.lstat(full).st_size
+            except OSError:
+                pass
+            continue
+        for top, dirs, names in os.walk(full):
+            for d in [d for d in dirs if is_cache(d)]:
+                dirs.remove(d)
+                caches.append(os.path.relpath(os.path.join(top, d), wt) + "/")
+            for n in names:
+                if is_cache(n):
+                    continue
+                files += 1
+                try:
+                    size += os.lstat(os.path.join(top, n)).st_size
+                except OSError:
+                    pass
+    shown = ", ".join(paths[:3]) + (", …" if len(paths) > 3 else "")
+    text = f"{plural(files, 'ignored file')} ({size_text(size)}): {shown}" if files else None
+    return {"files": files, "bytes": size, "paths": paths, "caches": caches, "text": text}
+
+
+def agents_in(wt, judged, agents):
+    """Blockers for agents working in the worktree that the run's own checks did not judge: another session's
+    worker, or one the user started there by hand. Removing the worktree takes away the directory they work in."""
+    top = os.path.realpath(wt)
+    blockers = []
+    for a in agents:
+        if a.get("agent_status") not in ("working", "blocked") or a.get("pane_id") in judged \
+                or a.get("tab_id") in judged or a.get("workspace_id") in judged:
+            continue
+        if not any(inside(os.path.realpath(a.get(k) or "/"), top) for k in ("cwd", "foreground_cwd")):
+            continue
+        name = a.get("name")
+        if not name and a.get("tab_id"):
+            t, _ = herdr_call("tab", "get", a["tab_id"])
+            name = ((t or {}).get("tab") or {}).get("label")
+        blockers.append(f"{name or 'pane ' + a.get('pane_id', '?')} is {a['agent_status']} in its worktree")
+    return blockers
+
+
+AGENTS = {}
+
+
+def all_agents():
+    """(herdr's agent list, error), asked once per scan."""
+    if "list" not in AGENTS:
+        res, err = herdr_call("agent", "list")
+        AGENTS["list"] = ((res or {}).get("agents") or [], err)
+    return AGENTS["list"]
+
+
 def classify(r):
     """Return (facts, blockers). Nothing about where the work stands blocks: only what would lose work or cut off
     a live worker does, and an unknown herdr status, which is never read as "closed"."""
@@ -404,6 +498,21 @@ def classify(r):
     wt, root = r["worktree"], r["root"]
     facts["worktree_exists"] = os.path.isdir(wt)
     facts["remove_command"] = None
+    facts["ignored"] = None
+    if not err:
+        # What the run's own checks already judged: its workspace while it is open (herdr's workspace status covers
+        # every pane in it), or its own tab and a plan's reviewer tab. Any other agent in the worktree is not in
+        # runs.json, and nothing else would stop the cleanup from pulling the directory out from under it.
+        if tab:
+            judged = {c["tab"] for c in facts["companions"]} | ({facts["tab"]} if facts["tab_open"] else set())
+        else:
+            judged = {r["workspace"]} if facts["workspace_open"] else set()
+        agents, aerr = all_agents()
+        if aerr:
+            err = aerr
+            blockers.append(f"herdr could not be queried ({aerr})")
+        else:
+            blockers += agents_in(wt, judged, agents)
     if not facts["worktree_exists"]:
         # removed outside this skill: nothing left to delete, only the record to mark
         return facts, blockers
@@ -419,6 +528,7 @@ def classify(r):
             blockers.append("could not read the worktree's HEAD")
         elif n:
             blockers.append(f"{plural(n, 'commit')} on no branch (detached HEAD)")
+        facts["ignored"] = ignored_files(wt)
     if err:
         return facts, blockers
     # The user may have closed the workspace by hand; the worktree then has no workspace to remove it with.

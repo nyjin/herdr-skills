@@ -2,7 +2,7 @@
 
 Every run leaves a worktree behind, with its workspace or, for a worker placed as a tab (SKILL.md step 1), its tab, and they pile up. Nothing marks a worker as finished: after it commits, the user may review and have it commit again, or keep it open to look at its history. So this skill never decides which workers may go. It lists the workers that can be cleaned up now, with the facts needed to decide, and the user picks. This document covers when to list them, how to ask, how to clean up the picked ones, and how to report so that every cleaned worker can be resumed later (`references/resume.md`).
 
-Cleaning up removes the worktree and closes its workspace, or a tab worker's own tab, never the space that tab is in. The branch, its commits, the brief and the agent's own session history all stay, which is what makes resuming possible.
+Cleaning up removes the worktree and closes its workspace, or a tab worker's own tab, never the space that tab is in. The branch, its commits, the brief and the agent's own session history all stay, which is what makes resuming possible. Files git ignores in the worktree do not: the worker's notes, ledgers or `.env` go with it, so the list shows them (`ignored`, below).
 
 ## When
 
@@ -44,6 +44,7 @@ It only looks at runs recorded in `runs.json` (SKILL.md step 3 records each work
 | `work` | where its work stands against the branch it came from (below); `work.text` is the wording for the table |
 | `cleanable`, `blockers` | whether it can be cleaned up now, and if not, what blocks it |
 | `worktree_exists` | `false` when the worktree is already gone and only the record is left |
+| `ignored` | what git ignores in the worktree, which cleaning up deletes with it: `files` and `bytes` counted, `paths` (git's entries, a directory once, ending in `/`), `caches` (entries under a cache name, not counted) and `text`, the wording for the list (`null` when there are no files); `null` when the worktree is gone or git cannot tell |
 | `root`, `remove_command`, `agent`, `session_id` | for step 3; not shown in the table. `root` is the worker's repository by its main checkout, or the root it was recorded with when that directory is gone |
 
 `work.state` is the first of these that holds, checked against `from_branch` and then `origin/<from_branch>` (the matching one is `work.into`):
@@ -63,11 +64,14 @@ Where the work stands never blocks cleanup: the branch and its commits stay, and
 | Blocker | Why |
 |---|---|
 | `working`, `blocked`; `<plan>-rev is working` (a dispatch plan's reviewer tab beside a tab worker) | never cut off a worker mid-task or while it waits for the user |
+| `hko-writer is working in its worktree` | an agent the registry does not know (another session's worker, one started by hand) is working or blocked with its directory inside the worktree; removing it pulls that directory away. Found in herdr's agent list by `cwd`; agents the run's own checks already judge (its workspace, or its tab and `<plan>-rev`) are not counted again. Named by its agent name, else its tab's label, else its pane |
 | `user is viewing its workspace`, `its tab` or `<plan>-rev` | the screen they are reading should not vanish |
 | `3 uncommitted changes` | removing the worktree would lose them; git and herdr refuse anyway |
 | `git status failed`, `could not read the worktree's HEAD` | its changes cannot be checked |
 | `1 commit on no branch (detached HEAD)` | that commit lives only in the worktree's HEAD and would go with it |
 | `herdr could not be queried (<code>)` | its status is unknown; a failure is never read as "closed" |
+
+Ignored files never block: the user decides knowing they go. Caches a tool makes again (`.venv`, `venv`, `node_modules`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `.cache`, `.gradle`, `.next`, `.turbo`, `.parcel-cache`, `.eggs`, `.DS_Store`, `*.pyc`, `*.pyo`, `*.egg-info`) are listed apart and not counted, so the worker's own files are not buried under them. Build outputs (`build/`, `dist/`, `target/`) are counted: the names are generic, and their contents may be slow or impossible to make again. Untracked files that are not ignored are uncommitted changes and block.
 
 A run whose worktree is already gone (`worktree_exists: false`) has nothing left to delete: its `remove_command` is `null`, and cleaning it up only marks the record. The herdr blockers apply to it all the same.
 
@@ -91,15 +95,17 @@ Under the heading **Cleanable workers**, in the user's language like the rest of
 
 Under the table, only when there are any:
 
+- For each cleanable worker with ignored files, one line with its number, name and `ignored.text`: `Deleted with it: 2 proj-101: 3 ignored files (18.4 KB): .superpowers/, .env, notes.md`.
 - One line naming the workers left out (not `cleanable`), in the same order, each with its blockers: `Left out: cli-run-impl (working), proj-7 (3 uncommitted changes)`. They stay visible this way: a worker with uncommitted changes cannot be cleaned up until they are committed, and hiding it would let it pile up unnoticed again.
 - With `--root`, one line with `open_elsewhere`: "N open workers in other repositories; ask to clean up all workers to see them."
 - The untracked worktrees, one line each, as not this skill's to remove.
+- When any listed worker has ignored files, a last line: those files go with the worktree, so move what is needed (to the main checkout, for example) before picking it.
 
 When nothing is cleanable, say so in one line instead of the table, add the lines above, and ask nothing.
 
 Then let the user pick:
 
-- **One to four cleanable workers**: one multiple-choice question that allows several answers, one option per worker, plus "None" while there is room. With four there is none, so the question says that answering "none" keeps them all.
+- **One to four cleanable workers**: one multiple-choice question that allows several answers, one option per worker, plus "None" while there is room. A worker's option description says what goes with it when it has ignored files ("3 ignored files (18.4 KB) are deleted with it: .superpowers/, .env, notes.md"). With four there is none, so the question says that answering "none" keeps them all.
 - **More than four**: ask for the numbers ("1 4 7", or "none").
 
 "None" is always a valid answer. A worker that is not in the table cannot be picked; if the user names one, say what blocks it.
