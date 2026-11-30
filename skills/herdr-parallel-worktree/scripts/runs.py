@@ -23,6 +23,11 @@ Usage:
                                           every open run of ROOT (or of every repository): where its work stands,
                                           cleanable or what blocks it (JSON), sorted by status: done, working,
                                           idle, then any other
+  runs.py copy-ignored --root ROOT --name N (--plan | --apply [--approve PATH ...])
+                                          before cleanup: copy the run's ignored files (caches left out) into the
+                                          same paths in the main checkout; --plan shows what each would do, --apply
+                                          backs up what it overwrites in the trash, checks every copy byte for byte,
+                                          and exits 1 when any file failed
   runs.py mark-cleaned --root ROOT --name N [--agent A] [--session-id SID]
   runs.py mark-open --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
   runs.py relocate --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
@@ -43,8 +48,10 @@ All output is JSON on stdout; errors go to stderr with exit code 1.
 """
 import argparse
 import datetime
+import filecmp
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -402,16 +409,14 @@ def size_text(n):
         n /= 1024
 
 
-def ignored_files(wt):
-    """What git ignores in the worktree and removing it deletes: {files, bytes, paths, caches, text}, or None when
-    git cannot tell. Never a blocker: the user decides knowing it. Untracked files that are not ignored are already
-    an "uncommitted change" blocker. `paths` are git's entries (a directory once, ending in /), `caches` the entries
-    under a cache name (CACHES), which are not walked or counted."""
+def ignored_listing(wt):
+    """(paths, caches, files) git ignores in the worktree, or None when git cannot tell. `paths` are git's entries (a
+    directory once, ending in /), `caches` the entries under a cache name (CACHES), which are not walked, and `files`
+    every other ignored file (relative paths; a symlink is a file and is never followed)."""
     rc, out = run(["git", "-C", wt, "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=normal"])
     if rc != 0:
         return None
-    files = size = 0
-    paths, caches = [], []
+    paths, caches, files = [], [], []
     for item in out.split("\0"):
         if not item.startswith("!! "):
             continue
@@ -420,29 +425,41 @@ def ignored_files(wt):
             caches.append(rel)
             continue
         paths.append(rel)
-        full = os.path.join(wt, rel)
         if not rel.endswith("/"):
-            files += 1
-            try:
-                size += os.lstat(full).st_size
-            except OSError:
-                pass
+            files.append(rel)
             continue
-        for top, dirs, names in os.walk(full):
-            for d in [d for d in dirs if is_cache(d)]:
-                dirs.remove(d)
-                caches.append(os.path.relpath(os.path.join(top, d), wt) + "/")
-            for n in names:
-                if is_cache(n):
-                    continue
-                files += 1
-                try:
-                    size += os.lstat(os.path.join(top, n)).st_size
-                except OSError:
-                    pass
+        for top, dirs, names in os.walk(os.path.join(wt, rel)):
+            for d in list(dirs):
+                full = os.path.join(top, d)
+                if is_cache(d):
+                    dirs.remove(d)
+                    caches.append(os.path.relpath(full, wt) + "/")
+                elif os.path.islink(full):
+                    dirs.remove(d)
+                    names.append(d)
+            files += [os.path.relpath(os.path.join(top, n), wt) for n in names if not is_cache(n)]
+    return paths, caches, files
+
+
+def lsize(path):
+    try:
+        return os.lstat(path).st_size
+    except OSError:
+        return 0
+
+
+def ignored_files(wt):
+    """What git ignores in the worktree and removing it deletes: {files, bytes, paths, caches, text}, or None when
+    git cannot tell (ignored_listing). Never a blocker: the user decides knowing it. Untracked files that are not
+    ignored are already an "uncommitted change" blocker."""
+    listing = ignored_listing(wt)
+    if listing is None:
+        return None
+    paths, caches, files = listing
+    size = sum(lsize(os.path.join(wt, f)) for f in files)
     shown = ", ".join(paths[:3]) + (", …" if len(paths) > 3 else "")
-    text = f"{plural(files, 'ignored file')} ({size_text(size)}): {shown}" if files else None
-    return {"files": files, "bytes": size, "paths": paths, "caches": caches, "text": text}
+    text = f"{plural(len(files), 'ignored file')} ({size_text(size)}): {shown}" if files else None
+    return {"files": len(files), "bytes": size, "paths": paths, "caches": caches, "text": text}
 
 
 def agents_in(wt, judged, agents):
@@ -579,6 +596,148 @@ def cmd_scan(a):
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
 
+def trash_dir():
+    """Where backups of overwritten files go: the user's trash, so they are found and emptied like any deleted file."""
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/.Trash")
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "Trash", "files")
+
+
+def backup_dir(name):
+    """A new folder in the trash, <name>-copyback-<time>, for the main checkout's files a copy overwrites."""
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    base = os.path.join(trash_dir(), f"{name}-copyback-{stamp}")
+    os.makedirs(trash_dir(), exist_ok=True)
+    for n in range(1, 100):
+        path = base if n == 1 else f"{base}-{n}"
+        try:
+            os.mkdir(path)
+            return path
+        except FileExistsError:
+            continue
+    raise OSError(f"cannot make a backup folder like {base}")
+
+
+def same_file(a, b):
+    """Byte for byte the same (a symlink: the same target)."""
+    if os.path.islink(a) or os.path.islink(b):
+        return os.path.islink(a) and os.path.islink(b) and os.readlink(a) == os.readlink(b)
+    return os.path.isfile(b) and filecmp.cmp(a, b, shallow=False)
+
+
+def blocked_by_type(dest, into):
+    """True when dest cannot take a file: it is a directory, or a parent on the way is not one."""
+    if os.path.isdir(dest) and not os.path.islink(dest):
+        return True
+    d = os.path.dirname(dest)
+    while d != into and not os.path.lexists(d):
+        d = os.path.dirname(d)
+    return not os.path.isdir(d)
+
+
+def copy_plan(r, into):
+    """What copying the run's ignored files (caches left out) into the same paths under `into` would do, per file:
+    add (not there), same (identical, nothing to do), overwrite (different and not newer than the worker's),
+    newer_in_main (different and newer: ask first), tracked_in_main or not_ignored_in_main (copying would leave an
+    uncommitted change there: ask first), conflict (a directory, or a file where a directory is needed)."""
+    wt = r["worktree"]
+    if not os.path.isdir(wt):
+        die(f"the worktree of {r['name']} is gone: {wt}")
+    listing = ignored_listing(wt)
+    if listing is None:
+        die(f"git cannot list the ignored files of {wt}")
+    _, caches, files = listing
+    ignored = set()
+    if files:
+        p = subprocess.run(["git", "-C", into, "check-ignore", "-z", "--stdin"], input="\0".join(files) + "\0",
+                           capture_output=True, text=True, timeout=60)
+        if p.returncode not in (0, 1):
+            die(f"git check-ignore failed in {into}: {p.stderr.strip()}")
+        ignored = set(filter(None, p.stdout.split("\0")))
+    plan = []
+    for f in files:
+        src, dest = os.path.join(wt, f), os.path.join(into, f)
+        if f not in ignored:
+            # check-ignore never reports a tracked file as ignored; tell the two apart for the question
+            tracked = git(into, "ls-files", "--error-unmatch", "--", f)[0] == 0
+            action = "tracked_in_main" if tracked else "not_ignored_in_main"
+        elif blocked_by_type(dest, into):
+            action = "conflict"
+        elif not os.path.lexists(dest):
+            action = "add"
+        elif same_file(src, dest):
+            action = "same"
+        elif os.lstat(dest).st_mtime > os.lstat(src).st_mtime:
+            action = "newer_in_main"
+        else:
+            action = "overwrite"
+        plan.append({"path": f, "bytes": lsize(src), "action": action})
+    return {"name": r["name"], "worktree": wt, "into": into, "files": plan, "caches": caches}
+
+
+ASK_FIRST = ("newer_in_main", "tracked_in_main", "not_ignored_in_main")
+
+
+def cmd_copy_ignored(a):
+    """Copy a run's ignored files into the same paths in the main checkout, before cleanup deletes them (--plan shows
+    what would happen; --apply does it, also for the --approve'd paths the plan said to ask about). Nothing in the
+    main checkout is deleted; an overwritten file is kept in a backup folder in the trash. Every copied file is
+    compared byte for byte; any failure makes `ok` false and the exit code 1, and the worktree must then stay."""
+    root = norm_root(a.root)
+    r = find(load(), root, a.name, "open")
+    if not r:
+        die(f"no open run named {a.name}")
+    plan = copy_plan(r, root)
+    if a.plan:
+        print(json.dumps(plan, ensure_ascii=False, indent=2))
+        return
+    approved = set(a.approve or [])
+    out = {"ok": True, "name": r["name"], "into": root, "copied": [], "bytes": 0, "overwritten": [],
+           "backup_dir": None, "skipped": [], "failed": []}
+    for f in plan["files"]:
+        path, action = f["path"], f["action"]
+        if action == "same":
+            continue
+        if action == "conflict" or (action in ASK_FIRST and path not in approved):
+            out["skipped"].append({"path": path, "reason": action})
+            continue
+        src, dest = os.path.join(r["worktree"], path), os.path.join(root, path)
+        try:
+            if os.path.lexists(dest):
+                if not out["backup_dir"]:
+                    out["backup_dir"] = backup_dir(r["name"])
+                backup = os.path.join(out["backup_dir"], path)
+                os.makedirs(os.path.dirname(backup), exist_ok=True)
+                shutil.copy2(dest, backup, follow_symlinks=False)
+                if not same_file(dest, backup):
+                    raise OSError("the backup does not match the file it keeps")
+                out["overwritten"].append({"path": path, "backup": backup})
+            # Copied beside the target and checked there, then put in place in one step: a failure leaves the main
+            # checkout's file as it was.
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            tmp = os.path.join(os.path.dirname(dest), f".{os.path.basename(dest)}.copyback-{os.getpid()}")
+            try:
+                shutil.copy2(src, tmp, follow_symlinks=False)
+                if not same_file(src, tmp):
+                    raise OSError("the copy does not match the worker's file")
+                os.replace(tmp, dest)
+            finally:
+                if os.path.lexists(tmp):
+                    os.remove(tmp)
+            if not same_file(src, dest):
+                raise OSError("the copy does not match the worker's file")
+        except OSError as e:
+            out["ok"] = False
+            out["failed"].append({"path": path, "error": str(e)})
+            continue
+        out["copied"].append({"path": path, "bytes": f["bytes"]})
+        out["bytes"] += f["bytes"]
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    if not out["ok"]:
+        sys.exit(1)
+
+
 def cmd_mark_cleaned(a):
     runs = load()
     r = find(runs, norm_root(a.root), a.name, "open")
@@ -658,9 +817,15 @@ def main():
         s.add_argument("--workspace", required=True); s.add_argument("--pane", required=True)
         s.add_argument("--placement", choices=PLACEMENTS)
     s = sub.add_parser("show"); s.add_argument("--root", required=True); s.add_argument("--name")
+    s = sub.add_parser("copy-ignored"); s.add_argument("--root", required=True); s.add_argument("--name", required=True)
+    g = s.add_mutually_exclusive_group(required=True)
+    g.add_argument("--plan", action="store_true")
+    g.add_argument("--apply", action="store_true")
+    s.add_argument("--approve", action="append", metavar="PATH")   # a path the plan said to ask about, approved
     a = p.parse_args()
     {"root": cmd_root, "add": cmd_add, "scan": cmd_scan, "mark-cleaned": cmd_mark_cleaned,
-     "mark-open": cmd_mark_open, "relocate": cmd_relocate, "show": cmd_show}[a.cmd](a)
+     "mark-open": cmd_mark_open, "relocate": cmd_relocate, "show": cmd_show,
+     "copy-ignored": cmd_copy_ignored}[a.cmd](a)
 
 
 if __name__ == "__main__":

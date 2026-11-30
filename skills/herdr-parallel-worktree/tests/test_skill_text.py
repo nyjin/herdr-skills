@@ -121,7 +121,7 @@ class SkillTextTest(unittest.TestCase):
                     self.assertIn("--placement", line)
 
     def test_runs_py_calls_in_docs_exist(self):
-        subs = {"root", "add", "scan", "mark-cleaned", "mark-open", "relocate", "show"}
+        subs = {"root", "add", "scan", "mark-cleaned", "mark-open", "relocate", "show", "copy-ignored"}
         offered = {s: set(OPTION.findall(help_text(RUNS, s))) for s in subs}
         used = set()
         for path in doc_paths():

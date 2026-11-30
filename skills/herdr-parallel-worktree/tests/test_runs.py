@@ -559,6 +559,88 @@ class RunsTest(unittest.TestCase):
         self.write(wt, "new.txt", "x\n")
         self.assertEqual(self.entry()["blockers"], ["1 uncommitted change"])
 
+    # --- copying ignored files into the main checkout before cleanup ---------------------------------------------
+
+    def copy_case(self):
+        """A worker whose ignored files meet every case of a copy into the main checkout; returns its worktree."""
+        self.commit(self.repo, ".gitignore", ".superpowers/\n.env\n*.md\n__pycache__/\n")
+        wt = self.worker()
+        self.commit(wt, ".gitignore", ".superpowers/\n.env\n*.md\n__pycache__/\nextra/\n")   # only the worker's
+        os.makedirs(os.path.join(self.repo, "conf"))
+        self.write(self.repo, "conf/local.md", "tracked\n")
+        self.git("add", "-f", "conf/local.md")
+        self.git("commit", "-q", "-m", "track conf/local.md")
+        files = {".superpowers/sdd/ledger.md": "ledger\n",          # not in main
+                 ".env": "worker\n",                                # main has an older, different one
+                 "notes.md": "worker\n",                            # main has a newer, different one
+                 "same.md": "same\n",                               # main has it already
+                 "conf/local.md": "worker\n",                       # git tracks it in main
+                 "extra/f": "x\n",                                  # main does not ignore it
+                 "__pycache__/m.pyc": "c"}                           # a cache
+        for path, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(wt, path)) or wt, exist_ok=True)
+            self.write(wt, path, text)
+        for path, text, age in ((".env", "main-old\n", -100), ("notes.md", "main-new\n", 100), ("same.md", "same\n", 0)):
+            self.write(self.repo, path, text)
+            t = os.lstat(os.path.join(wt, path)).st_mtime + age
+            os.utime(os.path.join(self.repo, path), (t, t))
+        return wt
+
+    def copy(self, *args):
+        home = os.path.join(self.tmp, "home")
+        r = subprocess.run([sys.executable, RUNS_PY, "copy-ignored", "--root", self.repo, "--name", "w", *args],
+                           capture_output=True, text=True, env=dict(self.env, HOME=home, XDG_DATA_HOME=""))
+        return r.returncode, json.loads(r.stdout) if r.stdout.strip() else r.stderr
+
+    def read(self, *parts):
+        with open(os.path.join(*parts)) as f:
+            return f.read()
+
+    def test_copy_plan_says_what_each_file_would_do(self):
+        self.copy_case()
+        rc, plan = self.copy("--plan")
+        self.assertEqual(rc, 0, plan)
+        self.assertEqual({f["path"]: f["action"] for f in plan["files"]},
+                         {".superpowers/sdd/ledger.md": "add", ".env": "overwrite", "notes.md": "newer_in_main",
+                          "same.md": "same", "conf/local.md": "tracked_in_main", "extra/f": "not_ignored_in_main"})
+        self.assertEqual((plan["into"], plan["caches"]), (self.repo, ["__pycache__/"]))
+        self.assertEqual(self.read(self.repo, ".env"), "main-old\n")                 # a plan changes nothing
+
+    def test_copy_apply_copies_backs_up_and_skips_what_was_not_approved(self):
+        wt = self.copy_case()
+        rc, out = self.copy("--apply")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(sorted(c["path"] for c in out["copied"]), [".env", ".superpowers/sdd/ledger.md"])
+        self.assertEqual(self.read(self.repo, ".superpowers/sdd/ledger.md"), "ledger\n")
+        self.assertEqual(self.read(self.repo, ".env"), "worker\n")
+        self.assertEqual([o["path"] for o in out["overwritten"]], [".env"])
+        self.assertTrue(out["backup_dir"].startswith(os.path.join(self.tmp, "home", ".Trash", "w-copyback-")), out)
+        self.assertEqual(self.read(out["overwritten"][0]["backup"]), "main-old\n")
+        self.assertEqual({k["path"]: k["reason"] for k in out["skipped"]},
+                         {"notes.md": "newer_in_main", "conf/local.md": "tracked_in_main",
+                          "extra/f": "not_ignored_in_main"})
+        self.assertEqual(self.read(self.repo, "notes.md"), "main-new\n")
+        self.assertEqual(self.read(self.repo, "conf/local.md"), "tracked\n")
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "__pycache__")))
+        self.assertTrue(os.path.isdir(wt))                                           # copying never removes
+        rc, out = self.copy("--apply", "--approve", "notes.md", "--approve", "extra/f")
+        self.assertEqual(sorted(c["path"] for c in out["copied"]), ["extra/f", "notes.md"])
+        self.assertEqual(self.read(out["overwritten"][0]["backup"]), "main-new\n")
+
+    def test_copy_failure_reports_and_exits_nonzero(self):
+        self.copy_case()
+        locked = os.path.join(self.repo, ".superpowers", "sdd")
+        os.makedirs(locked)
+        os.chmod(locked, 0o500)
+        try:
+            rc, out = self.copy("--apply")
+        finally:
+            os.chmod(locked, 0o700)
+        self.assertEqual(rc, 1, out)
+        self.assertFalse(out["ok"])
+        self.assertEqual([f["path"] for f in out["failed"]], [".superpowers/sdd/ledger.md"])
+
     def test_worktree_gone_is_only_a_record(self):
         wt = self.worker()
         self.git("worktree", "remove", wt)
