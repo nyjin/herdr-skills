@@ -42,9 +42,13 @@ class RepoSpaceTest(unittest.TestCase):
         self.assertEqual(spaces.repo_space("/r", "w1", Herdr(keys={"w1": KEY}, source="w7")), ("w1", "current"))
 
     def test_current_is_the_source_space_even_unbound(self):
-        h = Herdr(source="w1")
-        self.assertEqual(spaces.repo_space("/r", "w1", h), ("w1", "current"))
-        self.assertNotIn("workspace get", [" ".join(c[:2]) for c in h.calls])
+        self.assertEqual(spaces.repo_space("/r", "w1", Herdr(source="w1")), ("w1", "current"))
+
+    def test_source_space_bound_to_another_repository_is_none(self):
+        # herdr names w1 for /r by its cwd, but `worktree create --workspace w1` would use w1's binding and make a
+        # worktree of /other (2026-12-01): no space, so the caller places the worker as a tab
+        self.assertEqual(spaces.repo_space("/r", "w1", Herdr(keys={"w1": "/other/.git"}, source="w1")),
+                         (None, "none"))
 
     def test_another_space_herdr_knows(self):
         self.assertEqual(spaces.repo_space("/r", "w1", Herdr(keys={"w1": "/other/.git"}, source="w7")),

@@ -7,8 +7,9 @@ Usage:
   place.py reopen --root ROOT --name N --worktree WT
 
 The rule (scripts/hooks/spaces.py, shared with the hooks): the worker goes under this session's space when that
-space is bound to the repository, else under the space herdr knows for the repository, else it runs as a tab in
-this session's space ($HERDR_WORKSPACE_ID). It never lets herdr make a new top-level space.
+space is bound to the repository, else under the space herdr knows for the repository unless that space is bound
+to another repository (herdr would make the worktree in that one), else it runs as a tab in this session's space
+($HERDR_WORKSPACE_ID). It never lets herdr make a new top-level space.
 
 - where: only decide; for a worker without a worktree working in DIR, which must exist (outside git: a tab here).
 - worktree: decide and create the worktree. Placement "workspace": `herdr worktree create --workspace <space>`,
