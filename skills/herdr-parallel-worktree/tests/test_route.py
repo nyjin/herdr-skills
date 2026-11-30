@@ -400,7 +400,8 @@ class PostToolUseTest(unittest.TestCase):
 
 
 class FakeHerdr:
-    """Records herdr calls and answers like the herdr CLI does (shapes taken from herdr 0.9.0)."""
+    """Records herdr calls and answers like the herdr CLI does (shapes taken from herdr 0.9.0). repo_key is the
+    repository the session's space w1 is bound to; every other space is unbound."""
 
     def __init__(self, repo_key="/r/.git", workspaces=(), source=None):
         self.calls, self.repo_key, self.workspaces, self.source = [], repo_key, list(workspaces), source
@@ -413,7 +414,10 @@ class FakeHerdr:
                 src["source_workspace_id"] = self.source
             return {"result": {"source": src, "worktrees": []}}
         if args[:2] == ["workspace", "get"]:
-            return {"result": {"workspace": {"workspace_id": args[2], "worktree": {"repo_key": self.repo_key}}}}
+            ws = {"workspace_id": args[2]}
+            if args[2] == "w1":
+                ws["worktree"] = {"repo_key": self.repo_key}
+            return {"result": {"workspace": ws}}
         if args[:2] == ["workspace", "list"]:
             return {"result": {"workspaces": self.workspaces}}
         if args[:2] == ["worktree", "open"]:

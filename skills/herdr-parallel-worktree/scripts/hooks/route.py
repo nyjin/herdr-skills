@@ -383,7 +383,8 @@ def register(event, env, probe, runs, main_of, herdr):
         if not main:
             return
         # The same rule as a worker's (spaces.py): under the session's space or the one herdr knows for the
-        # repository. With neither, herdr would make a new top-level space: the session stays in its own tab.
+        # repository, when herdr would open it in that repository there. With neither, herdr would make a new
+        # top-level space or tie the worktree to another repository's: the session stays in its own tab.
         ws, _ = spaces.repo_space(main, env.get("HERDR_WORKSPACE_ID"), herdr)
         if not ws:
             return

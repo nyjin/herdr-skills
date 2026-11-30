@@ -31,6 +31,7 @@ Checked with two temporary repositories (repoA, repoB) and a lab space. Everythi
 | P5 | Branch `feat/x-y` without `--path` | `~/.herdr/worktrees/<repo_name>/feat-x-y` (`/` becomes `-`) | For tab placement, follow the herdr default path as is |
 | P6 | Under `--cwd`, when the repo's space does not exist (w3S) | Creates a new space for the original repo (same as G7 of the 2026-10-13 design) | This is the behavior the user does not want |
 | P7 | `herdr tab get <tab>` / `herdr pane get <pane>` | A tab has `agent_status` and `focused`. A pane has `tab_id`. A closed pane gives `pane_not_found` | Cleanup of a tab worker is judged by its tab instead of its workspace |
+| P8 | `worktree create --workspace <id>` on a space tied to another repo (incident of 2026-12-01; herdr source `worktree_source_from_workspace`, 0.9.0 and 0.9.5) | herdr makes the worktree in the repo the space is tied to (its `workspace get` → `worktree`), whatever `--path` says. A space tied to a linked worktree is refused (`linked_worktree_source`). Only an untied space goes by its cwd. P3's `source_workspace_id` can still name a space tied to another repo, matched by its cwd alone | A space counts only when it is tied to the repo (not as a linked worktree), or untied and named by P3 |
 
 ## 3. The rule
 
@@ -38,8 +39,8 @@ Placement is decided by the target repo `ROOT` and this session's space `CUR` (`
 
 `ROOT` is the repository's main checkout (SKILL.md step 0, `runs.py root`), also when the session works in a linked worktree of it; the new worker's base, its `from_branch` and the uncommitted-changes check come from that checkout the session works in (`CHECKOUT`). herdr's `worktree list --cwd` reports the same source (repo key, repo name, space) for every checkout of a repository (checked live on 2026-11-21), so the rule below places a worker the same way whichever checkout it is given.
 
-1. If `CUR` is tied to `ROOT`'s repo (same repo_key) → under `CUR` (same as today).
-2. Otherwise, if `source_workspace_id` from `herdr worktree list --cwd ROOT` exists → under that space (`--workspace`). If it is `CUR`, this is the same as 1.
+1. If `CUR` is tied to `ROOT`'s repo (same repo_key, not a linked worktree), or untied and named by `source_workspace_id` → under `CUR` (same as today).
+2. Otherwise, if `source_workspace_id` from `herdr worktree list --cwd ROOT` names another space that is not tied to another repo (P8) → under that space (`--workspace`).
 3. Otherwise → do not create a new space. Launch in a **tab of `CUR`**.
 
 | Placement | Who creates the worktree | Where the worker runs | Sidebar |
@@ -117,7 +118,7 @@ What prevents drift:
 
 ## 6. Decided on my own judgment
 
-- Lookup uses herdr's `source_workspace_id` (P3). We do not compare space cwds ourselves.
+- Lookup uses herdr's `source_workspace_id` (P3). We do not compare space cwds ourselves, but we do check the named space's tie (`workspace get`), because `worktree create --workspace` follows the tie, not the cwd (P8).
 - A repo that has only linked worktree spaces and no original space (kurly-fulfillment-auth) counts as "no space". There is no "under" to attach to.
 - EnterWorktree registration (R8) also changes to the same rule. The same complaint (a new top-level space) comes from the same cause, and with two rules the docs would drift.
 - The version goes up to 0.9.0 (behavior visible in the sidebar changes).
