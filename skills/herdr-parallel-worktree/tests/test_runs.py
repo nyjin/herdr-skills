@@ -17,7 +17,7 @@ RUNS_PY = os.path.join(os.path.dirname(HERE), "scripts", "runs.py")
 # the tab `<ws>:t<n>` for pane `<ws>:p<n>` (pane_not_found for panes listed in $CLOSED); `tab get` reports
 # focused for tabs listed in $FOCUSED_TABS; `workspace get` a workspace whose status is $WS_STATUS (default idle),
 # focused when listed in $FOCUSED_WS; $WS_STATUS_MAP ({workspace: status or null}) sets it per workspace.
-# $HERDR_DOWN makes every call print something that is not JSON.
+# `agent list` reports $AGENTS. $HERDR_DOWN makes every call print something that is not JSON.
 FAKE_HERDR = r'''#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
@@ -53,6 +53,8 @@ if cmd == ["workspace", "get"]:
     status = by_ws[args[2]] if args[2] in by_ws else os.environ.get("WS_STATUS", "idle")
     out({"workspace": {"workspace_id": args[2], "agent_status": status,
                        "focused": args[2] in os.environ.get("FOCUSED_WS", "").split()}})
+if cmd == ["agent", "list"]:   # $AGENTS: [{"pane_id", "tab_id", "workspace_id", "cwd", "agent_status", "name"?}]
+    out({"agents": json.loads(os.environ.get("AGENTS") or "[]")})
 if cmd == ["worktree", "list"]:   # $WORKTREES: [{"path", "branch"}], every one a linked worktree
     out({"worktrees": [{"is_linked_worktree": True, "open_workspace_id": None, **w}
                        for w in json.loads(os.environ.get("WORKTREES") or "[]")]})
@@ -75,7 +77,8 @@ class RunsTest(unittest.TestCase):
                         PATH=bin_dir + os.pathsep + os.environ["PATH"], GIT_CONFIG_GLOBAL=empty,
                         GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-        for k in ("HERDR_DOWN", "WS_STATUS", "WS_STATUS_MAP", "FOCUSED_WS", "FOCUSED_TABS", "TABS", "CLOSED", "WORKTREES"):
+        for k in ("HERDR_DOWN", "WS_STATUS", "WS_STATUS_MAP", "FOCUSED_WS", "FOCUSED_TABS", "TABS", "CLOSED", "WORKTREES",
+                  "AGENTS"):
             self.env.pop(k, None)
         self.repo = self.make_repo("repo")
 
@@ -488,6 +491,164 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(e["blockers"], ["herdr could not be queried (herdr_unavailable)"])
         self.assertEqual((e["cleanable"], e["remove_command"]), (False, None))
         self.assertEqual(e["work"]["state"], "no_commits")              # git facts are still reported
+
+    def agents(self, wt, *specs):
+        """$AGENTS for herdr's agent list: (pane, status, cwd) each, the pane's tab and workspace from its id."""
+        return json.dumps([{"pane_id": p, "tab_id": p.replace(":p", ":t"), "workspace_id": p.split(":")[0],
+                            "agent_status": st, "cwd": cwd, "foreground_cwd": cwd} for p, st, cwd in specs])
+
+    def test_an_agent_outside_the_registry_working_in_the_worktree_blocks(self):
+        # another session's worker in this worktree: not in runs.json, and its directory would be pulled away
+        wt = self.worker()
+        os.makedirs(os.path.join(wt, "sub"))
+        for status, blocks in (("working", True), ("blocked", True), ("idle", False), ("done", False)):
+            with self.subTest(status=status):
+                e = self.entry(AGENTS=self.agents(wt, ("w9:p3", status, os.path.join(wt, "sub"))))
+                self.assertEqual(e["blockers"], [f"t1 is {status} in its worktree"] if blocks else [])
+        e = self.entry(AGENTS=json.dumps([{"pane_id": "w9:p3", "tab_id": "w9:t3", "workspace_id": "w9",
+                                           "name": "writer", "agent_status": "working", "cwd": wt}]))
+        self.assertEqual(e["blockers"], ["writer is working in its worktree"])
+        e = self.entry(AGENTS=self.agents(wt, ("w9:p3", "working", self.tmp),        # elsewhere
+                                          ("w9:p4", "working", wt + "-other")))      # a sibling, not inside
+        self.assertTrue(e["cleanable"], e)
+
+    def test_agents_the_run_already_judged_are_not_counted_again(self):
+        wt = self.worker()
+        # the worker's own pane is its workspace's status; another agent in that workspace is named on its own
+        e = self.entry(WS_STATUS="working", AGENTS=self.agents(wt, ("w1:p1", "working", wt)))
+        self.assertEqual(e["blockers"], ["working"])
+        e = self.entry(WS_STATUS="working", AGENTS=self.agents(wt, ("w1:p1", "working", wt), ("w1:p2", "working", wt)))
+        self.assertEqual(e["blockers"], ["working", "t1 is working in its worktree"])
+        # a tab worker's own tab and its plan's reviewer tab are judged by their tabs
+        twt = self.tab_worker("p-impl", pane="w2:p5")
+        tabs = json.dumps([{"tab_id": "w2:t7", "label": "p-rev", "cwd": twt, "agent_status": "idle"}])
+        agents = self.agents(twt, ("w2:p5", "working", twt), ("w2:p7", "working", twt))
+        c = self.entry("p-impl", TABS=tabs, DEFAULT_LABEL="p-impl", AGENTS=agents)
+        self.assertTrue(c["cleanable"], c)
+        # once the recorded pane's tab is not the worker's, an agent there is someone else's
+        c = self.entry("p-impl", DEFAULT_LABEL="notes", AGENTS=self.agents(twt, ("w2:p5", "working", twt)))
+        self.assertEqual(c["blockers"], ["notes is working in its worktree"])
+
+    def test_agent_list_failure_blocks_like_any_herdr_failure(self):
+        wt = self.worker()
+        e = self.entry(AGENTS="not json")
+        self.assertEqual((e["cleanable"], e["remove_command"]), (False, None))
+        self.assertEqual(len(e["blockers"]), 1, e)
+        self.assertTrue(e["blockers"][0].startswith("herdr could not be queried"), e)
+        self.assertTrue(os.path.isdir(wt))
+
+    # --- what goes with the worktree -----------------------------------------------------------------------------
+
+    def test_ignored_files_are_reported_not_blocking(self):
+        # the worker's own notes in ignored files go with the worktree; caches are counted apart so they don't
+        # bury them, and untracked files that are not ignored stay an "uncommitted change" blocker
+        self.commit(self.repo, ".gitignore", ".superpowers/\n.env\n*.md\n__pycache__/\n.venv/\nnode_modules/\n")
+        self.commit(self.repo, "m.py", "x\n")
+        wt = self.worker()
+        self.assertEqual(self.entry()["ignored"],
+                         {"files": 0, "bytes": 0, "paths": [], "caches": [], "text": None})
+        for path, text in ((".superpowers/sdd/ledger.md", "0123456789"), (".superpowers/sdd/node_modules/x", "y"),
+                           (".env", "abc"), ("café.md", "e"), ("__pycache__/m.pyc", "c"), (".venv/lib/y", "d")):
+            os.makedirs(os.path.dirname(os.path.join(wt, path)), exist_ok=True)
+            self.write(wt, path, text)
+        e = self.entry()
+        self.assertEqual((e["cleanable"], e["blockers"]), (True, []))
+        ig = e["ignored"]
+        self.assertEqual((ig["files"], ig["bytes"]), (3, 14))
+        self.assertEqual(sorted(ig["paths"]), [".env", ".superpowers/", "café.md"])
+        self.assertEqual(sorted(ig["caches"]), [".superpowers/sdd/node_modules/", ".venv/", "__pycache__/"])
+        self.assertRegex(ig["text"], r"^3 ignored files \(14 B\): ")
+        self.write(wt, "new.txt", "x\n")
+        self.assertEqual(self.entry()["blockers"], ["1 uncommitted change"])
+
+    # --- copying ignored files into the main checkout before cleanup ---------------------------------------------
+
+    def copy_case(self):
+        """A worker whose ignored files meet every case of a copy into the main checkout; returns its worktree."""
+        self.commit(self.repo, ".gitignore", ".superpowers/\n.env\n*.md\n__pycache__/\n")
+        wt = self.worker()
+        self.commit(wt, ".gitignore", ".superpowers/\n.env\n*.md\n__pycache__/\nextra/\n")   # only the worker's
+        os.makedirs(os.path.join(self.repo, "conf"))
+        self.write(self.repo, "conf/local.md", "tracked\n")
+        self.git("add", "-f", "conf/local.md")
+        self.git("commit", "-q", "-m", "track conf/local.md")
+        files = {".superpowers/sdd/ledger.md": "ledger\n",          # not in main
+                 ".env": "worker\n",                                # main has an older, different one
+                 "notes.md": "worker\n",                            # main has a newer, different one
+                 "same.md": "same\n",                               # main has it already
+                 "conf/local.md": "worker\n",                       # git tracks it in main
+                 "extra/f": "x\n",                                  # main does not ignore it
+                 "__pycache__/m.pyc": "c"}                           # a cache
+        for path, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(wt, path)) or wt, exist_ok=True)
+            self.write(wt, path, text)
+        for path, text, age in ((".env", "main-old\n", -100), ("notes.md", "main-new\n", 100), ("same.md", "same\n", 0)):
+            self.write(self.repo, path, text)
+            t = os.lstat(os.path.join(wt, path)).st_mtime + age
+            os.utime(os.path.join(self.repo, path), (t, t))
+        return wt
+
+    def copy(self, *args):
+        home = os.path.join(self.tmp, "home")
+        r = subprocess.run([sys.executable, RUNS_PY, "copy-ignored", "--root", self.repo, "--name", "w", *args],
+                           capture_output=True, text=True, env=dict(self.env, HOME=home, XDG_DATA_HOME=""))
+        return r.returncode, json.loads(r.stdout) if r.stdout.strip() else r.stderr
+
+    def read(self, *parts):
+        with open(os.path.join(*parts)) as f:
+            return f.read()
+
+    def test_copy_plan_says_what_each_file_would_do(self):
+        self.copy_case()
+        rc, plan = self.copy("--plan")
+        self.assertEqual(rc, 0, plan)
+        self.assertEqual({f["path"]: f["action"] for f in plan["files"]},
+                         {".superpowers/sdd/ledger.md": "add", ".env": "overwrite", "notes.md": "newer_in_main",
+                          "same.md": "same", "conf/local.md": "tracked_in_main", "extra/f": "not_ignored_in_main"})
+        self.assertEqual((plan["into"], plan["caches"]), (self.repo, ["__pycache__/"]))
+        self.assertEqual(self.read(self.repo, ".env"), "main-old\n")                 # a plan changes nothing
+
+    def test_copy_apply_copies_backs_up_and_skips_what_was_not_approved(self):
+        wt = self.copy_case()
+        rc, out = self.copy("--apply")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(sorted(c["path"] for c in out["copied"]), [".env", ".superpowers/sdd/ledger.md"])
+        self.assertEqual(self.read(self.repo, ".superpowers/sdd/ledger.md"), "ledger\n")
+        self.assertEqual(self.read(self.repo, ".env"), "worker\n")
+        self.assertEqual([o["path"] for o in out["overwritten"]], [".env"])
+        self.assertTrue(out["backup_dir"].startswith(os.path.join(self.tmp, "home") + os.sep), out)   # the trash
+        self.assertTrue(os.path.basename(out["backup_dir"]).startswith("w-copyback-"), out)
+        self.assertEqual(self.read(out["overwritten"][0]["backup"]), "main-old\n")
+        self.assertEqual({k["path"]: k["reason"] for k in out["skipped"]},
+                         {"notes.md": "newer_in_main", "conf/local.md": "tracked_in_main",
+                          "extra/f": "not_ignored_in_main"})
+        self.assertEqual(self.read(self.repo, "notes.md"), "main-new\n")
+        self.assertEqual(self.read(self.repo, "conf/local.md"), "tracked\n")
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "__pycache__")))
+        self.assertTrue(os.path.isdir(wt))                                           # copying never removes
+        rc, out = self.copy("--apply", "--approve", "notes.md", "--approve", "extra/f")
+        self.assertEqual(sorted(c["path"] for c in out["copied"]), ["extra/f", "notes.md"])
+        self.assertEqual(self.read(out["overwritten"][0]["backup"]), "main-new\n")
+
+    def test_copy_failure_reports_and_exits_nonzero(self):
+        self.copy_case()
+        self.write(self.repo, ".superpowers", "a file where the copy needs a directory\n")
+        rc, plan = self.copy("--plan")
+        self.assertEqual({f["path"]: f["action"] for f in plan["files"]}[".superpowers/sdd/ledger.md"], "conflict")
+        rc, out = self.copy("--apply")
+        self.assertEqual((rc, out["ok"], [f["path"] for f in out["failed"]]), (1, False, [".superpowers/sdd/ledger.md"]))
+        os.remove(os.path.join(self.repo, ".superpowers"))
+        locked = os.path.join(self.repo, ".superpowers", "sdd")
+        os.makedirs(locked)
+        os.chmod(locked, 0o500)
+        try:
+            rc, out = self.copy("--apply")
+        finally:
+            os.chmod(locked, 0o700)
+        self.assertEqual(rc, 1, out)
+        self.assertFalse(out["ok"])
+        self.assertEqual([f["path"] for f in out["failed"]], [".superpowers/sdd/ledger.md"])
 
     def test_worktree_gone_is_only_a_record(self):
         wt = self.worker()

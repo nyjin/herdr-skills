@@ -2,7 +2,7 @@
 
 Every run leaves a worktree behind, with its workspace or, for a worker placed as a tab (SKILL.md step 1), its tab, and they pile up. Nothing marks a worker as finished: after it commits, the user may review and have it commit again, or keep it open to look at its history. So this skill never decides which workers may go. It lists the workers that can be cleaned up now, with the facts needed to decide, and the user picks. This document covers when to list them, how to ask, how to clean up the picked ones, and how to report so that every cleaned worker can be resumed later (`references/resume.md`).
 
-Cleaning up removes the worktree and closes its workspace, or a tab worker's own tab, never the space that tab is in. The branch, its commits, the brief and the agent's own session history all stay, which is what makes resuming possible.
+Cleaning up removes the worktree and closes its workspace, or a tab worker's own tab, never the space that tab is in. The branch, its commits, the brief and the agent's own session history all stay, which is what makes resuming possible. Files git ignores in the worktree do not: the worker's notes, ledgers or `.env` go with it, so the list shows them (`ignored`, below) and offers to copy them into the main checkout first.
 
 ## When
 
@@ -44,6 +44,7 @@ It only looks at runs recorded in `runs.json` (SKILL.md step 3 records each work
 | `work` | where its work stands against the branch it came from (below); `work.text` is the wording for the table |
 | `cleanable`, `blockers` | whether it can be cleaned up now, and if not, what blocks it |
 | `worktree_exists` | `false` when the worktree is already gone and only the record is left |
+| `ignored` | what git ignores in the worktree, which cleaning up deletes with it: `files` and `bytes` counted, `paths` (git's entries, a directory once, ending in `/`), `caches` (entries under a cache name, not counted) and `text`, the wording for the list (`null` when there are no files); `null` when the worktree is gone or git cannot tell |
 | `root`, `remove_command`, `agent`, `session_id` | for step 3; not shown in the table. `root` is the worker's repository by its main checkout, or the root it was recorded with when that directory is gone |
 
 `work.state` is the first of these that holds, checked against `from_branch` and then `origin/<from_branch>` (the matching one is `work.into`):
@@ -63,11 +64,14 @@ Where the work stands never blocks cleanup: the branch and its commits stay, and
 | Blocker | Why |
 |---|---|
 | `working`, `blocked`; `<plan>-rev is working` (a dispatch plan's reviewer tab beside a tab worker) | never cut off a worker mid-task or while it waits for the user |
+| `<name> is working in its worktree` | an agent the registry does not know (another session's worker, one started by hand) is working or blocked with its directory inside the worktree; removing it pulls that directory away. Found in herdr's agent list by `cwd`; agents the run's own checks already judge (its workspace, or its tab and `<plan>-rev`) are not counted again. Named by its agent name, else its tab's label, else its pane |
 | `user is viewing its workspace`, `its tab` or `<plan>-rev` | the screen they are reading should not vanish |
 | `3 uncommitted changes` | removing the worktree would lose them; git and herdr refuse anyway |
 | `git status failed`, `could not read the worktree's HEAD` | its changes cannot be checked |
 | `1 commit on no branch (detached HEAD)` | that commit lives only in the worktree's HEAD and would go with it |
 | `herdr could not be queried (<code>)` | its status is unknown; a failure is never read as "closed" |
+
+Ignored files never block: the user decides knowing they go. Caches a tool makes again (`.venv`, `venv`, `node_modules`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `.cache`, `.gradle`, `.next`, `.turbo`, `.parcel-cache`, `.eggs`, `.DS_Store`, `*.pyc`, `*.pyo`, `*.egg-info`) are listed apart and not counted, so the worker's own files are not buried under them. Build outputs (`build/`, `dist/`, `target/`) are counted: the names are generic, and their contents may be slow or impossible to make again. Untracked files that are not ignored are uncommitted changes and block.
 
 A run whose worktree is already gone (`worktree_exists: false`) has nothing left to delete: its `remove_command` is `null`, and cleaning it up only marks the record. The herdr blockers apply to it all the same.
 
@@ -91,24 +95,34 @@ Under the heading **Cleanable workers**, in the user's language like the rest of
 
 Under the table, only when there are any:
 
+- For each cleanable worker with ignored files, one line with its number, name and `ignored.text`: `Deleted with it: 2 proj-101: 3 ignored files (18.4 KB): .superpowers/, .env, notes.md`.
 - One line naming the workers left out (not `cleanable`), in the same order, each with its blockers: `Left out: cli-run-impl (working), proj-7 (3 uncommitted changes)`. They stay visible this way: a worker with uncommitted changes cannot be cleaned up until they are committed, and hiding it would let it pile up unnoticed again.
 - With `--root`, one line with `open_elsewhere`: "N open workers in other repositories; ask to clean up all workers to see them."
 - The untracked worktrees, one line each, as not this skill's to remove.
+- When any listed worker has ignored files, a last line: those files go with the worktree; picking it asks whether to copy them into the main checkout first.
 
 When nothing is cleanable, say so in one line instead of the table, add the lines above, and ask nothing.
 
 Then let the user pick:
 
-- **One to four cleanable workers**: one multiple-choice question that allows several answers, one option per worker, plus "None" while there is room. With four there is none, so the question says that answering "none" keeps them all.
+- **One to four cleanable workers**: one multiple-choice question that allows several answers, one option per worker, plus "None" while there is room. A worker's option description says what goes with it when it has ignored files ("3 ignored files (18.4 KB) are deleted with it: .superpowers/, .env, notes.md"). With four there is none, so the question says that answering "none" keeps them all.
 - **More than four**: ask for the numbers ("1 4 7", or "none").
 
 "None" is always a valid answer. A worker that is not in the table cannot be picked; if the user names one, say what blocks it.
+
+Then, for each picked worker with ignored files (`ignored.files` above 0), ask what to do with them, one single-choice question per worker (up to four per round), its text naming the worker and `ignored.text`:
+
+- **Copy, then clean up (Recommended)**: copy them into the main checkout (section 3), then clean up.
+- **Clean up without copying**: they are deleted with the worktree.
+- **Keep it this time**: leave this worker as it is.
+
+A worker without ignored files is cleaned up without this question.
 
 ## 3. Clean up each picked worker
 
 Map the numbers or options to the entries of the table that was shown, by `root` and `name` (a name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `name`); for one that no longer is, report its blockers and leave it.
 
-Run the entry's `remove_command`, then mark it with the entry's own `root`:
+For a worker the user chose to copy from, copy first (below). Then run the entry's `remove_command`, then mark it with the entry's own `root`:
 
 ```bash
 <remove_command from scan>
@@ -118,6 +132,34 @@ python3 "<skill directory>/scripts/runs.py" mark-cleaned --root "<root from scan
 `remove_command` is `herdr worktree remove --workspace <id>` while the workspace is open. If the user already closed the workspace, the worktree has no workspace to remove it with, so it is `git -C <root> worktree remove <path>`. For a tab worker (`placement: tab`) it is `git -C <root> worktree remove <path> && herdr tab close <tab>`: herdr never opened that worktree, and only the worker's own tab closes, after the worktree is gone. The tab counts as the worker's only while it still carries the worker's name, the label `worker-pane.py` gave it; once it is closed, or carries another label (ids reused after a herdr restart, or a tab the user took over), it is neither judged nor closed, and the command is just the first part. A dispatch plan's `<plan>-impl` placed as a tab has its reviewer tab `<plan>-rev` beside it in the same worktree (`references/dispatch.md`): the scan judges that tab too (the run is left out while it is working, blocked or being viewed) and its `remove_command` closes it as well. All of them refuse to delete uncommitted changes.
 
 Remove first, then mark. If the removal fails (for example, a change appeared since the scan), do not retry with `--force`; report it and leave the run open. For a run whose worktree is already gone (`remove_command: null`), only run `mark-cleaned`: the branch still exists, so it can be resumed like any cleaned run. The scan re-reads the agent and session reference from the pane just before removal, so the record holds the latest ones.
+
+### Copying ignored files into the main checkout
+
+Each file goes to the same relative path in the main checkout (the entry's `root`), never gathered at the repository root. Caches are left out, nothing in the main checkout is deleted, and a file that is overwritten is first kept in a backup folder in the trash (`~/.Trash/<name>-copyback-<time>/<path>` on macOS). First the preview:
+
+```bash
+python3 "<skill directory>/scripts/runs.py" copy-ignored --root "<root from scan>" --name <name> --plan
+```
+
+Its `files` give each file's `path`, `bytes` and `action`:
+
+| `action` | Meaning | Copied |
+|---|---|---|
+| `add` | not in the main checkout | yes |
+| `overwrite` | different there, and not newer than the worker's | yes, the old one backed up |
+| `same` | identical there | nothing to do |
+| `newer_in_main` | different there, and newer than the worker's | only if the user approves |
+| `tracked_in_main` | git tracks that path in the main checkout | only if the user approves: it would be an uncommitted change there |
+| `not_ignored_in_main` | the main checkout does not ignore that path | only if the user approves: it would be an untracked file there |
+| `conflict` | a directory is there, or a file stands where a directory is needed | no, and `--apply` fails: move it in the main checkout first |
+
+Show the preview in a few lines: how many files and bytes are added and overwritten, with their paths when there are only a few. When any file is `conflict`, list it and say the worker will not be cleaned up until it is moved out of the way. When any file is `newer_in_main`, `tracked_in_main` or `not_ignored_in_main`, list those and ask which of them to copy anyway, saying that the ones not picked are deleted with the worktree (a multiple-choice question, or the paths in words when there are more than four); each one picked goes to `--apply` as `--approve <path>`. Then copy:
+
+```bash
+python3 "<skill directory>/scripts/runs.py" copy-ignored --root "<root from scan>" --name <name> --apply [--approve <path> ...]
+```
+
+It works out the preview again, copies, and compares every copied file with the worker's byte for byte. Only when it exits 0 with `ok: true` go on to `remove_command`. Otherwise (`failed` lists each file and why) leave the worktree and the run as they are and report it: the files are still in the worktree. `copied`, `bytes`, `overwritten` (each with its `backup`), `backup_dir` and `skipped` (each with its `action` as `reason`) are for the report.
 
 ## 4. Report
 
@@ -136,4 +178,6 @@ git -C <root> worktree add <worktree> <branch>
 
 Work out that resume command the same way `references/resume.md` step 3 does (herdr's session-state docs, then the installed agent's `--help`), and write the concrete command into the report rather than a placeholder. If there is no session ID, say that the worktree can be recreated from the branch but the conversation may not be restorable.
 
-Then name any picked worker that was not cleaned up, with the reason.
+For each worker whose ignored files were copied, add one line: how many files and bytes were copied into the main checkout, which files were overwritten and the backup folder, and which were not copied and why (not approved, `conflict`, a failure).
+
+Then name any picked worker that was not cleaned up, with the reason (kept this time, blockers in the new scan, a failed copy or removal).
