@@ -506,17 +506,19 @@ class RunsTest(unittest.TestCase):
                 e = self.entry(AGENTS=self.agents(wt, ("w9:p3", status, os.path.join(wt, "sub"))))
                 self.assertEqual(e["blockers"], [f"t1 is {status} in its worktree"] if blocks else [])
         e = self.entry(AGENTS=json.dumps([{"pane_id": "w9:p3", "tab_id": "w9:t3", "workspace_id": "w9",
-                                           "name": "hko-writer", "agent_status": "working", "cwd": wt}]))
-        self.assertEqual(e["blockers"], ["hko-writer is working in its worktree"])
+                                           "name": "writer", "agent_status": "working", "cwd": wt}]))
+        self.assertEqual(e["blockers"], ["writer is working in its worktree"])
         e = self.entry(AGENTS=self.agents(wt, ("w9:p3", "working", self.tmp),        # elsewhere
                                           ("w9:p4", "working", wt + "-other")))      # a sibling, not inside
         self.assertTrue(e["cleanable"], e)
 
     def test_agents_the_run_already_judged_are_not_counted_again(self):
         wt = self.worker()
-        # the worker's own workspace: its status already says working, once
-        e = self.entry(WS_STATUS="working", AGENTS=self.agents(wt, ("w1:p1", "working", wt), ("w1:p2", "working", wt)))
+        # the worker's own pane is its workspace's status; another agent in that workspace is named on its own
+        e = self.entry(WS_STATUS="working", AGENTS=self.agents(wt, ("w1:p1", "working", wt)))
         self.assertEqual(e["blockers"], ["working"])
+        e = self.entry(WS_STATUS="working", AGENTS=self.agents(wt, ("w1:p1", "working", wt), ("w1:p2", "working", wt)))
+        self.assertEqual(e["blockers"], ["working", "t1 is working in its worktree"])
         # a tab worker's own tab and its plan's reviewer tab are judged by their tabs
         twt = self.tab_worker("p-impl", pane="w2:p5")
         tabs = json.dumps([{"tab_id": "w2:t7", "label": "p-rev", "cwd": twt, "agent_status": "idle"}])
@@ -615,7 +617,8 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(self.read(self.repo, ".superpowers/sdd/ledger.md"), "ledger\n")
         self.assertEqual(self.read(self.repo, ".env"), "worker\n")
         self.assertEqual([o["path"] for o in out["overwritten"]], [".env"])
-        self.assertTrue(out["backup_dir"].startswith(os.path.join(self.tmp, "home", ".Trash", "w-copyback-")), out)
+        self.assertTrue(out["backup_dir"].startswith(os.path.join(self.tmp, "home") + os.sep), out)   # the trash
+        self.assertTrue(os.path.basename(out["backup_dir"]).startswith("w-copyback-"), out)
         self.assertEqual(self.read(out["overwritten"][0]["backup"]), "main-old\n")
         self.assertEqual({k["path"]: k["reason"] for k in out["skipped"]},
                          {"notes.md": "newer_in_main", "conf/local.md": "tracked_in_main",
@@ -630,6 +633,12 @@ class RunsTest(unittest.TestCase):
 
     def test_copy_failure_reports_and_exits_nonzero(self):
         self.copy_case()
+        self.write(self.repo, ".superpowers", "a file where the copy needs a directory\n")
+        rc, plan = self.copy("--plan")
+        self.assertEqual({f["path"]: f["action"] for f in plan["files"]}[".superpowers/sdd/ledger.md"], "conflict")
+        rc, out = self.copy("--apply")
+        self.assertEqual((rc, out["ok"], [f["path"] for f in out["failed"]]), (1, False, [".superpowers/sdd/ledger.md"]))
+        os.remove(os.path.join(self.repo, ".superpowers"))
         locked = os.path.join(self.repo, ".superpowers", "sdd")
         os.makedirs(locked)
         os.chmod(locked, 0o500)

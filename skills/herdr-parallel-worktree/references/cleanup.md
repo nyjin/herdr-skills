@@ -64,7 +64,7 @@ Where the work stands never blocks cleanup: the branch and its commits stay, and
 | Blocker | Why |
 |---|---|
 | `working`, `blocked`; `<plan>-rev is working` (a dispatch plan's reviewer tab beside a tab worker) | never cut off a worker mid-task or while it waits for the user |
-| `hko-writer is working in its worktree` | an agent the registry does not know (another session's worker, one started by hand) is working or blocked with its directory inside the worktree; removing it pulls that directory away. Found in herdr's agent list by `cwd`; agents the run's own checks already judge (its workspace, or its tab and `<plan>-rev`) are not counted again. Named by its agent name, else its tab's label, else its pane |
+| `<name> is working in its worktree` | an agent the registry does not know (another session's worker, one started by hand) is working or blocked with its directory inside the worktree; removing it pulls that directory away. Found in herdr's agent list by `cwd`; agents the run's own checks already judge (its workspace, or its tab and `<plan>-rev`) are not counted again. Named by its agent name, else its tab's label, else its pane |
 | `user is viewing its workspace`, `its tab` or `<plan>-rev` | the screen they are reading should not vanish |
 | `3 uncommitted changes` | removing the worktree would lose them; git and herdr refuse anyway |
 | `git status failed`, `could not read the worktree's HEAD` | its changes cannot be checked |
@@ -151,9 +151,9 @@ Its `files` give each file's `path`, `bytes` and `action`:
 | `newer_in_main` | different there, and newer than the worker's | only if the user approves |
 | `tracked_in_main` | git tracks that path in the main checkout | only if the user approves: it would be an uncommitted change there |
 | `not_ignored_in_main` | the main checkout does not ignore that path | only if the user approves: it would be an untracked file there |
-| `conflict` | a directory is there, or a file stands where a directory is needed | no |
+| `conflict` | a directory is there, or a file stands where a directory is needed | no, and `--apply` fails: move it in the main checkout first |
 
-Show the preview in a few lines: how many files and bytes are added and overwritten, with their paths when there are only a few. When any file is `newer_in_main`, `tracked_in_main` or `not_ignored_in_main`, list those and ask which of them to copy anyway (a multiple-choice question, or the paths in words when there are more than four); each one picked goes to `--apply` as `--approve <path>`. Then copy:
+Show the preview in a few lines: how many files and bytes are added and overwritten, with their paths when there are only a few. When any file is `conflict`, list it and say the worker will not be cleaned up until it is moved out of the way. When any file is `newer_in_main`, `tracked_in_main` or `not_ignored_in_main`, list those and ask which of them to copy anyway, saying that the ones not picked are deleted with the worktree (a multiple-choice question, or the paths in words when there are more than four); each one picked goes to `--apply` as `--approve <path>`. Then copy:
 
 ```bash
 python3 "<skill directory>/scripts/runs.py" copy-ignored --root "<root from scan>" --name <name> --apply [--approve <path> ...]

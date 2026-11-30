@@ -517,13 +517,13 @@ def classify(r):
     facts["remove_command"] = None
     facts["ignored"] = None
     if not err:
-        # What the run's own checks already judged: its workspace while it is open (herdr's workspace status covers
-        # every pane in it), or its own tab and a plan's reviewer tab. Any other agent in the worktree is not in
-        # runs.json, and nothing else would stop the cleanup from pulling the directory out from under it.
+        # What the run's own checks already judged: its own pane while its workspace is open, or its own tab and a
+        # plan's reviewer tab. Any other agent in the worktree is not in runs.json, and nothing else would stop the
+        # cleanup from pulling the directory out from under it, even one in the worker's own workspace.
         if tab:
             judged = {c["tab"] for c in facts["companions"]} | ({facts["tab"]} if facts["tab_open"] else set())
         else:
-            judged = {r["workspace"]} if facts["workspace_open"] else set()
+            judged = {r["pane"]} if facts["workspace_open"] else set()
         agents, aerr = all_agents()
         if aerr:
             err = aerr
@@ -699,7 +699,12 @@ def cmd_copy_ignored(a):
         path, action = f["path"], f["action"]
         if action == "same":
             continue
-        if action == "conflict" or (action in ASK_FIRST and path not in approved):
+        if action == "conflict":
+            # it cannot be copied, and the worktree must not take it away unseen
+            out["ok"] = False
+            out["failed"].append({"path": path, "error": "conflict: a directory, or a file where a directory is needed"})
+            continue
+        if action in ASK_FIRST and path not in approved:
             out["skipped"].append({"path": path, "reason": action})
             continue
         src, dest = os.path.join(r["worktree"], path), os.path.join(root, path)
