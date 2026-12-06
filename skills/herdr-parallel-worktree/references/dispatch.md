@@ -26,7 +26,7 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
   P="$(printf '%s' "$PANE" | jq -r .pane)"
   ```
 
-  Then the rest of SKILL.md step 3 with `<plan>-rev` as the name. Do not record it with `runs.py add`: the worktree is `<plan>-impl`'s. Re-reviews go to this tab too.
+  No `--root-tab`/`--root-pane` here, nor for a fresh implementer below: the workspace is already in use, so only step 3's first tab of a new workspace may be reused. Then the rest of SKILL.md step 3 with `<plan>-rev` as the name. Do not record it with `runs.py add`: the worktree is `<plan>-impl`'s. Re-reviews go to this tab too.
 - **The reviewer tab cannot write in the implementer's worktree**: the hooks stop its `Write`/`Edit` there. It writes its verdicts in `$BRIEFS/<plan>/`.
 - **A model the dispatch names** goes to that tab's claude, in step 3's `agent start`: `-- "${ARGS[@]}" --model <model> "${ADD[@]}" -- "$LINE"`, with `ADD` set as step 3 sets it.
 
@@ -39,13 +39,14 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
 | send findings back to the implementer, or resume it to fix | a follow-up to `<plan>-impl` that hands over the re-review (section 5) |
 | dispatch a fresh implementer (for example a stronger model) | a new `<plan>-impl` tab in place of the old one (below) |
 
-A fresh implementer keeps the name `<plan>-impl`, so the hooks and the reviewer tab still know it. Close the old tab (its pane is in `runs.py show --root "$ROOT" --name <plan>-impl`), then open a new one with the same name in the same workspace:
+A fresh implementer keeps the name `<plan>-impl`, so the hooks and the reviewer tab still know it. Open a new tab with the same name in the same workspace, then close the old one (its pane is in `runs.py show --root "$ROOT" --name <plan>-impl`). In this order the workspace never loses its last tab: the old tab may be the workspace's first tab, which step 3 reuses when no plugin reacted, and before the first review it is the only one.
 
 ```bash
-herdr tab close "$(herdr pane get <old pane> | jq -r .result.pane.tab_id)"
+OLD_TAB="$(herdr pane get <old pane> | jq -r .result.pane.tab_id)"
 SINCE="$(python3 -c 'import time; print(int(time.time() * 1000))')"
 PANE="$(python3 "<skill directory>/scripts/worker-pane.py" --workspace "$W" --worktree "$WT" --name <plan>-impl --since "$SINCE")"
 P="$(printf '%s' "$PANE" | jq -r .pane)"
+[ -n "$P" ] && herdr tab close "$OLD_TAB"   # only once the new tab exists
 ```
 
 Start claude there as in SKILL.md step 3, with the requested `--model` (above), and a new brief (section 4) whose instructions are the new dispatch's prompt plus the path of the previous implementer's report. Then record where it is: `runs.py relocate --root "$ROOT" --name <plan>-impl --workspace "$W" --pane "$P"`. The old conversation is no longer on screen, but its report stays in `$BRIEFS/<plan>/` (and its transcript on disk).

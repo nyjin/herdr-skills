@@ -41,6 +41,8 @@ OUT="$(python3 "<skill directory>/scripts/place.py" reopen --root "$ROOT" --name
 W="$(printf '%s' "$OUT" | jq -r .workspace)"
 PLACEMENT="$(printf '%s' "$OUT" | jq -r .placement)"
 SINCE="$(printf '%s' "$OUT" | jq -r .since)"
+ROOT_TAB="$(printf '%s' "$OUT" | jq -r '.root_tab // empty')"
+ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"
 ```
 
 Then resume with `references/resume.md` step 3, which gives the worker a tab of its own (`P`), and record the new place:
