@@ -13,7 +13,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(os.path.dirname(HERE), "scripts", "worker-pane.py")
 
 # Answers come from $FAKE/plan.json: {"logs": [[...], [...]], "ready": [false, true]}. Each `plugin log list`
-# pops the next logs snapshot (the last one repeats), each `pane process-info` the next readiness.
+# pops the next logs snapshot (the last one repeats), each `pane process-info` the next readiness ("ready_by"
+# holds a pane id's fixed readiness). The root tab w1:t1 holds "root_panes" panes, w1:p1 among them, with cwd
+# /wt; `pane split` adds w1:p2 and closing w1:p1 removes one. "late_logs" replace "logs" once the split ran;
+# "root_vanishes" closes w1:p1 by itself at the split.
 FAKE = r'''#!/usr/bin/env python3
 import json, os, sys
 d = os.environ["FAKE"]
@@ -29,7 +32,7 @@ def pop(key):
         json.dump(plan, f)
     return v
 if args[:3] == ["plugin", "log", "list"]:
-    logs = pop("logs")
+    logs = plan["late_logs"] if plan.get("split") and "late_logs" in plan else pop("logs")
     if logs == "unsupported":   # an older herdr without plugin logs: clap rejects the subcommand
         print("error: unrecognized subcommand 'plugin'", file=sys.stderr); sys.exit(2)
     if logs == "error":
@@ -39,8 +42,37 @@ if args[:2] == ["tab", "create"]:
     if plan.get("tab_error"):
         print(json.dumps({"error": {"code": "workspace_not_found"}}), file=sys.stderr); sys.exit(1)
     print(json.dumps({"result": {"tab": {"tab_id": "w1:t9"}, "root_pane": {"pane_id": "w1:p9"}}})); sys.exit(0)
+def fail(key):
+    if plan.get(key):
+        print(json.dumps({"error": {"code": key}}), file=sys.stderr); sys.exit(1)
+def ok(result):
+    with open(os.path.join(d, "plan.json"), "w") as f:
+        json.dump(plan, f)
+    print(json.dumps({"result": result})); sys.exit(0)
+if args[:2] == ["tab", "get"]:
+    ok({"tab": {"tab_id": args[2], "workspace_id": "w1", "label": "1", "pane_count": plan["root_panes"]}})
+if args[:2] == ["pane", "get"]:
+    if args[2] in (plan.get("gone"), plan.get("gone_new") and "w1:p2"):
+        print(json.dumps({"error": {"code": "pane_not_found"}}), file=sys.stderr); sys.exit(1)
+    ok({"pane": {"pane_id": args[2], "tab_id": "w1:t1", "workspace_id": "w1", "cwd": "/wt", "agent": plan.get("agent")}})
+if args[:2] == ["pane", "split"]:
+    fail("split_error")
+    plan["split"] = True
+    if plan.get("root_vanishes"):
+        plan["gone"] = "w1:p1"
+    else:
+        plan["root_panes"] += 1
+    ok({"pane": {"pane_id": "w1:p2", "tab_id": "w1:t1", "workspace_id": "w1"}})
+if args[:2] == ["pane", "close"]:
+    fail("close_error")
+    plan["root_panes"] -= 1
+    ok({"type": "pane_closed", "pane_id": args[2]})
+if args[:2] == ["tab", "rename"]:
+    fail("rename_error")
+    ok({"type": "tab_renamed", "tab_id": args[2], "label": args[3]})
 if args[:2] == ["pane", "process-info"]:
-    ready = pop("ready")   # true: only the shell; "hook": a prompt hook in the shell's group; false: a program
+    pane = args[args.index("--pane") + 1]
+    ready = pop("ready") if pane not in plan.get("ready_by", {}) else plan["ready_by"][pane][0]   # true: only the shell; "hook": a prompt hook in the shell's group; false: a program
     procs = [{"pid": 10, "name": "zsh"}] + ([{"pid": 12, "name": "mise"}] if ready == "hook" else [])
     print(json.dumps({"result": {"process_info": {"shell_pid": 10, "foreground_process_group_id": 11 if ready is False else 10,
                                                   "foreground_processes": procs if ready is not False else [{"pid": 11, "name": "claude"}]}}}))
@@ -69,12 +101,13 @@ class WorkerPaneTest(unittest.TestCase):
 
     # Each fake `herdr` call starts a Python process: ~30 ms idle, past 400 ms on a loaded machine. A test that must
     # settle gets a timeout no machine reaches; only a test that waits for the timeout itself passes a short one.
-    def run_script(self, logs, ready=(True,), tab_error=False, timeout_ms=30000):
+    def run_script(self, logs, ready=(True,), tab_error=False, timeout_ms=30000, root=False, **plan):
         with open(os.path.join(self.tmp, "plan.json"), "w") as f:
-            json.dump({"logs": logs, "ready": list(ready), "tab_error": tab_error}, f)
+            json.dump({"logs": logs, "ready": list(ready), "tab_error": tab_error, "root_panes": 1, **plan}, f)
+        extra = ["--root-tab", "w1:t1", "--root-pane", "w1:p1"] if root else []
         r = subprocess.run([sys.executable, SCRIPT, "--workspace", "w1", "--worktree", "/wt", "--name", "proj-1",
-                            "--since", "1000", "--poll-ms", "10", "--quiet-ms", "50", "--timeout-ms", str(timeout_ms)],
-                           capture_output=True, text=True, env=self.env)
+                            "--since", "1000", "--poll-ms", "10", "--quiet-ms", "50", "--timeout-ms", str(timeout_ms),
+                            *extra], capture_output=True, text=True, env=self.env)
         return r.returncode, json.loads(r.stdout) if r.stdout.strip() else None, r.stderr
 
     def calls(self):
@@ -176,6 +209,116 @@ class WorkerPaneTest(unittest.TestCase):
         rc, out, err = self.run_script([[]], (False,), timeout_ms=400)
         self.assertEqual(rc, 0, err)
         self.assertFalse(out["shell_ready"])
+
+    def called(self, *prefix):
+        return [c for c in self.calls() if c[:len(prefix)] == list(prefix)]
+
+    def assert_new_tab(self, out, reason):
+        self.assertEqual((out["tab"], out["pane"], out["reused_root_tab"], out["reuse_skipped"]),
+                         ("w1:t9", "w1:p9", False, reason))
+        self.assertEqual(self.called("pane", "close", "w1:p1"), [])
+
+    def test_no_plugin_reacted_and_an_idle_root_shell_reuses_the_root_tab(self):
+        rc, out, err = self.run_script([[]], root=True)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual((out["tab"], out["pane"], out["reused_root_tab"], out["reuse_skipped"], out["shell_ready"]),
+                         ("w1:t1", "w1:p2", True, None, True))
+        split = self.called("pane", "split")[0]
+        self.assertEqual(split[2], "w1:p1")
+        self.assertIn("HERDR_PW_WORKER=proj-1", split)
+        self.assertEqual(split[split.index("--cwd") + 1], "/wt")
+        self.assertEqual(self.tab_create(), [])
+        names = [c[:3] for c in self.calls() if c[:2] in (["pane", "split"], ["pane", "close"], ["tab", "rename"])]
+        self.assertEqual(names, [["pane", "split", "w1:p1"], ["pane", "close", "w1:p1"],
+                                 ["tab", "rename", "w1:t1"]])
+        self.assertEqual(self.called("tab", "rename")[0][3], "proj-1")
+
+    def test_a_plugin_that_reacted_keeps_the_root_tab(self):
+        rc, out, err = self.run_script([[log("a", "succeeded")]], root=True)
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "plugins-reacted")
+        self.assertEqual(self.called("pane", "split"), [])
+
+    def test_without_root_ids_a_tab_is_created(self):
+        rc, out, err = self.run_script([[]])
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "not-offered")
+
+    def test_no_plugin_log_is_not_evidence_that_no_plugin_reacted(self):
+        rc, out, err = self.run_script(["unsupported"], root=True)
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "no-plugin-log")
+
+    def test_a_busy_root_pane_keeps_the_root_tab(self):
+        rc, out, err = self.run_script([[]], root=True, ready_by={"w1:p1": [False]}, timeout_ms=400)
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "shell-busy")
+        self.assertEqual(self.called("pane", "split"), [])
+
+    def test_a_handler_of_any_other_event_keeps_the_root_tab(self):
+        # a plugin may lay out a new workspace on workspace.created, which the settle wait does not watch
+        rc, out, err = self.run_script([[log("a", "succeeded", event="workspace.created")]], root=True)
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "plugins-reacted")
+
+    def test_a_handler_that_appears_after_the_split_keeps_the_root_pane(self):
+        rc, out, err = self.run_script([[]], root=True, late_logs=[log("a", "running", started=10**13,
+                                                                        event="workspace.created")])
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "root-changed")
+        self.assertEqual(self.called("pane", "close"), [["pane", "close", "w1:p2"]])
+
+    def test_a_root_pane_that_went_away_leaves_the_new_pane_as_the_worker(self):
+        # closing the new pane then would close the tab's last pane
+        rc, out, err = self.run_script([[]], root=True, root_vanishes=True)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual((out["tab"], out["pane"], out["reused_root_tab"], out["shell_ready"]),
+                         ("w1:t1", "w1:p2", True, True))
+        self.assertEqual(self.called("pane", "close"), [])
+        self.assertEqual(self.tab_create(), [])
+
+    def test_a_new_pane_that_never_got_ready_is_closed_and_a_tab_created(self):
+        rc, out, err = self.run_script([[]], root=True, ready_by={"w1:p2": [False]}, timeout_ms=400)
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "new-shell-not-ready")
+        self.assertEqual(self.called("pane", "close"), [["pane", "close", "w1:p2"]])
+
+    def test_a_new_pane_that_vanished_is_not_taken_for_the_worker(self):
+        # the root pane is alone again: it must not be renamed as the worker's tab
+        rc, out, err = self.run_script([[]], root=True, ready_by={"w1:p2": [False]}, gone_new=True,
+                                       root_vanishes=False, timeout_ms=400)
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "new-shell-not-ready")
+        self.assertEqual(self.called("tab", "rename"), [])
+
+    def test_a_failed_close_of_the_root_pane_falls_back(self):
+        rc, out, err = self.run_script([[]], root=True, close_error=True)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual((out["tab"], out["reuse_skipped"]), ("w1:t9", "close-failed"))
+        self.assertEqual(self.called("tab", "rename"), [])
+
+    def test_pane_events_from_the_split_itself_do_not_count(self):
+        rc, out, err = self.run_script([[]], root=True, late_logs=[log("a", "succeeded", started=10**13,
+                                                                        event="pane.created")])
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(out["reused_root_tab"])
+
+    def test_a_failed_rename_keeps_the_reused_pane(self):
+        rc, out, err = self.run_script([[]], root=True, rename_error=True)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual((out["tab"], out["pane"], out["reused_root_tab"], out["reuse_skipped"]),
+                         ("w1:t1", "w1:p2", True, "rename-failed"))
+        self.assertEqual(self.tab_create(), [])
+
+    def test_a_root_tab_with_two_panes_is_kept(self):
+        rc, out, err = self.run_script([[]], root=True, root_panes=2)
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "tab-changed")
+
+    def test_a_failed_split_falls_back_to_a_new_tab(self):
+        rc, out, err = self.run_script([[]], root=True, split_error=True)
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "split-failed")
 
     def test_herdr_error_on_tab_create_fails(self):
         rc, out, err = self.run_script([[]], tab_error=True)

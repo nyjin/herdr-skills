@@ -39,9 +39,11 @@ if cmd == "workspace get":
     print(json.dumps({"result": {"workspace": ws}})); sys.exit(0)
 if cmd == "worktree create":
     path = opt("--path") or "/herdr/default/" + opt("--branch").replace("/", "-")
-    print(json.dumps({"result": {"workspace": {"workspace_id": "w9"}, "worktree": {"path": path}}})); sys.exit(0)
+    print(json.dumps({"result": {"workspace": {"workspace_id": "w9"}, "worktree": {"path": path},
+                                 "tab": {"tab_id": "w9:t1"}, "root_pane": {"pane_id": "w9:p1"}}})); sys.exit(0)
 if cmd == "worktree open":
-    print(json.dumps({"result": {"workspace": {"workspace_id": "w9"}, "already_open": False}})); sys.exit(0)
+    print(json.dumps({"result": {"workspace": {"workspace_id": "w9"}, "already_open": plan.get("already_open", False),
+                                 "tab": {"tab_id": "w9:t1"}, "root_pane": {"pane_id": "w9:p1"}}})); sys.exit(0)
 print(json.dumps({"error": {"code": "not_supported"}}), file=sys.stderr); sys.exit(1)
 '''
 
@@ -73,9 +75,10 @@ class PlaceTest(unittest.TestCase):
     def git(self, *args):
         return subprocess.run(["git", "-C", self.repo, *args], capture_output=True, text=True, check=True).stdout.strip()
 
-    def plan(self, keys=None, source=None, fail=()):
+    def plan(self, keys=None, source=None, fail=(), already_open=False):
         with open(os.path.join(self.fake, "plan.json"), "w") as f:
-            json.dump({"repo_key": self.key, "keys": keys or {}, "source": source, "fail": list(fail)}, f)
+            json.dump({"repo_key": self.key, "keys": keys or {}, "source": source, "fail": list(fail),
+                       "already_open": already_open}, f)
 
     def calls(self):
         path = os.path.join(self.fake, "calls.jsonl")
@@ -111,6 +114,7 @@ class PlaceTest(unittest.TestCase):
                          ("workspace", "w1", "w9", "current"))
         self.assertEqual(out["worktree"], "/herdr/default/b1")
         self.assertIsInstance(out["since"], int)
+        self.assertEqual((out["root_tab"], out["root_pane"]), ("w9:t1", "w9:p1"))
 
     def test_worktree_under_the_space_herdr_knows(self):
         self.plan(keys={"w1": "/other/.git"}, source="w7")
@@ -127,6 +131,7 @@ class PlaceTest(unittest.TestCase):
         self.assertIn("branch refs/heads/b1", self.worktrees())
         self.assertEqual((out["placement"], out["space"], out["workspace"], out["worktree"], out["why"]),
                          ("tab", "w1", "w1", wt, "none"))
+        self.assertEqual((out["root_tab"], out["root_pane"]), (None, None))
 
     def test_tab_default_path_follows_herdr(self):
         out = self.place("worktree", "--root", self.repo, "--name", "n1", "--branch", "feat/x", "--base", self.sha)
@@ -222,6 +227,15 @@ class PlaceTest(unittest.TestCase):
         self.assertIn(["worktree", "open", "--workspace", "w7", "--path", wt, "--label", "n1", "--no-focus"],
                       self.calls())
         self.assertEqual((out["placement"], out["space"], out["workspace"]), ("workspace", "w7", "w9"))
+        self.assertEqual((out["root_tab"], out["root_pane"]), ("w9:t1", "w9:p1"))
+
+    def test_reopen_of_an_open_workspace_offers_no_root_tab(self):
+        # its first tab may be the user's by now
+        self.plan(source="w7", already_open=True)
+        wt = os.path.join(self.tmp, "wt")
+        os.makedirs(wt)
+        out = self.place("reopen", "--root", self.repo, "--name", "n1", "--worktree", wt)
+        self.assertEqual((out["workspace"], out["root_tab"], out["root_pane"]), ("w9", None, None))
 
     def test_reopen_needs_the_worktree(self):
         self.place("reopen", "--root", self.repo, "--name", "n1", "--worktree", os.path.join(self.tmp, "gone"),
@@ -236,14 +250,16 @@ class PlaceTest(unittest.TestCase):
         outside = os.path.join(self.tmp, "plain")
         os.makedirs(outside)
         self.assertEqual(self.place("where", "--dir", outside),
-                         {"placement": "tab", "space": "w1", "why": "outside git"})
+                         {"placement": "tab", "space": "w1", "why": "outside git",
+                          "root_tab": None, "root_pane": None})
 
     def test_where_inside_a_repository(self):
         self.plan(source="w7")
         sub = os.path.join(self.repo, "sub")
         os.makedirs(sub)
         self.assertEqual(self.place("where", "--dir", sub), {"placement": "workspace", "space": "w7",
-                                                            "why": "repo-space"})
+                                                            "why": "repo-space", "root_tab": None,
+                                                            "root_pane": None})
         self.plan()
         self.assertEqual(self.place("where", "--dir", sub)["placement"], "tab")
 

@@ -19,6 +19,8 @@ python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
   W="$(printf '%s' "$OUT" | jq -r .workspace)"
   PLACEMENT="$(printf '%s' "$OUT" | jq -r .placement)"
   SINCE="$(printf '%s' "$OUT" | jq -r .since)"
+  ROOT_TAB="$(printf '%s' "$OUT" | jq -r '.root_tab // empty')"
+  ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"
   # after step 3:
   python3 "<skill directory>/scripts/runs.py" relocate --root "$ROOT" --name <name> --workspace "$W" --pane "$P" --placement "$PLACEMENT"
   ```
@@ -47,9 +49,11 @@ OUT="$(python3 "<skill directory>/scripts/place.py" worktree --root "$ROOT" --na
 W="$(printf '%s' "$OUT" | jq -r .workspace)"
 PLACEMENT="$(printf '%s' "$OUT" | jq -r .placement)"
 SINCE="$(printf '%s' "$OUT" | jq -r .since)"
+ROOT_TAB="$(printf '%s' "$OUT" | jq -r '.root_tab // empty')"
+ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"
 ```
 
-`--existing` checks out the branch instead of creating it.
+`--existing` checks out the branch instead of creating it. `ROOT_TAB` and `ROOT_PANE` are the first tab and pane of a workspace herdr just made; `place.py` leaves them out for a tab placement and for a workspace that was already open, whose first tab may be the user's.
 
 ## 3. Work out how to resume this agent
 
@@ -59,10 +63,10 @@ Find the agent's native way to resume a session by its reference, starting from 
 2. **The installed agent.** `<agent> --help` (and subcommand help) shows what this version actually supports. Confirm the option exists here before relying on it; documentation may describe a newer or older version.
 3. **The agent's documentation**, when the first two leave it unclear.
 
-Then start it in a tab of its own. Reopening or recreating the worktree as a workspace fires herdr's plugins again, and they may start programs in the workspace's panes, so the worker gets a new tab exactly as in SKILL.md step 3:
+Then start it in a tab of its own. Reopening or recreating the worktree as a workspace fires herdr's plugins again, and they may start programs in the workspace's panes, so the worker gets its tab exactly as in SKILL.md step 3: the new workspace's first tab when the plugin log shows no plugin reacted, else a new tab:
 
 ```bash
-PANE="$(python3 "<skill directory>/scripts/worker-pane.py" --workspace "$W" --worktree <worktree> --name <name> --since "$SINCE")"
+PANE="$(python3 "<skill directory>/scripts/worker-pane.py" --workspace "$W" --worktree <worktree> --name <name> --since "$SINCE" --root-tab "$ROOT_TAB" --root-pane "$ROOT_PANE")"
 P="$(printf '%s' "$PANE" | jq -r .pane)"
 ```
 

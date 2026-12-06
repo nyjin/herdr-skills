@@ -20,10 +20,12 @@ to another repository (herdr would make the worktree in that one), else it runs 
 - reopen: the worktree WT still exists but its workspace or tab is gone. Placement "workspace":
   `herdr worktree open --workspace <space>`; "tab": nothing to open.
 
-Prints JSON: {"placement": "workspace"|"tab", "space": the space it belongs under, "why"} for where, plus
-"workspace" (where the worker's tab goes: the worktree's workspace, or this session's space for a tab),
-"worktree" and "since" (milliseconds, taken just before herdr or git acted; worker-pane.py --since) for worktree
-and reopen. Nothing is overwritten: an existing branch with --base (or a missing one with --existing), an
+Prints JSON: {"placement": "workspace"|"tab", "space": the space it belongs under, "why", "root_tab",
+"root_pane"} for where, plus "workspace" (where the worker's tab goes: the worktree's workspace, or this session's
+space for a tab), "worktree" and "since" (milliseconds, taken just before herdr or git acted; worker-pane.py
+--since) for worktree and reopen. "root_tab" and "root_pane" are the first tab and pane of a workspace herdr just
+made for the worktree (worker-pane.py --root-tab/--root-pane may reuse them); null for where, a tab placement,
+a workspace that was already open (its first tab may be the user's) or a herdr that did not say. Nothing is overwritten: an existing branch with --base (or a missing one with --existing), an
 occupied path, a failed git or herdr call, or herdr being unreachable prints the reason on stderr and exits 1.
 """
 import argparse
@@ -122,16 +124,24 @@ def prune_if_stale(root, path):
         git("-C", root, "worktree", "prune")
 
 
+def roots(result, fresh):
+    """(root_tab, root_pane) from herdr's worktree create/open result, both or neither; only for a new workspace."""
+    tab = (result.get("tab") or {}).get("tab_id") if fresh else None
+    pane = (result.get("root_pane") or {}).get("pane_id") if fresh else None
+    return (tab, pane) if tab and pane else (None, None)
+
+
 def cmd_where(a):
     cur = current()
     if not os.path.isdir(a.dir):
         die(f"{a.dir} is not a directory: the worker's directory must exist before its tab opens there")
     root = toplevel(a.dir)
     if root is None:
-        print(json.dumps({"placement": "tab", "space": cur, "why": "outside git"}))
+        print(json.dumps({"placement": "tab", "space": cur, "why": "outside git", "root_tab": None,
+                          "root_pane": None}))
         return
     placement, space, why = decide(root, cur)
-    print(json.dumps({"placement": placement, "space": space, "why": why}))
+    print(json.dumps({"placement": placement, "space": space, "why": why, "root_tab": None, "root_pane": None}))
 
 
 def cmd_worktree(a):
@@ -158,6 +168,7 @@ def cmd_worktree(a):
         path = (made.get("worktree") or {}).get("path") or path
         if not workspace or not path:
             die(f"herdr worktree create gave no workspace or path: {json.dumps(made)[:300]}")
+        root_tab, root_pane = roots(made, True)
     else:
         path = path or default_path(root, a.branch)
         if os.path.exists(path) and (not os.path.isdir(path) or os.listdir(path)):
@@ -168,8 +179,9 @@ def cmd_worktree(a):
         if rc != 0:
             die(f"git worktree add failed: {err}")
         workspace = cur
+        root_tab, root_pane = None, None
     print(json.dumps({"placement": placement, "space": space, "workspace": workspace, "worktree": path,
-                      "since": since, "why": why}))
+                      "since": since, "why": why, "root_tab": root_tab, "root_pane": root_pane}))
 
 
 def cmd_reopen(a):
@@ -179,14 +191,16 @@ def cmd_reopen(a):
         die(f"{a.worktree} does not exist: recreate it instead (place.py worktree --existing)")
     placement, space, why = decide(root, cur)
     since = now_ms()
-    workspace = cur
+    workspace, root_tab, root_pane = cur, None, None
     if placement == "workspace":
         opened = herdr_or_die(["worktree", "open", "--workspace", space, "--path", a.worktree, "--label", a.name,
                                "--no-focus"])
         workspace = (opened.get("workspace") or {}).get("workspace_id") or die(
             f"herdr worktree open gave no workspace: {json.dumps(opened)[:300]}")
+        # only an explicit "already_open": false says herdr made this workspace now
+        root_tab, root_pane = roots(opened, opened.get("already_open") is False)
     print(json.dumps({"placement": placement, "space": space, "workspace": workspace, "worktree": a.worktree,
-                      "since": since, "why": why}))
+                      "since": since, "why": why, "root_tab": root_tab, "root_pane": root_pane}))
 
 
 def main():
