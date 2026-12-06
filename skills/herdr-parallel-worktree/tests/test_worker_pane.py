@@ -52,7 +52,7 @@ def ok(result):
 if args[:2] == ["tab", "get"]:
     ok({"tab": {"tab_id": args[2], "workspace_id": "w1", "label": "1", "pane_count": plan["root_panes"]}})
 if args[:2] == ["pane", "get"]:
-    if plan.get("gone") == args[2]:
+    if args[2] in (plan.get("gone"), plan.get("gone_new") and "w1:p2"):
         print(json.dumps({"error": {"code": "pane_not_found"}}), file=sys.stderr); sys.exit(1)
     ok({"pane": {"pane_id": args[2], "tab_id": "w1:t1", "workspace_id": "w1", "cwd": "/wt", "agent": plan.get("agent")}})
 if args[:2] == ["pane", "split"]:
@@ -272,9 +272,36 @@ class WorkerPaneTest(unittest.TestCase):
         # closing the new pane then would close the tab's last pane
         rc, out, err = self.run_script([[]], root=True, root_vanishes=True)
         self.assertEqual(rc, 0, err)
-        self.assertEqual((out["tab"], out["pane"], out["reused_root_tab"]), ("w1:t1", "w1:p2", True))
+        self.assertEqual((out["tab"], out["pane"], out["reused_root_tab"], out["shell_ready"]),
+                         ("w1:t1", "w1:p2", True, True))
         self.assertEqual(self.called("pane", "close"), [])
         self.assertEqual(self.tab_create(), [])
+
+    def test_a_new_pane_that_never_got_ready_is_closed_and_a_tab_created(self):
+        rc, out, err = self.run_script([[]], root=True, ready_by={"w1:p2": [False]}, timeout_ms=400)
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "new-shell-not-ready")
+        self.assertEqual(self.called("pane", "close"), [["pane", "close", "w1:p2"]])
+
+    def test_a_new_pane_that_vanished_is_not_taken_for_the_worker(self):
+        # the root pane is alone again: it must not be renamed as the worker's tab
+        rc, out, err = self.run_script([[]], root=True, ready_by={"w1:p2": [False]}, gone_new=True,
+                                       root_vanishes=False, timeout_ms=400)
+        self.assertEqual(rc, 0, err)
+        self.assert_new_tab(out, "new-shell-not-ready")
+        self.assertEqual(self.called("tab", "rename"), [])
+
+    def test_a_failed_close_of_the_root_pane_falls_back(self):
+        rc, out, err = self.run_script([[]], root=True, close_error=True)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual((out["tab"], out["reuse_skipped"]), ("w1:t9", "close-failed"))
+        self.assertEqual(self.called("tab", "rename"), [])
+
+    def test_pane_events_from_the_split_itself_do_not_count(self):
+        rc, out, err = self.run_script([[]], root=True, late_logs=[log("a", "succeeded", started=10**13,
+                                                                        event="pane.created")])
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(out["reused_root_tab"])
 
     def test_a_failed_rename_keeps_the_reused_pane(self):
         rc, out, err = self.run_script([[]], root=True, rename_error=True)

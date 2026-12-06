@@ -45,7 +45,7 @@ A fresh implementer keeps the name `<plan>-impl`, so the hooks and the reviewer 
 OLD_TAB="$(herdr pane get <old pane> | jq -r .result.pane.tab_id)"
 SINCE="$(python3 -c 'import time; print(int(time.time() * 1000))')"
 PANE="$(python3 "<skill directory>/scripts/worker-pane.py" --workspace "$W" --worktree "$WT" --name <plan>-impl --since "$SINCE")"
-P="$(printf '%s' "$PANE" | jq -r .pane)"
+P="$(printf '%s' "$PANE" | jq -r '.pane // empty')"
 [ -n "$P" ] && herdr tab close "$OLD_TAB"   # only once the new tab exists
 ```
 

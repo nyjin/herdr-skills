@@ -183,17 +183,25 @@ def root_tab_unfit(a, settled, seen, log_error, logged):
 
 
 def reuse_root_tab(a):
-    """Put the worker's pane in the root tab in place of the root pane. Return (pane, None), (pane, "rename-failed")
-    when the tab kept its label, or (None, reason)."""
+    """Put the worker's pane in the root tab in place of the root pane. Return (pane, None, ready),
+    (pane, "rename-failed", ready) when the tab kept its label, or (None, reason, False)."""
     split_ms = int(time.time() * 1000)
     try:
         made = herdr("pane", "split", a.root_pane, "--direction", "right", "--cwd", a.worktree,
                      "--env", f"HERDR_PW_WORKER={a.name}", "--no-focus")
     except RuntimeError:
-        return None, "split-failed"
+        return None, "split-failed", False
     pane = (made.get("pane") or {}).get("pane_id")
     if not pane:
-        return None, "split-failed"
+        return None, "split-failed", False
+    ready = False
+
+    def exists(p):
+        try:
+            herdr("pane", "get", p)
+            return True
+        except RuntimeError:
+            return False
 
     def root_still_there():
         try:
@@ -206,22 +214,26 @@ def reuse_root_tab(a):
         for _ in range(2):
             try:
                 herdr("tab", "rename", a.root_tab, a.name)
-                return pane, None
+                return pane, None, ready
             except RuntimeError:
                 pass
-        return pane, "rename-failed"
+        return pane, "rename-failed", ready
 
     def undo(reason):
         """Close the new pane while the root pane still keeps the tab; else the new pane is the tab's last one
-        (the root pane went away by itself) and it stays, as the worker's."""
+        (the root pane went away by itself) and it stays, as the worker's. A new pane that is gone itself leaves
+        nothing to undo or keep."""
+        if not exists(pane):
+            return None, reason, False
         if not root_still_there():
             return rename()
         try:
             herdr("pane", "close", pane)
         except RuntimeError:
             pass
-        return None, reason
-    if not shell_ready(pane, a.timeout_ms, a.poll_ms):
+        return None, reason, False
+    ready = shell_ready(pane, a.timeout_ms, a.poll_ms)
+    if not ready:
         return undo("new-shell-not-ready")
     # The new shell took a while: look again, since closing is the one step that cannot be undone.
     try:
@@ -254,10 +266,10 @@ def main():
     skipped = root_tab_unfit(a, settled, seen, log_error, logged)
     pane, seen = None, public(seen)
     if skipped is None:
-        pane, skipped = reuse_root_tab(a)
+        pane, skipped, ready = reuse_root_tab(a)
     reused = bool(pane)
     if reused:
-        tab_id, ready = a.root_tab, True
+        tab_id = a.root_tab
     else:
         try:
             tab = herdr("tab", "create", "--workspace", a.workspace, "--cwd", a.worktree, "--label", a.name,
