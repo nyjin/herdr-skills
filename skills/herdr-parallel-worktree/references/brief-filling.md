@@ -35,7 +35,7 @@ A template's HTML comments are guidance for filling each section; read and follo
 
 - **Keep the user's words.** Do not rename or paraphrase tool names, commands, skill names, ticket keys or file paths. If the user said "review with `/team-review`", put that exact text in the steps. A renamed tool is one the worker cannot find.
 - **Getting the material is a step too.** For "read the ticket and implement it", list the ticket key under references and make the first step "Read ticket <key>". Which tool the worker uses to read it is up to the worker's environment.
-- **Do not invent steps.** Leave out anything the user did not ask for. If the template's guidance has default steps, use them only when the user gave no steps.
+- **Do not invent steps.** Leave out anything the user did not ask for.
 - **Separate shared from per-task.** If the user wants the same procedure for several tasks, every brief gets the same steps. Only the title, goal and references differ per task.
 - **Delete empty sections.** Never leave a section with "none". The script catches sections with no content.
 - **Do not guess silently.** When the request does not settle something, take the most reasonable value, write it into the brief as `Assumption: <what and why>`, and list it in the report after the workers start, so the user can correct it through that worker. When no value is safe to assume, make the worker's first step to ask the user in its own pane, where the user is watching. While drafting you may mark a gap as `[NEEDS CLARIFICATION: <what>]`; the script fails while that marker remains, so it never reaches a worker.
@@ -45,8 +45,6 @@ A template's HTML comments are guidance for filling each section; read and follo
 | Placeholder | Value |
 |---|---|
 | `{{name}}` | task name |
-| `{{branch}}` | branch |
-| `{{base}}` | base commit |
 | `{{summary}}` | one-line task summary; the same sentence as `SUMMARY` in step 3 |
 
 If a user template has other `{{...}}` placeholders, fill them from the request based on their names. If one cannot be filled, treat it like any other unsettled value (an assumption, or the worker's first step).
