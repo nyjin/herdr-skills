@@ -83,11 +83,7 @@ def hook_entries(skill_dir):
             group("Write|Edit|MultiEdit|NotebookEdit", "pre-tool-use-write"),
         ],
         "PostToolUse": [
-            group("Agent|Task|EnterWorktree|ExitWorktree|Skill","post-tool-use"),
-            group("Bash", "post-tool-use-bash"),
-        ],
-        "PostToolUseFailure": [
-            group("Bash", "post-tool-use-failure"),
+            group("Agent|Task|EnterWorktree|ExitWorktree|Skill", "post-tool-use"),
         ],
         "SessionStart": [
             group(None, "session-start"),

@@ -119,7 +119,7 @@ check_finalize_brief() {
 # lets a detached checkout and the main session's EnterWorktree through, leaves look-alikes alone, exits
 # before any work for the plain main session's Bash, and tells a session started inside herdr its role.
 check_hooks() {
-  local r="$SKILL/scripts/hooks/route.py" data ev post
+  local r="$SKILL/scripts/hooks/route.py" data ev
   data=$(mktemp -d)
   pre() { printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":%s}}' "$PWD" "$1"; }
   ev=$(pre '"git worktree add ../x -b x"')
@@ -137,9 +137,9 @@ check_hooks() {
   ev='{"hook_event_name":"PreToolUse","cwd":"'"$PWD"'","tool_name":"EnterWorktree","tool_input":{"name":"beta"}}'
   [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" pre-tool-use)" ] \
     || { echo "::error::route.py denied the main session's EnterWorktree"; return 1; }
-  post='{"hook_event_name":"PostToolUse","cwd":"'"$PWD"'","tool_name":"Bash","duration_ms":10,"tool_input":{"command":"ls"},"tool_response":{"stdout":""}}'
-  [ -z "$(echo "$post" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 -S "$r" post-tool-use-bash)" ] \
-    || { echo "::error::route.py did not exit early for the main session's Bash"; return 1; }
+  ev='{"hook_event_name":"PreToolUse","cwd":"'"$PWD"'","tool_name":"Write","tool_input":{"file_path":"/tmp/x","content":""}}'
+  [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 -S "$r" pre-tool-use-write)" ] \
+    || { echo "::error::route.py did not exit early for the main session's Write"; return 1; }
   # The role goes to a session in the main checkout, not to one in a linked worktree; this checkout may be either.
   local main
   main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")

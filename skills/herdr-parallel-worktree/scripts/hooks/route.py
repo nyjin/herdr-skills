@@ -13,8 +13,6 @@ Usage (from a hooks config):
                                   EnterWorktree: open the worktree Claude Code just made in the herdr sidebar,
                                   under its repository's space (spaces.py; none known: nothing is opened);
                                   ExitWorktree that removed it: close that workspace (R8).
-  route.py post-tool-use-bash     PostToolUse / PostToolUseFailure Bash: tell a subagent or worker that its command
-  route.py post-tool-use-failure  changed a worktree outside its own (R7, observe.py), so it stops and hands it back.
   route.py session-start          SessionStart: tell the session its role, orchestrator or worker <name> (R9).
   route.py user-prompt-submit     UserPromptSubmit in the main session: a prompt that starts with `/<dispatching skill>`
                                   gets a pointer to the dispatch guide; any other prompt ends before json is imported.
@@ -29,13 +27,13 @@ never blocks the user's work.
 import os
 import sys
 
-# Arguments whose hooks never concern the plain main session (Write/Edit before, Bash after). For them, a run
-# with neither `"agent_id"` in the raw input nor HERDR_PW_WORKER set ends here, before json or git are even
-# imported: these hooks fire on every edit and every Bash command inside herdr.
-NON_MAIN_ARGS = ("pre-tool-use-write", "post-tool-use-bash", "post-tool-use-failure")
+# Arguments whose hooks never concern the plain main session (Write/Edit). For them, a run with neither
+# `"agent_id"` in the raw input nor HERDR_PW_WORKER set ends here, before json or git are even imported: these
+# hooks fire on every edit inside herdr. Any argument outside ALL_ARGS (an old install's registration of a removed
+# hook) returns in main() without output.
+NON_MAIN_ARGS = ("pre-tool-use-write",)
 ALL_ARGS = ("pre-tool-use", "post-tool-use", "session-start", "user-prompt-submit") + NON_MAIN_ARGS
 EVENT_OF_ARG = {"pre-tool-use": "PreToolUse", "pre-tool-use-write": "PreToolUse", "post-tool-use": "PostToolUse",
-                "post-tool-use-bash": "PostToolUse", "post-tool-use-failure": "PostToolUseFailure",
                 "session-start": "SessionStart", "user-prompt-submit": "UserPromptSubmit"}
 _RAW = None
 if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in NON_MAIN_ARGS:
@@ -56,7 +54,6 @@ import subprocess  # noqa: E402
 import time  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import observe  # noqa: E402
 import owners  # noqa: E402
 import spaces  # noqa: E402
 
@@ -224,31 +221,6 @@ def deny_undeclared(name, top):
 
 def briefs_dir(env):
     return os.path.join(os.path.dirname(owners.runs_path(env)), "briefs")
-
-
-def observed(who, hits, env, home, repo=None):
-    """R7: what a subagent or worker is told after its Bash command changed worktrees outside its own."""
-    changed = "; ".join(where(own) for _, own in hits)
-    blocks = "one block per owner" if len({own[:2] for _, own in hits}) > 1 else "this block"
-    if who == "worker":
-        return (f"You are the herdr worker `{env.get(WORKER_VAR)}`. Your last command changed {changed}, outside "
-                f"your worktree ({home}). Do not change anything there again, and do not try to undo it yourself. "
-                "Finish the rest of your task in your own worktree, and put "
-                f"{blocks} in your `## Result`, listing what you changed there under `done:`:\n\n"
-                + handoff(hits[0][1], repo))
-    return ("You are a subagent. Your last command changed " + changed + ", outside your own worktree. Inside "
-            "herdr that work goes back to the main session. Do not change anything there again, do not try to "
-            "undo it yourself, and do not suggest running anything with `!` or turning the hooks off. Stop now "
-            f"and end your final reply with {blocks}, listing what you changed there under `done:`:\n\n"
-            + handoff(hits[0][1], repo))
-
-
-def real_deps(env, probe):
-    import tempfile
-    return observe.Deps(now=time.time, lstat=os.lstat, realpath=os.path.realpath, git=owners.git, probe=probe,
-                        runs=lambda: owners.read_open_runs(owners.runs_path(env)),
-                        main_of=owners.main_checkout_of,
-                        bg=observe.BgStore(os.path.join(tempfile.gettempdir(), "herdr-pw-observe")))
 
 
 # `git [global options] worktree add` in command position (start, or after ; & | ( or $( ), optionally
@@ -522,7 +494,7 @@ def write_target(event, env, probe, runs, main_of, declared=None):
                 and not any(r["name"] == env[WORKER_VAR] and r["worktree"] == mine["worktree"] for r in runs):
             return deny(deny_not_your_worktree(env[WORKER_VAR], home_top, mine["name"]))
     inner = owners.run_owning(rp, runs)
-    if owners.inside(rp, home_top) and not observe.nested_root(rp, home_top) \
+    if owners.inside(rp, home_top) and not owners.nested_root(rp, home_top) \
             and not (inner and inner["worktree"] != home_top and owners.inside(inner["worktree"], home_top)):
         return None                              # home itself, not a worktree nested inside it: no git call
     own = owners.owner_of(path, runs, probe, writer_common, writer_main)
@@ -556,19 +528,6 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
     args = event.get("tool_input") or {}
     who = actor(event, env)
     cwd = event.get("cwd") or os.getcwd()
-    if hook in ("PostToolUse", "PostToolUseFailure") and tool == "Bash":
-        if who == "main":
-            return None
-        deps = deps or real_deps(env, probe)
-        hits = observe.observe(event, env, deps)
-        if not hits:
-            return None
-        home = probe(cwd)
-        d = deps or real_deps(env, probe)
-        writer_main = (os.path.realpath(home[2]) if home and home[0] == home[1] else d.main_of(cwd)) if home else None
-        repo = repo_of(hits[0][1], d.runs(), writer_main)
-        text = observed(who, hits, env, os.path.realpath(home[2]) if home else cwd, repo)
-        return {"hookSpecificOutput": {"hookEventName": hook, "additionalContext": text}}
     if hook == "PostToolUse":
         if tool in ("Agent", "Task") and who == "main":
             return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": NOTE_HANDOFF}}
