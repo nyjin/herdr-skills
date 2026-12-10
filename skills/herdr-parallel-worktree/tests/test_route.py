@@ -888,14 +888,6 @@ class EarlyExitTest(unittest.TestCase):
         out, imported = self.run_route("pre-tool-use", payload)
         self.assertIn("deny", out)
 
-    def test_plain_prompt_stops_before_json(self):
-        out, imported = self.run_route("user-prompt-submit", '{"prompt": "hello"}')
-        self.assertEqual(out, "")
-        self.assertNotIn("json", imported)
-        out, imported = self.run_route("user-prompt-submit",
-                                       '{"prompt": "/superpowers:subagent-driven-development"}')
-        self.assertIn("json", imported)
-
     def test_empty_or_broken_input(self):
         for payload in ("", "\x00\xff not json"):
             for arg in ("pre-tool-use-write", "pre-tool-use"):
@@ -906,12 +898,17 @@ class EarlyExitTest(unittest.TestCase):
 class RemovedArgsTest(unittest.TestCase):
     """Old installs keep registrations for removed hooks until `manage.py on` replaces them."""
     def test_removed_arguments_exit_silently(self):
-        for arg in ("post-tool-use-bash", "post-tool-use-failure"):
+        cases = {"post-tool-use-bash": _json.dumps(event("Bash", sub=True, hook="PostToolUse", command="ls")),
+                 "post-tool-use-failure": _json.dumps(event("Bash", sub=True, hook="PostToolUseFailure", command="ls")),
+                 "user-prompt-submit": _json.dumps({"hook_event_name": "UserPromptSubmit",
+                                                    "prompt": "/superpowers:subagent-driven-development"})}
+        for arg, payload in cases.items():
             with self.subTest(arg=arg):
                 r = subprocess.run([_sys.executable, "-S", ROUTE_PATH, arg],
-                                   input=_json.dumps(event("Bash", sub=True, hook="PostToolUse", command="ls")),
+                                   input=payload,
                                    capture_output=True, text=True, timeout=10,
-                                   env=dict(os.environ, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=NO_DATA))
+                                   env=dict({k: v for k, v in os.environ.items() if k != "HERDR_PW_WORKER"},
+                                            HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=NO_DATA))
                 self.assertEqual((r.returncode, r.stdout), (0, ""))
 
 
@@ -1085,33 +1082,6 @@ class SkillNoteTest(unittest.TestCase):
                     with open(path, "w") as f:
                         f.write(text)
                     self.assertEqual(route.read_config(env), want)
-
-
-class SlashNoteTest(unittest.TestCase):
-    SDD = "superpowers:subagent-driven-development"
-
-    def submit(self, prompt, env=MAIN_ENV):
-        e = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "cwd": "/r", "prompt": prompt}
-        return route.decide(e, env, fake_probe)
-
-    def test_slash_prompt_adds_note(self):
-        out = self.submit("/" + self.SDD + " go")
-        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
-        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], route.note_dispatch_skill(self.SDD))
-
-    def test_other_or_plain_prompt_gets_nothing(self):
-        for prompt in ("/superpowers:brainstorming", "hello /" + self.SDD, ""):
-            with self.subTest(prompt=prompt):
-                self.assertIsNone(self.submit(prompt))
-
-    def test_worker_gets_nothing(self):
-        self.assertIsNone(self.submit("/" + self.SDD + " go", WORKER_ENV))
-
-    def test_slash_skill(self):
-        self.assertEqual(route.slash_skill("  /a:b c"), "a:b")
-        self.assertEqual(route.slash_skill("/a"), "a")
-        self.assertIsNone(route.slash_skill("a /b"))
-        self.assertIsNone(route.slash_skill("/"))
 
 
 if __name__ == "__main__":

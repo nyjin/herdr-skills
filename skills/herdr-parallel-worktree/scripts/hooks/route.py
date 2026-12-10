@@ -14,8 +14,6 @@ Usage (from a hooks config):
                                   under its repository's space (spaces.py; none known: nothing is opened);
                                   ExitWorktree that removed it: close that workspace (R8).
   route.py session-start          SessionStart: tell the session its role, orchestrator or worker <name> (R9).
-  route.py user-prompt-submit     UserPromptSubmit in the main session: a prompt that starts with `/<dispatching skill>`
-                                  gets a pointer to the dispatch guide; any other prompt ends before json is imported.
 
 Who called: HERDR_PW_WORKER (exported by the skill into each worker's pane) marks a herdr worker; `agent_id`
 in the hook input marks a subagent. Owners come from DATA_DIR/runs.json (owners.py).
@@ -32,19 +30,13 @@ import sys
 # hooks fire on every edit inside herdr. Any argument outside ALL_ARGS (an old install's registration of a removed
 # hook) returns in main() without output.
 NON_MAIN_ARGS = ("pre-tool-use-write",)
-ALL_ARGS = ("pre-tool-use", "post-tool-use", "session-start", "user-prompt-submit") + NON_MAIN_ARGS
+ALL_ARGS = ("pre-tool-use", "post-tool-use", "session-start") + NON_MAIN_ARGS
 EVENT_OF_ARG = {"pre-tool-use": "PreToolUse", "pre-tool-use-write": "PreToolUse", "post-tool-use": "PostToolUse",
-                "session-start": "SessionStart", "user-prompt-submit": "UserPromptSubmit"}
+                "session-start": "SessionStart"}
 _RAW = None
 if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in NON_MAIN_ARGS:
     _RAW = sys.stdin.buffer.read()
     if b'"agent_id"' not in _RAW and not os.environ.get("HERDR_PW_WORKER"):
-        sys.exit(0)
-elif __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] == "user-prompt-submit":
-    # Fires on every prompt: only one that starts with `/` (a slash command) can concern us.
-    import re  # noqa: E402
-    _RAW = sys.stdin.buffer.read()
-    if not re.search(rb'"prompt"\s*:\s*"\s*/', _RAW):
         sys.exit(0)
 
 import json  # noqa: E402
@@ -168,14 +160,6 @@ DISPATCH_SKILLS = ("superpowers:subagent-driven-development", "superpowers:dispa
 def note_dispatch_skill(skill):
     return (f"Inside herdr, {skill} hands each task to an agent; here each of those agents runs as a herdr tab the "
             f"user can watch. Before the first dispatch, read {GUIDE}.")
-
-
-def slash_skill(prompt):
-    """The skill name in a prompt that starts (after spaces) with `/name`, else None."""
-    text = prompt.lstrip() if isinstance(prompt, str) else ""
-    if not text.startswith("/"):
-        return None
-    return text.split(None, 1)[0][1:] or None
 
 
 def dispatch_skills(cfg):
@@ -541,14 +525,6 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
             label = register(event, env, probe, runs, main_of, herdr or run_herdr)
             if label:
                 return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": note_entered(label)}}
-        return None
-    if hook == "UserPromptSubmit":
-        if who != "main":
-            return None
-        skill = slash_skill(event.get("prompt"))
-        if skill and skill in dispatch_skills(read_config(env) if cfg is None else cfg):
-            return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                           "additionalContext": note_dispatch_skill(skill)}}
         return None
     if hook == "SessionStart":
         if who not in ("main", "worker"):

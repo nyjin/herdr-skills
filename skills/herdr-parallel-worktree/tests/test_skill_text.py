@@ -79,12 +79,10 @@ class SkillTextTest(unittest.TestCase):
     def test_skill_points_to_the_guide(self):
         self.assertTrue("references/dispatch.md" in read(SKILL_MD), "SKILL.md does not point to references/dispatch.md")
 
-    def test_hooks_section_names_both_load_paths(self):
+    def test_hooks_section_names_the_skill_load_path(self):
         hooks = section(read(SKILL_MD), "Hooks")
         self.assertTrue(hooks, "SKILL.md has no Hooks section")
-        for word in ("`Skill`", "UserPromptSubmit"):
-            with self.subTest(word=word):
-                self.assertTrue(word in hooks, f"the Hooks section does not name {word}")
+        self.assertIn("`Skill`", hooks)
 
     def test_docs_place_workers_with_place_py(self):
         for path in (SKILL_MD, *(os.path.join(REFS, f) for f in ("resume.md", "deliver.md", "dispatch.md"))):

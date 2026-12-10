@@ -25,7 +25,6 @@ class RegistrationTest(unittest.TestCase):
         ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit"): "pre-tool-use-write",
         ("PostToolUse", "Agent|Task|EnterWorktree|ExitWorktree|Skill"): "post-tool-use",
         ("SessionStart", None): "session-start",
-        ("UserPromptSubmit", None): "user-prompt-submit",
     }
 
     def test_every_command_is_guarded_and_names_its_argument(self):
@@ -46,9 +45,9 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual([g["matcher"] for g in self.hooks["PostToolUse"]],
                          ["Agent|Task|EnterWorktree|ExitWorktree|Skill"])
         self.assertNotIn("PostToolUseFailure", self.hooks)
+        self.assertNotIn("UserPromptSubmit", self.hooks)
         # no matcher: every start (startup, resume, clear, compact) restates the role
         self.assertEqual([g.get("matcher") for g in self.hooks["SessionStart"]], [None])
-        self.assertEqual([g.get("matcher") for g in self.hooks["UserPromptSubmit"]], [None])
 
     def test_route_accepts_exactly_the_registered_arguments(self):
         import importlib.util

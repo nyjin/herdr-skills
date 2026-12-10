@@ -149,8 +149,6 @@ check_hooks() {
     || { echo "::error::route.py did not tell the main session its role"; return 1; }
   [ -z "$(echo "$ev" | env -u HERDR_ENV python3 -S "$r" session-start)" ] \
     || { echo "::error::route.py printed a role outside herdr"; return 1; }
-  [ -z "$(echo '{"prompt":"hello"}' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 -S "$r" user-prompt-submit)" ] \
-    || { echo "::error::route.py printed output for a plain prompt"; return 1; }
 }
 
 check_runs() {
