@@ -1,5 +1,5 @@
 """The guide the dispatch hooks point to (references/dispatch.md): it exists where route.GUIDE says, names the
-contract (tab names, shared folder, finalize-brief options, pull-based waiting, what was not verified), shows only
+contract (tab names, shared folder, finalize-brief options, pull-based waiting), shows only
 one tab-to-tab send (fix -> re-review), and every finalize-brief option it uses exists.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
@@ -67,7 +67,7 @@ class DispatchGuideTest(unittest.TestCase):
     def test_names_the_contract(self):
         text = read_guide()
         for word in ("<plan>-impl", "<plan>-rev", "$BRIEFS/<plan>/", "finalize-brief.py", "--outside", "--then",
-                     "--role", "agent wait", "run_in_background", "Not verified", "agent_blocked"):
+                     "--role", "agent wait", "run_in_background"):
             with self.subTest(word=word):
                 self.assertIn(word, text)
 

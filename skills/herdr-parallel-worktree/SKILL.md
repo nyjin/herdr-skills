@@ -64,7 +64,7 @@ jq -e '(type == "object") and (keys - ["workerArgs", "hooks", "dispatchSkills"] 
 This skill's description is kept short on purpose: it sits in every session's context, including sessions outside herdr where the skill is useless. Reliability comes from hooks instead, which only act inside herdr: there, each session starts with one short paragraph naming its role, and the other hooks cost nothing until they fire:
 
 - **Each session learns its role when it starts** (SessionStart): the main session that it is the orchestrator, which hands off every task, even a single ticket, as a worker, and runs another skill's per-task dispatch as tabs (`references/dispatch.md`); a worker its name, that its brief says where it works and what it may touch outside it, and that it does not start workers or create worktrees (nested workers break herdr's tabs), write where another session works (that goes back in its `## Result`, as a handoff for code work), or send anything to the orchestrator's pane. A step its brief tells it to take, such as sending a re-review request to another tab, is its own; if the brief asks for something these rules forbid, it says so in its `## Result`. Subagents get nothing.
-- **Who is calling** decides the answer. A subagent's tool calls carry an `agent_id`; a herdr worker started by this skill has `HERDR_PW_WORKER=<name>` in its environment (step 3 exports it). Everything else is the main session.
+- **Who is calling** decides the answer. A subagent's tool calls carry an `agent_id`; a herdr worker started by this skill has `HERDR_PW_WORKER=<name>` in its environment (step 3 puts it into the tab's environment). Everything else is the main session.
 - **The main session's own worktree is not blocked, but it is rarely what is needed.** Work on a task or ticket goes to a worker, even a single one; the worker's worktree follows the repository's conventions. `EnterWorktree` is for when the user asks for this session itself to move into a worktree. Claude Code makes it the way it always does: `.claude/worktrees/<name>` on branch `worktree-<name>` (a `/` in the name becomes `+`), with `.worktreeinclude` and its own cleanup; the hooks leave it alone. A detached `git worktree add` (`--detach`, or a commit that is not a branch) is a checkout for reading and passes too. Any other `git worktree add` from the main session is denied with the same guidance. A worker's worktree in a tab placement is made by `place.py` (step 1); the hooks judge tool calls and command text, not what the skill's own scripts run.
 - **Handing work to an agent in its own worktree** goes through this skill, because the user cannot watch a subagent. An `Agent` with worktree isolation from the main session is denied and sent here. A subagent that tries to create a worktree with a branch (`git worktree add` that checks out or creates one, `EnterWorktree` without `path`, a worktree-isolated `Agent`) is told to stop and return a `HERDR-HANDOFF` block (below). A worker is told to do the work in its own worktree. A detached checkout for reading passes for them as for the main session. `EnterWorktree` with `path` only enters an existing worktree (for example, to inspect a worker's worktree) and is allowed for everyone.
 - **The session's first task dispatch is stopped once** (PreToolUse `Agent`/`Task`, main session in a main checkout): its description, model and prompt are saved to `$BRIEFS/dispatch-<session>-<time>.md`, and the denial points to `references/dispatch.md` and tells the session to start the tab from that file and carry on without asking. Searches and questions (`Explore`, `Plan`, `claude-code-guide`, `web-fetch`) pass, a dispatch whose draft cannot be saved passes (the session stays unmarked, so the stop moves to the next dispatch), and once a draft is saved every later dispatch passes: routing those is the session's own job (`references/dispatch.md`). A worktree-isolated `Agent` keeps the denial above.
@@ -237,7 +237,7 @@ Workers start working immediately, so doing this step task by task still runs th
   - `blocked`: assign the name, then handle the dialog as below
   - empty (claude not detected): look at the screen with `herdr pane read "$P" --source visible --lines 40`, report to the user, and stop
 - **`agent_pane_busy`**: herdr found something besides the shell in the foreground, usually a prompt hook (mise, direnv, …) that runs again after `cat`. Wait a second and run the same `agent start` again, up to three times. If it persists, read the pane with `herdr pane read "$P" --source visible --lines 20`, report what it shows, and stop.
-- **`agent_not_ready` or `blocked`**: a dialog is open on the worker's screen. Check it with `herdr agent read <name> --source visible --lines 40` and **never answer it yourself.** Tell the user what the screen shows and let them handle it in the worker's tab, from the sidebar. Once the dialog closes, confirm the worker picks up its positional instructions with `herdr agent wait <name> --until working --until idle --until done --timeout 120000` (herdr reports a finished turn as either `idle` or `done`) and `agent read`.
+- **`agent_not_ready` or `blocked`**: a dialog is open on the worker's screen. Check it with `herdr agent read <name> --source visible --lines 40` and **never answer it with your own choice.** Tell the user what the screen shows and let them handle it in the worker's tab, from the sidebar; an answer the user gives you may be relayed exactly with `herdr pane send-keys`. Once the dialog closes, confirm the worker picks up its positional instructions with `herdr agent wait <name> --until working --until idle --until done --timeout 120000` (herdr reports a finished turn as either `idle` or `done`) and `agent read`.
   - **Folder trust dialog** ("Is this a project you trust?"): Claude Code does not yet trust the source repository. It does not appear for worktrees of trusted repositories, and `--dangerously-skip-permissions` does not skip it
   - **Permission mode warning**: shown once to users running `--dangerously-skip-permissions` for the first time
 
@@ -268,7 +268,7 @@ herdr agent wait <name> --timeout 1800000
 ```
 
 - `idle` / `done`: finished → step 5. But if the screen has no `## Result` and shows background work still running (e.g. `1 shell still running`), it is not done yet. Wait again.
-- `blocked`: the worker is waiting for an approval or an answer. **Never approve on its behalf.** Check what it is asking with `agent read` and tell the user "`<name>` is waiting for approval of …" in its tab. Let the user answer.
+- `blocked`: the worker is waiting for an approval or an answer. **Never approve on its behalf with your own choice.** Check what it is asking with `agent read` and tell the user "`<name>` is waiting for approval of …" in its tab. Let the user answer; an answer the user gives you may be relayed exactly with `herdr pane send-keys`.
 - `timeout`: report progress from `agent read` and ask the user whether to keep waiting.
 
 ## 5. Collect results
@@ -281,7 +281,7 @@ git -C "$WT" diff --stat "$BASE"
 
 Report a table per task: `name | branch | commits | change summary | tests | open issues`. If `## Result` is cut off on screen, raise `--lines`. If it still does not show, ask the worker to write its result to a temp file and reply with only the path, then read that file.
 
-If a `## Result` contains `HERDR-HANDOFF` blocks, route them exactly as in step 0, "Receiving a handoff", asking the user once for all of them.
+If a `## Result` contains `HERDR-HANDOFF` blocks, route them exactly as in step 0, "Receiving a handoff": by `owner:`, without a question first. Only `owner: main-checkout` goes to the user, in this report.
 
 ## 6. Clean up and resume
 
@@ -317,7 +317,7 @@ P="$(printf '%s' "$PANE" | jq -r .pane)"
 - Close the space a tab worker runs in: cleanup closes only the worker's own tab
 - Let herdr make a new top-level space for a worker by handing it the repository with `--cwd`: `place.py` places every worker
 - `herdr server stop`, or killing herdr processes
-- Answer a worker's approval or confirmation dialog
+- Answer a worker's dialog with your own choice; an answer the user gives may be relayed exactly with `herdr pane send-keys`
 - Substitute an `Agent` subagent for a worker
 - Type into a pane this skill did not create, the workspace's root pane included: a plugin's or the user's program may be running there or about to start
 - Send the first instructions with `agent prompt`. Multi-line text arrives as pasted content and the worker may refuse it; a single line arrives as a plain user message (tested). So the first instructions are the brief file plus `agent start`'s one-line argument (step 3), and later instructions go as a file plus one line pointing to it (`references/deliver.md`)

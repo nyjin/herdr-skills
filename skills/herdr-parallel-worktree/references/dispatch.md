@@ -129,12 +129,6 @@ In Claude Code, run it with the Bash tool's `run_in_background`: you are notifie
 
 - `idle` / `done`: read the `## Result` (SKILL.md step 5) and check it against `herdr agent get <name>`, the files it names in `$BRIEFS/<plan>/` and `git -C "<WT>" log`. Trust the files: no verdict file means no verdict yet, so wait again.
 - After a fix that hands over the re-review, read the implementer's `Handoff` line. Sent: wait for `<plan>-rev` the same way and read the verdict. Not sent: send the re-review yourself, as a follow-up to `<plan>-rev` pointing to the request file (`deliver.md` steps 4 and 5).
-- `blocked` or `timeout`: as in SKILL.md step 4. Never answer a tab's dialog.
+- `blocked` or `timeout`: as in SKILL.md step 4. Never answer a tab's dialog with your own choice.
 - You decide every next step and count the fix rounds: the other skill's limits are yours to apply, and the tabs do not count them. Record each outcome in the other skill's ledger.
 - Never send anything to the orchestrator's pane (yours), and never tell a tab to: herdr submits the line together with whatever the user has half-typed there (tested).
-
-## 7. Not verified
-
-- The fresh-implementer flow (close the `<plan>-impl` tab, open a new one with the same name, `runs.py relocate`) has not been run live.
-- A hop sent while the reviewer tab is `working` should queue until its current turn ends, as a line from you to a working tab does (tested); a tab-to-tab send to a working tab was not tried.
-- A hop to a `blocked` reviewer tab: herdr rejects it with `agent_blocked` before sending anything (`herdr agent prompt --help`); not tried. The text above does not send in that case.

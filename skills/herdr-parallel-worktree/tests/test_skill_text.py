@@ -7,6 +7,7 @@ passes `--add-dir "$BRIEFS"` only when the worker's arguments do not bypass perm
 name the repository by its main checkout while a new worker starts from the checkout the session works in.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
+import glob
 import json
 import os
 import re
@@ -67,6 +68,14 @@ def schema_keys():
 
 
 class SkillTextTest(unittest.TestCase):
+    def test_no_skill_text_carries_test_status(self):
+        for path in [SKILL_MD] + glob.glob(os.path.join(SKILL_DIR, "references", "*.md")):
+            self.assertNotIn("Not verified", read(path), path)
+
+    def test_never_allows_relaying_the_users_answer_only(self):
+        never = section(read(SKILL_MD), "Never")
+        self.assertIn("herdr pane send-keys", never)
+
     def test_config_keys_match_the_schema(self):
         m = re.search(r"keys - \[([^\]]*)\]", read(SKILL_MD))
         self.assertIsNotNone(m, "SKILL.md has no `keys - [...]` in its config check")
