@@ -217,6 +217,16 @@ class DetachedCheckoutTest(unittest.TestCase):
                 self.assertEqual(reason(self.decide(cmd, sub=True)), route.DENY_SUB)
                 self.assertEqual(reason(self.decide(cmd)), route.DENY_MAIN_BASH)
 
+    def test_unknown_repository_or_arguments_are_branch_checkouts(self):
+        # after a cd the commit-ish names a ref in a repository the hook did not look in; `$` is known only at run time
+        for cmd in ("cd /o && git worktree add ../b-fix develop", "(cd /o; git worktree add ../b develop)",
+                    "pushd /o && git worktree add ../b develop", "OPT=-b; git worktree add $OPT x ../x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(reason(self.decide(cmd, sub=True)), route.DENY_SUB)
+                self.assertEqual(reason(route.decide(event("Bash", cwd="/w/a", command=cmd), WORKER_ENV, fake_probe,
+                                                     refs=fake_refs)), route.deny_worker_create("w1", "/w/a"))
+        self.assertIsNone(self.decide("cd /o && git worktree add --detach ../b develop", sub=True))
+
     def test_branch_checkouts_stay_denied_for_subagents_and_workers(self):
         cmd = "git worktree add -b x ../x"
         self.assertEqual(reason(self.decide(cmd, sub=True)), route.DENY_SUB)
@@ -552,6 +562,7 @@ class SessionStartTest(unittest.TestCase):
         self.assertIn("orchestrator's pane", w)
         self.assertIn("brief tells you to take", w)
         self.assertIn("nested workers", w)
+        self.assertIn("a main checkout outside the working directory your brief gives you", w)
         for m in (route.ROLE_MAIN, w):
             self.assertNotIn("confirm", m.lower())
             self.assertNotIn("`!", m)

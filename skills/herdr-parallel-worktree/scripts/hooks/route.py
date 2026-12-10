@@ -241,10 +241,10 @@ GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--conf
 
 
 def worktree_adds(command):
-    """(the -C directory or None, the arguments after `worktree add`) for each `git … worktree add` in command
-    position, or None when the command cannot be split (unbalanced quotes). Heredoc bodies are dropped and
-    redirections skipped, so `2>&1` is not read as an argument."""
-    found = []
+    """(the -C directory or None, the arguments after `worktree add`, whether a `cd`/`pushd` came before it) for
+    each `git … worktree add` in command position, or None when the command cannot be split (unbalanced quotes).
+    Heredoc bodies are dropped and redirections skipped, so `2>&1` is not read as an argument."""
+    found, moved = [], False
     for line in HEREDOC.sub("<<HEREDOC", command).replace("\\\n", " ").split("\n"):
         try:
             lex = shlex.shlex(line, posix=True, punctuation_chars=";&|()<>")
@@ -259,7 +259,9 @@ def worktree_adds(command):
             elif CONTROL.match(t):
                 add = parse_add(seg)
                 if add:
-                    found.append(add)
+                    found.append(add + (moved,))
+                elif [w for w in seg if not re.match(r"^\w+=", w)][:1] in (["cd"], ["pushd"], ["popd"]):
+                    moved = True                 # later adds run in a directory the hook did not resolve
                 seg = []
             elif "<" in t or ">" in t:   # a redirection: drop its file descriptor and its target
                 if seg and seg[-1].isdigit():
@@ -304,9 +306,11 @@ def makes_branch(args, repo, refs):
             skip = True
         elif not a.startswith("-"):
             pos.append(a)
+    if any("$" in a or "`" in a for a in args):
+        return True                                    # an argument known only when the shell runs it
     if len(pos) < 2:
         return True                                    # no commit-ish: git names a new branch after the path
-    if "$" in pos[1] or "`" in pos[1] or "@{" in pos[1]:
+    if "@{" in pos[1]:
         return True                                    # known only when the shell or git runs it (`@{-1}`)
     return refs(repo, pos[1])
 
@@ -324,8 +328,12 @@ def main_bash_makes_branch(command, cwd, refs):
     adds = worktree_adds(command)
     if not adds:
         return True                                    # matched as a command but not understood: as before
+    def unknown(repo, name):
+        return True                                    # after a cd the hook does not know the repository
+
     return any(makes_branch(args, os.path.normpath(os.path.join(cwd, os.path.expanduser(cdir))) if cdir else cwd,
-                            refs) for cdir, args in adds)
+                            unknown if moved and not (cdir and os.path.isabs(os.path.expanduser(cdir))) else refs)
+               for cdir, args, moved in adds)
 
 
 def actor(event, env):

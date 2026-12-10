@@ -72,10 +72,13 @@ class DispatchGuideTest(unittest.TestCase):
                 self.assertIn(word, text)
 
     def test_guide_names_exactly_the_agents_the_hook_lets_through(self):
-        text = read_guide()
-        for kind in route.READ_ONLY_AGENTS:
-            self.assertIn(f"`{kind}`", text)
-        self.assertNotIn("research)", text)
+        hooks_md = os.path.join(SKILL_DIR, "references", "hooks.md")
+        for path in (GUIDE, hooks_md):
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            for kind in route.READ_ONLY_AGENTS:
+                self.assertIn(f"`{kind}`", text, path)
+        self.assertNotIn("research)", read_guide())
 
     def test_only_one_direct_hop(self):
         # Prose may name `herdr agent prompt` (never send to the orchestrator's pane); code shows only the hop
