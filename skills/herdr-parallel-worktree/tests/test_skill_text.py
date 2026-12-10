@@ -11,6 +11,7 @@ import glob
 import json
 import os
 import re
+import sys
 import unittest
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,6 +24,10 @@ DELIVER = os.path.join(REFS, "deliver.md")
 PLACE = os.path.join(SKILL_DIR, "scripts", "place.py")
 RUNS = os.path.join(SKILL_DIR, "scripts", "runs.py")
 CLEANUP = os.path.join(REFS, "cleanup.md")
+HOOKS_MD = os.path.join(REFS, "hooks.md")
+REPO = os.path.dirname(os.path.dirname(SKILL_DIR))
+sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
+import manage  # noqa: E402
 OPTION = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
 # `place.py <sub> <args>` up to the end of that command: a closing `)`, a pipe, `;`, `&&` or the end of the line
 PLACE_CALL = re.compile(r'place\.py"?\s+([a-z]+)\b([^\n`)|;&]*)')
@@ -83,15 +88,26 @@ class SkillTextTest(unittest.TestCase):
 
     def test_config_table_lists_every_key(self):
         rows = set(re.findall(r"^\| `(\w+)` \|", section(read(SKILL_MD), "Configuration"), re.M))
-        self.assertEqual(rows, schema_keys())
+        hooks_md = read(HOOKS_MD)
+        self.assertEqual(rows | {k for k in schema_keys() if f"`{k}`" in hooks_md}, schema_keys())
 
     def test_skill_points_to_the_guide(self):
         self.assertTrue("references/dispatch.md" in read(SKILL_MD), "SKILL.md does not point to references/dispatch.md")
 
     def test_hooks_section_names_the_skill_load_path(self):
-        hooks = section(read(SKILL_MD), "Hooks")
-        self.assertTrue(hooks, "SKILL.md has no Hooks section")
-        self.assertIn("`Skill`", hooks)
+        self.assertTrue(section(read(SKILL_MD), "Hooks"), "SKILL.md has no Hooks section")
+        self.assertIn("`Skill`", read(HOOKS_MD))
+
+    def test_documented_hook_events_match_the_registration(self):
+        events = set(manage.hook_entries(SKILL_DIR))
+        hooks_md = read(HOOKS_MD)
+        docs = {p: read(p) for p in (SKILL_MD, os.path.join(REPO, "README.md"), os.path.join(REPO, "README.ko.md"))}
+        for name in ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit"):
+            with self.subTest(name=name):
+                self.assertEqual(name in hooks_md, name in events)
+                if name not in events:
+                    for path, text in docs.items():
+                        self.assertNotIn(name, text, path)
 
     def test_docs_place_workers_with_place_py(self):
         for path in (SKILL_MD, *(os.path.join(REFS, f) for f in ("resume.md", "deliver.md", "dispatch.md"))):

@@ -26,8 +26,9 @@ This skill assumes the official `herdr` skill for CLI basics (read sources, stat
 | Key | Default | Purpose |
 |----|----|------|
 | `workerArgs` | `[]` | Array of arguments passed to the worker `claude`. `[]` uses each worker's settings default. E.g. `["--enable-auto-mode"]`, `["--dangerously-skip-permissions"]` |
-| `hooks` | `"on"` | `"on"` or `"off"`: whether the routing hook acts (see Hooks below) |
-| `dispatchSkills` | `["superpowers:subagent-driven-development", "superpowers:dispatching-parallel-agents"]` | Array of skill names that hand each task to an agent. Loading one points the main session to `references/dispatch.md` (see Hooks below) |
+| `hooks` | `"on"` | `"on"` or `"off"`: whether the routing hooks act (see Hooks below) |
+
+`dispatchSkills`, the skills that count as dispatching per task, is described in `references/hooks.md`.
 
 Every key is optional. The skill runs on the defaults without asking anything, so it works the same however it was installed or driven; the user changes settings only when they want to.
 
@@ -44,12 +45,7 @@ Every started worker is also recorded in `DATA_DIR/runs.json` by `scripts/runs.p
    mkdir -p "$(dirname "$CONFIG")" && printf '{\n  "workerArgs": []\n}\n' > "$CONFIG"
    ```
 
-   Then tell the user, in a few lines of their language, which settings exist, so they know what they can change later:
-   - the saved path, and that workers run with `workerArgs: []` (each worker's own Claude Code permission settings). To change it, edit the file or say e.g. "run workers with `--enable-auto-mode`" (a classifier asks for approval only on risky actions) or "`--dangerously-skip-permissions`" (no approvals; trusted repositories only)
-   - the routing hook (see Hooks below) and its current state from `manage.py status`: not registered until the user says "turn on the herdr hook"
-   - "Worker briefs use the default template. To lock in your own steps and rules, say 'change the brief template'." Without this line the user has no way of knowing the template can be changed.
-
-   The file now exists, so this notice appears only once.
+   Then tell the user, in a few lines of their language, which settings exist, so they know what they can change later: the saved path and that workers run with `workerArgs: []` (each worker's own Claude Code permission settings; e.g. "run workers with `--enable-auto-mode`" or "`--dangerously-skip-permissions`" changes it), the hooks' line (`references/hooks.md`, "First-run notice") and the template line (`references/brief-filling.md` section 5). The file now exists, so this notice appears only once.
 3. **Invalid file** (the check below fails): say which path is invalid and why, and stop. Do not fall back to the defaults: the user wrote that file on purpose, and running workers with different permissions than they intended is worse than stopping.
 4. **Change**: when the user asks to change a setting ("change worker permissions", "run workers with …"), confirm the new value and overwrite that key with `jq`, leaving the other keys alone. Use `scripts/hooks/manage.py` for `hooks`. If they want different arguments **for this run only**, leave the file alone.
 
@@ -61,26 +57,17 @@ jq -e '(type == "object") and (keys - ["workerArgs", "hooks", "dispatchSkills"] 
 
 ## Hooks
 
-This skill's description is kept short on purpose: it sits in every session's context, including sessions outside herdr where the skill is useless. Reliability comes from hooks instead, which only act inside herdr: there, each session starts with one short paragraph naming its role, and the other hooks cost nothing until they fire:
+The hooks act only inside herdr. They tell each session its role when it starts, stop worktree work that would be invisible (a worktree-isolated `Agent`, a branch worktree from the main session, a subagent or worker creating one), stop the session's first task dispatch once and point it to `references/dispatch.md`, add that pointer when a dispatching skill is loaded with the `Skill` tool, stop a subagent's or worker's write outside its own worktree, and add a note when a subagent's reply carries a `HERDR-HANDOFF` block. What each does and why: `references/hooks.md`.
 
-- **Each session learns its role when it starts** (SessionStart): the main session that it is the orchestrator, which hands off every task, even a single ticket, as a worker, and runs another skill's per-task dispatch as tabs (`references/dispatch.md`); a worker its name, that its brief says where it works and what it may touch outside it, and that it does not start workers or create worktrees (nested workers break herdr's tabs), write where another session works (that goes back in its `## Result`, as a handoff for code work), or send anything to the orchestrator's pane. A step its brief tells it to take, such as sending a re-review request to another tab, is its own; if the brief asks for something these rules forbid, it says so in its `## Result`. Subagents get nothing.
-- **Who is calling** decides the answer. A subagent's tool calls carry an `agent_id`; a herdr worker started by this skill has `HERDR_PW_WORKER=<name>` in its environment (step 3 puts it into the tab's environment). Everything else is the main session.
-- **The main session's own worktree is not blocked, but it is rarely what is needed.** Work on a task or ticket goes to a worker, even a single one; the worker's worktree follows the repository's conventions. `EnterWorktree` is for when the user asks for this session itself to move into a worktree. Claude Code makes it the way it always does: `.claude/worktrees/<name>` on branch `worktree-<name>` (a `/` in the name becomes `+`), with `.worktreeinclude` and its own cleanup; the hooks leave it alone. A detached `git worktree add` (`--detach`, or a commit that is not a branch) is a checkout for reading and passes too. Any other `git worktree add` from the main session is denied with the same guidance. A worker's worktree in a tab placement is made by `place.py` (step 1); the hooks judge tool calls and command text, not what the skill's own scripts run.
-- **Handing work to an agent in its own worktree** goes through this skill, because the user cannot watch a subagent. An `Agent` with worktree isolation from the main session is denied and sent here. A subagent that tries to create a worktree with a branch (`git worktree add` that checks out or creates one, `EnterWorktree` without `path`, a worktree-isolated `Agent`) is told to stop and return a `HERDR-HANDOFF` block (below). A worker is told to do the work in its own worktree. A detached checkout for reading passes for them as for the main session. `EnterWorktree` with `path` only enters an existing worktree (for example, to inspect a worker's worktree) and is allowed for everyone.
-- **The session's first task dispatch is stopped once** (PreToolUse `Agent`/`Task`, main session in a main checkout): its description, model and prompt are saved to `$BRIEFS/dispatch-<session>-<time>.md`, and the denial points to `references/dispatch.md` and tells the session to start the tab from that file and carry on without asking. Searches and questions (`Explore`, `Plan`, `claude-code-guide`, `web-fetch`) pass, a dispatch whose draft cannot be saved passes (the session stays unmarked, so the stop moves to the next dispatch), and once a draft is saved every later dispatch passes: routing those is the session's own job (`references/dispatch.md`). A worktree-isolated `Agent` keeps the denial above.
-- **Loading a skill that dispatches per task** (one listed in `dispatchSkills`), by the `Skill` tool (PostToolUse), adds one line of context pointing the main session to `references/dispatch.md`. Nothing is denied.
-- **Writing outside one's own worktree** is answered by the **owner** of the target: a worker recorded in `runs.json`, the main checkout, or `none` (a linked worktree nobody owns). A subagent's or worker's `Write`/`Edit`/`MultiEdit`/`NotebookEdit` there is denied before it happens. A subagent of the main session may write to the main checkout (the main session's own). The main session itself is never blocked. Two more cases stop a worker and its subagents: a tab working in a worktree that `runs.json` records under another name does not write there (so the reviewer tab cannot `Write`/`Edit` in the implementer's worktree), and another repository is writable only under a path one of the worker's briefs lists in its `## Environment` section (`- Outside path:`, written by `finalize-brief.py --outside`). Paths outside any git repository are free; the worker's own main checkout stays denied even when listed. A worker without a worktree whose directory is outside git has no checkout to compare with, so its writes are not checked ("A worker without a worktree" below).
-- **When a subagent's reply carries a `HERDR-HANDOFF` block** (PostToolUse `Agent`/`Task`, main session), one line of context tells the main session to handle it by its `owner:` line. Only the reply counts, not the prompt that was sent; a background subagent's reply arrives later, and its block's own first line says the same.
+Installing the hooks was the user's decision: inside herdr, work handed to another agent runs as a visible worker. So when a hook routes something here or to `references/dispatch.md`, carry on with it; do not ask whether to bypass it, and do not suggest `! <command>` or turning the hooks off. A worktree for this session is `EnterWorktree`. Talk about turning the hooks off only when the user asks about the hooks themselves. When a subagent or worker reports that it was blocked or returns a `HERDR-HANDOFF` block, handle it by step 0, "Receiving a handoff".
 
-Every handoff carries `owner:`, and step 0 ("Receiving a handoff") routes by it. The hooks decide from tool calls and their effects, never from prompt wording. Outside herdr a shell guard returns before python starts; inside herdr, the hook that fires on every edit returns before any work for the main session itself.
-
-The hook stays unregistered until the user asks for it, because registering it edits `~/.claude/settings.json`; `scripts/hooks/manage.py on` registers it there. Those registered entries are a copy, so after updating the skill run `on` again to pick up changed hook events. When the user asks to turn the hook on or off, remove it, or check it ("turn off the herdr hooks", or the same in the user's language), run:
+When the user asks to turn the hooks on or off, remove them, or check them ("turn off the herdr hooks", or the same in the user's language), run:
 
 ```bash
 python3 "<skill directory>/scripts/hooks/manage.py" <on|off|remove|status> --skill-dir "<skill directory>"
 ```
 
-Before `on` or `remove`, tell the user it edits `~/.claude/settings.json` (a backup is written first). Installing the hooks was the user's decision: inside herdr, work handed to another agent runs as a visible worker. So when a hook routes something here or to `references/dispatch.md`, carry on with it; do not ask whether to bypass it, and do not suggest `! <command>` or turning the hooks off. A worktree for this session is `EnterWorktree`. Talk about turning the hooks off only when the user asks about the hooks themselves. When a subagent reports that it was blocked or returns a `HERDR-HANDOFF` block, take it over with this skill (step 0, "Receiving a handoff").
+Before `on` or `remove`, tell the user it edits `~/.claude/settings.json` (a backup is written first). After updating the skill, `on` again picks up changed hook events.
 
 ## 0. Preconditions
 
@@ -288,7 +275,7 @@ If a `## Result` contains `HERDR-HANDOFF` blocks, route them exactly as in step 
 The default is to **leave everything in place**: the user decides on push, PR and merge after reviewing each worker's worktree.
 
 - **Cleaning up** workers — listed at the end of the report after new workers start (step 4), or when the user asks: follow `references/cleanup.md`. Nothing marks a worker as finished, so the skill never decides which may go: it lists the current repository's recorded workers that can be cleaned up now (every repository's when there is no current one or the user asks), with what each is for and where its work stands, names the ones left out (working, blocked, being viewed, uncommitted changes, another agent working in its worktree) with their reasons, says which ignored files would go with each and offers to copy them into the main checkout first, and removes only the ones the user picks. It keeps their branches and reports how to resume each one.
-- **Resuming** a worker by name ("resume proj-101"): follow `references/resume.md`. It recreates the worktree at the recorded path, works out the agent's native resume option from the recorded clues (the same session reference herdr uses to restore agents), and checks that the conversation came back.
+- **Resuming** a worker by name ("resume proj-101"): follow `references/resume.md`.
 
 Cleanup keeps branches. Delete a branch only when the user asks, after merging.
 
@@ -313,17 +300,18 @@ P="$(printf '%s' "$PANE" | jq -r .pane)"
 
 ## Never
 
-- Close panes, tabs or workspaces this skill did not create, with one exception: the root pane of a workspace this skill just made for a worktree, once the plugin log shows that no plugin reacted to that worktree and the pane is still alone in its tab, in the worktree, with no agent and its shell idle at the prompt (`worker-pane.py`, step 3). Never use `workspace close --group`: it also closes the source workspace
-- Close the space a tab worker runs in: cleanup closes only the worker's own tab
-- Let herdr make a new top-level space for a worker by handing it the repository with `--cwd`: `place.py` places every worker
+- Close panes, tabs or workspaces this skill did not create, except a fresh worktree workspace's idle root pane as step 3 allows
+- `herdr workspace close --group`: it also closes the source workspace
+- Close the space a tab worker runs in
+- Let herdr make a new top-level space for a worker with `--cwd`; `place.py` places every worker
 - `herdr server stop`, or killing herdr processes
 - Answer a worker's dialog with your own choice; an answer the user gives may be relayed exactly with `herdr pane send-keys`
 - Substitute an `Agent` subagent for a worker
-- Type into a pane this skill did not create, the workspace's root pane included: a plugin's or the user's program may be running there or about to start
-- Send the first instructions with `agent prompt`. Multi-line text arrives as pasted content and the worker may refuse it; a single line arrives as a plain user message (tested). So the first instructions are the brief file plus `agent start`'s one-line argument (step 3), and later instructions go as a file plus one line pointing to it (`references/deliver.md`)
+- Type into a pane this skill did not create, the workspace's root pane included
+- Send the first instructions with `agent prompt` (step 2)
 - Have workers push or open pull requests
 - Start workers or create worktrees from inside a worker (`HERDR_PW_WORKER` set)
 - Ask the user anything before the workers start; it goes in the report after they start (step 4)
-- Suggest `!` or turning the hooks off to get around them, or ask whether to: installing them was the user's choice
+- Suggest `!` or turning the hooks off to get around them, or ask whether to
 - Start a new worker for work whose handoff names an existing worker as `owner:`; deliver it to that worker
 - Clean up a worker the user did not pick, suggest which to pick, or bring cleanup up anywhere but the end of the report after workers start (step 4) and the user's own request

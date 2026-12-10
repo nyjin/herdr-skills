@@ -132,6 +132,7 @@ On failure the file is left unchanged. Fix the reported lines and run it again.
 - **"Reset the template"**: after confirmation, delete `$DATA_DIR/brief-template.md`. Never touch the repository template.
 - **Different for this run only**: apply the request's instructions while filling. Leave template files alone.
 - Do not offer to create a template on first use. The default template works on its own.
+- **First run**: the first-run notice (SKILL.md, Configuration) carries this line, in the user's language: "Worker briefs use the default template. To lock in your own steps and rules, say 'change the brief template'." Without it the user has no way of knowing the template can be changed.
 
 When editing a template:
 - Leave out the closing paragraph. If present, the script removes and re-adds it.
