@@ -291,7 +291,8 @@ def parse_add(seg):
 
 def makes_branch(args, repo, refs):
     """Whether `git worktree add <args>` checks out or creates a branch, rather than a detached HEAD."""
-    if any(a in ("-b", "-B", "--orphan") or a.startswith("--orphan=") for a in args):
+    # -b/-B alone or in a cluster (`-bname`, `-fb name`), and --orphan
+    if any(re.match(r"^-[A-Za-z]*[bB]", a) or a == "--orphan" or a.startswith("--orphan=") for a in args):
         return True
     if "--detach" in args or "-d" in args:
         return False
@@ -305,8 +306,8 @@ def makes_branch(args, repo, refs):
             pos.append(a)
     if len(pos) < 2:
         return True                                    # no commit-ish: git names a new branch after the path
-    if "$" in pos[1] or "`" in pos[1]:
-        return True                                    # known only when the shell runs it
+    if "$" in pos[1] or "`" in pos[1] or "@{" in pos[1]:
+        return True                                    # known only when the shell or git runs it (`@{-1}`)
     return refs(repo, pos[1])
 
 

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """A stand-in for the herdr CLI in live tests, so a real `claude -p` run never touches the user's herdr.
 
-Records every call and answers the commands the hooks make, in the shapes herdr 0.9.0 prints:
-`workspace get`, `workspace list`, `worktree list` (the space herdr knows for the repository),
-`worktree open` (idempotent, like herdr's `already_open`) and `workspace close`. It also plays through the skill's
-worker start (`worktree create` makes a real git worktree,
+Records every call and answers, in the shapes herdr 0.9.0 prints, `workspace get`, `workspace list`, `worktree
+list` (the space herdr knows for the repository), `worktree open` (idempotent, like herdr's `already_open`) and
+`workspace close`. The hooks call no herdr command; it plays through the skill's worker start (`worktree create` makes a real git worktree,
 `plugin log list` (no plugins), `tab create`, `pane process-info`, `pane run`, `agent start`, `agent wait`,
 `agent read`, ...) without running any agent. Anything else is recorded
 and fails, which is enough to see that it was attempted.

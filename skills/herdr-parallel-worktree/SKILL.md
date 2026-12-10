@@ -45,7 +45,7 @@ Every started worker is also recorded in `DATA_DIR/runs.json` by `scripts/runs.p
    mkdir -p "$(dirname "$CONFIG")" && printf '{\n  "workerArgs": []\n}\n' > "$CONFIG"
    ```
 
-   Then tell the user, in a few lines of their language, which settings exist, so they know what they can change later: the saved path and that workers run with `workerArgs: []` (each worker's own Claude Code permission settings; e.g. "run workers with `--enable-auto-mode`" or "`--dangerously-skip-permissions`" changes it), the hooks' line (`references/hooks.md`, "First-run notice") and the template line (`references/brief-filling.md` section 5). The file now exists, so this notice appears only once.
+   Then tell the user, in a few lines of their language, which settings exist, so they know what they can change later: the saved path and that workers run with `workerArgs: []` (each worker's own Claude Code permission settings; to change it, edit the file or say e.g. "run workers with `--enable-auto-mode`" (a classifier asks for approval only on risky actions) or "`--dangerously-skip-permissions`" (no approvals; trusted repositories only)), the hooks' state from `manage.py status` (not registered until the user says "turn on the herdr hook") and the template line (`references/brief-filling.md` section 5). The file now exists, so this notice appears only once.
 3. **Invalid file** (the check below fails): say which path is invalid and why, and stop. Do not fall back to the defaults: the user wrote that file on purpose, and running workers with different permissions than they intended is worse than stopping.
 4. **Change**: when the user asks to change a setting ("change worker permissions", "run workers with …"), confirm the new value and overwrite that key with `jq`, leaving the other keys alone. Use `scripts/hooks/manage.py` for `hooks`. If they want different arguments **for this run only**, leave the file alone.
 
@@ -148,7 +148,7 @@ ROOT_TAB="$(printf '%s' "$OUT" | jq -r '.root_tab // empty')"    # the new works
 ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"  # step 3 may reuse; empty for a tab placement
 ```
 
-`place.py` decides where the worker goes, by one rule it shares with the hooks (`scripts/hooks/spaces.py`), so that every worker lands under its repository's space:
+`place.py` decides where the worker goes, by one rule (`scripts/hooks/spaces.py`), so that every worker lands under its repository's space:
 
 - **Under this session's space**, when that space is bound to `ROOT`'s repository: herdr opens the worktree as a workspace under it (`placement: workspace`).
 - **Under the space herdr already shows for the repository**, when this session's space belongs to something else (for example, this session runs in a tab of another repository's space with its cwd in `ROOT`'s repository): the same, under that space. Not when that space is bound to another repository: herdr may name a space by its cwd alone, but it makes the worktree in the repository the space is bound to.

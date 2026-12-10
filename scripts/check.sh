@@ -117,7 +117,7 @@ check_finalize_brief() {
 
 # The route.py hook as Claude Code calls it: silent outside herdr, denies a branch `git worktree add` inside it,
 # lets a detached checkout and the main session's EnterWorktree through, leaves look-alikes alone, exits
-# before any work for the plain main session's Bash, and tells a session started inside herdr its role.
+# before any work for the plain main session's Write, and tells a session started inside herdr its role.
 check_hooks() {
   local r="$SKILL/scripts/hooks/route.py" data ev
   data=$(mktemp -d)

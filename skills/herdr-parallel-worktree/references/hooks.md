@@ -33,7 +33,3 @@ python3 "<skill directory>/scripts/hooks/manage.py" <on|off|remove|status> --ski
 ```
 
 `off` keeps the entries and sets `"hooks": "off"` in `config.json`, so `route.py` returns at once; `on` sets it back and registers; `remove` sets it off and deletes the entries; `status` reports both.
-
-## First-run notice
-
-On the first run (SKILL.md, Configuration), the line about the hooks names the routing hook and its current state from `manage.py status`: not registered until the user says "turn on the herdr hook".

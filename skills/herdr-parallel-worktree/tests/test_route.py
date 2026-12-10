@@ -209,6 +209,14 @@ class DetachedCheckoutTest(unittest.TestCase):
         self.assertIsNone(self.decide(cmd, sub=True))
         self.assertIsNone(route.decide(event("Bash", cwd="/w/a", command=cmd), WORKER_ENV, fake_probe, refs=fake_refs))
 
+    def test_clustered_branch_flags_and_previous_branch_are_branch_checkouts(self):
+        for cmd in ("git worktree add -bx1 ../x1 HEAD~1", "git worktree add -fb x2 ../x2 origin/main",
+                    "git worktree add -Bx3 ../x3 HEAD~1", "git worktree add ../x4 @{-1}",
+                    "git worktree add ../x5 -"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(reason(self.decide(cmd, sub=True)), route.DENY_SUB)
+                self.assertEqual(reason(self.decide(cmd)), route.DENY_MAIN_BASH)
+
     def test_branch_checkouts_stay_denied_for_subagents_and_workers(self):
         cmd = "git worktree add -b x ../x"
         self.assertEqual(reason(self.decide(cmd, sub=True)), route.DENY_SUB)
@@ -582,8 +590,9 @@ class OtherTabsWorktreeTest(unittest.TestCase):
 
 
 class SpecMatrixTest(unittest.TestCase):
-    """Every rule for every caller, cell by cell. Keep this table identical to §3 of
-    docs/superpowers/specs/2026-10-13-register-claude-worktrees-design.md (R1-R3 changed for the main session)."""
+    """Every rule for every caller, cell by cell: §3 of docs/superpowers/specs/2026-10-13-register-claude-worktrees-design.md
+    as changed by docs/superpowers/specs/2026-12-06-trim-by-usage-and-worker-reports-design.md (R7 and R8 removed,
+    R6 only when the reply carries a block)."""
     RULES = {
         "R1": lambda sub, cwd: event("Bash", sub=sub, cwd=cwd, command="git worktree add ../x -b x"),
         "R2": lambda sub, cwd: event("EnterWorktree", sub=sub, cwd=cwd),
@@ -601,7 +610,7 @@ class SpecMatrixTest(unittest.TestCase):
         "R2": (None, "SUB", "WORKER", "SUB"),        # the main session's EnterWorktree goes through (2026-10-13)
         "R3": ("MAIN_AGENT", "SUB", "WORKER", "SUB"),
         "R4": (None, "SUB", "WORKER_WRITE", "SUB"),
-        "R5": (None, None, None, None),   # removed: Bash writes are judged by R7 after they run
+        "R5": (None, None, None, None),   # removed: Bash is not read for write targets
         "R6": ("NOTE", None, None, None),
     }
 
