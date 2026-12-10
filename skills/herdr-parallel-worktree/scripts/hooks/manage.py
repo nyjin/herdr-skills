@@ -83,7 +83,7 @@ def hook_entries(skill_dir):
             group("Write|Edit|MultiEdit|NotebookEdit", "pre-tool-use-write"),
         ],
         "PostToolUse": [
-            group("Agent|Task|EnterWorktree|ExitWorktree|Skill", "post-tool-use"),
+            group("Agent|Task|Skill", "post-tool-use"),
         ],
         "SessionStart": [
             group(None, "session-start"),

@@ -23,7 +23,7 @@ class RegistrationTest(unittest.TestCase):
         ("PreToolUse", "Bash"): "pre-tool-use",
         ("PreToolUse", "EnterWorktree|Agent|Task"): "pre-tool-use",
         ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit"): "pre-tool-use-write",
-        ("PostToolUse", "Agent|Task|EnterWorktree|ExitWorktree|Skill"): "post-tool-use",
+        ("PostToolUse", "Agent|Task|Skill"): "post-tool-use",
         ("SessionStart", None): "session-start",
     }
 
@@ -43,7 +43,7 @@ class RegistrationTest(unittest.TestCase):
             ("Write|Edit|MultiEdit|NotebookEdit", None),
         ])
         self.assertEqual([g["matcher"] for g in self.hooks["PostToolUse"]],
-                         ["Agent|Task|EnterWorktree|ExitWorktree|Skill"])
+                         ["Agent|Task|Skill"])
         self.assertNotIn("PostToolUseFailure", self.hooks)
         self.assertNotIn("UserPromptSubmit", self.hooks)
         # no matcher: every start (startup, resume, clear, compact) restates the role

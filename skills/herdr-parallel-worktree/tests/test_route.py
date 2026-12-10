@@ -275,7 +275,6 @@ class MessageTest(unittest.TestCase):
 
 import subprocess
 import tempfile
-import time
 from unittest import mock
 
 
@@ -398,142 +397,12 @@ class PostToolUseTest(unittest.TestCase):
         e = event("Bash", hook="PostToolUse", command="ls")
         self.assertIsNone(route.decide(e, MAIN_ENV, fake_probe))
 
-
-class FakeHerdr:
-    """Records herdr calls and answers like the herdr CLI does (shapes taken from herdr 0.9.0). repo_key is the
-    repository the session's space w1 is bound to; every other space is unbound."""
-
-    def __init__(self, repo_key="/r/.git", workspaces=(), source=None):
-        self.calls, self.repo_key, self.workspaces, self.source = [], repo_key, list(workspaces), source
-
-    def __call__(self, args):
-        self.calls.append(list(args))
-        if args[:2] == ["worktree", "list"]:            # the repository /r, and the space herdr knows for it
-            src = {"repo_key": "/r/.git", "repo_name": "r", "repo_root": "/r"}
-            if self.source:
-                src["source_workspace_id"] = self.source
-            return {"result": {"source": src, "worktrees": []}}
-        if args[:2] == ["workspace", "get"]:
-            ws = {"workspace_id": args[2]}
-            if args[2] == "w1":
-                ws["worktree"] = {"repo_key": self.repo_key}
-            return {"result": {"workspace": ws}}
-        if args[:2] == ["workspace", "list"]:
-            return {"result": {"workspaces": self.workspaces}}
-        if args[:2] == ["worktree", "open"]:
-            return {"result": {"already_open": False, "workspace": {"workspace_id": "w9"}}}
-        return {"result": {"type": "ok"}}
-
-
-BETA = "/r/.claude/worktrees/beta"
-GONE = "/nonexistent/r/.claude/worktrees/beta"
-
-
-def register_probe(path):
-    if path == BETA or path.startswith(BETA + "/"):
-        return ("/r/.git/worktrees/beta", "/r/.git", BETA)
-    return fake_probe(path)
-
-
-class RegisterTest(unittest.TestCase):
-    """PostToolUse EnterWorktree / ExitWorktree in the main session: Claude Code makes and removes the worktree as
-    it always does; the hook only shows it in the herdr sidebar and closes the workspace once it is gone."""
-
-    ENV = dict(MAIN_ENV, HERDR_WORKSPACE_ID="w1")
-
-    def enter(self, response, sub=False, env=None, herdr=None, **tool_input):
-        e = event("EnterWorktree", sub=sub, hook="PostToolUse", cwd=BETA, **tool_input)
-        e["tool_response"] = response
-        herdr = herdr or FakeHerdr()
-        out = route.decide(e, env or self.ENV, register_probe, runs=[], main_of=lambda p: "/r", herdr=herdr)
-        return out, herdr.calls
-
-    def exit(self, response, herdr, runs=()):
-        e = event("ExitWorktree", hook="PostToolUse", cwd="/r", action=response.get("action"))
-        e["tool_response"] = response
-        return route.decide(e, self.ENV, register_probe, runs=list(runs), main_of=lambda p: "/r", herdr=herdr)
-
-    def test_enter_opens_the_worktree_in_the_sessions_workspace(self):
-        out, calls = self.enter({"worktreePath": BETA, "worktreeBranch": "worktree-beta"}, name="beta")
-        # the model learns the sidebar label, so it can point the user at it
-        self.assertEqual(out, {"hookSpecificOutput": {"hookEventName": "PostToolUse",
-                                                      "additionalContext": route.note_entered("beta")}})
-        self.assertEqual(calls[-1], ["worktree", "open", "--workspace", "w1", "--path", BETA, "--label", "beta",
-                                     "--no-focus"])
-
-    def test_enter_goes_under_the_space_herdr_knows(self):
-        # the session's workspace belongs to another repository: the repository's own space (spaces.repo_space)
-        _, calls = self.enter({"worktreePath": BETA}, herdr=FakeHerdr(repo_key="/other/.git", source="w7"))
-        self.assertEqual(calls[-1], ["worktree", "open", "--workspace", "w7", "--path", BETA, "--label", "beta",
-                                     "--no-focus"])
-
-    def test_enter_without_a_workspace_id_uses_the_known_space(self):
-        _, calls = self.enter({"worktreePath": BETA}, env=MAIN_ENV, herdr=FakeHerdr(source="w7"))
-        self.assertEqual(calls[-1], ["worktree", "open", "--workspace", "w7", "--path", BETA, "--label", "beta",
-                                     "--no-focus"])
-
-    def test_enter_opens_nothing_when_no_space_is_known(self):
-        # herdr would make a new top-level space for the repository: the session stays in its own tab instead
-        out, calls = self.enter({"worktreePath": BETA}, herdr=FakeHerdr(repo_key="/other/.git"))
-        self.assertIsNone(out)
-        self.assertEqual([c for c in calls if c[:2] == ["worktree", "open"]], [])
-
-    def test_enter_opens_nothing_when_herdr_fails(self):
-        class Down(FakeHerdr):
-            def __call__(self, args):
-                super().__call__(args)
-                return None
-        out, calls = self.enter({"worktreePath": BETA}, herdr=Down(source="w7"))
-        self.assertIsNone(out)
-        self.assertEqual([c for c in calls if c[:2] == ["worktree", "open"]], [])
-
-    def test_worker_role_allows_its_own_working_directory(self):
-        self.assertIn("a main checkout outside the working directory your brief gives you", route.role_worker("w1"))
-
-    def test_enter_says_nothing_when_herdr_did_not_open_it(self):
-        class Failing(FakeHerdr):
-            def __call__(self, args):
-                out = super().__call__(args)
-                return None if args[:2] == ["worktree", "open"] else out
-        out, calls = self.enter({"worktreePath": BETA}, herdr=Failing())
-        self.assertIsNone(out)
-        self.assertEqual(calls[-1][:2], ["worktree", "open"])
-
-    def test_enter_with_no_path_in_the_response_does_nothing(self):
-        for response in ({}, None, "Created worktree", {"worktreePath": 3}):
-            with self.subTest(response=response):
-                self.assertEqual(self.enter(response), (None, []))
-
-    def test_only_the_main_session_registers(self):
-        self.assertEqual(self.enter({"worktreePath": BETA}, sub=True), (None, []))
-        self.assertEqual(self.enter({"worktreePath": BETA}, env=dict(WORKER_ENV, HERDR_WORKSPACE_ID="w1")),
-                         (None, []))
-
-    def test_exit_remove_closes_the_workspace_of_the_removed_worktree(self):
-        herdr = FakeHerdr(workspaces=[{"workspace_id": "w2", "worktree": {"checkout_path": "/r"}},
-                                      {"workspace_id": "w9", "worktree": {"checkout_path": GONE}},
-                                      {"workspace_id": "w3"}])
-        self.assertIsNone(self.exit({"action": "remove", "worktreePath": GONE}, herdr))
-        self.assertEqual(herdr.calls, [["workspace", "list"], ["workspace", "close", "w9"]])
-
-    def test_exit_keep_does_nothing(self):
-        herdr = FakeHerdr(workspaces=[{"workspace_id": "w9", "worktree": {"checkout_path": GONE}}])
-        self.exit({"action": "keep", "worktreePath": GONE}, herdr)
-        self.assertEqual(herdr.calls, [])
-
-    def test_exit_never_closes_a_workspace_whose_checkout_still_exists(self):
-        here = tempfile.mkdtemp()
-        try:
-            herdr = FakeHerdr(workspaces=[{"workspace_id": "w9", "worktree": {"checkout_path": here}}])
-            self.exit({"action": "remove", "worktreePath": here}, herdr)
-            self.assertEqual(herdr.calls, [])
-        finally:
-            os.rmdir(here)
-
-    def test_exit_never_closes_a_recorded_worker(self):
-        herdr = FakeHerdr(workspaces=[{"workspace_id": "w9", "worktree": {"checkout_path": GONE}}])
-        self.exit({"action": "remove", "worktreePath": GONE}, herdr, runs=[{"name": "b", "worktree": GONE}])
-        self.assertNotIn(["workspace", "close", "w9"], herdr.calls)
+    def test_enter_and_exit_worktree_get_no_post_tool_use_output(self):
+        for tool in ("EnterWorktree", "ExitWorktree"):
+            with self.subTest(tool=tool):
+                e = event(tool, hook="PostToolUse", name="beta")
+                e["tool_response"] = {"worktreePath": "/w/c", "worktreeBranch": "worktree-beta", "action": "remove"}
+                self.assertIsNone(route.decide(e, MAIN_ENV, fake_probe))
 
 
 class EntryPointTest(unittest.TestCase):
@@ -583,32 +452,6 @@ class EntryPointTest(unittest.TestCase):
     def test_main_enter_worktree_is_not_denied(self):
         payload = _json.dumps(event("EnterWorktree", name="beta"))
         self.assertEqual(self.run_route("pre-tool-use", payload, {"HERDR_ENV": "1"}, self.data), "")
-
-    def test_post_enter_worktree_opens_it_with_the_real_herdr_cli(self):
-        # A real repository and worktree, and a `herdr` on PATH that records its arguments.
-        repo = os.path.join(self.data, "repo")
-        wt = os.path.join(repo, ".claude", "worktrees", "beta")
-        git = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t"]
-        subprocess.run(git + ["init", "-q", repo], check=True)
-        subprocess.run(git + ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"], check=True)
-        subprocess.run(git + ["-C", repo, "worktree", "add", "-q", "-b", "worktree-beta", wt], check=True)
-        bin_dir, log = os.path.join(self.data, "bin"), os.path.join(self.data, "herdr.log")
-        os.makedirs(bin_dir)
-        with open(os.path.join(bin_dir, "herdr"), "w") as f:   # herdr knows space w7 for the repository
-            f.write(f'#!/bin/sh\necho "$*" >> "{log}"\n'
-                    'if [ "$1 $2" = "worktree list" ]; then '
-                    'echo \'{"result":{"source":{"repo_key":"x","source_workspace_id":"w7"}}}\'; exit 0; fi\n'
-                    'echo \'{"result":{"type":"ok"}}\'\n')
-        os.chmod(os.path.join(bin_dir, "herdr"), 0o755)
-        e = event("EnterWorktree", hook="PostToolUse", cwd=wt, name="beta")
-        e["tool_response"] = {"worktreePath": wt, "worktreeBranch": "worktree-beta"}
-        out = self.run_route("post-tool-use", _json.dumps(e),
-                             {"HERDR_ENV": "1", "PATH": bin_dir + os.pathsep + os.environ["PATH"]}, self.data)
-        self.assertEqual(_json.loads(out)["hookSpecificOutput"]["additionalContext"], route.note_entered("beta"))
-        with open(log) as f:
-            text = f.read()
-        self.assertIn(f"worktree list --cwd {os.path.realpath(repo)}", text)
-        self.assertIn(f"worktree open --workspace w7 --path {wt} --label beta --no-focus", text)
 
     def test_post_tool_use_note(self):
         payload = _json.dumps(event("Agent", hook="PostToolUse", prompt="x"))

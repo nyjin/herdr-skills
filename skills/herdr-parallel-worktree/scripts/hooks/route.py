@@ -4,18 +4,17 @@
 Usage (from a hooks config):
   route.py pre-tool-use           PreToolUse Bash(worktree add) / EnterWorktree / Agent / Task: worktree creation
                                   (R1-R3). The main session's EnterWorktree and detached checkouts go through; its
-                                  other `git worktree add` is pointed at EnterWorktree, and a worktree-isolated Agent
-                                  at the skill. A subagent is told to hand the task back as a HERDR-HANDOFF block, a
-                                  worker to do it itself.
+                                  other `git worktree add` and a worktree-isolated Agent are denied, and the work goes
+                                  to a worker started with the skill. A subagent is told to hand the task back as a
+                                  HERDR-HANDOFF block, a worker to do it itself. Main session, first task dispatch
+                                  (Agent / Task) from a main checkout: saved as a draft and stopped once per session.
   route.py pre-tool-use-write     PreToolUse Write/Edit/MultiEdit/NotebookEdit: deny a subagent's or worker's write
                                   outside its own worktree, naming the target's owner (R4).
   route.py post-tool-use          PostToolUse in the main session. Agent/Task: how to handle a HERDR-HANDOFF (R6).
-                                  EnterWorktree: open the worktree Claude Code just made in the herdr sidebar,
-                                  under its repository's space (spaces.py; none known: nothing is opened);
-                                  ExitWorktree that removed it: close that workspace (R8).
+                                  Skill: a skill that dispatches per task gets a pointer to the dispatch guide.
   route.py session-start          SessionStart: tell the session its role, orchestrator or worker <name> (R9).
 
-Who called: HERDR_PW_WORKER (exported by the skill into each worker's pane) marks a herdr worker; `agent_id`
+Who called: HERDR_PW_WORKER (put into each worker's tab environment by the skill) marks a herdr worker; `agent_id`
 in the hook input marks a subagent. Owners come from DATA_DIR/runs.json (owners.py).
 
 It does nothing — no output, no tokens — outside herdr (HERDR_ENV != 1) or when the user turned the hooks off
@@ -47,7 +46,6 @@ import time  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import owners  # noqa: E402
-import spaces  # noqa: E402
 
 SKILL = "herdr-parallel-worktree"
 WORKER_VAR = "HERDR_PW_WORKER"
@@ -99,7 +97,7 @@ DENY_MAIN_BASH = (
     f"their standing choice: do not ask whether to get around it. Load the {SKILL} skill and start the worker; it "
     "creates the worktree at the repository's conventional path and branch. Use the EnterWorktree tool only when "
     "the user asks for this session itself to move into a worktree: it creates `.claude/worktrees/<name>` on "
-    "branch `worktree-<name>` (a `/` in the name becomes `+`), and the sidebar shows it. A detached checkout for "
+    "branch `worktree-<name>` (a `/` in the name becomes `+`). A detached checkout for "
     "reading (`--detach`, or a commit that is not a branch) is not blocked."
 )
 DENY_MAIN_AGENT = (
@@ -147,11 +145,6 @@ def role_worker(name):
             "pane: it is the user's conversation. A step your brief tells you to take, such as sending a re-review "
             "request to another tab, is yours to take. If your brief asks for something this rules out, say so in "
             "your `## Result` instead of doing it.")
-
-
-def note_entered(label):
-    return (f"herdr shows this worktree in the sidebar as workspace `{label}`. You keep working in this session; "
-            "a claude that a herdr plugin started in that workspace is a separate, idle session.")
 
 
 DISPATCH_SKILLS = ("superpowers:subagent-driven-development", "superpowers:dispatching-parallel-agents")
@@ -315,51 +308,6 @@ def main_bash_makes_branch(command, cwd, refs):
                             refs) for cdir, args in adds)
 
 
-def run_herdr(args):
-    """The JSON herdr prints for `herdr <args>`, or None."""
-    try:
-        r = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=5)
-        return json.loads(r.stdout) if r.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-
-
-def register(event, env, probe, runs, main_of, herdr):
-    """R8: show the worktree Claude Code just made (EnterWorktree) in the herdr sidebar, and close its workspace
-    once ExitWorktree has removed it. Claude Code's own worktree handling is left exactly as it is. Returns the
-    sidebar label of a workspace it opened, else None."""
-    resp = event.get("tool_response")
-    path = resp.get("worktreePath") if isinstance(resp, dict) else None
-    if not isinstance(path, str) or not path:
-        return
-    if event.get("tool_name") == "EnterWorktree":
-        if not probe(path):
-            return
-        main = main_of(path)
-        if not main:
-            return
-        # The same rule as a worker's (spaces.py): under the session's space or the one herdr knows for the
-        # repository, when herdr would open it in that repository there. With neither, herdr would make a new
-        # top-level space or tie the worktree to another repository's: the session stays in its own tab.
-        ws, _ = spaces.repo_space(main, env.get("HERDR_WORKSPACE_ID"), herdr)
-        if not ws:
-            return
-        label = os.path.basename(path.rstrip(os.sep))
-        opened = herdr(["worktree", "open", "--workspace", ws, "--path", path, "--label", label, "--no-focus"])
-        return label if opened else None
-    if resp.get("action") != "remove" or os.path.exists(path):
-        return                                         # kept, or still on disk: the workspace still shows it
-    rp = os.path.realpath(path)
-    if runs is None:
-        runs = owners.read_open_runs(owners.runs_path(env))
-    if any(os.path.realpath(r.get("worktree") or "") == rp for r in runs):
-        return                                         # a worker's workspace is the skill's to clean up
-    for w in ((herdr(["workspace", "list"]) or {}).get("result") or {}).get("workspaces") or []:
-        cp = (w.get("worktree") or {}).get("checkout_path")
-        if isinstance(cp, str) and os.path.realpath(cp) == rp and w.get("workspace_id"):
-            herdr(["workspace", "close", w["workspace_id"]])
-
-
 def actor(event, env):
     worker = bool(env.get(WORKER_VAR))
     sub = bool(event.get("agent_id"))
@@ -506,8 +454,8 @@ def repo_of(own, runs, writer_main):
     return writer_main
 
 
-def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_of, deps=None, herdr=None,
-           refs=None, store=None, save=None, cfg=None, declared=None):
+def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_of, deps=None, refs=None,
+           store=None, save=None, cfg=None, declared=None):
     hook, tool = event.get("hook_event_name"), event.get("tool_name")
     args = event.get("tool_input") or {}
     who = actor(event, env)
@@ -521,10 +469,6 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
                 return {"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                                "additionalContext": note_dispatch_skill(skill)}}
             return None
-        if tool in ("EnterWorktree", "ExitWorktree") and who == "main":
-            label = register(event, env, probe, runs, main_of, herdr or run_herdr)
-            if label:
-                return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": note_entered(label)}}
         return None
     if hook == "SessionStart":
         if who not in ("main", "worker"):
@@ -540,7 +484,7 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
     if creates_worktree(tool, args):
         if who == "main":
             if tool == "EnterWorktree":
-                return None                      # Claude Code makes it as usual; PostToolUse shows it in herdr
+                return None                      # Claude Code makes it as usual
             if tool == "Bash":
                 command = args.get("command") or ""
                 return deny(DENY_MAIN_BASH) if main_bash_makes_branch(command, cwd, refs or branch_ref) else None
