@@ -61,7 +61,7 @@ npx skills add nyjin/herdr-skills -s herdr-parallel-worktree -a claude-code -g
 - **SessionStart**: 세션이 시작할 때 자기 역할을 한 문단으로 알려 줍니다. 메인 세션은 오케스트레이터로서 작업을 넘길 때는 티켓 한 건이라도 지켜볼 수 있는 작업자로 띄우고, 다른 스킬이 "티켓마다 서브에이전트를 띄우라"고 해도 작업자로 띄웁니다. 작업자는 자기 이름과, worktree 밖의 일은 handoff로 돌려준다는 것을 듣습니다.
 - **세션 자신의 worktree**: `EnterWorktree`는 이 세션 자체를 worktree로 옮기고 싶을 때를 위해 막지 않습니다. Claude Code가 평소대로 `.claude/worktrees/<name>`에 `worktree-<name>` 브랜치로 만들고, 훅은 손대지 않습니다. 브랜치 없이 읽기용으로 만드는 `git worktree add`(detached checkout)도 통과합니다. 메인 세션의 그 밖의 `git worktree add`는 같은 안내로 막습니다. 작업은 작업자에게 가고, 작업자의 worktree는 저장소 관례를 따릅니다.
 - **PreToolUse**: 다른 에이전트에게 자기 worktree에서 일을 맡기는 것은 스킬을 거칩니다. 메인 세션의 worktree 격리 서브에이전트는 막고 스킬로 안내합니다. worktree를 만들려는 서브에이전트는 멈춰서 작업을 `HERDR-HANDOFF` 블록으로 돌려주고, 스킬이 띄운 워커는 직접 작업하라는 안내를 받습니다. `EnterWorktree`로 이미 있는 worktree에 들어가는 것과 읽기용 detached checkout은 누구에게도 막지 않습니다. 서브에이전트나 워커가 자기 worktree 밖의 파일을 고치려 해도 같은 방식으로 막고, 그곳의 주인이 누구인지 알려 줍니다.
-- **PostToolUse**: 메인 세션이 서브에이전트를 띄우면, 돌아온 `HERDR-HANDOFF` 블록을 어떻게 처리할지 한 줄로 알려 줍니다.
+- **PostToolUse**: 메인 세션이 띄운 서브에이전트의 답에 `HERDR-HANDOFF` 블록이 있으면, 그 블록을 어떻게 처리할지 한 줄로 알려 줍니다.
 
 모든 handoff에는 **주인(owner)**이 적혀 있고, 메인 세션이 주인에 따라 처리합니다. 그 worktree의 워커가 주인이면 그 워커에게 후속 작업으로 넘깁니다(필요하면 다시 열거나 재개합니다). 사용자의 main checkout이면 무엇이 바뀌었는지 알리고 묻습니다. 주인이 없으면 바로 새 워커를 띄우고 나서 알려 줍니다. 훅은 프롬프트 문구가 아니라 도구 호출과 그 결과를 보고 판단합니다. herdr 밖에서는 python을 띄우기 전에 끝나고, 일반 메인 세션에서는 편집마다 도는 훅이 아무 일도 하기 전에 끝납니다.
 

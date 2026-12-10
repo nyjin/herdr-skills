@@ -11,7 +11,8 @@ Usage (from a hooks config):
                                   (Agent / Task) from a main checkout: saved as a draft and stopped once per session.
   route.py pre-tool-use-write     PreToolUse Write/Edit/MultiEdit/NotebookEdit: deny a subagent's or worker's write
                                   outside its own worktree, naming the target's owner (R4).
-  route.py post-tool-use          PostToolUse in the main session. Agent/Task: how to handle a HERDR-HANDOFF (R6).
+  route.py post-tool-use          PostToolUse in the main session. Agent/Task whose reply carries a HERDR-HANDOFF
+                                  block: how to handle it (R6).
                                   Skill: a skill that dispatches per task gets a pointer to the dispatch guide.
   route.py session-start          SessionStart: tell the session its role, orchestrator or worker <name> (R9).
 
@@ -162,6 +163,23 @@ def dispatch_skills(cfg):
     if isinstance(names, list) and all(isinstance(n, str) for n in names):
         return tuple(names)
     return DISPATCH_SKILLS
+
+
+def reply_text(tool_response):
+    """The subagent's reply in an Agent/Task tool_response, never the prompt that was sent: `handbackReport.text`
+    (measured on Claude Code 2.1.337), the text items of a `content` list, or the value itself when it is a string."""
+    if isinstance(tool_response, str):
+        return tool_response
+    if not isinstance(tool_response, dict):
+        return ""
+    report = tool_response.get("handbackReport")
+    if isinstance(report, dict) and isinstance(report.get("text"), str):
+        return report["text"]
+    content = tool_response.get("content")
+    if isinstance(content, list):
+        return "\n".join(c["text"] for c in content
+                         if isinstance(c, dict) and c.get("type") == "text" and isinstance(c.get("text"), str))
+    return ""
 
 
 NOTE_HANDOFF = (
@@ -463,6 +481,8 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
     cwd = event.get("cwd") or os.getcwd()
     if hook == "PostToolUse":
         if tool in ("Agent", "Task") and who == "main":
+            if "HERDR-HANDOFF" not in reply_text(event.get("tool_response")):
+                return None                      # no block in the reply (or an async launch with no reply yet)
             return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": NOTE_HANDOFF}}
         if tool == "Skill" and who == "main":
             skill = args.get("skill")

@@ -389,16 +389,35 @@ class PostToolUseTest(unittest.TestCase):
         e["tool_response"] = self.RESPONSE
         return e
 
-    def test_main_gets_the_note(self):
+    DONE = {"status": "completed", "prompt": "fix it", "handbackReport": {"text": "done\n\nHERDR-HANDOFF\nowner: none"}}
+
+    def test_note_when_the_reply_has_a_block(self):
         for tool in ("Agent", "Task"):
             with self.subTest(tool=tool):
-                out = route.decide(self.post(tool), MAIN_ENV, fake_probe)
-                self.assertEqual(out, {"hookSpecificOutput": {"hookEventName": "PostToolUse",
-                                                              "additionalContext": route.NOTE_HANDOFF}})
+                e = self.post(tool); e["tool_response"] = self.DONE
+                self.assertEqual(route.decide(e, MAIN_ENV, fake_probe),
+                                 {"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                                         "additionalContext": route.NOTE_HANDOFF}})
+
+    def test_no_note_without_a_block_in_the_reply(self):
+        cases = {"async launch": self.RESPONSE,
+                 "plain reply": {"status": "completed", "handbackReport": {"text": "all done"}},
+                 "block only in the prompt": {"status": "completed", "prompt": "end with HERDR-HANDOFF if blocked",
+                                              "handbackReport": {"text": "all done"}}}
+        for name, resp in cases.items():
+            with self.subTest(name):
+                e = self.post(); e["tool_response"] = resp
+                self.assertIsNone(route.decide(e, MAIN_ENV, fake_probe))
+
+    def test_reply_text_shapes(self):
+        self.assertEqual(route.reply_text("x"), "x")
+        self.assertEqual(route.reply_text({"content": [{"type": "text", "text": "a"}, {"type": "image"}]}), "a")
+        self.assertEqual(route.reply_text({"prompt": "p"}), "")
 
     def test_no_note_for_sub_worker_or_other_tools(self):
-        self.assertIsNone(route.decide(self.post(sub=True), MAIN_ENV, fake_probe))
-        self.assertIsNone(route.decide(self.post(), WORKER_ENV, fake_probe))
+        for e, env in ((self.post(sub=True), MAIN_ENV), (self.post(), WORKER_ENV)):
+            e["tool_response"] = self.DONE
+            self.assertIsNone(route.decide(e, env, fake_probe))
         e = event("Bash", hook="PostToolUse", command="ls")
         self.assertIsNone(route.decide(e, MAIN_ENV, fake_probe))
 
@@ -459,10 +478,10 @@ class EntryPointTest(unittest.TestCase):
         self.assertEqual(self.run_route("pre-tool-use", payload, {"HERDR_ENV": "1"}, self.data), "")
 
     def test_post_tool_use_note(self):
-        payload = _json.dumps(event("Agent", hook="PostToolUse", prompt="x"))
-        out = self.run_route("post-tool-use", payload, {"HERDR_ENV": "1"}, self.data)
+        e = event("Agent", hook="PostToolUse", prompt="x")
+        e["tool_response"] = {"status": "completed", "handbackReport": {"text": "HERDR-HANDOFF\nowner: none"}}
+        out = self.run_route("post-tool-use", _json.dumps(e), {"HERDR_ENV": "1"}, self.data)
         self.assertEqual(_json.loads(out)["hookSpecificOutput"]["additionalContext"], route.NOTE_HANDOFF)
-
 
     START = _json.dumps({"session_id": "s", "cwd": "/r", "hook_event_name": "SessionStart",
                                  "source": "startup"})
@@ -571,7 +590,8 @@ class SpecMatrixTest(unittest.TestCase):
         "R3": lambda sub, cwd: event("Agent", sub=sub, cwd=cwd, prompt="p", isolation="worktree"),
         "R4": lambda sub, cwd: event("Write", sub=sub, cwd=cwd, file_path="/w/b/f.py"),
         "R5": lambda sub, cwd: event("Bash", sub=sub, cwd=cwd, command="cd /w/b && make"),
-        "R6": lambda sub, cwd: event("Agent", sub=sub, cwd=cwd, hook="PostToolUse", prompt="p"),
+        "R6": lambda sub, cwd: dict(event("Agent", sub=sub, cwd=cwd, hook="PostToolUse", prompt="p"),
+                                    tool_response={"handbackReport": {"text": "HERDR-HANDOFF\nowner: none"}}),
     }
     ACTORS = {"main": (False, "/r", MAIN_ENV), "sub": (True, "/r", MAIN_ENV),
               "worker": (False, "/w/a", WORKER_ENV), "worker-sub": (True, "/w/a", WORKER_ENV)}
