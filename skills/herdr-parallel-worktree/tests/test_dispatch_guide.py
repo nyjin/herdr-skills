@@ -71,6 +71,12 @@ class DispatchGuideTest(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertIn(word, text)
 
+    def test_guide_names_exactly_the_agents_the_hook_lets_through(self):
+        text = read_guide()
+        for kind in route.READ_ONLY_AGENTS:
+            self.assertIn(f"`{kind}`", text)
+        self.assertNotIn("research)", text)
+
     def test_only_one_direct_hop(self):
         # Prose may name `herdr agent prompt` (never send to the orchestrator's pane); code shows only the hop
         sends = [l for l in fenced_lines(read_guide()) if SEND.match(l)]

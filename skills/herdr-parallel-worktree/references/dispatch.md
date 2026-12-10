@@ -8,7 +8,7 @@ Inside herdr, each agent another skill hands a task to runs as a herdr tab the u
 - A note said a skill that dispatches an agent per task was loaded (for example `superpowers:subagent-driven-development`). At its first dispatch, start the tab instead of calling `Agent`.
 - Any other skill, inside herdr, tells you to dispatch, resume or message an agent for a task: an implementer, a reviewer, a fixer, a final reviewer.
 
-The hook stops only the first dispatch of a session. Every later one (the next task, each review, each fix, the final review) is yours to route here; nothing reminds you. Subagents that only search or answer a question (`Explore`, `Plan`, research) stay subagents: send them again unchanged.
+The hook stops only the first dispatch of a session. Every later one (the next task, each review, each fix, the final review) is yours to route here; nothing reminds you. Subagents that only search or answer a question stay subagents: the hook lets exactly `Explore`, `Plan`, `claude-code-guide` and `web-fetch` through, so send those again unchanged.
 
 ## 2. Tabs per role
 

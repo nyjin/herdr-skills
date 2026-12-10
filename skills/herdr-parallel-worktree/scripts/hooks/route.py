@@ -3,10 +3,11 @@
 
 Usage (from a hooks config):
   route.py pre-tool-use           PreToolUse Bash(worktree add) / EnterWorktree / Agent / Task: worktree creation
-                                  (R1-R3). The main session's EnterWorktree and detached checkouts go through; its
-                                  other `git worktree add` and a worktree-isolated Agent are denied, and the work goes
-                                  to a worker started with the skill. A subagent is told to hand the task back as a
-                                  HERDR-HANDOFF block, a worker to do it itself. Main session, first task dispatch
+                                  (R1-R3). A detached checkout (for reading) goes through for every caller, and so
+                                  does the main session's EnterWorktree. The main session's other `git worktree add`
+                                  and a worktree-isolated Agent are denied, and the work goes to a worker started with
+                                  the skill. A subagent is told to hand the task back as a HERDR-HANDOFF block, a
+                                  worker to do it itself. Main session, first task dispatch
                                   (Agent / Task) from a main checkout: saved as a draft and stopped once per session.
   route.py pre-tool-use-write     PreToolUse Write/Edit/MultiEdit/NotebookEdit: deny a subagent's or worker's write
                                   outside its own worktree, naming the target's owner (R4).
@@ -51,7 +52,7 @@ SKILL = "herdr-parallel-worktree"
 WORKER_VAR = "HERDR_PW_WORKER"
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GUIDE = os.path.join(SKILL_DIR, "references", "dispatch.md")
-READ_ONLY_AGENTS = ("Explore", "Plan", "claude-code-guide")   # searches and questions: never a tab
+READ_ONLY_AGENTS = ("Explore", "Plan", "claude-code-guide", "web-fetch")   # searches and questions: never a tab
 
 
 def owner_label(owner):
@@ -482,12 +483,13 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
     if hook != "PreToolUse":
         return None
     if creates_worktree(tool, args):
+        if tool == "Bash" and not main_bash_makes_branch(args.get("command") or "", cwd, refs or branch_ref):
+            return None                          # a detached checkout for reading passes for every caller
         if who == "main":
             if tool == "EnterWorktree":
                 return None                      # Claude Code makes it as usual
             if tool == "Bash":
-                command = args.get("command") or ""
-                return deny(DENY_MAIN_BASH) if main_bash_makes_branch(command, cwd, refs or branch_ref) else None
+                return deny(DENY_MAIN_BASH)
             return deny(DENY_MAIN_AGENT)
         if who == "worker":
             return deny(deny_worker_create(env[WORKER_VAR], home_of(cwd, probe)))

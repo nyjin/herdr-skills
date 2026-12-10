@@ -143,7 +143,7 @@ class CreationTest(unittest.TestCase):
 class DetachedCheckoutTest(unittest.TestCase):
     """The main session's `git worktree add` that makes no branch is a checkout for reading (the saju session
     counted tests at an old commit this way) and passes. Anything that checks out or creates a branch is work
-    in a worktree, and is pointed at EnterWorktree."""
+    in a worktree, and is denied. Subagents and workers get the same split."""
 
     def decide(self, command, sub=False, env=MAIN_ENV):
         return route.decide(event("Bash", sub=sub, command=command), env, fake_probe, refs=fake_refs)
@@ -204,8 +204,13 @@ class DetachedCheckoutTest(unittest.TestCase):
         finally:
             subprocess.run(["rm", "-rf", repo], check=False)
 
-    def test_detached_is_still_denied_for_subagents_and_workers(self):
+    def test_detached_checkouts_pass_for_subagents_and_workers(self):
         cmd = "git worktree add --detach /tmp/base"
+        self.assertIsNone(self.decide(cmd, sub=True))
+        self.assertIsNone(route.decide(event("Bash", cwd="/w/a", command=cmd), WORKER_ENV, fake_probe, refs=fake_refs))
+
+    def test_branch_checkouts_stay_denied_for_subagents_and_workers(self):
+        cmd = "git worktree add -b x ../x"
         self.assertEqual(reason(self.decide(cmd, sub=True)), route.DENY_SUB)
         self.assertEqual(reason(route.decide(event("Bash", cwd="/w/a", command=cmd), WORKER_ENV, fake_probe,
                                              refs=fake_refs)), route.deny_worker_create("w1", "/w/a"))
