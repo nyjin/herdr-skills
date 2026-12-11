@@ -27,7 +27,8 @@ that no plugin reacted to this worktree at all:
    worker never types into the root pane; it only closes it. A failure before the close closes the new pane and
    falls back to step 3, as long as the root pane still keeps the tab; a pane this made is never closed as its
    tab's last one, so when the root pane went away by itself the new pane stays as the worker's.
-3. Otherwise create a tab labelled N in workspace W, cwd WT, with HERDR_PW_WORKER=N in its environment.
+3. Otherwise create a tab labelled N in workspace W, cwd WT, with HERDR_PW_WORKER=N in its environment (and
+   HERDR_SKILLS_DATA_HOME when it is set here, so the worker's hooks read the same registry).
 4. Wait until the worker's shell is idle at its prompt: the shell is the only foreground process, twice in a row.
    Owning the foreground is not enough: prompt hooks (mise, direnv, ...) run in the shell's own process group,
    and herdr refuses `agent start` with `agent_pane_busy` while one runs.
@@ -182,13 +183,22 @@ def root_tab_unfit(a, settled, seen, log_error, logged):
     return None
 
 
+def worker_env(name):
+    """The worker's environment: HERDR_PW_WORKER, and HERDR_SKILLS_DATA_HOME when set here, so the worker's hooks
+    read the registry start.py wrote."""
+    env = ["--env", f"HERDR_PW_WORKER={name}"]
+    if os.environ.get("HERDR_SKILLS_DATA_HOME"):
+        env += ["--env", f"HERDR_SKILLS_DATA_HOME={os.environ['HERDR_SKILLS_DATA_HOME']}"]
+    return env
+
+
 def reuse_root_tab(a):
     """Put the worker's pane in the root tab in place of the root pane. Return (pane, None, ready),
     (pane, "rename-failed", ready) when the tab kept its label, or (None, reason, False)."""
     split_ms = int(time.time() * 1000)
     try:
         made = herdr("pane", "split", a.root_pane, "--direction", "right", "--cwd", a.worktree,
-                     "--env", f"HERDR_PW_WORKER={a.name}", "--no-focus")
+                     *worker_env(a.name), "--no-focus")
     except RuntimeError:
         return None, "split-failed", False
     pane = (made.get("pane") or {}).get("pane_id")
@@ -273,7 +283,7 @@ def main():
     else:
         try:
             tab = herdr("tab", "create", "--workspace", a.workspace, "--cwd", a.worktree, "--label", a.name,
-                        "--env", f"HERDR_PW_WORKER={a.name}", "--no-focus")
+                        *worker_env(a.name), "--no-focus")
         except RuntimeError as e:
             print(e, file=sys.stderr)
             sys.exit(1)

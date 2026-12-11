@@ -168,6 +168,16 @@ class WorkerPaneTest(unittest.TestCase):
         self.assertEqual(tab[tab.index("--label") + 1], "proj-1")
         self.assertIn("--no-focus", tab)
 
+    def test_a_data_home_reaches_the_workers_hooks(self):
+        # the worker's hooks read the registry start.py wrote: a HERDR_SKILLS_DATA_HOME set for start.py goes along
+        self.env["HERDR_SKILLS_DATA_HOME"] = "/d"
+        for root in (False, True):
+            with self.subTest(root=root):
+                rc, _, err = self.run_script([[]] if root else [[log("a", "succeeded")]], root=root)
+                self.assertEqual(rc, 0, err)
+                made = (self.called("pane", "split") if root else self.tab_create())[-1]
+                self.assertIn("HERDR_SKILLS_DATA_HOME=/d", made)
+
     def test_no_plugins_settles_after_the_quiet_window(self):
         rc, out, err = self.run_script([[]])
         self.assertEqual(rc, 0, err)
