@@ -1,5 +1,5 @@
-"""The skill's own text stays in step with its code: SKILL.md's config check and table name exactly the keys of
-references/config.schema.json, SKILL.md points to the dispatch guide and names both ways a dispatching skill is
+"""The skill's own text stays in step with its code: the config check (agents.py) and SKILL.md's table name exactly
+the keys of references/config.schema.json, SKILL.md points to the dispatch guide and names both ways a dispatching skill is
 loaded (the `Skill` tool and a `/name` prompt), brief-filling.md documents the finalize-brief.py options that
 write a brief's Environment and On completion sections, every `runs.py` call in the docs uses a real subcommand and
 real options, cleanup.md explains every `work.state` that `runs.py scan` can report, every worker start line
@@ -82,9 +82,12 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("herdr pane send-keys", never)
 
     def test_config_keys_match_the_schema(self):
-        m = re.search(r"keys - \[([^\]]*)\]", read(SKILL_MD))
-        self.assertIsNotNone(m, "SKILL.md has no `keys - [...]` in its config check")
-        self.assertEqual(set(re.findall(r'"([^"]+)"', m.group(1))), schema_keys())
+        # SKILL.md's config check is agents.py check-config: the keys it accepts are the schema's
+        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
+        import agents
+        self.assertIn('agents.py" check-config', section(read(SKILL_MD), "Configuration"))
+        self.assertEqual(set(agents.TOP_KEYS), schema_keys())
+        self.assertEqual(set(agents.AGENTS), set(json.loads(read(SCHEMA))["properties"]["agents"]["properties"]))
 
     def test_config_table_lists_every_key(self):
         rows = set(re.findall(r"^\| `(\w+)` \|", section(read(SKILL_MD), "Configuration"), re.M))

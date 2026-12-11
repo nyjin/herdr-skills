@@ -75,7 +75,7 @@ npx skills add nyjin/herdr-skills -s herdr-parallel-worktree -a claude-code -g
 ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/<skill>/
 ```
 
-`herdr-parallel-worktree`는 이곳에 `config.json`(작업자 `claude` 옵션과 훅 스위치. 처음 실행할 때 기본값으로 만들어지며, 직접 고치거나 Claude에게 바꿔 달라고 하면 됩니다), `briefs/`(만들어진 작업자 지시서), `runs.json`(띄운 작업자와 그 한 줄 작업 요약, Claude 세션 ID를 기록하며, 정리 목록과 재개에 쓰임), 그리고 선택적으로 `brief-template.md`(내 지시서 템플릿)를 둡니다. 템플릿을 바꾸려면 Claude에게 "지시서 템플릿 바꿔줘"라고 하세요.
+`herdr-parallel-worktree`는 이곳에 `config.json`(에이전트별 작업자 기본값. claude, codex, agy 각각의 인자, 모델, effort와 훅 스위치. 처음 실행할 때 기본값으로 만들어지며, 직접 고치거나 Claude에게 바꿔 달라고 하면 됩니다), `briefs/`(만들어진 작업자 지시서), `runs.json`(띄운 작업자와 그 한 줄 작업 요약, Claude 세션 ID를 기록하며, 정리 목록과 재개에 쓰임), 그리고 선택적으로 `brief-template.md`(내 지시서 템플릿)를 둡니다. 템플릿을 바꾸려면 Claude에게 "지시서 템플릿 바꿔줘"라고 하세요.
 
 ## herdr 플러그인
 

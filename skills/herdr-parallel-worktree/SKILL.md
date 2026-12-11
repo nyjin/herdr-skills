@@ -25,12 +25,14 @@ This skill assumes the official `herdr` skill for CLI basics (read sources, stat
 
 | Key | Default | Purpose |
 |----|----|------|
-| `workerArgs` | `[]` | Array of arguments passed to the worker `claude`. `[]` uses each worker's settings default. E.g. `["--enable-auto-mode"]`, `["--dangerously-skip-permissions"]` |
+| `agents` | claude `["--permission-mode", "auto"]`, codex `["--approve-for-me"]`, agy `[]` | Per agent (`claude`, `codex`, `agy`): `args` passed to it, and optional `model` and `effort`. Without `model` or `effort` the agent uses its own default |
+| `defaultAgent` | `"claude"` | The agent a worker runs when you name none |
+| `workerArgs` | absent | The claude arguments of earlier versions: read as `agents.claude.args` when that is absent |
 | `hooks` | `"on"` | `"on"` or `"off"`: whether the routing hooks act (see Hooks below) |
 
 `dispatchSkills`, the skills that count as dispatching per task, is described in `references/hooks.md`.
 
-Every key is optional. The skill runs on the defaults without asking anything, so it works the same however it was installed or driven; the user changes settings only when they want to.
+Every key is optional. The skill runs on the defaults without asking anything, so it works the same however it was installed or driven; the user changes settings only when they want to. A model, effort or arguments you pass for one worker (step 3) replace the defaults for that worker only.
 
 The worker brief template is not in `config.json`; it is a file. Its lookup order, filling rules and how to change it are in `references/brief-filling.md`. When the user says "change the brief template", "show the template" or "reset the template", follow section 5 of that document.
 
@@ -39,21 +41,15 @@ Schema: `references/config.schema.json`.
 Every started worker is also recorded in `DATA_DIR/runs.json` by `scripts/runs.py` (step 3). Cleanup and resume rely on it: herdr cannot tell which worktrees this skill created, and a worker can only be resumed if the clues are kept — which agent ran, the session reference herdr's integration reported, and the worktree path.
 
 1. **Location**: `DATA_DIR/config.json`, where `DATA_DIR` is `${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree/`. It does not depend on how the skill was installed, so settings survive skill updates.
-2. **First run** (the file is missing): do not ask anything. Write the defaults and carry on with the user's request:
+2. **Check** it before starting workers:
 
    ```bash
-   mkdir -p "$(dirname "$CONFIG")" && printf '{\n  "workerArgs": []\n}\n' > "$CONFIG"
+   python3 "<skill directory>/scripts/agents.py" check-config
    ```
 
-   Then tell the user, in a few lines of their language, which settings exist, so they know what they can change later: the saved path and that workers run with `workerArgs: []` (each worker's own Claude Code permission settings; to change it, edit the file or say e.g. "run workers with `--enable-auto-mode`" (a classifier asks for approval only on risky actions) or "`--dangerously-skip-permissions`" (no approvals; trusted repositories only)), the hooks' state from `manage.py status` (not registered until the user says "turn on the herdr hook") and the template line (`references/brief-filling.md` section 5). The file now exists, so this notice appears only once.
-3. **Invalid file** (the check below fails): say which path is invalid and why, and stop. Do not fall back to the defaults: the user wrote that file on purpose, and running workers with different permissions than they intended is worse than stopping.
-4. **Change**: when the user asks to change a setting ("change worker permissions", "run workers with …"), confirm the new value and overwrite that key with `jq`, leaving the other keys alone. Use `scripts/hooks/manage.py` for `hooks`. If they want different arguments **for this run only**, leave the file alone.
-
-```bash
-CONFIG="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-parallel-worktree/config.json"
-test -f "$CONFIG" || echo "first run"   # step 2
-jq -e '(type == "object") and (keys - ["workerArgs", "hooks", "dispatchSkills"] == []) and ((.workerArgs // []) | type == "array" and all(type == "string")) and ((.hooks // "on") | IN("on", "off")) and ((.dispatchSkills // []) | type == "array" and all(type == "string"))' "$CONFIG"   # step 3 on failure
-```
+3. **First run** (`first_run: true`): the check wrote the built-in defaults. Do not ask anything; carry on with the user's request, then tell them in a few lines of their language: the saved path, that workers start as claude with `--permission-mode auto` (codex with `--approve-for-me`, agy with no extra arguments) on each agent's own model, that they can set arguments, `model` and `effort` per agent in the file or by asking, the hooks' state from `manage.py status` (not registered until the user says "turn on the herdr hook") and the template line (`references/brief-filling.md` section 5). The file now exists, so this notice appears only once.
+4. **Invalid file** (exit 1): say which path is invalid and why, and stop. Do not fall back to the defaults: the user wrote that file on purpose, and running workers with different permissions than they intended is worse than stopping.
+5. **Change**: when the user asks to change a setting ("run codex workers on gpt-6.2-sol", "run workers with …"), confirm the new value and overwrite that key with `jq`, leaving the other keys alone. Use `scripts/hooks/manage.py` for `hooks`. If they want different values **for this run only**, leave the file alone.
 
 ## Hooks
 
@@ -189,7 +185,7 @@ PANE="$(python3 "<skill directory>/scripts/worker-pane.py" --workspace "$W" --wo
 P="$(printf '%s' "$PANE" | jq -r .pane)"
 herdr pane run "$P" "cat $(printf '%q' "$BRIEF")"
 herdr pane wait-output "$P" --match "Do not push or open a pull request." --source recent-unwrapped --timeout 15000
-ARGS=(); while IFS= read -r a; do ARGS+=("$a"); done < <(jq -r '(.workerArgs // [])[]' "$CONFIG")
+ARGS=(); while IFS= read -r a; do ARGS+=("$a"); done < <(python3 "<skill directory>/scripts/agents.py" argv --agent claude | jq -r '.[]')
 ADD=()
 case " ${ARGS[*]} " in
   *" --dangerously-skip-permissions "*|*" --permission-mode bypassPermissions "*|*" --permission-mode=bypassPermissions "*) ;;
