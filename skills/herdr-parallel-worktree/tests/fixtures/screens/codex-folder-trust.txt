@@ -1,0 +1,8 @@
+  Folder access
+  /tmp/probe/worktree
+  Note: You are in a subdirectory of a Git project. Trusting will apply to the repository root:
+  /tmp/probe
+  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings.
+> 1. Trust and continue
+  2. Back to Agent Command Center
+  enter continue · esc back

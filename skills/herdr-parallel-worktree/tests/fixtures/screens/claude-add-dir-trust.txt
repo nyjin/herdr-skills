@@ -1,0 +1,8 @@
+ Adding a new directory:
+ /tmp/probe/briefs
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ Claude Code'll be able to read, edit, and execute files here.
+ Security guide
+ ❯ No, exit
+   Yes, add it
+ enter to confirm · esc to exit

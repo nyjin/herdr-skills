@@ -1,0 +1,7 @@
+Accessing workspace:
+/tmp/probe/worktree
+Do you trust the contents of this project?
+Antigravity CLI requires permission to read, edit, and execute files here.
+> Yes, I trust this folder
+  No, exit
+  Up/Down Navigate · enter Confirm
