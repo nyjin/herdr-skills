@@ -270,6 +270,7 @@ With the user's go-ahead, once phase 2 is installed (the maintainer's install is
 - Delete `DATA_DIR/orchestrator/launch_worker.sh`, `wait_done.sh`, `wait_followup.sh`, `stage-models.json`, their five `.bak` files, and the three leftover `briefs/dispatch-*.md` drafts.
 - Change `watch_weekly.sh` and `watch_rebuild.sh` to send `wrap-up` and `continue` through `send.py` (they stay personal: they read the user's own status line). `wait_full_suite_slot.sh` stays as it is (kb-skills only).
 - Rewrite `config.json` to 5.5's personal config, and register the codex and agy report hooks.
+- The data folder (decision of 2026-12-12): `briefs/` holds 1.1 GB in 640 entries and `reports/` 1.4 GB in 63 (the kb-skills orchestrator's own result copies, which `results/` replaces). Show the cleaned workers' brief folders and `reports/` with their sizes, and delete only what the user picks: they hold kb-skills work products. Move `orchestrator/duckdb-standin/` (a kb-skills duckdb shim) out to kb-skills. The skill gets no automatic pruning: no use showed a need for it.
 
 ### 5.13 Compatibility and release
 
