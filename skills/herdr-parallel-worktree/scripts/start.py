@@ -26,7 +26,8 @@ Modes:
 What it does, in order. Every check that can fail runs before anything is made: the config, the name, the brief
 (finalized once on a copy), and a name an open run already holds.
 1. Place the worker: `place.py worktree` (or `place.py where --dir`).
-2. Finalize the brief with the worktree and branch (or --workdir DIR), --role, --outside and --then; delete --draft.
+2. Finalize the brief with the worktree and branch (or --workdir DIR), --role, --outside, --then and the agent (an
+   agy brief gets the worker role); delete --draft.
 3. For an agy worker in a worktree just made: add the worktree to agy's trusted workspaces when it is not there
    yet (scripts/agy_trust.py), so agy does not ask; runs.py mark-cleaned takes exactly that entry out again.
 4. Give it a tab of its own with HERDR_PW_WORKER=N (`worker-pane.py`; the new workspace's first tab only in
@@ -140,6 +141,7 @@ def finalize(brief, a, home, branch=None, workdir=False):
     for path, reason in a.outside or []:
         args += ["--outside", path, reason]
     args += ["--then", a.then] if a.then else []
+    args += ["--agent", a.kind]   # an agy brief carries the worker role (its SessionStart adds no context)
     return run(args)
 
 
@@ -378,6 +380,7 @@ def main(argv=None):
         agent = a.agent or cfg["defaultAgent"]
         model = a.model or cfg["agents"][agent]["model"]
         effort = a.effort or cfg["agents"][agent]["effort"]
+        a.kind = agent
         precheck(a, cfg)
         base, from_branch = resolve_source(a) if a.root else (None, None)
 

@@ -218,8 +218,10 @@ class StartTest(unittest.TestCase):
         self.config({"agents": {"agy": {"model": "gemini-4-neon", "effort": "medium"}}})
         with open(self.agy, "w") as f:
             json.dump({"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x"]}, f)
-        out, _ = self.start("g", "--agent", "agy")
+        out, brief = self.start("g", "--agent", "agy")
         wt = os.path.join(self.repo, ".worktrees", "g")
+        with open(brief) as f:
+            self.assertIn("## Worker role", f.read())   # agy's SessionStart adds no context (spec 5.6)
         self.assertTrue(out["agy_trusted"])
         with open(self.agy) as f:
             self.assertEqual(json.load(f), {"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x", wt]})

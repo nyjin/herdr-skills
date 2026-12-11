@@ -38,7 +38,7 @@ A template's HTML comments are guidance for filling each section; read and follo
 - **Do not invent steps.** Leave out anything the user did not ask for.
 - **Separate shared from per-task.** If the user wants the same procedure for several tasks, every brief gets the same steps. Only the title, goal and references differ per task.
 - **Delete empty sections.** Never leave a section with "none". The script catches sections with no content.
-- **Do not guess silently.** When the request does not settle something, take the most reasonable value, write it into the brief as `Assumption: <what and why>`, and list it in the report after the workers start, so the user can correct it through that worker. When no value is safe to assume, make the worker's first step to ask the user in its own pane, where the user is watching. While drafting you may mark a gap as `[NEEDS CLARIFICATION: <what>]`; the script fails while that marker remains, so it never reaches a worker.
+- **Do not guess silently.** When the request does not settle something, take the most reasonable value, write it into the brief as `Assumption: <what and why>`, and list it in the report after the workers start, so the user can correct it through that worker. When no value is safe to assume, the worker ends its turn with `## Question` (the closing paragraph asks for it): the question comes back to you, and you answer it when it is already settled or ask the user. While drafting you may mark a gap as `[NEEDS CLARIFICATION: <what>]`; the script fails while that marker remains, so it never reaches a worker.
 
 ### Reserved placeholders
 
@@ -107,13 +107,15 @@ python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"
 The script:
 - strips HTML comments (guidance) outside code blocks
 - fails on leftover `{{...}}`, `[NEEDS CLARIFICATION` or sections with no content, reporting line numbers. Fix them and run it again
-- appends the closing paragraph exactly once at the end. If the template already contains it, it is removed and re-added
+- appends the closing paragraph exactly once at the end: commit, end with `## Result` when done or with `## Question` when a decision is needed, do not push. If the template already contains it, it is removed and re-added
 
-Options write two sections; a rerun replaces them:
+Options write these sections and lines; a rerun replaces them, and keeps what an earlier run wrote for an option it is not given:
 
 - `--role TEXT`, `--worktree PATH`, `--branch NAME` and `--outside PATH REASON` (repeatable) write `## Environment` right after the title. Each `--outside` becomes an `- Outside path:` line; the hooks let a worker write in another repository only under a path one of its briefs lists this way. The path must be absolute.
 - `--workdir PATH`, in place of `--worktree` and `--branch`, is for a worker without a worktree (SKILL.md, "A worker without a worktree"): it writes a `- Working directory:` line, and the closing paragraph then tells the worker not to commit and to change no file git tracks. A rerun keeps that paragraph; a follow-up file for such a worker is finalized with `--workdir` too.
 - `--then FILE` writes `## On completion` from that file, just before the closing paragraph: what the worker does after committing, such as handing a re-review to another tab (`references/dispatch.md` section 5). The file must not contain `#` or `##` heading lines: sections are replaced by heading, so a heading inside it duplicates on a rerun.
+- `--agent agy` writes `## Worker role` after `## Environment`: the worker role and the `HERDR-HANDOFF` block format, which claude and codex workers get from their `SessionStart` hook and agy's cannot add. Another `--agent` removes it. `start.py` passes the worker's agent.
+- `--result-path PATH` adds the line "Also write your `## Result` or `## Question` section, as it stands, to PATH." just before the closing paragraph, for a worker whose report hooks are not live (`start.py` adds it then).
 
 ```bash
 python3 "<skill directory>/scripts/start.py" --name proj-101 --summary 'Update the API docs' --brief "<brief path>" \
