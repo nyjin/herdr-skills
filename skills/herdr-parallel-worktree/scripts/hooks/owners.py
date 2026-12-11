@@ -45,6 +45,21 @@ def inside(path, top):
     return path == top or path.startswith(top if top == os.sep else top + os.sep)
 
 
+def nested_root(path, home):
+    """The root of another worktree nested inside `home` that holds `path` (a directory with a `.git` file, as every
+    linked worktree has), or None. Plain stat calls, no git: `.worktrees/<name>` inside a main checkout is a
+    supported layout, and a path there is not the main checkout's own."""
+    d = path if os.path.isdir(path) else os.path.dirname(path)
+    while d != home and inside(d, home):
+        if os.path.isfile(os.path.join(d, ".git")):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    return None
+
+
 def git(args, timeout=2):
     """stdout of `git --no-optional-locks <args>`, or None on any failure."""
     try:

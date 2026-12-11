@@ -59,7 +59,7 @@ A resumed worker keeps its conversation: in testing it remembered what it had do
 herdr agent get <name> | jq -r .result.agent.agent_status
 ```
 
-- `blocked`: a dialog is open. **Never answer it.** Tell the user what the worker is waiting for, and deliver after they have handled it.
+- `blocked`: a dialog is open. **Never answer it with your own choice.** Tell the user what the worker is waiting for (an answer they give you may be relayed exactly with `herdr pane send-keys`), and deliver after the dialog is handled.
 - `working`: wait for the current turn, so the follow-up becomes its own turn:
 
   ```bash

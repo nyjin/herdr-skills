@@ -52,21 +52,18 @@ def main():
     base.update(HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=os.path.join(tmp, "data"))
     worker = dict(base, HERDR_PW_WORKER="w1")
 
-    def post(cmd_text, sub, stdout_size=1000):
-        e = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "cwd": home, "session_id": "s",
-             "tool_use_id": "t", "duration_ms": 1500, "tool_input": {"command": cmd_text},
-             "tool_response": {"stdout": "a" * stdout_size, "stderr": "", "interrupted": False}}
+    def write(target, sub):
+        e = {"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": home, "session_id": "s",
+             "tool_use_id": "t", "tool_input": {"file_path": target, "content": "x"}}
         if sub:
             e.update(agent_id="a1", agent_type="general-purpose")
         return e
 
-    bash = command("PostToolUse", "Bash")
+    edit = command("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit")
     rows = [
-        ("main Bash Post, 1KB output (early exit)", ms(bash, post("ls", False), base), 40),
-        ("main Bash Post, 10MB output (early exit)", ms(bash, post("ls", False, 10_000_000), base, 7), 150),
-        ("subagent Bash Post, no path mentioned", ms(bash, post("ls -la", True), base), 80),
-        ("worker Bash Post, no path mentioned", ms(bash, post("make test", False), worker), 80),
-        ("subagent Bash Post, mentions a 3000-file worktree", ms(bash, post(f"cat {wt}/d1/f1.txt", True), base), 300),
+        ("main Write (early exit)", ms(edit, write(os.path.join(home, "f.txt"), False), base), 40),
+        ("subagent Write into its own worktree", ms(edit, write(os.path.join(home, "f.txt"), True), base), 150),
+        ("worker Write into another worktree", ms(edit, write(os.path.join(wt, "d1", "f.txt"), False), worker), 300),
         ("SessionStart, main session (once per start)",
          ms(command("SessionStart", None), {"hook_event_name": "SessionStart", "cwd": repo, "source": "startup"},
             base), 150),

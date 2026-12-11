@@ -3,7 +3,7 @@ Default worker brief template for herdr-parallel-worktree.
 
 - Copy this file and change section titles, order and guidance as you like. For locations and precedence, see the skill's references/brief-filling.md.
 - Guidance written as HTML comments is for filling only and is stripped from the final brief.
-- Reserved placeholders: {{name}} {{branch}} {{base}} {{summary}}
+- Reserved placeholders: {{name}} {{summary}}
 - The closing paragraph (commit, result report, no push) is always appended by the skill. Do not write it here.
 - Section titles and content may be in any language.
 -->
@@ -23,12 +23,7 @@ Delete this whole section if there is no material.
 <!--
 The steps the user gave, in order. Keep tool, command and skill names exactly as the user wrote them.
 If material must be read first (e.g. a ticket), make that the first step.
-If the user gave no steps, use the default:
-  1. Understand the relevant code
-  2. Implement
-  3. Verify, e.g. with tests
-  4. Commit
-If the user gave only some (e.g. "review before committing"), insert them at the right place in the default steps.
+Delete this whole section if the user gave no steps.
 -->
 
 ## Rules

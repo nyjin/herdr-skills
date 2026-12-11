@@ -6,7 +6,11 @@ Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-wo
 """
 import os
 import re
+import sys
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_skill_text import SKILL_MD, read, section  # noqa: E402
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAUSE = re.compile(r"confirmation question|step-0 confirmation|confirms once|confirming with the user|"
@@ -42,6 +46,11 @@ class NoPauseTest(unittest.TestCase):
         self.assertIn("- Ask the user anything before the workers start", text)
         self.assertIn("report in one message", text)
         self.assertIn("Template: default (say \"change the brief template\" to customize)", text)
+
+    def test_step_5_routes_handoffs_without_asking(self):
+        step5 = section(read(SKILL_MD), "5. Collect results")
+        self.assertIn("exactly as in step 0", step5)
+        self.assertNotIn("asking the user once", step5)
 
     def test_cleanup_still_waits_for_the_user(self):
         # Removing worktrees cannot be undone, so it keeps its go-ahead

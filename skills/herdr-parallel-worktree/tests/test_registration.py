@@ -23,11 +23,8 @@ class RegistrationTest(unittest.TestCase):
         ("PreToolUse", "Bash"): "pre-tool-use",
         ("PreToolUse", "EnterWorktree|Agent|Task"): "pre-tool-use",
         ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit"): "pre-tool-use-write",
-        ("PostToolUse", "Agent|Task|EnterWorktree|ExitWorktree|Skill"): "post-tool-use",
-        ("PostToolUse", "Bash"): "post-tool-use-bash",
-        ("PostToolUseFailure", "Bash"): "post-tool-use-failure",
+        ("PostToolUse", "Agent|Task|Skill"): "post-tool-use",
         ("SessionStart", None): "session-start",
-        ("UserPromptSubmit", None): "user-prompt-submit",
     }
 
     def test_every_command_is_guarded_and_names_its_argument(self):
@@ -46,11 +43,11 @@ class RegistrationTest(unittest.TestCase):
             ("Write|Edit|MultiEdit|NotebookEdit", None),
         ])
         self.assertEqual([g["matcher"] for g in self.hooks["PostToolUse"]],
-                         ["Agent|Task|EnterWorktree|ExitWorktree|Skill", "Bash"])
-        self.assertEqual([g["matcher"] for g in self.hooks["PostToolUseFailure"]], ["Bash"])
+                         ["Agent|Task|Skill"])
+        self.assertNotIn("PostToolUseFailure", self.hooks)
+        self.assertNotIn("UserPromptSubmit", self.hooks)
         # no matcher: every start (startup, resume, clear, compact) restates the role
         self.assertEqual([g.get("matcher") for g in self.hooks["SessionStart"]], [None])
-        self.assertEqual([g.get("matcher") for g in self.hooks["UserPromptSubmit"]], [None])
 
     def test_route_accepts_exactly_the_registered_arguments(self):
         import importlib.util
@@ -59,8 +56,7 @@ class RegistrationTest(unittest.TestCase):
         route = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(route)
         self.assertEqual(set(route.ALL_ARGS), set(self.ARGS.values()))
-        self.assertEqual(set(route.NON_MAIN_ARGS),
-                         {"pre-tool-use-write", "post-tool-use-bash", "post-tool-use-failure"})
+        self.assertEqual(set(route.NON_MAIN_ARGS), {"pre-tool-use-write"})
 
     def test_manage_marker_still_finds_every_group(self):
         # strip_ours() finds our groups by MARK ("herdr-parallel-worktree/scripts/hooks/route.py"), so use a

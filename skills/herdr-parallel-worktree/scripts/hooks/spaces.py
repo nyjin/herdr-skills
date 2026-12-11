@@ -1,5 +1,5 @@
-"""Which herdr space a worktree of a repository belongs under. The one place this rule lives: scripts/place.py
-(workers) and route.py (a worktree the main session made with EnterWorktree) both ask here.
+"""Which herdr space a worktree of a repository belongs under. The one place this rule lives: scripts/place.py asks
+here for every worker.
 
 A space counts only when `herdr worktree create --workspace <it>` (or `worktree open`) would make the worktree in
 this repository. herdr takes the repository from the space's binding (`workspace get`: `worktree`) and refuses a

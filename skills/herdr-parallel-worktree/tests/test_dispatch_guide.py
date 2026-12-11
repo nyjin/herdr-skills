@@ -1,5 +1,5 @@
 """The guide the dispatch hooks point to (references/dispatch.md): it exists where route.GUIDE says, names the
-contract (tab names, shared folder, finalize-brief options, pull-based waiting, what was not verified), shows only
+contract (tab names, shared folder, finalize-brief options, pull-based waiting), shows only
 one tab-to-tab send (fix -> re-review), and every finalize-brief option it uses exists.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
@@ -67,9 +67,18 @@ class DispatchGuideTest(unittest.TestCase):
     def test_names_the_contract(self):
         text = read_guide()
         for word in ("<plan>-impl", "<plan>-rev", "$BRIEFS/<plan>/", "finalize-brief.py", "--outside", "--then",
-                     "--role", "agent wait", "run_in_background", "Not verified", "agent_blocked"):
+                     "--role", "agent wait", "run_in_background"):
             with self.subTest(word=word):
                 self.assertIn(word, text)
+
+    def test_guide_names_exactly_the_agents_the_hook_lets_through(self):
+        hooks_md = os.path.join(SKILL_DIR, "references", "hooks.md")
+        for path in (GUIDE, hooks_md):
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            for kind in route.READ_ONLY_AGENTS:
+                self.assertIn(f"`{kind}`", text, path)
+        self.assertNotIn("research)", read_guide())
 
     def test_only_one_direct_hop(self):
         # Prose may name `herdr agent prompt` (never send to the orchestrator's pane); code shows only the hop
