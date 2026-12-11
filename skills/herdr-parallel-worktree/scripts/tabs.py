@@ -3,9 +3,9 @@
 
 runs.json keeps its meaning (worktree workers, for cleanup and resume); this registry holds what send.py and the
 turn-end reports need for every tab, worktree or not: {name, agent, model, effort, mode ("worktree" | "dir" |
-"tab-of"), pane, tab, home (the worktree or directory), result_path, started_at (ms), marker_until (ms),
-session, hooks_live}. `session` and `hooks_live` stay None until the worker's SessionStart hook takes the start
-marker (take_marker) while start.py waits for it.
+"tab-of"), pane, tab, workspace, placement, root (the checkout a worktree worker started from), home (the worktree
+or directory), result_path, started_at (ms), marker_until (ms), session, hooks_live}. `session` and `hooks_live`
+stay None until the worker's SessionStart hook takes the start marker (take_marker) while start.py waits for it.
 
 Writes hold an exclusive flock on agents.json.lock and replace the file atomically, so concurrent starts and
 hooks never lose each other's entries. DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/

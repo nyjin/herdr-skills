@@ -251,7 +251,7 @@ class SkillTextTest(unittest.TestCase):
                     self.assertNotIn("--add-dir", line)
                     self.assertTrue(ADD_BLOCK in text or "with `ADD` set as step 3 sets it" in line, line)
             self.assertEqual(text.count("ADD=(--add-dir"), text.count(ADD_BLOCK), os.path.basename(path))
-        self.assertGreaterEqual(len(starts), 3, starts)
+        self.assertGreaterEqual(len(starts), 2, starts)
         for path in (SKILL_MD, RESUME):
             self.assertIn(ADD_BLOCK, read(path), os.path.basename(path))
 

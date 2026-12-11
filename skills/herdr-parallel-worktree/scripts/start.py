@@ -5,14 +5,21 @@ Usage:
   start.py --name N --summary S --brief FILE [--agent A] [--model M] [--effort E] [--arg=X]...
            [--role R] [--outside PATH REASON]... [--then FILE] [--draft FILE]
            ( --root ROOT --branch B (--base C | --existing) [--path P] [--from-branch F] [--trust-repository]
-           | --dir DIR )
+             [--label L]
+           | --dir DIR | --tab-of WORKER | --replace )
 
 Modes:
   --root ...   a new worker with a worktree (SKILL.md steps 1-3), recorded in runs.json for cleanup and resume.
                ROOT is the checkout the worker starts from (the session's checkout, or the main checkout):
                --base resolves there (HEAD is its HEAD) and --from-branch defaults to its branch, or the base
-               commit on a detached HEAD. A relative --path resolves against ROOT's top level.
+               commit on a detached HEAD. A relative --path resolves against ROOT's top level. --label names a
+               workspace herdr makes for the worktree (default N; a dispatch plan's <plan> for <plan>-impl).
   --dir DIR    a worker without a worktree, working in DIR (outside git or ignored by it); not in runs.json.
+  --tab-of W   another tab in recorded worker W's workspace and worktree (a dispatch plan's <plan>-rev): no
+               placement, no first-tab reuse, not in runs.json.
+  --replace    a fresh tab in place of the recorded tab named N (a fresh <plan>-impl), in the same workspace and
+               worktree: the new tab first, then the old one closed (so the workspace never loses its last tab and
+               the agent name is free), then the agent started and `runs.py relocate` when N is in runs.json.
 
 What it does, in order. Every check that can fail runs before anything is made: the config, the name, the brief
 (finalized once on a copy), and a name an open run already holds.
@@ -107,14 +114,34 @@ def git(cwd, *args):
     return run(["git", "-C", cwd, *args])
 
 
-def finalize(brief, a, home, branch=None):
+def finalize(brief, a, home, branch=None, workdir=False):
     args = [sys.executable, script("finalize-brief.py"), brief]
-    args += ["--worktree", home, "--branch", branch] if branch else ["--workdir", home]
+    if workdir:
+        args += ["--workdir", home]
+    else:
+        args += ["--worktree", home] + (["--branch", branch] if branch else [])
     args += ["--role", a.role] if a.role else []
     for path, reason in a.outside or []:
         args += ["--outside", path, reason]
     args += ["--then", a.then] if a.then else []
     return run(args)
+
+
+def recorded_tab(name):
+    entry = tabs.get(name)
+    if not entry:
+        raise Failed(f"no tab named {name} is recorded in {tabs.registry_path()}")
+    if not entry.get("workspace"):   # recorded before the workspace was kept: ask herdr
+        info, _ = herdr("pane", "get", entry.get("pane") or "")
+        entry["workspace"] = ((info or {}).get("pane") or {}).get("workspace_id")
+        if not entry["workspace"]:
+            raise Failed(f"cannot tell the workspace of {name}: its pane {entry.get('pane')} is gone")
+    return entry
+
+
+def home_branch(home):
+    rc, branch, _ = git(home, "symbolic-ref", "--short", "-q", "HEAD")
+    return branch if rc == 0 and branch else None
 
 
 def precheck(a, cfg):
@@ -126,9 +153,11 @@ def precheck(a, cfg):
     with tempfile.TemporaryDirectory() as d:
         copy = os.path.join(d, "brief.md")
         shutil.copyfile(a.brief, copy)
-        rc, _, err = finalize(copy, a, a.dir or "/pending-worktree", None if a.dir else (a.branch or "pending"))
+        rc, _, err = finalize(copy, a, a.dir or "/pending-worktree", a.branch, workdir=bool(a.dir))
         if rc != 0:
             raise Failed(err.replace(copy, a.brief))
+    if a.tab_of or a.replace:
+        return
     if a.dir:
         if not os.path.isdir(a.dir):
             raise Failed(f"--dir must be an existing directory: {a.dir}")
@@ -162,10 +191,20 @@ def resolve_source(a):
 
 
 def place(a, base):
+    if a.tab_of or a.replace:
+        entry = recorded_tab(a.tab_of or a.name)
+        a.old_tab = entry if a.replace else None
+        if a.replace and entry.get("mode") == "dir":
+            a.dir = entry["home"]
+        else:
+            a.branch = home_branch(entry["home"])
+        return {"placement": "tab-of" if a.tab_of else entry.get("placement"), "space": entry["workspace"],
+                "workspace": entry["workspace"], "why": "beside " + (a.tab_of or a.name), "since": now_ms(),
+                "worktree": entry["home"], "root": entry.get("root"), "mode": entry.get("mode")}
     if a.dir:
         args = ["where", "--dir", a.dir]
     else:
-        args = ["worktree", "--root", a.root, "--name", a.name, "--branch", a.branch]
+        args = ["worktree", "--root", a.root, "--name", a.label or a.name, "--branch", a.branch]
         args += ["--existing"] if a.existing else ["--base", base]
         args += ["--path", a.path] if a.path else []
         args += ["--trust-repository"] if a.trust_repository else []
@@ -253,6 +292,8 @@ def main(argv=None):
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--root", help="worktree mode: the checkout the worker starts from")
     mode.add_argument("--dir", help="a worker without a worktree, working in DIR")
+    mode.add_argument("--tab-of", metavar="WORKER", help="another tab in that recorded worker's worktree")
+    mode.add_argument("--replace", action="store_true", help="a fresh tab in place of the recorded tab --name")
     p.add_argument("--branch")
     base = p.add_mutually_exclusive_group()
     base.add_argument("--base", help="the commit the new branch starts from (HEAD: ROOT's HEAD)")
@@ -260,11 +301,13 @@ def main(argv=None):
     p.add_argument("--path", help="the worktree path from the repository's convention")
     p.add_argument("--from-branch")
     p.add_argument("--trust-repository", action="store_true", help="passed to herdr; only after the user checked")
+    p.add_argument("--label", help="the label of a workspace herdr makes for the worktree (default: --name)")
     a = p.parse_args(argv)
     if a.root and not (a.branch and (a.base or a.existing)):
         p.error("--root needs --branch and --base or --existing")
-    if a.dir and (a.branch or a.base or a.existing or a.path or a.from_branch or a.trust_repository):
-        p.error("--dir takes none of --branch, --base, --existing, --path, --from-branch, --trust-repository")
+    if not a.root and (a.branch or a.base or a.existing or a.path or a.from_branch or a.trust_repository or a.label):
+        p.error("--branch, --base, --existing, --path, --from-branch, --trust-repository and --label go with --root "
+                "only")
     if a.dir:
         a.dir = os.path.abspath(a.dir)
     a.brief = os.path.abspath(a.brief)
@@ -279,19 +322,20 @@ def main(argv=None):
         model = a.model or cfg["agents"][agent]["model"]
         effort = a.effort or cfg["agents"][agent]["effort"]
         precheck(a, cfg)
-        base, from_branch = (None, None) if a.dir else resolve_source(a)
+        base, from_branch = resolve_source(a) if a.root else (None, None)
 
         placed = place(a, base)
+        mode = ("tab-of" if a.tab_of else placed["mode"] if a.replace else "dir" if a.dir else "worktree")
         home = a.dir if a.dir else placed["worktree"]
-        if not a.dir:
+        if a.root:
             made.append(f"worktree {home} (branch {a.branch})")
-        rc, _, err = finalize(a.brief, a, home, None if a.dir else a.branch)
+        rc, _, err = finalize(a.brief, a, home, a.branch, workdir=bool(a.dir))
         if rc != 0:
             raise Failed(err)
         if a.draft and os.path.exists(a.draft):
             os.remove(a.draft)
         trusted = False
-        if agent == "agy" and not a.dir:   # a worktree this call has just made (place.py never reuses one)
+        if agent == "agy" and a.root:   # a worktree this call has just made (place.py never reuses one)
             try:
                 trusted = agy_trust.add(home)
             except (agy_trust.AgyTrustError, OSError) as e:
@@ -299,13 +343,15 @@ def main(argv=None):
             if trusted:
                 made.append(f"agy trust for {home} in {agy_trust.settings_path()}")
         try:
-            pane = open_tab(a, placed, home, reuse_root=not a.dir)
+            pane = open_tab(a, placed, home, reuse_root=bool(a.root))
         except Failed:
             if trusted:
                 agy_trust.remove(home)
                 made.pop()
             raise
         made.append(f"tab {pane['tab']}")
+        if a.replace and a.old_tab.get("tab") and a.old_tab["tab"] != pane["tab"]:
+            herdr("tab", "close", a.old_tab["tab"])   # only once the new tab exists
         show_brief(pane["pane"], a.brief)
 
         line = f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it."
@@ -315,7 +361,16 @@ def main(argv=None):
         status, dialog = start_agent(a, agent, pane["pane"], argv_)
 
         recorded = []
-        if not a.dir:
+        if a.replace and mode == "worktree":
+            root = placed.get("root") or home
+            rc, out, _ = run([sys.executable, script("runs.py"), "show", "--root", root, "--name", a.name])
+            if rc == 0 and any(r.get("state") == "open" for r in json.loads(out or "[]")):
+                rc, _, err = run([sys.executable, script("runs.py"), "relocate", "--root", root, "--name", a.name,
+                                  "--workspace", placed["workspace"], "--pane", pane["pane"]])
+                if rc != 0:
+                    raise Failed(f"runs.py relocate failed: {err}")
+                recorded.append("runs.json")
+        if a.root:
             rec = [sys.executable, script("runs.py"), "add", "--name", a.name, "--root", a.root,
                    "--branch", a.branch, "--base", base, "--from-branch", from_branch,
                    "--worktree", home, "--workspace", placed["workspace"], "--pane", pane["pane"],
@@ -327,10 +382,11 @@ def main(argv=None):
             if rc != 0:
                 raise Failed(f"runs.py add failed: {err}")
             recorded.append("runs.json")
-        tabs.record({"name": a.name, "agent": agent, "model": model, "effort": effort,
-                     "mode": "dir" if a.dir else "worktree", "pane": pane["pane"], "tab": pane["tab"],
-                     "home": home, "result_path": None, "started_at": now_ms(), "marker_until": None,
-                     "session": None, "hooks_live": None})
+        tabs.record({"name": a.name, "agent": agent, "model": model, "effort": effort, "mode": mode,
+                     "pane": pane["pane"], "tab": pane["tab"], "workspace": placed["workspace"],
+                     "placement": placed.get("placement"), "root": a.root or placed.get("root"), "home": home,
+                     "result_path": None, "started_at": now_ms(), "marker_until": None, "session": None,
+                     "hooks_live": None})
         recorded.append("agents.json")
     except Failed as e:
         print(str(e), file=sys.stderr)
@@ -338,7 +394,7 @@ def main(argv=None):
             print("Left in place: " + "; ".join(made) + ".", file=sys.stderr)
         return 1
 
-    out = {"name": a.name, "agent": agent, "model": model, "effort": effort, "mode": "dir" if a.dir else "worktree",
+    out = {"name": a.name, "agent": agent, "model": model, "effort": effort, "mode": mode,
            "placement": placed["placement"], "space": placed.get("space"), "workspace": placed["workspace"],
            "why": placed.get("why"), "tab": pane["tab"], "pane": pane["pane"], "home": home,
            "branch": a.branch, "base": base, "brief": a.brief,

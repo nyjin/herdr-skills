@@ -4,7 +4,7 @@ Inside herdr, each agent another skill hands a task to runs as a herdr tab the u
 
 ## 1. When this applies
 
-- A hook stopped your first per-task `Agent` dispatch in this session and saved it to `$BRIEFS/dispatch-<session>-<time>.md`: `subagent_type`, `model` and `description` lines, and the prompt under `## Prompt`. Start the tab from it (sections 2–4), then carry on with the user's request where you were. Delete the `dispatch-*.md` draft once the tab's brief is written; drafts otherwise accumulate in `$BRIEFS`.
+- A hook stopped your first per-task `Agent` dispatch in this session and saved it to `$BRIEFS/dispatch-<session>-<time>.md`: `subagent_type`, `model` and `description` lines, and the prompt under `## Prompt`. Start the tab from it (sections 2–4), then carry on with the user's request where you were. Pass the draft to that tab's `start.py` as `--draft <path>`: it deletes the draft once the brief is finalized, so drafts do not accumulate in `$BRIEFS`.
 - A note said a skill that dispatches an agent per task was loaded (for example `superpowers:subagent-driven-development`). At its first dispatch, start the tab instead of calling `Agent`.
 - Any other skill, inside herdr, tells you to dispatch, resume or message an agent for a task: an implementer, a reviewer, a fixer, a final reviewer.
 
@@ -16,19 +16,17 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
 
 `<plan>` is a short name for the plan: SKILL.md's name rule, at most 27 characters so `<plan>-impl` still fits.
 
-- **One worktree per plan**, made with SKILL.md steps 1–3 (after step 0's checks), with section 4's brief in place of step 2's template: `<plan>` as step 1's `--name`, and as `--branch` a new branch for `<plan>`, named by the repository's convention and based on the current `HEAD` (step 1's `BASE`). Step 1's `scripts/place.py` decides its place: a `<plan>` workspace under the repository's space, or, when herdr shows no space for the repository (or only one bound to another repository), no workspace at all; then `W` is this session's space and both role tabs below open there (cleanup judges and closes both: `references/cleanup.md` step 3). The branch you are on stays as it is: it is what `FROM_BRANCH` records and what the work merges back to. Every task's commits stack on the new branch. When the other skill asks for an isolated worktree for the plan, this is it.
-- **Implementer tab `<plan>-impl`**: step 3 with `<plan>-impl` as the name, recorded with `runs.py add --name <plan>-impl`.
+- **One worktree per plan**, made with SKILL.md steps 1–3 (after step 0's checks) when the implementer tab starts, with section 4's brief in place of step 2's template: `start.py --name <plan>-impl --label <plan>`, and as `--branch` a new branch for `<plan>`, named by the repository's convention and based on the current `HEAD`. `scripts/place.py`, which `start.py` runs, decides its place: a `<plan>` workspace under the repository's space, or, when herdr shows no space for the repository (or only one bound to another repository), no workspace at all; then `W` is this session's space and both role tabs below open there (cleanup judges and closes both: `references/cleanup.md` step 3). The branch you are on stays as it is: it is what `FROM_BRANCH` records and what the work merges back to. Every task's commits stack on the new branch. When the other skill asks for an isolated worktree for the plan, this is it.
+- **Implementer tab `<plan>-impl`**: the tab `start.py` opens in that worktree, recorded in `runs.json` as `<plan>-impl`.
 - **Reviewer tab `<plan>-rev`**, in the same workspace and worktree, started at the first review:
 
   ```bash
-  SINCE="$(python3 -c 'import time; print(int(time.time() * 1000))')"
-  PANE="$(python3 "<skill directory>/scripts/worker-pane.py" --workspace "$W" --worktree "$WT" --name <plan>-rev --since "$SINCE")"
-  P="$(printf '%s' "$PANE" | jq -r .pane)"
+  python3 "<skill directory>/scripts/start.py" --tab-of <plan>-impl --name <plan>-rev --summary "<the dispatch's description>" --brief "<brief>" --role "reviewer of plan <plan>" --outside "$BRIEFS/<plan>" "shared review folder"
   ```
 
-  No `--root-tab`/`--root-pane` here, nor for a fresh implementer below: the workspace is already in use, so only step 3's first tab of a new workspace may be reused. Then the rest of SKILL.md step 3 with `<plan>-rev` as the name. Do not record it with `runs.py add`: the worktree is `<plan>-impl`'s. Re-reviews go to this tab too.
+  `--tab-of` takes the workspace and worktree from `<plan>-impl`'s record: no placement, no reuse of the workspace's first tab (it is in use), and no `runs.json` record (the worktree is `<plan>-impl`'s). Handle its exit codes as SKILL.md step 3 says. Re-reviews go to this tab too.
 - **The reviewer tab cannot write in the implementer's worktree**: the hooks stop its `Write`/`Edit` there. It writes its verdicts in `$BRIEFS/<plan>/`.
-- **A model the dispatch names** goes to that tab's claude, in step 3's `agent start`: `-- "${ARGS[@]}" --model <model> "${ADD[@]}" -- "$LINE"`, with `ADD` set as step 3 sets it.
+- **A model or effort the dispatch names** goes to that tab: `--model <model>` (and `--effort <effort>`) on its `start.py` call.
 
 | The other skill says | You do |
 |---|---|
@@ -39,17 +37,13 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
 | send findings back to the implementer, or resume it to fix | a follow-up to `<plan>-impl` that hands over the re-review (section 5) |
 | dispatch a fresh implementer (for example a stronger model) | a new `<plan>-impl` tab in place of the old one (below) |
 
-A fresh implementer keeps the name `<plan>-impl`, so the hooks and the reviewer tab still know it. Open a new tab with the same name in the same workspace, then close the old one (its pane is in `runs.py show --root "$ROOT" --name <plan>-impl`). In this order the workspace never loses its last tab: the old tab may be the workspace's first tab, which step 3 reuses when no plugin reacted, and before the first review it is the only one.
+A fresh implementer keeps the name `<plan>-impl`, so the hooks and the reviewer tab still know it. Start it with `--replace`, with the requested `--model` (above) and a new brief (section 4) whose instructions are the new dispatch's prompt plus the path of the previous implementer's report:
 
 ```bash
-OLD_TAB="$(herdr pane get <old pane> | jq -r .result.pane.tab_id)"
-SINCE="$(python3 -c 'import time; print(int(time.time() * 1000))')"
-PANE="$(python3 "<skill directory>/scripts/worker-pane.py" --workspace "$W" --worktree "$WT" --name <plan>-impl --since "$SINCE")"
-P="$(printf '%s' "$PANE" | jq -r '.pane // empty')"
-[ -n "$P" ] && herdr tab close "$OLD_TAB"   # only once the new tab exists
+python3 "<skill directory>/scripts/start.py" --replace --name <plan>-impl --summary "<the dispatch's description>" --brief "<brief>" --role "implementer of plan <plan>" --outside "$BRIEFS/<plan>" "shared review folder" --model <model>
 ```
 
-Start claude there as in SKILL.md step 3, with the requested `--model` (above), and a new brief (section 4) whose instructions are the new dispatch's prompt plus the path of the previous implementer's report. Then record where it is: `runs.py relocate --root "$ROOT" --name <plan>-impl --workspace "$W" --pane "$P"`. The old conversation is no longer on screen, but its report stays in `$BRIEFS/<plan>/` (and its transcript on disk).
+It opens the new tab in the same workspace and worktree first, then closes the old one, so the workspace never loses its last tab (the old tab may be the workspace's first, and before the first review it is the only one), then starts the agent and moves the `runs.json` record to the new tab. The old conversation is no longer on screen, but its report stays in `$BRIEFS/<plan>/` (and its transcript on disk).
 
 ## 3. Files
 
@@ -71,21 +65,12 @@ Shell variables do not survive between Bash calls: set `BRIEFS` again in each ca
 `<tab>` is the tab's name (`<plan>-impl`, `<plan>-rev`). Its first brief is `$BRIEFS/<tab>-$(date +%Y%m%d-%H%M%S).md`; later work for it is a follow-up, `$BRIEFS/<tab>-followup-$(date +%Y%m%d-%H%M%S).md` (`deliver.md` step 2). Keep these names: the hooks find a tab's outside paths by them.
 
 - **Instructions**: the dispatch's prompt, verbatim: the draft's `## Prompt` text, or the prompt the other skill gave you. Write it with the Write tool under the title `# [<tab>] <the dispatch's description>`. No template: the prompt already is the instructions. Change or add only report and verdict paths (section 3). The reviewer tab's first brief also gets the section in section 5.
-- **Environment**: finalize with the tab's role, worktree, branch and the shared folder. When the task writes in another repository, add `--outside <absolute path> "<why>"` for each such path; without it, the hooks stop that write.
-
-  ```bash
-  BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-parallel-worktree/briefs"
-  python3 "<skill directory>/scripts/finalize-brief.py" "<brief>" \
-    --role "<implementer or reviewer> of plan <plan>" --worktree "<WT>" --branch <branch> \
-    --outside "$BRIEFS/<plan>" "shared review folder"
-  ```
-
-  On failure, fix the reported lines and run it again.
+- **Environment**: `start.py` finalizes the first brief with the tab's worktree and branch, and with what you pass: `--role "<implementer or reviewer> of plan <plan>"` and `--outside "$BRIEFS/<plan>" "shared review folder"`. When the task writes in another repository, add `--outside <absolute path> "<why>"` for each such path; without it, the hooks stop that write. On failure it starts nothing and names the lines to fix. A follow-up is finalized with `finalize-brief.py` (`deliver.md` step 2).
 - **On completion**: `--then FILE` only for a fix that hands over the re-review (section 5). Without it the tab ends with its `## Result` and you pick it up (section 6); that is the default.
 
 ## 5. The one direct hop
 
-Fix → re-review is the only step a tab hands to another tab itself. Every other step comes back to you (section 6).
+Fix → re-review is the only step a tab hands to another tab itself. Every other step comes back to you (section 6). A hop sent to a tab that is working joins its current turn (measured): the tab takes the request into the turn it is in, with one reply covering both, not as a turn of its own.
 
 When a review finds issues, send the fix to `<plan>-impl` as a follow-up (`deliver.md` steps 2, 4 and 5): the other skill's fix prompt, or the verdict file to fix, with the spec path and the test command. Write the text below to `$BRIEFS/<plan>/then-<n>.md` with the Write tool, and finalize the follow-up with it. The file must not contain `#` or `##` heading lines: `finalize-brief.py` replaces sections by heading, so a heading inside `--then` duplicates on a rerun.
 

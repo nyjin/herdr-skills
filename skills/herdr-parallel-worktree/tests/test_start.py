@@ -166,6 +166,35 @@ class StartTest(unittest.TestCase):
         _, _ = self.start("a", expect=1)   # an open run already holds the name
         self.assertEqual(len(self.calls("worktree", "create")), 1)
 
+    def test_tab_of_opens_beside_the_worker(self):
+        impl, _ = self.start("p-impl")
+        before = self.runs("p-impl")
+        rev, brief = self.start("p-rev", "--tab-of", "p-impl", worktree=False)
+        self.assertEqual((rev["mode"], rev["workspace"], rev["home"], rev["branch"]),
+                         ("tab-of", impl["workspace"], impl["home"], "b-p-impl"))
+        self.assertEqual(self.calls("tab", "create")[-1][self.calls("tab", "create")[-1].index("--workspace") + 1],
+                         impl["workspace"])
+        self.assertEqual(self.runs("p-impl"), before)
+        self.assertEqual(self.runs("p-rev"), [])
+        self.assertEqual(self.registry()["p-rev"]["mode"], "tab-of")
+        with open(brief) as f:
+            self.assertIn(f"- Worktree: `{impl['home']}` (branch `b-p-impl`)", f.read())
+
+    def test_replace_opens_new_then_closes_old(self):
+        old, _ = self.start("p-impl")
+        new, _ = self.start("p-impl", "--replace", "--model", "fable", worktree=False)
+        self.assertNotEqual(new["pane"], old["pane"])
+        self.assertEqual((new["workspace"], new["home"]), (old["workspace"], old["home"]))
+        calls = fake_herdr.calls(self.fake)
+        created = max(i for i, c in enumerate(calls) if c[:2] == ["tab", "create"])
+        closed = calls.index(["tab", "close", old["tab"]])
+        self.assertLess(created, closed)
+        self.assertLess(closed, max(i for i, c in enumerate(calls) if c[:2] == ["agent", "start"]))
+        run = self.runs("p-impl")
+        self.assertEqual((len(run), run[0]["pane"]), (1, new["pane"]))
+        self.assertEqual(self.registry()["p-impl"]["pane"], new["pane"])
+        self.assertEqual(self.registry()["p-impl"]["model"], "fable")
+
 
 if __name__ == "__main__":
     unittest.main()

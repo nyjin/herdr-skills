@@ -118,7 +118,7 @@ def main():
         reply({"result": {"tab": {"tab_id": f"{wid}:t{n + 1}"}, "root_pane": {"pane_id": f"{wid}:p{n + 1}"}}})
     if args[:2] == ["pane", "process-info"]:
         reply({"result": {"process_info": {"shell_pid": 1, "foreground_process_group_id": 1}}})
-    if args[:2] in (["pane", "run"], ["agent", "rename"], ["pane", "wait-output"]):
+    if args[:2] in (["pane", "run"], ["agent", "rename"], ["pane", "wait-output"], ["tab", "close"]):
         reply({"result": {"type": "ok"}})
     if args[:2] == ["pane", "get"]:
         reply({"result": {"pane": {"pane_id": args[2] if len(args) > 2 else "",

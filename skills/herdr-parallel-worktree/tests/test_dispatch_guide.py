@@ -24,7 +24,7 @@ FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 # A line that runs `herdr agent prompt`: indentation, an inline-code backtick or a shell `$ ` may come first
 SEND = re.compile(r"^[\s`$]*herdr agent prompt\b")
 OPTION = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
-FINALIZE_OPTIONS = ("--role", "--worktree", "--branch", "--outside", "--then")
+FINALIZE_OPTIONS = ("--role", "--outside", "--then")   # --worktree and --branch: start.py writes them
 
 
 def read_guide():
