@@ -12,6 +12,9 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_REPO_KEY  the repo_key `workspace get` reports for any workspace, and `worktree list` for the repository
   FAKE_HERDR_SOURCE_WS the space `worktree list` says herdr knows for the repository (unset: none)
   FAKE_HERDR_REPO      the repository `worktree create` uses when called without --cwd (e.g. with --workspace)
+  FAKE_HERDR_AGENT_START  how `agent start` answers: unset `working`; `idle`, `done` or `blocked` as its status;
+                       `timeout`, `agent_not_ready` or `agent_pane_busy` as herdr's error code
+  FAKE_HERDR_PANE_STATUS  the agent_status `pane get` reports (default working)
 
 Install it as `herdr` on PATH with fake_herdr.install(bin_dir).
 """
@@ -118,12 +121,16 @@ def main():
     if args[:2] in (["pane", "run"], ["agent", "rename"], ["pane", "wait-output"]):
         reply({"result": {"type": "ok"}})
     if args[:2] == ["pane", "get"]:
-        reply({"result": {"pane": {"pane_id": args[2] if len(args) > 2 else "", "agent_status": "working",
+        reply({"result": {"pane": {"pane_id": args[2] if len(args) > 2 else "",
+                                   "agent_status": os.environ.get("FAKE_HERDR_PANE_STATUS", "working"),
                                    "agent": "claude", "session_id": "fake-session"}}})
     if args[:2] == ["pane", "read"]:
         reply({"result": {"text": "Commit your work. Do not push or open a pull request.\n$ "}})
     if args[:2] == ["agent", "start"]:
-        reply({"result": {"type": "agent_started", "status": "working"}})
+        how = os.environ.get("FAKE_HERDR_AGENT_START", "working")
+        if how in ("timeout", "agent_not_ready", "agent_pane_busy"):
+            reply({"error": {"code": how, "message": f"fake herdr: {how}"}}, 1)
+        reply({"result": {"type": "agent_started", "status": how}})
     if args[:2] == ["agent", "wait"]:
         reply({"result": {"status": "done"}})
     if args[:2] == ["agent", "read"]:

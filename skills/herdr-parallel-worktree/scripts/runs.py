@@ -18,7 +18,8 @@ Usage:
   runs.py root --path P                   the repository P belongs to: {"root": its main checkout, "checkout": the
                                           checkout P is in (git rev-parse --show-toplevel)}
   runs.py add --name N --root ROOT --branch B --base SHA --from-branch FB --worktree WT --workspace W --pane P
-              --placement workspace|tab [--brief PATH] [--summary TEXT]
+              --placement workspace|tab [--brief PATH] [--summary TEXT] [--agent A] [--model M] [--effort E]
+              [--agy-trusted]                 scripts/start.py records each worktree worker this way
   runs.py scan (--root ROOT | --all) [--fetch]
                                           every open run of ROOT (or of every repository): where its work stands,
                                           cleanable or what blocks it (JSON), sorted by status: done, working,
@@ -203,10 +204,13 @@ def cmd_add(a):
     runs.append({
         "name": a.name, "root": root, "branch": a.branch, "base": a.base, "from_branch": a.from_branch,
         "worktree": a.worktree, "workspace": a.workspace, "pane": a.pane, "placement": a.placement,
-        "brief": a.brief, "summary": a.summary, **session_fields(current_session(a.pane)), "state": "open",
+        "brief": a.brief, "summary": a.summary, **session_fields(current_session(a.pane)),
+        "model": a.model, "effort": a.effort, "agy_trusted": a.agy_trusted, "state": "open",
         "created_at": now(),
         "cleaned_at": None,
     })
+    if a.agent:   # start.py knows the agent it started; herdr may not report one yet (codex reports no session)
+        runs[-1]["agent"] = a.agent
     save(runs)
     print(json.dumps(runs[-1], ensure_ascii=False))
 
@@ -810,6 +814,8 @@ def main():
     s.add_argument("--placement", choices=PLACEMENTS, required=True)   # place.py's output; no default to fall back on
     s.add_argument("--brief")
     s.add_argument("--summary")   # the one-line task summary of SKILL.md step 3 (the brief's title)
+    s.add_argument("--agent"); s.add_argument("--model"); s.add_argument("--effort")   # what start.py started
+    s.add_argument("--agy-trusted", action="store_true")   # start.py added the worktree to agy's trusted workspaces
     s = sub.add_parser("scan")
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--root")
