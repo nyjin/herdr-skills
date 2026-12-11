@@ -4,7 +4,7 @@
 Usage:
   agents.py check-config     validate DATA_DIR/config.json; on the first run (no file) write the built-in defaults.
                              Prints {"config": path, "first_run": bool}; an invalid file exits 1 with the reason.
-  agents.py argv --agent A [--model M] [--effort E] [--arg=X]... [--add-dir D] [--first-line L]
+  agents.py argv --agent A [--model M] [--effort E] [--arg=X]... [--first-line L]
                              the arguments that follow `--` in `herdr agent start ... --kind A`, as a JSON list.
                              --arg (repeatable) replaces the agent's configured args for this call; write it as
                              --arg=VALUE, since a value starting with "-" is otherwise read as an option.
@@ -21,14 +21,11 @@ passes (--model, --effort, --arg) replaces the configured one for that worker on
 
 How each agent is started (the measurements are in the design doc, sections 5.5 and 6):
 
-- claude: ARGS [--model M] [--effort E] [--add-dir BRIEFS] -- LINE. The brief lives in BRIEFS, outside the
-  worktree, and so do the reports a dispatched worker writes there; --add-dir lets the worker read and write
-  there whatever its permission settings. Arguments that bypass permissions (--dangerously-skip-permissions,
-  --permission-mode bypassPermissions or --permission-mode=bypassPermissions) reach BRIEFS without it, and for
-  them --add-dir only adds a stop: Claude Code asks whether to trust a directory added with --add-dir that
-  workspace trust does not cover, bypassing does not skip that question, and its default answer, "No, exit",
-  closes the worker. So --add-dir is left out under bypass. The `--` ends --add-dir's list of values, or the
-  first line would be swallowed as another directory.
+- claude: ARGS [--model M] [--effort E] [--settings FILE] -- LINE. No --add-dir, although the brief lives outside
+  the worktree: Claude Code asks whether to trust a folder added with --add-dir that it has never trusted (default
+  answer "No, exit"; bypassing does not skip it), and herdr reports that dialog as `idle` (live check, 2026-12-12).
+  In auto mode claude reads the brief and writes reports outside its workspace without asking, and bypassing
+  arguments reach them anyway. An --arg the orchestrator passes still goes through as given.
 - codex: ARGS [-m M] [-c model_reasoning_effort=E] LINE. Never --add-dir: --approve-for-me already reads a brief
   outside the workspace without asking.
 - agy: ARGS [--model M] [--effort E] -i LINE. Never --add-dir: the added folder becomes agy's first workspace
@@ -45,11 +42,6 @@ DEFAULT_CONFIG = {"agents": {a: {"args": list(DEFAULT_ARGS[a])} for a in AGENTS}
                   "hooks": "on"}
 TOP_KEYS = ("agents", "defaultAgent", "hooks", "dispatchSkills", "workerArgs")
 AGENT_KEYS = ("args", "model", "effort")
-BYPASS = {
-    "claude": ("--dangerously-skip-permissions", "--permission-mode=bypassPermissions"),
-    "codex": ("--yolo", "--dangerously-bypass-approvals-and-sandbox"),
-    "agy": ("--dangerously-skip-permissions",),
-}
 
 
 class ConfigError(ValueError):
@@ -63,10 +55,6 @@ def data_dir(env=os.environ):
 
 def config_path(env=os.environ):
     return os.path.join(data_dir(env), "config.json")
-
-
-def briefs_dir(env=os.environ):
-    return os.path.join(data_dir(env), "briefs")
 
 
 def _strings(value, key):
@@ -130,15 +118,7 @@ def load_config(path):
     return out
 
 
-def bypasses(agent, args):
-    """Whether these arguments make the agent skip permission checks."""
-    if any(a in BYPASS.get(agent, ()) for a in args):
-        return True
-    return agent == "claude" and any(a == "--permission-mode" and b == "bypassPermissions"
-                                     for a, b in zip(args, args[1:]))
-
-
-def agent_argv(agent, cfg, first_line, model=None, effort=None, args=None, add_dir=None, settings=None):
+def agent_argv(agent, cfg, first_line, model=None, effort=None, args=None, settings=None):
     """What follows `--` in `herdr agent start ... --kind <agent>`. Without first_line the instruction is left out
     (resume appends its own arguments)."""
     if agent not in AGENTS:
@@ -156,8 +136,6 @@ def agent_argv(agent, cfg, first_line, model=None, effort=None, args=None, add_d
         return out + (["-i", first_line] if first_line is not None else [])
     if settings:
         out += ["--settings", settings]
-    if add_dir and not bypasses(agent, args):
-        out += ["--add-dir", add_dir]
     return out + (["--", first_line] if first_line is not None else [])
 
 
@@ -187,7 +165,6 @@ def main(argv=None):
     s.add_argument("--model")
     s.add_argument("--effort")
     s.add_argument("--arg", action="append", help="replaces the configured args; write --arg=VALUE")
-    s.add_argument("--add-dir")
     s.add_argument("--first-line")
     a = p.parse_args(argv)
     if a.cmd == "check-config":
@@ -195,7 +172,7 @@ def main(argv=None):
     try:
         cfg = load_config(config_path())
         print(json.dumps(agent_argv(a.agent or cfg["defaultAgent"], cfg, a.first_line, model=a.model,
-                                    effort=a.effort, args=a.arg, add_dir=a.add_dir)))
+                                    effort=a.effort, args=a.arg)))
     except ConfigError as e:
         print(f"{config_path()}: {e}", file=sys.stderr)
         return 1

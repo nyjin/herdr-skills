@@ -183,11 +183,11 @@ What this says about delivery: a pointed-to file's content enters the worker's c
 
 How each agent is started:
 
-| Agent | herdr `--kind` | Model | Effort | First line | Arguments that bypass permissions (no `--add-dir` for these) |
+| Agent | herdr `--kind` | Model | Effort | First line | `--add-dir` |
 |---|---|---|---|---|---|
-| claude | `claude` | `--model M` | `--effort E` | positional | `--dangerously-skip-permissions`, `--permission-mode bypassPermissions` (either spelling) |
-| codex | `codex` | `-m M` | `-c model_reasoning_effort=E` | positional | (no `--add-dir`; see section 6) |
-| agy | `agy` | `--model M` | `--effort E` | `-i LINE` | (never `--add-dir`: it becomes agy's first workspace; section 6) |
+| claude | `claude` | `--model M` | `--effort E` | positional | never (live check C4, 2026-12-12: claude asks to trust a folder it has never trusted, and herdr reports that dialog as `idle`; in auto mode it reads the brief without it) |
+| codex | `codex` | `-m M` | `-c model_reasoning_effort=E` | positional | never (section 6) |
+| agy | `agy` | `--model M` | `--effort E` | `-i LINE` | never: it becomes agy's first workspace (section 6) |
 
 ### 5.6 What a worker writes
 
@@ -212,7 +212,7 @@ In the worktree mode it does:
 - The brief: takes the filled brief and finalizes it once the worktree path is known (`--role`, `--outside`, `--then` passed through; `--workdir` for a worker without a worktree), then deletes `--draft` if given.
 - The tab: `worker-pane.py` with the first-tab reuse.
 - The screen: prints the brief in the tab and waits for its last line, as today.
-- The agent: builds the command from config defaults and the orchestrator's values (5.5), adds `--add-dir "$BRIEFS"` only for an agent that has it and arguments that do not bypass permissions, attaches the report hooks (5.8), and runs `herdr agent start` with the one-line instruction.
+- The agent: builds the command from config defaults and the orchestrator's values (5.5), with no `--add-dir` for any agent, attaches the report hooks (5.8), and runs `herdr agent start` with the one-line instruction.
 - After start: assigns the name on `timeout`, retries `agent_pane_busy` up to three times, and on `blocked` or `agent_not_ready` returns the screen excerpt and exits with a distinct code: it never answers a dialog.
 - Records the worker with `runs.py add`: `--summary` is required, `--from-branch` is worked out from the source checkout when not given, and the agent kind, model and effort are recorded.
 - Prints one JSON object with everything the report after start needs (placement and why, tab, plugins that reacted, branch, base, worktree, brief, agent, model, effort, status).
@@ -304,7 +304,7 @@ Each point was checked once, with throwaway tabs started through `herdr agent st
 | claude `Stop` input | `last_assistant_message` (the reply), `background_tasks` (each with `status`), `session_id`, `permission_mode`, `context_window` | `report.py` reads the reply from the input; `send.py` can read the receiver's context from `context_window` |
 | A claude turn that ends while its own background work runs | `Stop` fires with `background_tasks: [{"status": "running", …}]`; when the work ends, a new turn ends with `background_tasks: []` | a turn end with running background tasks is not reported (5.8) |
 | claude hooks from `--settings` | they run beside the user's hooks: the global `SessionStart` role still reached the session | 5.8 as designed |
-| claude `--permission-mode auto` with `--add-dir "$BRIEFS"` | no trust question; the briefs folder was not on the trust list before | keep `--add-dir` for claude workers that do not bypass |
+| claude `--permission-mode auto` with `--add-dir "$BRIEFS"` | no trust question; the briefs folder was not on the trust list before | superseded by the live check C4 of 2026-12-12 (plan, Task B0): in a throwaway data folder claude asked to trust the added folder, and herdr showed the dialog as `idle`. No `--add-dir` for any agent; `start.py` and `send.py` read the screen for dialogs |
 | A line sent to a working claude tab | delivered and folded into the running turn (one reply covered both) | `send.py` and `dispatch.md`: a hop to a working tab joins its current turn, it is not a turn of its own |
 | A line sent to a `blocked` tab | rejected with `agent_blocked` before anything is sent (`herdr agent prompt --help`) | `send.py` refuses and says so (5.10) |
 | Pasted follow-up (3.7 KB, 27 lines) | followed by opus, codex and agy; each said it looked pasted | the delivery guidance of 5.10 holds for all three agents |
@@ -327,7 +327,7 @@ New findings for phase 2 to fix:
 
 ## 7. Tests
 
-Keep tests that pin behaviour that must keep holding; one-time checks are done without code. Remove the tests of removed hooks. Add: the start script's command building per agent (defaults, overrides, legacy `workerArgs`, `--add-dir` only without bypass); `report.py`'s classification from recorded claude, codex and agy hook inputs; `route.py`'s codex and agy input handling from the recorded probe inputs (`apply_patch` paths, `write_file`, `edit_file`, `run_command`) and its deny output per agent; `wait.py` and `send.py` against `fake_herdr.py`; config validation of the new keys; and the pins named in 5.3 and 5.4. Existing doc-to-script pins extend to the new scripts' options.
+Keep tests that pin behaviour that must keep holding; one-time checks are done without code. Remove the tests of removed hooks. Add: the start script's command building per agent (defaults, overrides, legacy `workerArgs`, never `--add-dir`); `report.py`'s classification from recorded claude, codex and agy hook inputs; `route.py`'s codex and agy input handling from the recorded probe inputs (`apply_patch` paths, `write_file`, `edit_file`, `run_command`) and its deny output per agent; `wait.py` and `send.py` against `fake_herdr.py`; config validation of the new keys; and the pins named in 5.3 and 5.4. Existing doc-to-script pins extend to the new scripts' options.
 
 ## 8. Phases
 

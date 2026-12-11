@@ -28,30 +28,36 @@ class AgentsTest(unittest.TestCase):
 
     def test_claude_argv(self):
         cfg = agents.load_config(self.write({"agents": {"claude": {"model": "opus", "effort": "medium"}}}))
-        self.assertEqual(agents.agent_argv("claude", cfg, "LINE", add_dir="/b"),
-                         ["--permission-mode", "auto", "--model", "opus", "--effort", "medium", "--add-dir", "/b",
-                          "--", "LINE"])
+        self.assertEqual(agents.agent_argv("claude", cfg, "LINE"),
+                         ["--permission-mode", "auto", "--model", "opus", "--effort", "medium", "--", "LINE"])
 
-    def test_bypass_drops_add_dir_and_legacy_worker_args_apply(self):
+    def test_claude_never_gets_add_dir(self):
+        # claude asks whether to trust a folder named by --add-dir that it has never trusted, and herdr shows that
+        # dialog as `idle` (live check C4, 2026-12-12); in auto mode it reads the brief without --add-dir anyway.
+        # An --arg the orchestrator passes still goes through.
+        self.assertNotIn("add_dir", agents.agent_argv.__code__.co_varnames)
+        for config in ({}, {"workerArgs": []}, {"workerArgs": ["--dangerously-skip-permissions"]}):
+            cfg = agents.load_config(self.write(config))
+            with self.subTest(config=config):
+                self.assertNotIn("--add-dir", agents.agent_argv("claude", cfg, "LINE"))
+        cfg = agents.load_config(self.write({}))
+        self.assertEqual(agents.agent_argv("claude", cfg, "L", args=["--add-dir=/x"]), ["--add-dir=/x", "--", "L"])
+
+    def test_bypass_and_legacy_worker_args_apply(self):
         # Review focus 1: a legacy config keeps starting claude bypassing, without --add-dir, as before
         cfg = agents.load_config(self.write({"workerArgs": ["--dangerously-skip-permissions"]}))
-        self.assertEqual(agents.agent_argv("claude", cfg, "LINE", add_dir="/b"),
-                         ["--dangerously-skip-permissions", "--", "LINE"])
+        self.assertEqual(agents.agent_argv("claude", cfg, "LINE"), ["--dangerously-skip-permissions", "--", "LINE"])
         # the first-run file of earlier versions: an empty list stays empty, it is not replaced by the default
         cfg = agents.load_config(self.write({"workerArgs": []}))
-        self.assertEqual(agents.agent_argv("claude", cfg, "LINE", add_dir="/b"), ["--add-dir", "/b", "--", "LINE"])
-        for args in (["--permission-mode", "bypassPermissions"], ["--permission-mode=bypassPermissions"]):
-            with self.subTest(args=args):
-                self.assertTrue(agents.bypasses("claude", args))
-        self.assertFalse(agents.bypasses("claude", ["--allow-dangerously-skip-permissions"]))
+        self.assertEqual(agents.agent_argv("claude", cfg, "LINE"), ["--", "LINE"])
 
     def test_codex_and_agy_argv(self):
         cfg = agents.load_config(self.write({"agents": {
             "codex": {"args": ["--yolo"], "model": "gpt-6.2-sol", "effort": "high"},
             "agy": {"model": "gemini-4-neon", "effort": "medium"}}}))
-        self.assertEqual(agents.agent_argv("codex", cfg, "LINE", add_dir="/b"),
+        self.assertEqual(agents.agent_argv("codex", cfg, "LINE"),
                          ["--yolo", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=high", "LINE"])
-        self.assertEqual(agents.agent_argv("agy", cfg, "LINE", add_dir="/b"),
+        self.assertEqual(agents.agent_argv("agy", cfg, "LINE"),
                          ["--model", "gemini-4-neon", "--effort", "medium", "-i", "LINE"])
 
     def test_orchestrator_values_replace_defaults(self):

@@ -34,18 +34,21 @@ What it does, in order. Every check that can fail runs before anything is made: 
    the agent's start screen.
 5. `herdr agent start N --kind A --pane P --timeout 20000 -- <agents.py agent_argv>`, the first line being
    "[N] S. Read the brief at FILE and follow it." (newlines and tabs as spaces). On `timeout` read the pane's
-   status and name the agent; retry `agent_pane_busy` up to three times, a second apart.
+   status and name the agent (a failed rename is a failure: send.py and the hooks find the worker by name);
+   retry `agent_pane_busy` up to three times, a second apart. Then read the visible screen for a dialog.
 6. Record it: `runs.py add` (worktree mode) and the tab registry (tabs.py, every mode).
 
 Exit codes:
   0  started. One JSON object on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab,
      pane, home, branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status,
      agy_trusted, recorded.
-  2  a dialog is open on the worker's screen (herdr `blocked` or `agent_not_ready`): the same object plus
+  2  a dialog is open on the worker's screen (herdr `blocked` or `agent_not_ready`, or a prompt of scripts/dialogs.py
+     on the visible screen whatever herdr's status, since herdr may report a dialog as `idle`): the same object plus
      "dialog", the visible screen (40 lines). Nothing was answered. The worker is recorded: it exists, and once
      the user handles the dialog it carries on with its first line. Do not run start.py again for it.
   1  failure (a usage error too), the reason on stderr; nothing is recorded. When it fails after the worktree or
-     tab was made, the message names what is left; an agy trust entry it added is taken out again.
+     tab was made, the message names what is left; an agy trust entry it added is taken out again, also when
+     start.py is interrupted (SIGINT, SIGTERM).
 
 HERDR_PW_QUIET_MS shortens worker-pane.py's wait for plugins (tests only).
 """
@@ -55,6 +58,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -64,6 +68,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import agents  # noqa: E402
 import agy_trust  # noqa: E402
+import dialogs  # noqa: E402
 import tabs  # noqa: E402
 
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -301,7 +306,9 @@ def start_agent(a, agent, pane, argv):
         info, _ = herdr("pane", "get", pane)
         status = ((info or {}).get("pane") or {}).get("agent_status")
         if status in RUNNING + ("blocked", "unknown"):   # unknown: an agent is there, its state not yet read
-            herdr("agent", "rename", pane, a.name)
+            _, err = herdr("agent", "rename", pane, a.name)
+            if err:   # send.py, wait.py and the hooks find the worker by this name
+                raise Failed(f"the agent runs in the worker's tab, but herdr could not name it {a.name}: {err}")
         if status in RUNNING + ("unknown",):
             return status, None
         if status == "blocked":
@@ -356,6 +363,10 @@ def main(argv=None):
         a.dir = os.path.abspath(a.dir)
     a.brief = os.path.abspath(a.brief)
 
+    def interrupted(signum, frame):   # a killed start still takes back the agy trust it added
+        raise Failed(f"start.py was interrupted (signal {signum})")
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
     made = []   # what exists once a later step fails
     trusted = recorded_run = False
     home = None
@@ -395,9 +406,11 @@ def main(argv=None):
 
         line = f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it."
         line = line.replace("\n", " ").replace("\t", " ")
-        argv_ = agents.agent_argv(agent, cfg, line, model=model, effort=effort, args=a.arg,
-                                  add_dir=agents.briefs_dir())
+        argv_ = agents.agent_argv(agent, cfg, line, model=model, effort=effort, args=a.arg)
         status, dialog = start_agent(a, agent, pane["pane"], argv_)
+        if dialog is None:   # herdr may report a dialog as idle (claude's --add-dir trust question, 2026-12-12)
+            visible = screen(pane["pane"])
+            dialog = visible if dialogs.open_dialog(visible) else None
 
         recorded = []
         if a.replace and mode == "worktree":
@@ -405,7 +418,8 @@ def main(argv=None):
             rc, out, _ = run([sys.executable, script("runs.py"), "show", "--root", root, "--name", a.name])
             if rc == 0 and any(r.get("state") == "open" for r in json.loads(out or "[]")):
                 rc, _, err = run([sys.executable, script("runs.py"), "relocate", "--root", root, "--name", a.name,
-                                  "--workspace", placed["workspace"], "--pane", pane["pane"]])
+                                  "--workspace", placed["workspace"], "--pane", pane["pane"], "--agent", agent]
+                                 + (["--model", model] if model else []) + (["--effort", effort] if effort else []))
                 if rc != 0:
                     raise Failed(f"runs.py relocate failed: {err}")
                 recorded.append("runs.json")

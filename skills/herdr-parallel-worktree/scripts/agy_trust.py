@@ -7,8 +7,11 @@ out again. A path that was already trusted is the user's: it is never added or r
 
 The file is $HERDR_PW_AGY_SETTINGS, default ~/.gemini/antigravity-cli/settings.json. Writes are atomic (a
 temporary file, then a rename), keep every other key, and back the file up once (settings.json.herdr-pw.bak)
-before the skill first changes it. A file that cannot be read as a JSON object is left untouched: AgyTrustError.
+before the skill first changes it. Each change holds an exclusive flock on settings.json.herdr-pw.lock from read to
+rename, so two starts, or a start and a cleanup, never lose each other's entry. A file that cannot be read as a JSON object is left untouched: AgyTrustError.
 """
+import contextlib
+import fcntl
 import json
 import os
 import shutil
@@ -52,6 +55,14 @@ def _save(path, data):
     os.replace(tmp, path)
 
 
+@contextlib.contextmanager
+def _locked(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".herdr-pw.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def readable():
     """Raise AgyTrustError when the settings file exists but add() could not change it."""
     _load(settings_path())
@@ -60,22 +71,24 @@ def readable():
 def add(path):
     """Trust `path` in agy. Returns True when this call added it, False when it was already trusted."""
     settings = settings_path()
-    data = _load(settings)
-    data = {} if data is None else data
-    trusted = data.get("trustedWorkspaces", [])
-    if path in trusted:
-        return False
-    data["trustedWorkspaces"] = trusted + [path]
-    _save(settings, data)
-    return True
+    with _locked(settings):
+        data = _load(settings)
+        data = {} if data is None else data
+        trusted = data.get("trustedWorkspaces", [])
+        if path in trusted:
+            return False
+        data["trustedWorkspaces"] = trusted + [path]
+        _save(settings, data)
+        return True
 
 
 def remove(path):
     """Take `path` out of agy's trusted workspaces. Returns whether it was there."""
     settings = settings_path()
-    data = _load(settings)
-    if not data or path not in data.get("trustedWorkspaces", []):
-        return False
-    data["trustedWorkspaces"] = [p for p in data["trustedWorkspaces"] if p != path]
-    _save(settings, data)
-    return True
+    with _locked(settings):
+        data = _load(settings)
+        if not data or path not in data.get("trustedWorkspaces", []):
+            return False
+        data["trustedWorkspaces"] = [p for p in data["trustedWorkspaces"] if p != path]
+        _save(settings, data)
+        return True
