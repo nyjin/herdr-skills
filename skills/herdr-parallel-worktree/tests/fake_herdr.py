@@ -20,6 +20,8 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_SCREEN    a file whose text `pane read` prints (a dialog screen from tests/fixtures/screens/)
   FAKE_HERDR_RENAME    set to a herdr error code for `agent rename` to answer with
   FAKE_HERDR_AGENT_START_SLEEP  seconds `agent start` sleeps before it answers
+  FAKE_HERDR_SESSION_START  a session id: `agent start` runs the skill's report.py session-start hook for the
+                       agent, as the agent's own SessionStart hook would (HERDR_PW_WORKER = the agent's name)
 
 Install it as `herdr` on PATH with fake_herdr.install(bin_dir).
 """
@@ -146,6 +148,12 @@ def main():
         if os.environ.get("FAKE_HERDR_AGENT_START_SLEEP"):
             import time
             time.sleep(float(os.environ["FAKE_HERDR_AGENT_START_SLEEP"]))
+        if os.environ.get("FAKE_HERDR_SESSION_START"):
+            report = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "hooks",
+                                  "report.py")
+            subprocess.run([sys.executable, "-S", report, "--agent", opt("--kind"), "session-start"],
+                           input=json.dumps({"session_id": os.environ["FAKE_HERDR_SESSION_START"]}), text=True,
+                           env=dict(os.environ, HERDR_PW_WORKER=args[2]))
         how = os.environ.get("FAKE_HERDR_AGENT_START", "working")
         if how in ("timeout", "agent_not_ready", "agent_pane_busy"):
             reply({"error": {"code": how, "message": f"fake herdr: {how}"}}, 1)

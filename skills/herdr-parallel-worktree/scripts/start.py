@@ -33,16 +33,26 @@ What it does, in order. Every check that can fail runs before anything is made: 
 4. Give it a tab of its own with HERDR_PW_WORKER=N (`worker-pane.py`; the new workspace's first tab only in
    worktree mode), print the brief there with `cat` and wait for its last line, so the user sees the task above
    the agent's start screen.
-5. `herdr agent start N --kind A --pane P --timeout 20000 -- <agents.py agent_argv>`, the first line being
+5. Attach the report hooks (scripts/hooks/report.py): claude gets DATA_DIR/settings/N.json through --settings
+   (SessionStart, Stop, StopFailure, and PreToolUse on AskUserQuestion); codex and agy have them when
+   `manage.py agent-hooks` registered them, and otherwise the brief asks the worker to write its `## Result` or
+   `## Question` section to DATA_DIR/results/N.md itself. Record the tab (tabs.py) with marker_until = the start +
+   20 s, so the worker's SessionStart hook can take the start marker.
+   `herdr agent start N --kind A --pane P --timeout 20000 -- <agents.py agent_argv>`, the first line being
    "[N] S. Read the brief at FILE and follow it." (newlines and tabs as spaces). On `timeout` read the pane's
    status and name the agent (a failed rename is a failure: send.py and the hooks find the worker by name);
    retry `agent_pane_busy` up to three times, a second apart. Then read the visible screen for a dialog.
-6. Record it: `runs.py add` (worktree mode) and the tab registry (tabs.py, every mode).
+6. Wait up to 15 s (HERDR_PW_MARKER_MS) for the start marker. When none arrives (hooks registered but not
+   trusted, or skipped), finalize the brief with --result-path and send the worker that line (send.py): its reports
+   come through the result file. With a dialog open, the marker window stays open for 10 minutes instead.
+7. Record it: `runs.py add` (worktree mode). On a failure the tab registry entry is taken back.
 
 Exit codes:
   0  started. One JSON object on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab,
      pane, home, branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status,
-     agy_trusted, recorded.
+     agy_trusted, recorded, hooks_live (true: the reports and guards are live; false: they are not, and the
+     worker writes its section to result_path itself; null: a dialog holds the start), result_path, and
+     result_line_sent when start.py had to send the result-path line.
   2  a dialog is open on the worker's screen (herdr `blocked` or `agent_not_ready`, or a prompt of scripts/dialogs.py
      on the visible screen whatever herdr's status, since herdr may report a dialog as `idle`): the same object plus
      "dialog", the visible screen (40 lines). Nothing was answered. The worker is recorded: it exists, and once
@@ -75,6 +85,9 @@ import tabs  # noqa: E402
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 LAST_LINE = "Do not push or open a pull request."   # the closing paragraph's last sentence (finalize-brief.py)
 RUNNING = ("working", "idle", "done")
+MARKER_MS = 15000          # how long start.py waits for the start marker
+MARKER_WINDOW_MS = 20000   # how long after the start a SessionStart counts as the worker's own
+DIALOG_WINDOW_MS = 600000  # the same, when a dialog holds the start until the user answers it
 
 
 class Failed(Exception):
@@ -142,7 +155,48 @@ def finalize(brief, a, home, branch=None, workdir=False):
         args += ["--outside", path, reason]
     args += ["--then", a.then] if a.then else []
     args += ["--agent", a.kind]   # an agy brief carries the worker role (its SessionStart adds no context)
+    args += ["--result-path", a.result_path] if a.ask_result_file else []
     return run(args)
+
+
+def hooks_registered(agent):
+    """Whether the agent's report hooks are registered: claude gets them through --settings; codex and agy through
+    `manage.py agent-hooks`."""
+    if agent == "claude":
+        return True
+    rc, out, _ = run([sys.executable, os.path.join(HERE, "hooks", "manage.py"), "agent-hooks", "status",
+                      "--skill-dir", os.path.dirname(HERE)])
+    try:
+        return rc == 0 and bool(json.loads(out).get(agent))
+    except ValueError:
+        return False
+
+
+def claude_settings(name):
+    """DATA_DIR/settings/<name>.json: the report hooks of a claude worker, passed with --settings (they run beside
+    the user's own hooks; the user's settings are not touched)."""
+    report = os.path.join(HERE, "hooks", "report.py")
+    hook = lambda arg: {"hooks": [{"type": "command", "command": f'python3 -S "{report}" --agent claude {arg}'}]}
+    settings = {"hooks": {"SessionStart": [hook("session-start")], "Stop": [hook("stop")],
+                          "StopFailure": [hook("stop-failure")],
+                          "PreToolUse": [dict(matcher="AskUserQuestion", **hook("ask"))]}}
+    path = os.path.join(tabs.data_dir(), "settings", f"{name}.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(settings, f, indent=2)
+        f.write("\n")
+    return path
+
+
+def wait_for_marker(name):
+    """Whether the worker's SessionStart hook took the start marker within HERDR_PW_MARKER_MS (default 15 s)."""
+    deadline = now_ms() + int(os.environ.get("HERDR_PW_MARKER_MS") or MARKER_MS)
+    while True:
+        if (tabs.get(name) or {}).get("hooks_live"):
+            return True
+        if now_ms() >= deadline:
+            return False
+        time.sleep(0.2)
 
 
 def recorded_tab(name):
@@ -370,7 +424,7 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     made = []   # what exists once a later step fails
-    trusted = recorded_run = False
+    trusted = recorded_run = tab_recorded = False
     home = None
     try:
         try:
@@ -381,6 +435,9 @@ def main(argv=None):
         model = a.model or cfg["agents"][agent]["model"]
         effort = a.effort or cfg["agents"][agent]["effort"]
         a.kind = agent
+        a.result_path = os.path.join(tabs.data_dir(), "results", f"{a.name}.md")
+        hooks = hooks_registered(agent)
+        a.ask_result_file = not hooks   # the brief asks for the result file before the worker reads it
         precheck(a, cfg)
         base, from_branch = resolve_source(a) if a.root else (None, None)
 
@@ -409,11 +466,33 @@ def main(argv=None):
 
         line = f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it."
         line = line.replace("\n", " ").replace("\t", " ")
-        argv_ = agents.agent_argv(agent, cfg, line, model=model, effort=effort, args=a.arg)
+        settings = claude_settings(a.name) if agent == "claude" else None
+        argv_ = agents.agent_argv(agent, cfg, line, model=model, effort=effort, args=a.arg, settings=settings)
+        old_entry = tabs.get(a.name)
+        started = now_ms()
+        # recorded before the agent starts, so its SessionStart hook can take the start marker (tabs.take_marker)
+        tabs.record({"name": a.name, "agent": agent, "model": model, "effort": effort, "mode": mode,
+                     "pane": pane["pane"], "tab": pane["tab"], "workspace": placed["workspace"],
+                     "placement": placed.get("placement"), "root": a.root or placed.get("root"), "home": home,
+                     "result_path": a.result_path, "started_at": started,
+                     "marker_until": started + MARKER_WINDOW_MS if hooks else None, "session": None,
+                     "hooks_live": None if hooks else False})
+        tab_recorded = True
         status, dialog = start_agent(a, agent, pane["pane"], argv_)
         if dialog is None:   # herdr may report a dialog as idle (claude's --add-dir trust question, 2026-12-12)
             visible = screen(pane["pane"])
             dialog = visible if dialogs.open_dialog(visible) else None
+        line_sent = None
+        if hooks and dialog is not None:   # the agent starts once the user answers: keep the marker open
+            tabs.update(a.name, marker_until=now_ms() + DIALOG_WINDOW_MS)
+        elif hooks and not wait_for_marker(a.name):
+            # registered is not live (not trusted, or skipped): the worker writes its section to the file itself
+            a.ask_result_file = True
+            finalize(a.brief, a, home, a.branch, workdir=bool(a.dir))
+            rc, _, _ = run([sys.executable, script("send.py"), "--name", a.name, "--text",
+                            result_line(a.result_path), "--wait-ms", "2000"])
+            line_sent = rc == 0
+            tabs.update(a.name, hooks_live=False)
 
         recorded = []
         if a.replace and mode == "worktree":
@@ -439,14 +518,11 @@ def main(argv=None):
                 raise Failed(f"runs.py add failed: {err}")
             recorded_run = True
             recorded.append("runs.json")
-        tabs.record({"name": a.name, "agent": agent, "model": model, "effort": effort, "mode": mode,
-                     "pane": pane["pane"], "tab": pane["tab"], "workspace": placed["workspace"],
-                     "placement": placed.get("placement"), "root": a.root or placed.get("root"), "home": home,
-                     "result_path": None, "started_at": now_ms(), "marker_until": None, "session": None,
-                     "hooks_live": None})
         recorded.append("agents.json")
     except Failed as e:
         print(str(e), file=sys.stderr)
+        if tab_recorded:   # nothing is recorded on failure; --replace keeps the tab it was to replace
+            tabs.record(old_entry) if old_entry else tabs.drop(a.name)
         if trusted and not recorded_run:   # no record would ever let mark-cleaned take it out again
             try:
                 agy_trust.remove(home)
@@ -462,11 +538,18 @@ def main(argv=None):
            "why": placed.get("why"), "tab": pane["tab"], "pane": pane["pane"], "home": home,
            "branch": a.branch, "base": base, "brief": a.brief,
            **{k: pane.get(k) for k in ("reused_root_tab", "reuse_skipped", "handlers", "still_running", "settled")},
-           "status": status, "agy_trusted": trusted, "recorded": recorded}
+           "status": status, "agy_trusted": trusted, "recorded": recorded,
+           "hooks_live": (tabs.get(a.name) or {}).get("hooks_live"), "result_path": a.result_path}
+    if line_sent is not None:
+        out["result_line_sent"] = line_sent
     if dialog is not None:
         out["dialog"] = dialog
     print(json.dumps(out, ensure_ascii=False))
     return 2 if dialog is not None else 0
+
+
+def result_line(path):   # finalize-brief.py --result-path writes the same line
+    return f"Also write your `## Result` or `## Question` section, as it stands, to {path}."
 
 
 def line_of(text):

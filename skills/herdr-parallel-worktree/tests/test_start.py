@@ -36,7 +36,11 @@ class StartTest(unittest.TestCase):
         gitconfig = os.path.join(self.tmp, "gitconfig")
         open(gitconfig, "w").close()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_"))}
+        self.codex_hooks = os.path.join(self.tmp, "codex-hooks.json")
+        self.agy_hooks = os.path.join(self.tmp, "agy-hooks.json")
         self.env = dict(env, HERDR_SKILLS_DATA_HOME=self.data, HERDR_PW_AGY_SETTINGS=self.agy,
+                        HERDR_PW_CODEX_HOOKS=self.codex_hooks, HERDR_PW_AGY_HOOKS=self.agy_hooks,
+                        HERDR_PW_MARKER_MS="300",
                         HERDR_WORKSPACE_ID="w0", HERDR_PW_QUIET_MS="50", FAKE_HERDR_DIR=self.fake,
                         FAKE_HERDR_REPO=self.repo, FAKE_HERDR_REPO_KEY=os.path.join(self.repo, ".git"),
                         PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"],
@@ -90,7 +94,9 @@ class StartTest(unittest.TestCase):
         start = self.calls("agent", "start")
         self.assertEqual(len(start), 1)
         self.assertEqual(start[0][:7], ["agent", "start", "a", "--kind", "claude", "--pane", out["pane"]])
-        self.assertEqual(start[0][start[0].index("--") + 1:], agents.agent_argv("claude", cfg, line))
+        settings = os.path.join(self.data, "herdr-parallel-worktree", "settings", "a.json")
+        self.assertEqual(start[0][start[0].index("--") + 1:], agents.agent_argv("claude", cfg, line,
+                                                                                 settings=settings))
         run = self.runs("a")[0]
         self.assertEqual((run["agent"], run["model"], run["effort"], run["summary"], run["worktree"]),
                          ("claude", "opus", "medium", "Task a", wt))
@@ -102,6 +108,48 @@ class StartTest(unittest.TestCase):
                          ("claude", "opus", "medium", "worktree", wt, out["pane"]))
         with open(brief) as f:
             self.assertIn(f"- Worktree: `{wt}` (branch `b-a`)", f.read())
+
+    def test_claude_gets_settings_with_report_hooks(self):
+        out, _ = self.start("s", env={"FAKE_HERDR_SESSION_START": "sess-1"})
+        argv = self.calls("agent", "start")[0]
+        settings = argv[argv.index("--settings") + 1]
+        self.assertEqual(settings, os.path.join(self.data, "herdr-parallel-worktree", "settings", "s.json"))
+        with open(settings) as f:
+            hooks = json.load(f)["hooks"]
+        report = os.path.join(SCRIPTS, "hooks", "report.py")
+        cmd = lambda arg: f'python3 -S "{report}" --agent claude {arg}'   # noqa: E731
+        self.assertEqual({e: [(g.get("matcher"), [h["command"] for h in g["hooks"]]) for g in groups]
+                          for e, groups in hooks.items()},
+                         {"SessionStart": [(None, [cmd("session-start")])], "Stop": [(None, [cmd("stop")])],
+                          "StopFailure": [(None, [cmd("stop-failure")])],
+                          "PreToolUse": [("AskUserQuestion", [cmd("ask")])]})
+        # the marker arrived while start.py waited: the reports are live, nothing more is sent
+        self.assertTrue(out["hooks_live"])
+        self.assertEqual(self.registry()["s"]["session"], "sess-1")
+        self.assertEqual(self.calls("agent", "prompt"), [])
+
+    def test_no_marker_sends_the_result_path_line(self):
+        out, brief = self.start("m")
+        result = os.path.join(self.data, "herdr-parallel-worktree", "results", "m.md")
+        line = f"Also write your `## Result` or `## Question` section, as it stands, to {result}."
+        self.assertEqual((out["hooks_live"], out["result_path"]), (False, result))
+        self.assertEqual(self.calls("agent", "prompt"), [["agent", "prompt", "m", line]])
+        tab = self.registry()["m"]
+        self.assertEqual((tab["hooks_live"], tab["result_path"]), (False, result))
+        self.assertEqual(tab["marker_until"], tab["started_at"] + 20000)
+        with open(brief) as f:
+            self.assertIn(line, f.read())
+
+    def test_unregistered_codex_hooks_go_in_the_brief(self):
+        # no codex hooks registered: the brief asks for the result file before the worker reads it, so no wait and
+        # nothing sent
+        out, brief = self.start("c", "--agent", "codex", env={"FAKE_HERDR_SESSION_START": "x"})
+        self.assertEqual(out["hooks_live"], False)
+        self.assertEqual(self.calls("agent", "prompt"), [])
+        with open(brief) as f:
+            self.assertIn("as it stands, to " + out["result_path"], f.read())
+        self.assertIsNone(self.registry()["c"]["session"])
+        self.assertNotIn("--settings", self.calls("agent", "start")[0])
 
     def test_from_a_linked_worktree(self):
         # the worker starts from the session's checkout (its HEAD and branch); a relative convention path
