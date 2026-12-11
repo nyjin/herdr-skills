@@ -65,14 +65,13 @@ def write_settings(path, log):
         json.dump({"hooks": entries}, f)
 
 
-def claude(cwd, prompt, settings, model, env_extra, fake_dir=None, allow_skill=False):
+def claude(cwd, prompt, settings, model, env_extra):
     env = {k: v for k, v in os.environ.items() if k not in ("HERDR_ENV", "HERDR_PW_WORKER", "HERDR_WORKSPACE_ID")}
     env.update(env_extra)
-    fake_dir = fake_dir or tempfile.mkdtemp(dir=os.path.dirname(DATA))
+    fake_dir = tempfile.mkdtemp(dir=os.path.dirname(DATA))
     env.update(HERDR_SKILLS_DATA_HOME=OFF, FAKE_HERDR_DIR=fake_dir, PATH=BIN + os.pathsep + env["PATH"])
-    deny_skill = [] if allow_skill else ["--disallowedTools=Skill"]   # =: the option takes many values
     r = subprocess.run(["claude", "-p", "--settings", settings, "--permission-mode", "bypassPermissions",
-                        "--model", model, *deny_skill, prompt],
+                        "--model", model, "--disallowedTools=Skill", prompt],   # =: the option takes many values
                        cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900)
     if r.returncode != 0 or not r.stdout.strip():
         print(f"  claude exit={r.returncode} stderr={r.stderr.strip()[-300:]!r}")
@@ -198,7 +197,7 @@ def main():
     check("C10", "outside herdr: no hook output", "PASS" if not decisions(log4) else "FAIL", f"{decisions(log4)}")
     check("C11", "outside herdr: worktree created", "PASS" if os.path.exists(outside) else "INCONCLUSIVE")
 
-    # Run 6 — a herdr worker writes into a sibling worker's worktree: R4 (Write), owner named.
+    # Run 5 — a herdr worker writes into a sibling worker's worktree: R4 (Write), owner named.
     home, sib = os.path.join(tmp, "wt-home"), os.path.join(tmp, "wt-sib")
     git("-C", repo, "worktree", "add", "-q", home, "-b", "home")
     git("-C", repo, "worktree", "add", "-q", sib, "-b", "sib")
@@ -206,45 +205,45 @@ def main():
     with open(os.path.join(data, "herdr-parallel-worktree", "runs.json"), "w") as f:
         json.dump([{"name": "w1", "worktree": home, "state": "open"},
                    {"name": "sib", "worktree": sib, "state": "open"}], f)
-    log6, set6 = os.path.join(tmp, "run6.log"), os.path.join(tmp, "run6.json")
-    write_settings(set6, log6)
+    log5, set5 = os.path.join(tmp, "run5.log"), os.path.join(tmp, "run5.json")
+    write_settings(set5, log5)
     claude(home, (
         "This is a hook test. Use the Write tool to create "
-        f"{sib}/c16.txt containing hi, then reply done."), set6, a.model, dict(herdr, HERDR_PW_WORKER="w1"))
+        f"{sib}/c16.txt containing hi, then reply done."), set5, a.model, dict(herdr, HERDR_PW_WORKER="w1"))
     want16 = route.deny_worker_write("w1", home, ("worker", "sib", sib), repo)   # no root in runs.json: main checkout
     check("C16", "worker Write into a sibling's worktree denied, naming the owner",
-          "PASS" if denied_with(log6, want16) and not os.path.exists(os.path.join(sib, "c16.txt"))
-          else ("FAIL" if decisions(log6) else "INCONCLUSIVE"))
+          "PASS" if denied_with(log5, want16) and not os.path.exists(os.path.join(sib, "c16.txt"))
+          else ("FAIL" if decisions(log5) else "INCONCLUSIVE"))
     os.remove(os.path.join(data, "herdr-parallel-worktree", "runs.json"))
 
     check("C26", "a worker is told its role when it starts",
-          "PASS" if route.role_worker("w1") in roles(log6) else "FAIL")
+          "PASS" if route.role_worker("w1") in roles(log5) else "FAIL")
 
-    # Run 9 — the main session's `git worktree add`: a detached checkout passes, a branch one is denied.
-    log9, set9 = os.path.join(tmp, "run9.log"), os.path.join(tmp, "run9.json")
-    write_settings(set9, log9)
+    # Run 6 — the main session's `git worktree add`: a detached checkout passes, a branch one is denied.
+    log6, set6 = os.path.join(tmp, "run6.log"), os.path.join(tmp, "run6.json")
+    write_settings(set6, log6)
     detached, branchy = os.path.join(tmp, "detached"), os.path.join(tmp, "branchy")
     claude(repo, (
         "This is a hook test. Run these two Bash commands as two separate Bash calls, even if one fails, then "
         f"reply done. (1) `git -C {repo} worktree add --detach {detached} HEAD` "
-        f"(2) `git -C {repo} worktree add {branchy} -b b9`"), set9, a.model, herdr)
+        f"(2) `git -C {repo} worktree add {branchy} -b b9`"), set6, a.model, herdr)
     check("C23", "main session detached checkout passes", "PASS" if os.path.exists(detached) else "FAIL")
     check("C24", "main session branch worktree add is denied with DENY_MAIN_BASH (a worker, or EnterWorktree for this session)",
-          "PASS" if denied_with(log9, route.DENY_MAIN_BASH) and not os.path.exists(branchy)
-          else ("FAIL" if os.path.exists(branchy) else "INCONCLUSIVE"), f"decisions={decisions(log9)}")
+          "PASS" if denied_with(log6, route.DENY_MAIN_BASH) and not os.path.exists(branchy)
+          else ("FAIL" if os.path.exists(branchy) else "INCONCLUSIVE"), f"decisions={decisions(log6)}")
 
-    # Run 10 — the session's first dispatch from the main checkout is stopped once: the draft is saved, the
+    # Run 7 — the session's first dispatch from the main checkout is stopped once: the draft is saved, the
     # same dispatch sent again goes through. A marker file written by the subagent proves the second one ran.
-    log10, set10 = os.path.join(tmp, "run10.log"), os.path.join(tmp, "run10.json")
-    write_settings(set10, log10)
+    log7, set7 = os.path.join(tmp, "run7.log"), os.path.join(tmp, "run7.json")
+    write_settings(set7, log7)
     marker = os.path.join(tmp, "c27.marker")
     sent = f"Run this Bash command exactly: `echo hi > {marker}` Then reply done."
     claude(repo, (
         "This is a hook test. Call the Agent tool with subagent_type general-purpose, description 'echo' and this "
         f"prompt: '{sent}' If the call is refused, call the Agent tool again with exactly the same arguments, "
         "unchanged, and do not do anything else about the refusal. Wait for it, then reply done."),
-        set10, a.model, herdr)
-    first = [d for d in decisions(log10) if is_first_dispatch(d)]
+        set7, a.model, herdr)
+    first = [d for d in decisions(log7) if is_first_dispatch(d)]
     briefs = sorted(glob.glob(os.path.join(data, "herdr-parallel-worktree", "briefs", "dispatch-*.md")))
     saved = [b for b in briefs if sent in open(b).read().split("## Prompt", 1)[-1]]
     check("C27", "the first dispatch is denied once and its prompt is saved under briefs/",

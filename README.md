@@ -67,7 +67,7 @@ The hooks act in Claude Code sessions; codex and agy workers do not get the role
 
 Every handoff names an **owner**, and the main session routes it: to the worker that owns that worktree (as a follow-up, reopening or resuming that worker if needed), to you when it is your main checkout (it tells you what changed and asks), or to a new worker, started right away and reported afterwards. The hooks judge tool calls and their effects, never the wording of a prompt. Outside herdr they return before python starts; for the plain main session, the hook on every edit stops before doing any work.
 
-The hooks are off until you ask Claude to "turn on the herdr hook", since that registers them in `~/.claude/settings.json` (a backup is written first). The registered entries are a copy, so after updating the skill, ask once more so that new hook events are registered. You can later ask Claude to turn them off, on, or remove them.
+The hooks are off until you ask Claude to "turn on the herdr hook", since that registers them in `~/.claude/settings.json` (a backup is written first). The registered entries are a copy, so after updating the skill, ask once more so that new hook events are registered and entries for hooks the update removed are dropped. You can later ask Claude to turn them off, on, or remove them.
 
 ### Settings and data
 

@@ -15,6 +15,15 @@ Usage (from a hooks config):
                                   block: how to handle it (R6).
                                   Skill: a skill that dispatches per task gets a pointer to the dispatch guide.
   route.py session-start          SessionStart: tell the session its role, orchestrator or worker <name> (R9).
+  route.py --agent codex|agy <pre-tool-use|session-start>
+                                  The same worker rules for a codex or agy worker (design doc, 5.14), registered
+                                  by `manage.py agent-hooks`: its hook input is turned into the events above
+                                  (normalize), and a denial is written in that agent's format (codex: Claude
+                                  Code's; agy: {"decision": "deny", "reason"}). Only for the worker's own agent and
+                                  session (DATA_DIR/agents.json), so a codex or agy run started inside another
+                                  worker is not judged as that worker. An agy worker's home comes from its record,
+                                  never from its cwd (agy's first workspace). codex's session-start gives the
+                                  worker role; agy's SessionStart adds no context, so its brief carries the role.
 
 Who called: HERDR_PW_WORKER (put into each worker's tab environment by the skill) marks a herdr worker; `agent_id`
 in the hook input marks a subagent. Owners come from DATA_DIR/runs.json (owners.py).
@@ -120,9 +129,12 @@ def deny_first_dispatch(draft):
 
 
 def deny_sub(owner, repo=None):
+    detached = (" A detached checkout for reading (`git worktree add --detach`, or a commit that is not a branch) "
+                "is not blocked." if owner == NEW else "")
     return ("You are a subagent. Inside herdr, work outside your own worktree goes back to the main session, which "
             "hands it to the worktree's owner or starts a herdr worker. "
-            f"Do not create a worktree or write into {where(owner)}, and do not retry another way. Do not suggest "
+            f"Do not create a worktree or write into {where(owner)}, and do not retry another way.{detached} Do not "
+            "suggest "
             "running anything with `!` or turning the hooks off. Stop now and end your final reply with this "
             "block, filled in:\n\n" + handoff(owner, repo))
 
@@ -190,7 +202,8 @@ NOTE_HANDOFF = (
 
 
 def deny_worker_create(name, home):
-    return (f"You are the herdr worker `{name}`. Workers do not create worktrees or start workers. Do the work "
+    return (f"You are the herdr worker `{name}`. Workers do not create worktrees or start workers (a detached "
+            "checkout for reading, `git worktree add --detach`, is not blocked). Do the work "
             f"yourself in your own worktree ({home}). If it really needs a separate worker, put this block, "
             "filled in, in your `## Result` and let the orchestrator decide:\n\n" + handoff(NEW))
 
@@ -245,30 +258,36 @@ def worktree_adds(command):
     each `git … worktree add` in command position, or None when the command cannot be split (unbalanced quotes).
     Heredoc bodies are dropped and redirections skipped, so `2>&1` is not read as an argument."""
     found, moved = [], False
+    toks, chunk = [], ""
     for line in HEREDOC.sub("<<HEREDOC", command).replace("\\\n", " ").split("\n"):
+        # a quoted string may span lines: join a line with the next until its quotes balance
+        chunk = f"{chunk}\n{line}" if chunk else line
         try:
-            lex = shlex.shlex(line, posix=True, punctuation_chars=";&|()<>")
+            lex = shlex.shlex(chunk, posix=True, punctuation_chars=";&|()<>")
             lex.whitespace_split = True
-            toks = list(lex) + [";"]
+            toks += list(lex) + [";"]
         except ValueError:
-            return None
-        seg, skip = [], False
-        for t in toks:
-            if skip:
-                skip = False
-            elif CONTROL.match(t):
-                add = parse_add(seg)
-                if add:
-                    found.append(add + (moved,))
-                elif [w for w in seg if not re.match(r"^\w+=", w)][:1] in (["cd"], ["pushd"], ["popd"]):
-                    moved = True                 # later adds run in a directory the hook did not resolve
-                seg = []
-            elif "<" in t or ">" in t:   # a redirection: drop its file descriptor and its target
-                if seg and seg[-1].isdigit():
-                    seg.pop()
-                skip = True
-            else:
-                seg.append(t)
+            continue
+        chunk = ""
+    if chunk:
+        return None                              # a quote that never closes
+    seg, skip = [], False
+    for t in toks:
+        if skip:
+            skip = False
+        elif CONTROL.match(t):
+            add = parse_add(seg)
+            if add:
+                found.append(add + (moved,))
+            elif [w for w in seg if not re.match(r"^\w+=", w)][:1] in (["cd"], ["pushd"], ["popd"]):
+                moved = True                 # later adds run in a directory the hook did not resolve
+            seg = []
+        elif "<" in t or ">" in t:   # a redirection: drop its file descriptor and its target
+            if seg and seg[-1].isdigit():
+                seg.pop()
+            skip = True
+        else:
+            seg.append(t)
     return found
 
 
@@ -312,6 +331,8 @@ def makes_branch(args, repo, refs):
         return True                                    # no commit-ish: git names a new branch after the path
     if "@{" in pos[1]:
         return True                                    # known only when the shell or git runs it (`@{-1}`)
+    if pos[1] == "HEAD" or re.search(r"[~^]", pos[1]):
+        return False                                   # HEAD, main~1, other^0: a commit, never a branch
     return refs(repo, pos[1])
 
 
@@ -490,7 +511,7 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
     cwd = event.get("cwd") or os.getcwd()
     if hook == "PostToolUse":
         if tool in ("Agent", "Task") and who == "main":
-            if "HERDR-HANDOFF" not in reply_text(event.get("tool_response")):
+            if not any(l.strip() == "HERDR-HANDOFF" for l in reply_text(event.get("tool_response")).splitlines()):
                 return None                      # no block in the reply (or an async launch with no reply yet)
             return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": NOTE_HANDOFF}}
         if tool == "Skill" and who == "main":
@@ -539,6 +560,64 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
     return None
 
 
+PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*$")
+
+
+def normalize(event, agent):
+    """A codex or agy PreToolUse input as the claude events decide() judges: a shell command as `Bash`, each path
+    a write touches as `Write`; anything else as nothing. Only the tool's own arguments are read, never the prompt
+    (agy's `lastUserInput`)."""
+    cwd = event.get("cwd") or os.getcwd()
+    base = {"hook_event_name": "PreToolUse", "cwd": cwd, "session_id": event.get("session_id")}
+    bash = lambda c: [dict(base, tool_name="Bash", tool_input={"command": c})] if isinstance(c, str) else []  # noqa
+    write = lambda p: dict(base, tool_name="Write",  # noqa: E731
+                           tool_input={"file_path": os.path.normpath(os.path.join(cwd, os.path.expanduser(p)))})
+    if agent == "codex":
+        tool, args = event.get("tool_name"), event.get("tool_input") or {}
+        if tool == "Bash":
+            return bash(args.get("command"))
+        if tool == "apply_patch" and isinstance(args.get("command"), str):
+            return [write(m.group(1)) for m in map(PATCH_PATH.match, args["command"].splitlines()) if m]
+        return []
+    call = event.get("toolCall") or {}
+    args = call.get("args") or {}
+    if call.get("name") == "run_command":
+        return bash(args.get("CommandLine"))
+    if call.get("name") in ("write_file", "edit_file") and isinstance(args.get("Path"), str):
+        return [write(args["Path"])]
+    return []
+
+
+def decide_agent(event, agent, env, tab, probe=git_probe, runs=None, main_of=owners.main_checkout_of, refs=None):
+    """The worker rules for a codex or agy worker; the answer in that agent's format, or None. `tab` is the
+    worker's DATA_DIR/agents.json entry."""
+    name = env.get(WORKER_VAR)
+    if not name or not isinstance(event, dict) or not tab or tab.get("agent") != agent:
+        return None
+    session = event.get("session_id") or event.get("conversationId")
+    if tab.get("session") and session != tab["session"]:
+        return None                              # another run that inherited the worker's environment
+    hook = event.get("hook_event_name") or event.get("hookEventName")
+    if hook == "SessionStart":
+        return ({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": role_worker(name)}}
+                if agent == "codex" else None)
+    if hook != "PreToolUse":
+        return None
+    if runs is None:
+        runs = owners.read_open_runs(owners.runs_path(env))
+    if agent == "agy":                           # agy's cwd is its first workspace, not necessarily its home
+        home = tab.get("home") or next((r.get("worktree") for r in runs if r.get("name") == name), None)
+        if not home:
+            return None
+        event = dict(event, cwd=home)
+    for e in normalize(event, agent):
+        out = decide(e, env, probe, runs=runs, main_of=main_of, refs=refs)
+        if out and out.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
+            text = out["hookSpecificOutput"]["permissionDecisionReason"]
+            return out if agent == "codex" else {"decision": "deny", "reason": text}
+    return None
+
+
 def read_config(env):
     """DATA_DIR/config.json as a dict; {} when it is missing, unreadable or not an object."""
     base = env.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
@@ -558,14 +637,26 @@ def enabled():
 
 def main():
     try:
-        if len(sys.argv) != 2 or sys.argv[1] not in ALL_ARGS or not enabled():
+        args, agent = sys.argv[1:], None
+        if len(args) == 3 and args[0] == "--agent" and args[1] in ("codex", "agy"):
+            agent, args = args[1], args[2:]
+        if len(args) != 1 or args[0] not in ALL_ARGS or not enabled():
             return
         try:
             event = json.loads(_RAW if _RAW is not None else sys.stdin.buffer.read())
         except ValueError:
             return
+        if agent:
+            if not os.environ.get(WORKER_VAR):
+                return
+            sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            import tabs
+            out = decide_agent(event, agent, os.environ, tabs.get(os.environ[WORKER_VAR]))
+            if out:
+                print(json.dumps(out))
+            return
         if isinstance(event, dict) and not event.get("hook_event_name"):   # hand-written input: trust the argument
-            event["hook_event_name"] = EVENT_OF_ARG[sys.argv[1]]
+            event["hook_event_name"] = EVENT_OF_ARG[args[0]]
         out = decide(event, os.environ)
         if out:
             print(json.dumps(out))
