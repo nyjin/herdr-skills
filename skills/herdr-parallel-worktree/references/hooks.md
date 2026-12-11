@@ -2,11 +2,11 @@
 
 SKILL.md's "Hooks" section says what the orchestrator does when a hook sends it somewhere. This file explains the hooks themselves: read it when the user asks about them, when a hook's answer is unclear, or when changing them.
 
-The skill's description is kept short on purpose: it sits in every session's context, including sessions outside herdr where the skill is useless. Reliability comes from hooks instead, which only act inside herdr (`HERDR_ENV=1`): there, each session starts with one short paragraph naming its role, and the other hooks cost nothing until they fire. All of them are one script, `scripts/hooks/route.py`, registered by `scripts/hooks/manage.py` for these events: SessionStart, PreToolUse and PostToolUse.
+The skill's description is kept short on purpose: it sits in every session's context, including sessions outside herdr where the skill is useless. Reliability comes from hooks instead, which only act inside herdr (`HERDR_ENV=1`): there, each session starts with one short paragraph naming its role, and the other hooks cost nothing until they fire. All of them are one script, `scripts/hooks/route.py`, registered by `scripts/hooks/manage.py` for these events: SessionStart, PreToolUse and PostToolUse. Workers have two more kinds: turn-end reports (`scripts/hooks/report.py`) and, for codex and agy workers, the same guards in their own hook files (below).
 
 ## Who is calling
 
-The hooks act in claude sessions only: a codex or agy worker gets neither the role nor these guards yet, so its brief must say where it may write. The caller decides the answer. A subagent's tool calls carry an `agent_id`; a herdr worker started by this skill has `HERDR_PW_WORKER=<name>` in its environment (`start.py`, SKILL.md step 3, puts it into the tab's environment). Everything else is the main session.
+The caller decides the answer. A subagent's tool calls carry an `agent_id`; a herdr worker started by this skill has `HERDR_PW_WORKER=<name>` in its environment (`start.py`, SKILL.md step 3, puts it into the tab's environment). Everything else is the main session.
 
 ## What each hook does
 
@@ -20,6 +20,34 @@ The hooks act in claude sessions only: a codex or agy worker gets neither the ro
 
 Every handoff carries `owner:`, and SKILL.md step 0 ("Receiving a handoff") routes by it. The hooks decide from tool calls and their effects, never from prompt wording. Outside herdr a shell guard returns before python starts; inside herdr, the hook that fires on every edit returns before any work for the main session itself. Any unexpected error results in no output, so a broken hook never blocks the user's work.
 
+## Turn-end reports
+
+Every worker reports the end of each turn to the orchestrator through `report.py`, which writes the turn's reply to `DATA_DIR/results/<name>-<time>.md` and an event to `DATA_DIR/events/<name>-<time>.json` (name, agent, kind, time, result path, excerpt, session, context tokens, reason). `scripts/wait.py` waits for those events (SKILL.md step 4). A reply with a `## Result` heading is `done`, one with `## Question` is `question`, anything else `stopped`.
+
+- **claude**: `start.py` passes `--settings DATA_DIR/settings/<name>.json` holding `SessionStart`, `Stop`, `StopFailure` (an API error ended the turn: `stopped` with its reason) and `PreToolUse` on Claude Code's question tool, which is denied with "write `## Question` and end your turn": questions go to the orchestrator, not to a dialog in the worker's pane. These run beside the user's own hooks; `~/.claude/settings.json` is not touched. A turn that ends without `## Result` or `## Question` while the worker's own background task runs reports nothing: the worker wakes itself when the task ends. A turn with either heading reports, whatever still runs.
+- **codex** and **agy**: `SessionStart` and `Stop` entries registered once (below). agy's reply is read from its transcript.
+- **Only the worker's own agent and session report.** A claude worker may run `codex exec` or `agy -p` inside it (plugins do), and those inherit `HERDR_PW_WORKER`; `report.py` acts only when its `--agent` is the worker's recorded agent and, once the start marker is taken, the input's session is the worker's.
+- **Registered is not live.** codex skips a hook it has not trusted, and any agent may skip one it cannot run. So every worker's `SessionStart` takes a start marker in `DATA_DIR/agents.json`, and `start.py` waits up to 15 s for it. Without it (`hooks_live: false` in `start.py`'s output; `null` means a dialog held the start, and the window stays open 10 minutes for the user to answer it), the worker is still started, its brief and a follow-up line ask it to write its `## Result` or `## Question` section to `DATA_DIR/results/<name>.md` itself, and `wait.py` watches that file. The report after start names the gap and how to close it.
+- Report hooks do not follow the `hooks` switch: `wait.py` needs them.
+
+## codex and agy workers
+
+A codex or agy worker is held to the same worker rules as a claude worker: it creates no worktree and starts no worker, and writes nowhere another session works. `route.py --agent codex|agy` reads that agent's hook input (codex `Bash` and `apply_patch`, whose `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` lines name the paths; agy `run_command`, `write_file` and `edit_file`), judges it with the same rules, and answers in that agent's format. Only the worker rules apply: the orchestrator is a claude session. agy's hook `cwd` is the first workspace it was given, so an agy worker's home comes from its record, never from `cwd`; the prompt text in its hook input is never read. A codex worker learns its role from its `SessionStart` hook, as a claude worker does; agy's `SessionStart` cannot add context, so an agy worker's brief carries the role (`finalize-brief.py --agent agy`). These hooks are a guardrail, not a sandbox.
+
+Their entries live in each agent's user-level file, registered once, when that agent is first used as a worker; tell the user before it edits the file:
+
+```bash
+python3 "<skill directory>/scripts/hooks/manage.py" agent-hooks on --agent codex --skill-dir "<skill directory>"
+python3 "<skill directory>/scripts/hooks/manage.py" agent-hooks on --agent agy --skill-dir "<skill directory>"
+python3 "<skill directory>/scripts/hooks/manage.py" agent-hooks status --skill-dir "<skill directory>"
+```
+
+- codex: `~/.codex/hooks.json` (created when missing): `SessionStart` (the role and the start marker), `Stop` (the report), `PreToolUse` on `Bash|apply_patch` (the guards). codex runs them only once trusted: open `/hooks` in a codex session once and trust them. Trust follows each entry's hash, so the commands name the installed skill directory with fixed arguments and stay the same across skill updates; a session already running does not pick up trust given later.
+- agy: the group `herdr-parallel-worktree` in `~/.gemini/config/hooks.json`: `SessionStart` (the start marker), `Stop` (the report), `PreToolUse` on every tool (the guards).
+- agy's folder trust is separate (decision 15): agy asks "Do you trust the contents of this project?" for every new path. `start.py` adds a worktree it has just made for an agy worker to `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`, and `runs.py mark-cleaned` takes exactly that entry out; paths the user trusted are never touched.
+
+Every command first checks `HERDR_PW_WORKER`, so these entries cost nothing outside a worker. Each change is atomic, keeps every entry the skill does not own, and backs the file up once. `agent-hooks off --agent <agent>` takes the entries out; `remove` (below) takes them out of both files too.
+
 ## `dispatchSkills`
 
 An optional key of `config.json`: an array of skill names that hand each task to an agent. Loading one with the `Skill` tool adds the note above. The default is `["superpowers:subagent-driven-development", "superpowers:dispatching-parallel-agents"]`; a list in the config replaces it. A config that sets it stays valid (`references/config.schema.json`).
@@ -32,4 +60,4 @@ The hooks stay unregistered until the user asks for them, because registering ed
 python3 "<skill directory>/scripts/hooks/manage.py" <on|off|remove|status> --skill-dir "<skill directory>"
 ```
 
-`off` keeps the entries and sets `"hooks": "off"` in `config.json`, so `route.py` returns at once; `on` sets it back and registers; `remove` sets it off and deletes the entries; `status` reports both.
+`off` keeps the entries and sets `"hooks": "off"` in `config.json`, so `route.py` returns at once; `on` sets it back and registers; `remove` sets it off and deletes the entries, the codex and agy ones included; `status` reports both.

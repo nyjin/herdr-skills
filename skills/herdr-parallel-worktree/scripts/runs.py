@@ -33,8 +33,10 @@ Usage:
                                           also takes the run's worktree out of agy's trusted workspaces when
                                           start.py added it there (agy_trusted), and nothing else
   runs.py mark-open --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
-  runs.py relocate --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
-                                          an open run reopened in a new place
+  runs.py relocate --root ROOT --name N --workspace W --pane P [--placement workspace|tab] [--agent A]
+                   [--model M] [--effort E]
+                                          an open run reopened in a new place (with the agent, model and effort
+                                          start.py --replace started there)
   runs.py show --root ROOT [--name N]     print runs (JSON)
 
 `placement` is what scripts/place.py decided: "workspace" (the worktree has a workspace of its own, recorded as
@@ -793,6 +795,7 @@ def cmd_relocate(a):
     if not r:
         die(f"no open run named {a.name}")
     r.update(workspace=a.workspace, pane=a.pane, placement=a.placement or placement(r))
+    r.update({k: getattr(a, k) for k in ("agent", "model", "effort") if getattr(a, k, None)})
     sess = current_session(a.pane)
     if sess and sess.get("value"):
         r.update(session_fields(sess))
@@ -838,6 +841,7 @@ def main():
         s = sub.add_parser(cmd); s.add_argument("--root", required=True); s.add_argument("--name", required=True)
         s.add_argument("--workspace", required=True); s.add_argument("--pane", required=True)
         s.add_argument("--placement", choices=PLACEMENTS)
+    s.add_argument("--agent"); s.add_argument("--model"); s.add_argument("--effort")   # relocate: start.py --replace
     s = sub.add_parser("show"); s.add_argument("--root", required=True); s.add_argument("--name")
     s = sub.add_parser("copy-ignored"); s.add_argument("--root", required=True); s.add_argument("--name", required=True)
     g = s.add_mutually_exclusive_group(required=True)

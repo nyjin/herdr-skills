@@ -110,6 +110,7 @@ check_finalize_brief() {
   printf '# [t] x\n\n## Goal\ndone\n' > "$t"
   python3 "$s" "$t" >/dev/null || { echo "::error::a filled brief should pass"; return 1; }
   tail -1 "$t" | grep -q 'Do not push or open a pull request.' || { echo "::error::closing paragraph missing"; return 1; }
+  tail -1 "$t" | grep -q '`## Question`' || { echo "::error::the closing paragraph should ask for ## Question"; return 1; }
   printf '# [t] x\n\n## Goal\ndone\n' > "$t"
   python3 "$s" "$t" --outside /o/data "shared output" >/dev/null && grep -q '^## Environment$' "$t" \
     || { echo "::error::--outside should create the Environment section"; return 1; }
@@ -165,7 +166,8 @@ check_release() {
 }
 
 # Unit tests (tests/test_*.py) of every skill and herdr plugin, each run from its own directory. The live_*.py and
-# hook_cost.py scripts start claude and are run by hand.
+# hook_cost.py scripts start claude and are run by hand; live_agents.py starts real claude, codex and agy workers
+# in the real herdr.
 # Python units run unittest on their tests/*.py; Rust units (a Cargo.toml) run cargo test. A glob that matches
 # nothing (no herdr-plugins/ folder) stays literal and fails both tests, so it is skipped.
 check_unit() {

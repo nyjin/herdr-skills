@@ -26,6 +26,9 @@ RUNS = os.path.join(SKILL_DIR, "scripts", "runs.py")
 START_PY = os.path.join(SKILL_DIR, "scripts", "start.py")
 SEND_PY = os.path.join(SKILL_DIR, "scripts", "send.py")
 AGENTS_PY = os.path.join(SKILL_DIR, "scripts", "agents.py")
+WAIT_PY = os.path.join(SKILL_DIR, "scripts", "wait.py")
+MANAGE_PY = os.path.join(SKILL_DIR, "scripts", "hooks", "manage.py")
+DISPATCH = os.path.join(REFS, "dispatch.md")
 CLEANUP = os.path.join(REFS, "cleanup.md")
 HOOKS_MD = os.path.join(REFS, "hooks.md")
 REPO = os.path.dirname(os.path.dirname(SKILL_DIR))
@@ -37,6 +40,8 @@ PLACE_CALL = re.compile(r'place\.py"?\s+([a-z]+)\b([^\n`)|;&]*)')
 RUNS_CALL = re.compile(r'runs\.py"?\s+([a-z][a-z-]*)\b([^\n`)|;&]*)')
 START_CALL = re.compile(r'start\.py"?([^\n`)|;&]*)')
 SEND_CALL = re.compile(r'send\.py"?([^\n`)|;&]*)')
+WAIT_CALL = re.compile(r'wait\.py"?([^\n`)|;&]*)')
+AGENT_HOOKS_CALL = re.compile(r'manage\.py"? agent-hooks\b([^\n`)|;&]*)')
 AGENTS_CALL = re.compile(r'agents\.py"?\s+([a-z][a-z-]*)\b([^\n`)|;&]*)')
 ARG_VALUE = re.compile(r"--arg=\S+")   # --arg=--yolo: the value is the agent's option, not the script's
 
@@ -184,8 +189,60 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("SKILL.md", used.get("agents.py check-config", ()))
         self.assertIn("resume.md", used.get("agents.py argv", ()))
 
+    def test_wait_and_agent_hooks_calls_in_docs_exist(self):
+        offered = {"wait.py": set(OPTION.findall(help_text(WAIT_PY))),
+                   "agent-hooks": set(OPTION.findall(help_text(MANAGE_PY)))}
+        used = {}
+        for path in doc_paths():
+            doc, text = os.path.basename(path), read(path)
+            for script, pattern in (("wait.py", WAIT_CALL), ("agent-hooks", AGENT_HOOKS_CALL)):
+                for rest in pattern.findall(text):
+                    opts = set(OPTION.findall(rest))
+                    if opts:
+                        used.setdefault(script, set()).add(doc)
+                    with self.subTest(doc=doc, call=f"{script}{rest}"):
+                        self.assertEqual(opts - offered[script], set())
+        self.assertLessEqual({"SKILL.md", "dispatch.md"}, used.get("wait.py", set()))
+        self.assertIn("hooks.md", used.get("agent-hooks", ()))
+
+    def test_results_come_from_reports_not_screens(self):
+        # wait.py replaces `herdr agent wait` and screen reading for results (design doc, 5.9)
+        for path in (SKILL_MD, DISPATCH, DELIVER):
+            with self.subTest(doc=os.path.basename(path)):
+                self.assertNotIn("herdr agent wait", read(path))
+        self.assertNotIn("--lines 200", read(SKILL_MD))
+        self.assertIn("screen", section(read(SKILL_MD), "Never"))
+
+    def test_no_text_from_before_reports_and_agent_guards(self):
+        # codex and agy workers are guarded (hooks.md); a worker asks under `## Question`, never in its pane
+        text = read(SKILL_MD)
+        for old in ("claude sessions only", "in its own pane", "edits `~/.claude/settings.json` (a backup"):
+            with self.subTest(text=old):
+                self.assertNotIn(old, text)
+
+    def test_agent_hook_events_are_documented(self):
+        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
+        import agents
+        hooks_md = read(HOOKS_MD)
+        events = {e for agent in ("codex", "agy") for e in manage.agent_hook_entries(agent, SKILL_DIR)}
+        import tempfile
+        old = os.environ.get("HERDR_SKILLS_DATA_HOME")
+        with tempfile.TemporaryDirectory() as d:
+            os.environ["HERDR_SKILLS_DATA_HOME"] = d
+            try:
+                with open(agents.claude_settings("x")) as f:
+                    events |= set(json.load(f)["hooks"])
+            finally:
+                os.environ.pop("HERDR_SKILLS_DATA_HOME") if old is None else os.environ.__setitem__(
+                    "HERDR_SKILLS_DATA_HOME", old)
+        for event in sorted(events):
+            with self.subTest(event=event):
+                self.assertIn(f"`{event}`", hooks_md)
+        for text in ("~/.codex/hooks.json", "~/.gemini/config/hooks.json", "/hooks", "trustedWorkspaces"):
+            self.assertIn(text, hooks_md)
+
     def test_agent_commands_come_from_agents_py(self):
-        # --add-dir under bypass (user decision 2026-11-21) is decided in agents.py alone (AgentsTest); a doc that
+        # an agent's arguments are decided in agents.py alone (AgentsTest; no --add-dir for any agent); a doc that
         # starts an agent by hand takes its arguments from `agents.py argv`
         for path in doc_paths():
             text = read(path)

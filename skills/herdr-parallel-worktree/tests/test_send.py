@@ -49,6 +49,17 @@ class SendTest(unittest.TestCase):
         out = self.send("--text", "hi", expect=3, FAKE_HERDR_PROMPT="agent_blocked")
         self.assertFalse(out["sent"])
 
+    def test_send_refuses_a_dialog(self):
+        # herdr may show a dialog as `idle` (claude's folder trust, live check C4): typing would answer it
+        screen = os.path.join(HERE, "fixtures", "screens", "codex-folder-trust.txt")
+        out = self.send("--text", "hi", expect=3, FAKE_HERDR_SCREEN=screen)
+        self.assertEqual((out["sent"], out["reason"]), (False, "dialog"))
+        self.assertEqual(self.calls("agent", "prompt"), [])
+
+    def test_file_must_exist(self):
+        self.assertIn("not found", self.send("--file", os.path.join(self.tmp, "missing.md"), expect=1))
+        self.assertEqual(self.calls("agent", "prompt"), [])
+
     def test_working_waits_then_sends(self):
         out = self.send("--text", "hi", "--wait-ms", "5000", FAKE_HERDR_AGENT_STATUS="working")
         self.assertTrue(out["sent"])
@@ -59,9 +70,11 @@ class SendTest(unittest.TestCase):
                           "--timeout", "5000"])
 
     def test_file_sends_one_pointer_line(self):
-        out = self.send("--file", "/b/f.md")
+        path = os.path.join(self.tmp, "f.md")
+        self.put(path, "x")
+        out = self.send("--file", path)
         self.assertEqual(self.calls("agent", "prompt"),
-                         [["agent", "prompt", "w", "[w] Follow-up: read /b/f.md and follow it."]])
+                         [["agent", "prompt", "w", f"[w] Follow-up: read {path} and follow it."]])
         self.assertEqual(out["arrives_as"], "plain")
 
     def test_command_lookup_order_and_params(self):
@@ -92,6 +105,10 @@ class SendTest(unittest.TestCase):
         events = os.path.join(self.data, "events")
         self.put(os.path.join(events, "w-1.json"), json.dumps({"name": "w", "context_tokens": 100}))
         self.put(os.path.join(events, "w-x-2.json"), json.dumps({"name": "w-x", "context_tokens": 999}))
+        self.assertEqual(self.send("--text", "x")["receiver_context_tokens"], 100)
+        # wait.py moves an event it returned to events/seen/: still the newest known (review I3)
+        os.makedirs(os.path.join(events, "seen"))
+        os.replace(os.path.join(events, "w-1.json"), os.path.join(events, "seen", "w-1.json"))
         self.assertEqual(self.send("--text", "x")["receiver_context_tokens"], 100)
 
 

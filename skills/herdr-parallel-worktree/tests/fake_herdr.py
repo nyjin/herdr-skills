@@ -17,6 +17,13 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_PANE_STATUS  the agent_status `pane get` reports (default working)
   FAKE_HERDR_AGENT_STATUS the agent_status `agent get` reports (default idle)
   FAKE_HERDR_PROMPT    set to a herdr error code (agent_blocked, ...) for `agent prompt` to answer with
+  FAKE_HERDR_SCREEN    a file whose text `pane read` prints (a dialog screen from tests/fixtures/screens/)
+  FAKE_HERDR_RENAME    set to a herdr error code for `agent rename` to answer with
+  FAKE_HERDR_AGENT_START_SLEEP  seconds `agent start` sleeps before it answers
+  FAKE_HERDR_FOCUSED   set to 1 for `pane get` to report the pane as focused (the user is viewing it)
+  FAKE_HERDR_AGENT_GET set to a herdr error code (agent_not_found, ...) for `agent get` to answer with
+  FAKE_HERDR_SESSION_START  a session id: `agent start` runs the skill's report.py session-start hook for the
+                       agent, as the agent's own SessionStart hook would (HERDR_PW_WORKER = the agent's name)
 
 Install it as `herdr` on PATH with fake_herdr.install(bin_dir).
 """
@@ -122,6 +129,8 @@ def main():
         reply({"result": {"tab": {"tab_id": f"{wid}:t{n + 1}"}, "root_pane": {"pane_id": f"{wid}:p{n + 1}"}}})
     if args[:2] == ["pane", "process-info"]:
         reply({"result": {"process_info": {"shell_pid": 1, "foreground_process_group_id": 1}}})
+    if args[:2] == ["agent", "rename"] and os.environ.get("FAKE_HERDR_RENAME"):
+        reply({"error": {"code": os.environ["FAKE_HERDR_RENAME"], "message": "fake herdr"}}, 1)
     if args[:2] in (["pane", "run"], ["agent", "rename"], ["pane", "wait-output"], ["tab", "close"]):
         reply({"result": {"type": "ok"}})
     if args[:2] == ["pane", "get"]:
@@ -129,16 +138,32 @@ def main():
         reply({"result": {"pane": {"pane_id": pane, "tab_id": pane.replace(":p", ":t"),
                                    "workspace_id": pane.split(":")[0],
                                    "agent_status": os.environ.get("FAKE_HERDR_PANE_STATUS", "working"),
-                                   "agent": "claude", "session_id": "fake-session"}}})
+                                   "agent": "claude", "session_id": "fake-session",
+                                   "focused": os.environ.get("FAKE_HERDR_FOCUSED") == "1"}}})
     if args[:2] == ["pane", "read"]:   # herdr prints the screen as plain text, not JSON
+        if os.environ.get("FAKE_HERDR_SCREEN"):
+            with open(os.environ["FAKE_HERDR_SCREEN"], encoding="utf-8") as f:
+                print(f.read())
+            sys.exit(0)
         print("Commit your work. Do not push or open a pull request.\n$ ")
         sys.exit(0)
     if args[:2] == ["agent", "start"]:
+        if os.environ.get("FAKE_HERDR_AGENT_START_SLEEP"):
+            import time
+            time.sleep(float(os.environ["FAKE_HERDR_AGENT_START_SLEEP"]))
+        if os.environ.get("FAKE_HERDR_SESSION_START"):
+            report = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "hooks",
+                                  "report.py")
+            subprocess.run([sys.executable, "-S", report, "--agent", opt("--kind"), "session-start"],
+                           input=json.dumps({"session_id": os.environ["FAKE_HERDR_SESSION_START"]}), text=True,
+                           env=dict(os.environ, HERDR_PW_WORKER=args[2]))
         how = os.environ.get("FAKE_HERDR_AGENT_START", "working")
         if how in ("timeout", "agent_not_ready", "agent_pane_busy"):
             reply({"error": {"code": how, "message": f"fake herdr: {how}"}}, 1)
         reply({"result": {"type": "agent_started", "status": how}})
     if args[:2] == ["agent", "get"] and len(args) > 2:
+        if os.environ.get("FAKE_HERDR_AGENT_GET"):
+            reply({"error": {"code": os.environ["FAKE_HERDR_AGENT_GET"], "message": "fake herdr"}}, 1)
         reply({"result": {"agent": {"name": args[2], "agent_status": os.environ.get("FAKE_HERDR_AGENT_STATUS", "idle"),
                                     "tab_id": "wf1:t1", "pane_id": "wf1:p1"}}})
     if args[:2] == ["agent", "prompt"]:

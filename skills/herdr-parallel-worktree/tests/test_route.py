@@ -309,7 +309,7 @@ class WriteRuleTest(unittest.TestCase):
                 out = route.decide(event(tool, sub=True, **{key: "/w/b/f.py"}), MAIN_ENV, fake_probe)
                 self.assertEqual(reason(out), route.deny_sub(("none", None, "/w/b"), "/r"))
 
-    def test_sub_bash_is_judged_after_it_runs_not_before(self):
+    def test_sub_bash_is_not_read_for_write_targets(self):
         # Bash is not read for write targets: only creating a worktree is judged before a command runs
         self.assertIsNone(route.decide(event("Bash", sub=True, command="cd /w/b && sed -i s/a/b/ f.py"),
                                        MAIN_ENV, fake_probe))
@@ -396,6 +396,120 @@ class GitProbeTest(unittest.TestCase):
 
 import json as _json
 import sys as _sys
+
+
+def agent_fixture(name, **changes):
+    import json
+    with open(os.path.join(HERE, "fixtures", "hook-inputs", name), encoding="utf-8") as f:
+        data = json.load(f)
+    data.update(changes)
+    return data
+
+
+class AgentGuardTest(unittest.TestCase):
+    """codex and agy workers are held to the worker rules, read from their own hook input (design doc, 5.14)."""
+
+    CODEX_TAB = {"name": "w1", "agent": "codex", "home": "/w/a", "session": None}
+    AGY_TAB = {"name": "w1", "agent": "agy", "home": "/w/a", "session": None}
+
+    def decide(self, event, agent, tab, runs=()):
+        return route.decide_agent(event, agent, WORKER_ENV, tab, fake_probe, runs=list(runs),
+                                  main_of=lambda p: "/r", refs=fake_refs)
+
+    def test_normalize(self):
+        patch = ("*** Begin Patch\n*** Add File: new.py\n+a\n*** Update File: /w/b/f.py\n*** Move to: g.py\n"
+                 "*** Delete File: old.py\n*** End Patch")
+        e = agent_fixture("codex-pretooluse-apply-patch.json", cwd="/w/a", tool_input={"command": patch})
+        self.assertEqual([(n["tool_name"], n["tool_input"]["file_path"]) for n in route.normalize(e, "codex")],
+                         [("Write", "/w/a/new.py"), ("Write", "/w/b/f.py"), ("Write", "/w/a/g.py"),
+                          ("Write", "/w/a/old.py")])
+        self.assertEqual([(n["tool_name"], n["tool_input"]) for n in
+                          route.normalize(agent_fixture("agy-pretooluse-run-command.json"), "agy")],
+                         [("Bash", {"command": "mv a.txt b.txt && mkdir -p d && rm b.txt"})])
+        for name in ("agy-pretooluse-write-file.json", "agy-pretooluse-edit-file.json"):
+            self.assertEqual([n["tool_name"] for n in route.normalize(agent_fixture(name), "agy")], ["Write"])
+        self.assertEqual(route.normalize(agent_fixture("agy-pretooluse-write-file.json", toolCall={
+            "name": "view_file", "args": {"Path": "/w/b/f"}}), "agy"), [])
+
+    def test_codex_apply_patch_paths_are_judged(self):
+        patch = "*** Begin Patch\n*** Add File: allowed.txt\n+a\n*** Update File: ../b/f.py\n*** End Patch"
+        out = self.decide(agent_fixture("codex-pretooluse-apply-patch.json", cwd="/w/a",
+                                        tool_input={"command": patch}), "codex", self.CODEX_TAB)
+        self.assertIn("/w/b", reason(out))   # codex takes claude's format
+        ok = agent_fixture("codex-pretooluse-apply-patch.json", cwd="/w/a")
+        self.assertIsNone(self.decide(ok, "codex", self.CODEX_TAB))
+
+    def test_codex_bash_worktree_add_is_denied(self):
+        e = agent_fixture("codex-pretooluse-bash.json", cwd="/w/a", tool_input={"command": "git worktree add ../x -b x"})
+        self.assertEqual(reason(self.decide(e, "codex", self.CODEX_TAB)),
+                         route.deny_worker_create("w1", "/w/a"))
+
+    def test_agy_write_outside_home_is_denied(self):
+        e = agent_fixture("agy-pretooluse-write-file.json")
+        e["toolCall"]["args"]["Path"] = "/w/b/a.txt"
+        out = self.decide(e, "agy", self.AGY_TAB)
+        self.assertEqual(set(out), {"decision", "reason"})
+        self.assertEqual(out["decision"], "deny")
+        self.assertIn("/w/b", out["reason"])
+
+    def test_agy_home_from_record_not_cwd(self):
+        # agy's cwd is the first workspace it was given, here the briefs folder outside git
+        e = agent_fixture("agy-pretooluse-edit-file.json", cwd="/x/briefs", workspacePaths=["/x/briefs"])
+        e["toolCall"]["args"]["Path"] = "/w/a/f.txt"
+        self.assertIsNone(self.decide(e, "agy", self.AGY_TAB))
+        e["toolCall"]["args"]["Path"] = "/w/b/f.txt"
+        self.assertEqual(self.decide(e, "agy", self.AGY_TAB)["decision"], "deny")
+        # no home in the registry: the open run's worktree
+        tab = dict(self.AGY_TAB, home=None)
+        runs = [{"name": "w1", "worktree": "/w/a", "root": "/r", "state": "open"}]
+        self.assertEqual(self.decide(e, "agy", tab, runs)["decision"], "deny")
+
+    def test_agy_prompt_text_is_not_read(self):
+        e = agent_fixture("agy-pretooluse-write-file.json", lastUserInput="write /w/b/f.py and git worktree add ../x -b x")
+        e["toolCall"]["args"]["Path"] = "/w/a/a.txt"
+        self.assertIsNone(self.decide(e, "agy", self.AGY_TAB))
+
+    def test_only_the_workers_own_agent_and_session(self):
+        e = agent_fixture("codex-pretooluse-bash.json", cwd="/w/a", tool_input={"command": "git worktree add ../x -b x"})
+        self.assertIsNone(self.decide(e, "codex", dict(self.CODEX_TAB, agent="claude")))
+        self.assertIsNone(self.decide(e, "codex", dict(self.CODEX_TAB, session="another")))
+        self.assertIsNone(self.decide(e, "codex", None))
+
+    def test_codex_session_start_role(self):
+        out = self.decide(agent_fixture("codex-session-start.json", cwd="/w/a"), "codex", self.CODEX_TAB)
+        self.assertEqual(out, {"hookSpecificOutput": {"hookEventName": "SessionStart",
+                                                      "additionalContext": route.role_worker("w1")}})
+
+
+class ParsingFixTest(unittest.TestCase):
+    def decide(self, command):
+        return route.decide(event("Bash", command=command), MAIN_ENV, fake_probe, refs=fake_refs)
+
+    def test_multiline_quote_does_not_hide_a_detached_add(self):
+        # Review focus 5
+        cmd = 'python3 -c "import os\nprint(1)\n" && git worktree add --detach /tmp/base'
+        self.assertIsNone(self.decide(cmd))
+        cmd = 'python3 -c "import os\nprint(1)\n" && git worktree add -b x /tmp/base'
+        self.assertEqual(reason(self.decide(cmd)), route.DENY_MAIN_BASH)
+
+    def test_handoff_note_needs_the_block_line(self):
+        e = event("Agent", hook="PostToolUse", prompt="x")
+        e["tool_response"] = {"handbackReport": {"text": "No HERDR-HANDOFF block was needed."}}
+        self.assertIsNone(route.decide(e, MAIN_ENV, fake_probe))
+        e["tool_response"] = {"handbackReport": {"text": "done\n  HERDR-HANDOFF\nowner: none"}}
+        self.assertIsNotNone(route.decide(e, MAIN_ENV, fake_probe))
+
+    def test_head_and_ancestry_refs_are_detached(self):
+        def refs(repo, name):   # a repository where every name looks like a branch (origin/HEAD exists)
+            return True
+        for ref in ("HEAD", "main~1", "other^0", "HEAD~2", "main^"):
+            with self.subTest(ref=ref):
+                self.assertIsNone(route.decide(event("Bash", command=f"git worktree add /tmp/b {ref}"), MAIN_ENV,
+                                               fake_probe, refs=refs))
+
+    def test_deny_texts_say_a_detached_checkout_passes(self):
+        for text in (route.DENY_SUB, route.deny_worker_create("w1", "/w/a")):
+            self.assertIn("--detach", text)
 
 
 class PostToolUseTest(unittest.TestCase):
@@ -500,6 +614,30 @@ class EntryPointTest(unittest.TestCase):
         e["tool_response"] = {"status": "completed", "handbackReport": {"text": "HERDR-HANDOFF\nowner: none"}}
         out = self.run_route("post-tool-use", _json.dumps(e), {"HERDR_ENV": "1"}, self.data)
         self.assertEqual(_json.loads(out)["hookSpecificOutput"]["additionalContext"], route.NOTE_HANDOFF)
+
+    def test_agent_argument_reads_the_registry(self):
+        # route.py --agent agy pre-tool-use, as agy's registered hook runs it: the worker's record gives its home
+        repo, home = os.path.join(self.data, "repo"), os.path.join(self.data, "home")
+        for d in (repo, home):   # the write goes to another repository the brief does not list
+            os.makedirs(d)
+            subprocess.run(["git", "init", "-q", d], check=True)
+        reg = os.path.join(self.data, "herdr-parallel-worktree")
+        os.makedirs(reg, exist_ok=True)
+        with open(os.path.join(reg, "agents.json"), "w") as f:
+            _json.dump({"w1": {"name": "w1", "agent": "agy", "home": os.path.join(self.data, "home"),
+                               "session": None}}, f)
+        e = agent_fixture("agy-pretooluse-write-file.json")
+        e["toolCall"]["args"]["Path"] = os.path.join(repo, "f.txt")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
+        env.update(HERDR_ENV="1", HERDR_PW_WORKER="w1", HERDR_SKILLS_DATA_HOME=self.data)
+        r = subprocess.run([_sys.executable, ROUTE_PATH, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
+                           capture_output=True, text=True, env=env, timeout=10)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(_json.loads(r.stdout)["decision"], "deny")
+        env["HERDR_PW_WORKER"] = "nobody"   # not a recorded worker of this agent: nothing
+        r = subprocess.run([_sys.executable, ROUTE_PATH, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
+                           capture_output=True, text=True, env=env, timeout=10)
+        self.assertEqual(r.stdout, "")
 
     START = _json.dumps({"session_id": "s", "cwd": "/r", "hook_event_name": "SessionStart",
                                  "source": "startup"})

@@ -67,7 +67,7 @@ class DispatchGuideTest(unittest.TestCase):
     def test_names_the_contract(self):
         text = read_guide()
         for word in ("<plan>-impl", "<plan>-rev", "$BRIEFS/<plan>/", "finalize-brief.py", "--outside", "--then",
-                     "--role", "agent wait", "run_in_background"):
+                     "--role", "wait.py", "run_in_background"):
             with self.subTest(word=word):
                 self.assertIn(word, text)
 

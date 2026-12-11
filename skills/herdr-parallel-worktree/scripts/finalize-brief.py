@@ -2,7 +2,7 @@
 """Finalize a filled worker brief.
 
 Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--workdir PATH]
-                         [--outside PATH REASON]... [--then FILE]
+                         [--outside PATH REASON]... [--then FILE] [--agent claude|codex|agy] [--result-path PATH]
 
 1. Strip HTML comments (guidance) outside code blocks.
 2. Fail on leftover placeholders ({{...}}), [NEEDS CLARIFICATION ...] markers, or sections with no content.
@@ -11,6 +11,12 @@ Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [
 4. With --role, --worktree, --branch, --workdir or --outside, write (or replace) the "## Environment" section right
    after the title. With --then, write (or replace) the "## On completion" section from that file, just before the
    closing paragraph.
+5. With --agent agy, write (or replace) the "## Worker role" section after the Environment section: the worker role
+   (route.py's role_worker, for the name in the title "# [<name>] ...") and the HERDR-HANDOFF block format. agy's
+   SessionStart hook cannot add context, as claude's and codex's do. Another --agent removes that section.
+6. With --result-path, write (or replace) the line "Also write your `## Result` or `## Question` section, as it
+   stands, to PATH." just before the closing paragraph: for a worker whose report hooks are not live.
+Without an option, a rerun keeps what an earlier run wrote for it.
 
 On success, rewrite the file and print its path. On failure, leave the file untouched, print the reasons to stderr, and exit 1.
 """
@@ -19,17 +25,24 @@ import os
 import re
 import sys
 
+QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
+            "you need, instead of asking in this pane. ")
+LAST = "Do not push or open a pull request."   # start.py waits for this sentence on the worker's screen
 TAIL = (
     "When the work is done, commit any changes you made to this branch, and end your final response "
     "with a `## Result` heading that covers the change summary, test results and open issues. "
-    "Do not push or open a pull request."
+    + QUESTION + LAST
 )
-# For a worker without a worktree (--workdir). Its last sentence is TAIL's: SKILL.md step 3 waits for it.
+# For a worker without a worktree (--workdir). Its last sentence is TAIL's.
 NO_BRANCH_TAIL = (
     "When the work is done, end your final response with a `## Result` heading that covers what you did, "
     "test results and open issues. You have no branch of your own: do not commit, and change no file git tracks. "
-    "Do not push or open a pull request."
+    + QUESTION + LAST
 )
+TAILS = (TAIL, NO_BRANCH_TAIL, TAIL.replace(QUESTION, ""), NO_BRANCH_TAIL.replace(QUESTION, ""))   # + earlier ones
+RESULT_LINE = "Also write your `## Result` or `## Question` section, as it stands, to "
+ROLE = "## Worker role"
+TITLE = re.compile(r"^# \[([^\]]+)\]")
 WORKDIR_LINE = "- Working directory: "
 FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 
@@ -146,6 +159,10 @@ def parse_args():
                     help="an absolute path outside the worktree the worker may use, and why (repeatable)")
     ap.add_argument("--then", metavar="FILE",
                     help="file whose content becomes the On completion section, placed before the closing paragraph")
+    ap.add_argument("--agent", choices=("claude", "codex", "agy"),
+                    help="agy: write the Worker role section (agy's SessionStart adds no context); others remove it")
+    ap.add_argument("--result-path", metavar="PATH",
+                    help="where the worker also writes its ## Result or ## Question section itself")
     return ap.parse_args()
 
 
@@ -182,14 +199,38 @@ def main():
     except ValueError as e:
         print(f"{path}: {e}", file=sys.stderr)
         return 1
-    body = "\n".join(l for l in body.splitlines() if l.strip() not in (TAIL, NO_BRANCH_TAIL))
+    body = "\n".join(l for l in body.splitlines() if l.strip() not in TAILS)
     lines = body.splitlines()
+    result_line = next((l for l in lines if l.startswith(RESULT_LINE)), None)
+    lines = [l for l in lines if not l.startswith(RESULT_LINE)]
+    if args.result_path:
+        result_line = f"{RESULT_LINE}{args.result_path}."
+    role = None
+    if args.agent == "agy":
+        title = next((m.group(1) for l in lines if (m := TITLE.match(l))), None)
+        if not title:
+            print(f'{path}: --agent agy needs the title "# [<name>] ..." to name the worker', file=sys.stderr)
+            return 1
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
+        import route
+        role = [ROLE, "", route.role_worker(title), "",
+                "A HERDR-HANDOFF block has this format (end your `## Result` with it, filled in):", "",
+                "```text", route.handoff(None), "```"]
+    if args.agent:
+        drop_section(lines, ROLE)
     kept = next((l for l in section(lines, "## Environment") if l.startswith(WORKDIR_LINE)), None)
     env = environment_block(args, kept)
     if env:
         drop_section(lines, "## Environment")
         at = next((i + 1 for i, l in enumerate(lines) if l.startswith("# ")), 0)
         lines[at:at] = ([""] if at else []) + env + [""]
+    if role:
+        at = next((i for i, l in enumerate(lines) if l == "## Environment"), None)
+        if at is not None:
+            at = next((k for k in range(at + 1, len(lines)) if re.match(r"^#{1,2}\s", lines[k])), len(lines))
+        else:
+            at = next((i + 1 for i, l in enumerate(lines) if l.startswith("# ")), 0)
+        lines[at:at] = [""] + role + [""]
     if then is not None:
         drop_section(lines, "## On completion")
         lines += ["", "## On completion", "", then]
@@ -207,7 +248,7 @@ def main():
         tail = NO_BRANCH_TAIL if any(l.startswith(WORKDIR_LINE) for l in section(lines, "## Environment")) else TAIL
     try:
         with open(path, "w", encoding="utf-8") as f:
-            f.write(body + "\n\n" + tail + "\n")
+            f.write(body + ("\n\n" + result_line if result_line else "") + "\n\n" + tail + "\n")
     except OSError as e:
         print(f"{path}: cannot write brief: {e.strerror}", file=sys.stderr)
         return 1

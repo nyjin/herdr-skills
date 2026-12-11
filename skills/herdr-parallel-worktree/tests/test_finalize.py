@@ -9,14 +9,21 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(os.path.dirname(HERE), "scripts", "finalize-brief.py")
+QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
+            "you need, instead of asking in this pane. ")
 TAIL = (
     "When the work is done, commit any changes you made to this branch, and end your final response "
     "with a `## Result` heading that covers the change summary, test results and open issues. "
-    "Do not push or open a pull request."
+    + QUESTION + "Do not push or open a pull request."
 )
 NO_BRANCH_TAIL = (
     "When the work is done, end your final response with a `## Result` heading that covers what you did, "
     "test results and open issues. You have no branch of your own: do not commit, and change no file git tracks. "
+    + QUESTION + "Do not push or open a pull request."
+)
+OLD_TAIL = (   # the closing paragraph before workers ended a turn with ## Question
+    "When the work is done, commit any changes you made to this branch, and end your final response "
+    "with a `## Result` heading that covers the change summary, test results and open issues. "
     "Do not push or open a pull request."
 )
 BRIEF = "# [t] x\n\n## Goal\ndone\n"
@@ -53,6 +60,49 @@ class FinalizeTest(unittest.TestCase):
         r = self.run_script(*ENV_ARGS)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.read(), "# [t] x\n\n" + ENV_BLOCK + "\n## Goal\ndone\n\n" + TAIL + "\n")
+
+    def test_tail_asks_for_question_and_keeps_its_last_sentence(self):
+        self.write("brief.md", BRIEF + "\n" + OLD_TAIL + "\n")   # a brief finalized by an earlier version
+        r = self.run_script("--worktree", "/w/a")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.read()
+        self.assertTrue(text.endswith(TAIL + "\n"), text)
+        self.assertNotIn(OLD_TAIL, text)
+        self.assertTrue(NO_BRANCH_TAIL.endswith("Do not push or open a pull request."))
+
+    def test_agy_role_section(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "scripts", "hooks"))
+        import route
+        self.write("brief.md", "# [g-1] x\n\n## Goal\ndone\n")
+        for _ in range(2):
+            r = self.run_script("--worktree", "/w/a", "--agent", "agy")
+            self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.read()
+        self.assertEqual(text.count("## Worker role"), 1)
+        env, role = text.index("## Environment"), text.index("## Worker role")
+        self.assertLess(env, role)
+        self.assertLess(role, text.index("## Goal"))
+        self.assertIn(route.role_worker("g-1"), text)
+        self.assertIn(route.handoff(None), text)
+        # a claude or codex worker gets its role from its SessionStart hook: no section
+        r = self.run_script("--worktree", "/w/a", "--agent", "codex")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("## Worker role", self.read())
+
+    def test_result_path_line_on_rerun_once(self):
+        self.write("brief.md", BRIEF)
+        line = "Also write your `## Result` or `## Question` section, as it stands, to /d/results/t.md."
+        r = self.run_script("--worktree", "/w/a", "--result-path", "/d/results/t.md")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_script("--worktree", "/w/a")   # a rerun without it keeps it
+        self.assertEqual(r.returncode, 0, r.stderr)
+        text = self.read()
+        self.assertEqual(text.count(line), 1)
+        self.assertTrue(text.endswith(line + "\n\n" + TAIL + "\n"), text)
+        r = self.run_script("--result-path", "/d/results/u.md")   # a new path replaces it
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("/d/results/t.md", self.read())
+        self.assertEqual(self.read().count("as it stands, to "), 1)
 
     def test_rerun_replaces_sections(self):
         self.write("brief.md", BRIEF)

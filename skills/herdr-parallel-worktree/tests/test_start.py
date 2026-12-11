@@ -36,7 +36,11 @@ class StartTest(unittest.TestCase):
         gitconfig = os.path.join(self.tmp, "gitconfig")
         open(gitconfig, "w").close()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_"))}
+        self.codex_hooks = os.path.join(self.tmp, "codex-hooks.json")
+        self.agy_hooks = os.path.join(self.tmp, "agy-hooks.json")
         self.env = dict(env, HERDR_SKILLS_DATA_HOME=self.data, HERDR_PW_AGY_SETTINGS=self.agy,
+                        HERDR_PW_CODEX_HOOKS=self.codex_hooks, HERDR_PW_AGY_HOOKS=self.agy_hooks,
+                        HERDR_PW_MARKER_MS="300",
                         HERDR_WORKSPACE_ID="w0", HERDR_PW_QUIET_MS="50", FAKE_HERDR_DIR=self.fake,
                         FAKE_HERDR_REPO=self.repo, FAKE_HERDR_REPO_KEY=os.path.join(self.repo, ".git"),
                         PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"],
@@ -90,8 +94,9 @@ class StartTest(unittest.TestCase):
         start = self.calls("agent", "start")
         self.assertEqual(len(start), 1)
         self.assertEqual(start[0][:7], ["agent", "start", "a", "--kind", "claude", "--pane", out["pane"]])
+        settings = os.path.join(self.data, "herdr-parallel-worktree", "settings", "a.json")
         self.assertEqual(start[0][start[0].index("--") + 1:], agents.agent_argv("claude", cfg, line,
-                                                                                 add_dir=self.briefs))
+                                                                                 settings=settings))
         run = self.runs("a")[0]
         self.assertEqual((run["agent"], run["model"], run["effort"], run["summary"], run["worktree"]),
                          ("claude", "opus", "medium", "Task a", wt))
@@ -103,6 +108,59 @@ class StartTest(unittest.TestCase):
                          ("claude", "opus", "medium", "worktree", wt, out["pane"]))
         with open(brief) as f:
             self.assertIn(f"- Worktree: `{wt}` (branch `b-a`)", f.read())
+
+    def test_claude_gets_settings_with_report_hooks(self):
+        out, _ = self.start("s", env={"FAKE_HERDR_SESSION_START": "sess-1"})
+        argv = self.calls("agent", "start")[0]
+        settings = argv[argv.index("--settings") + 1]
+        self.assertEqual(settings, os.path.join(self.data, "herdr-parallel-worktree", "settings", "s.json"))
+        with open(settings) as f:
+            hooks = json.load(f)["hooks"]
+        report = os.path.join(SCRIPTS, "hooks", "report.py")
+        cmd = lambda arg: f'python3 -S "{report}" --agent claude {arg}'   # noqa: E731
+        self.assertEqual({e: [(g.get("matcher"), [h["command"] for h in g["hooks"]]) for g in groups]
+                          for e, groups in hooks.items()},
+                         {"SessionStart": [(None, [cmd("session-start")])], "Stop": [(None, [cmd("stop")])],
+                          "StopFailure": [(None, [cmd("stop-failure")])],
+                          "PreToolUse": [("AskUserQuestion", [cmd("ask")])]})
+        # the marker arrived while start.py waited: the reports are live, nothing more is sent
+        self.assertTrue(out["hooks_live"])
+        self.assertEqual(self.registry()["s"]["session"], "sess-1")
+        self.assertEqual(self.calls("agent", "prompt"), [])
+
+    def test_no_marker_sends_the_result_path_line(self):
+        out, brief = self.start("m")
+        result = os.path.join(self.data, "herdr-parallel-worktree", "results", "m.md")
+        line = f"Also write your `## Result` or `## Question` section, as it stands, to {result}."
+        self.assertEqual((out["hooks_live"], out["result_path"]), (False, result))
+        self.assertEqual(self.calls("agent", "prompt"), [["agent", "prompt", "m", line]])
+        tab = self.registry()["m"]
+        self.assertEqual((tab["hooks_live"], tab["result_path"]), (False, result))
+        self.assertLessEqual(tab["marker_until"], int(__import__("time").time() * 1000))   # closed on giving up
+        with open(brief) as f:
+            self.assertIn(line, f.read())
+
+    def test_dialog_with_codex_hooks_puts_the_result_line_in_the_brief(self):
+        # codex asks for folder trust once per repository; its hooks may not be trusted yet either (review M3)
+        subprocess.run([sys.executable, os.path.join(SCRIPTS, "hooks", "manage.py"), "agent-hooks", "on", "--agent",
+                        "codex", "--skill-dir", os.path.dirname(SCRIPTS)], env=self.env, check=True,
+                       capture_output=True)
+        screen = os.path.join(HERE, "fixtures", "screens", "codex-folder-trust.txt")
+        out, brief = self.start("k", "--agent", "codex", expect=2, env={"FAKE_HERDR_SCREEN": screen})
+        with open(brief) as f:
+            self.assertIn("as it stands, to " + out["result_path"], f.read())
+        self.assertEqual(self.calls("agent", "prompt"), [])
+
+    def test_unregistered_codex_hooks_go_in_the_brief(self):
+        # no codex hooks registered: the brief asks for the result file before the worker reads it, so no wait and
+        # nothing sent
+        out, brief = self.start("c", "--agent", "codex", env={"FAKE_HERDR_SESSION_START": "x"})
+        self.assertEqual(out["hooks_live"], False)
+        self.assertEqual(self.calls("agent", "prompt"), [])
+        with open(brief) as f:
+            self.assertIn("as it stands, to " + out["result_path"], f.read())
+        self.assertIsNone(self.registry()["c"]["session"])
+        self.assertNotIn("--settings", self.calls("agent", "start")[0])
 
     def test_from_a_linked_worktree(self):
         # the worker starts from the session's checkout (its HEAD and branch); a relative convention path
@@ -138,6 +196,43 @@ class StartTest(unittest.TestCase):
         # the worker exists, so it is recorded: cleanup and the report find it like any other
         self.assertEqual(self.runs("q")[0]["state"], "open")
         self.assertIn("q", self.registry())
+
+    def test_start_reports_a_dialog_on_an_idle_pane(self):
+        # herdr reported claude's --add-dir trust question as `idle` (live check C4): the screen decides
+        screen = os.path.join(HERE, "fixtures", "screens", "claude-add-dir-trust.txt")
+        out, _ = self.start("y", expect=2, env={"FAKE_HERDR_AGENT_START": "idle", "FAKE_HERDR_SCREEN": screen})
+        self.assertEqual(out["status"], "idle")
+        self.assertIn("Is this a directory you created or one you trust?", out["dialog"])
+        self.assertEqual(self.runs("y")[0]["state"], "open")
+
+    def test_a_failed_rename_is_a_failure(self):
+        # an agent herdr could not name is out of reach of send.py and the hooks: say so, do not record it
+        r = subprocess.run([sys.executable, START, "--name", "n", "--summary", "s", "--brief", self.brief("n"),
+                            "--root", self.repo, "--branch", "b-n", "--base", "HEAD"],
+                           env=dict(self.env, FAKE_HERDR_AGENT_START="timeout", FAKE_HERDR_RENAME="name_taken"),
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("name_taken", r.stderr)
+        self.assertEqual(self.runs("n"), [])
+
+    def test_interrupted_start_takes_back_agy_trust(self):
+        import signal
+        import time
+        self.config({"agents": {"agy": {}}})
+        p = subprocess.Popen([sys.executable, START, "--name", "i", "--summary", "s", "--brief", self.brief("i"),
+                              "--agent", "agy", "--root", self.repo, "--branch", "b-i", "--base", "HEAD"],
+                             env=dict(self.env, FAKE_HERDR_AGENT_START_SLEEP="5"), stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        deadline = time.time() + 20
+        while not self.calls("agent", "start") and time.time() < deadline:
+            time.sleep(0.05)
+        with open(self.agy) as f:
+            self.assertEqual(len(json.load(f)["trustedWorkspaces"]), 1)
+        p.send_signal(signal.SIGTERM)
+        _, err = p.communicate(timeout=20)
+        self.assertNotEqual(p.returncode, 0)
+        with open(self.agy) as f:
+            self.assertEqual(json.load(f)["trustedWorkspaces"], [], err)
 
     def test_timeout_names_the_agent(self):
         out, _ = self.start("t", env={"FAKE_HERDR_AGENT_START": "timeout", "FAKE_HERDR_PANE_STATUS": "working"})
@@ -182,8 +277,10 @@ class StartTest(unittest.TestCase):
         self.config({"agents": {"agy": {"model": "gemini-4-neon", "effort": "medium"}}})
         with open(self.agy, "w") as f:
             json.dump({"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x"]}, f)
-        out, _ = self.start("g", "--agent", "agy")
+        out, brief = self.start("g", "--agent", "agy")
         wt = os.path.join(self.repo, ".worktrees", "g")
+        with open(brief) as f:
+            self.assertIn("## Worker role", f.read())   # agy's SessionStart adds no context (spec 5.6)
         self.assertTrue(out["agy_trusted"])
         with open(self.agy) as f:
             self.assertEqual(json.load(f), {"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x", wt]})
@@ -258,6 +355,30 @@ class StartTest(unittest.TestCase):
         self.assertEqual((len(run), run[0]["pane"]), (1, new["pane"]))
         self.assertEqual(self.registry()["p-impl"]["pane"], new["pane"])
         self.assertEqual(self.registry()["p-impl"]["model"], "fable")
+        self.assertEqual((run[0]["agent"], run[0]["model"]), ("claude", "fable"))
+
+
+class AgyTrustLockTest(unittest.TestCase):
+    def test_writes_wait_for_the_lock(self):
+        # two starts (or a start and a cleanup) changing agy's settings at once must not lose each other's entry
+        import fcntl
+        import time
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        settings = os.path.join(tmp, "settings.json")
+        with open(settings, "w") as f:
+            json.dump({"model": "m"}, f)
+        env = dict(os.environ, HERDR_PW_AGY_SETTINGS=settings, PYTHONPATH=SCRIPTS)
+        with open(settings + ".herdr-pw.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = subprocess.Popen([sys.executable, "-c", "import agy_trust; agy_trust.add('/w')"], env=env)
+            time.sleep(0.5)
+            with open(settings) as f:
+                self.assertEqual(json.load(f), {"model": "m"})
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        self.assertEqual(p.wait(timeout=20), 0)
+        with open(settings) as f:
+            self.assertEqual(json.load(f), {"model": "m", "trustedWorkspaces": ["/w"]})
 
 
 if __name__ == "__main__":

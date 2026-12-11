@@ -26,8 +26,8 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
   ```
 
   `--tab-of` takes the workspace and worktree from `<plan>-impl`'s record: no placement, no reuse of the workspace's first tab (it is in use), and no `runs.json` record (the worktree is `<plan>-impl`'s). Handle its exit codes as SKILL.md step 3 says. Re-reviews go to this tab too.
-- **The reviewer tab cannot write in the implementer's worktree**: the hooks stop its `Write`/`Edit` there (a claude tab; a codex or agy tab is not guarded yet, so its brief says so). It writes its verdicts in `$BRIEFS/<plan>/`.
-- **A model or effort the dispatch names** goes to that tab: `--model <model>` (and `--effort <effort>`) on its `start.py` call.
+- **The reviewer tab cannot write in the implementer's worktree**: the hooks stop its writes there (a codex or agy tab only once its hooks are registered, `references/hooks.md`; until then its brief says so). It writes its verdicts in `$BRIEFS/<plan>/`.
+- **A model or effort the dispatch names** goes to that tab: `--agent claude --model <model>` (and `--effort <effort>`) on its `start.py` call. Always pass `--agent` with `--model`: the dispatch names a Claude model, and without `--agent` a config whose `defaultAgent` is codex or agy would start that agent on it.
 
 | The other skill says | You do |
 |---|---|
@@ -42,7 +42,7 @@ A fresh implementer keeps the name `<plan>-impl`, so the hooks and the reviewer 
 
 ```bash
 BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-parallel-worktree/briefs"
-python3 "<skill directory>/scripts/start.py" --replace --name <plan>-impl --summary '<description of the dispatch>' --brief "<brief>" --role "implementer of plan <plan>" --outside "$BRIEFS/<plan>" "shared review folder" --model <model>
+python3 "<skill directory>/scripts/start.py" --replace --name <plan>-impl --summary '<description of the dispatch>' --brief "<brief>" --role "implementer of plan <plan>" --outside "$BRIEFS/<plan>" "shared review folder" --agent claude --model <model>
 ```
 
 It opens the new tab in the same workspace and worktree first, then closes the old one, so the workspace never loses its last tab (the old tab may be the workspace's first, and before the first review it is the only one), then starts the agent and moves the `runs.json` record to the new tab. The old conversation is no longer on screen, but its report stays in `$BRIEFS/<plan>/` (and its transcript on disk).
@@ -56,7 +56,7 @@ mkdir -p "$BRIEFS/<plan>"
 
 Shell variables do not survive between Bash calls: set `BRIEFS` again in each call that uses it.
 
-- Reports, review packages and verdicts go in `$BRIEFS/<plan>/`. Every tab can read and write there (a claude tab through the `--add-dir` that `scripts/agents.py` adds unless its arguments bypass permissions; codex and agy reach it as they are), and it is outside git. Name files by task and round so they never repeat; this guide writes that as `<n>`, where `t3-1` is task 3, round 1 (`report-t3.md`, `review-t3-1.md`).
+- Reports, review packages and verdicts go in `$BRIEFS/<plan>/`. Every tab can read and write there (claude in auto mode or bypassing, codex and agy reach it without asking), and it is outside git. Name files by task and round so they never repeat; this guide writes that as `<n>`, where `t3-1` is task 3, round 1 (`report-t3.md`, `review-t3-1.md`).
 - **Every review names its verdict file**, `$BRIEFS/<plan>/review-<n>.md`: the hop (section 5) and your wait (section 6) rely on it. When the other skill's reviewer prompt names none (it asks for the verdict as the final reply), add one line to that brief or follow-up: `Also write your verdict to <BRIEFS>/<plan>/review-<n>.md.`, with the absolute path.
 - Where the other skill's prompt puts a report or verdict anywhere else, point that path into `$BRIEFS/<plan>/`: the hooks stop a tab that writes in a checkout that is not its own.
 - Anything every tab must read that is not committed at the plan's base (a spec written after it, for example) goes there too.
@@ -72,7 +72,7 @@ Shell variables do not survive between Bash calls: set `BRIEFS` again in each ca
 
 ## 5. The one direct hop
 
-Fix → re-review is the only step a tab hands to another tab itself. Every other step comes back to you (section 6). A hop sent to a tab that is working joins its current turn (measured): the tab takes the request into the turn it is in, with one reply covering both, not as a turn of its own.
+Fix → re-review is the only step a tab hands to another tab itself. Every other step comes back to you (section 6). A hop sent to a tab that is working joins its current turn (measured): the tab takes the request into the turn it is in, with one reply covering both, not as a turn of its own. So a reviewer that is still working on an earlier review reads the request file only at that turn's end, and its verdict for the request comes with that turn's reply.
 
 When a review finds issues, send the fix to `<plan>-impl` as a follow-up (`deliver.md` steps 2, 4 and 5): the other skill's fix prompt, or the verdict file to fix, with the spec path and the test command. Write the text below to `$BRIEFS/<plan>/then-<n>.md` with the Write tool, and finalize the follow-up with it. The file must not contain `#` or `##` heading lines: `finalize-brief.py` replaces sections by heading, so a heading inside `--then` duplicates on a rerun.
 
@@ -106,16 +106,17 @@ The reviewer tab's first brief carries this section after the first review's pro
 
 ## 6. Waiting
 
-Tabs never report to you; you pull. After each start, follow-up or hop, wait for the tab in the background:
+Each tab reports the end of every turn by hook (`references/hooks.md`, "Turn-end reports"). After each start, follow-up or hop, wait for the plan's tabs in the background, one wait for the tabs started so far (leave out `<plan>-rev` until the reviewer tab exists):
 
 ```bash
-herdr agent wait <name> --until idle --until done --until blocked --timeout 1800000
+python3 "<skill directory>/scripts/wait.py" --name <plan>-impl --name <plan>-rev --timeout-ms 1800000
 ```
 
-In Claude Code, run it with the Bash tool's `run_in_background`: you are notified when it ends, and stay free for the user meanwhile.
+In Claude Code, run it with the Bash tool's `run_in_background`: you are notified when it ends, and stay free for the user meanwhile. It prints one report; act on it as SKILL.md step 4 says, then wait again.
 
-- `idle` / `done`: read the `## Result` (SKILL.md step 5) and check it against `herdr agent get <name>`, the files it names in `$BRIEFS/<plan>/` and `git -C "<WT>" log`. Trust the files: no verdict file means no verdict yet, so wait again.
+- `done`: read the report's `result` file (SKILL.md step 5) and check it against the files it names in `$BRIEFS/<plan>/` and `git -C "<WT>" log`. Trust the files: no verdict file means no verdict yet, so wait again.
+- `question`: as in SKILL.md step 4; the answer goes to that tab with `send.py`.
 - After a fix that hands over the re-review, read the implementer's `Handoff` line. Sent: wait for `<plan>-rev` the same way and read the verdict. Not sent: send the re-review yourself, as a follow-up to `<plan>-rev` pointing to the request file (`deliver.md` steps 4 and 5).
-- `blocked` or `timeout`: as in SKILL.md step 4. Never answer a tab's dialog with your own choice.
+- `approval`, `stopped`, `gone` or `timeout`: as in SKILL.md step 4. Never answer a tab's dialog with your own choice.
 - You decide every next step and count the fix rounds: the other skill's limits are yours to apply, and the tabs do not count them. Record each outcome in the other skill's ledger.
 - Never send anything to the orchestrator's pane (yours), and never tell a tab to: herdr submits the line together with whatever the user has half-typed there (tested).

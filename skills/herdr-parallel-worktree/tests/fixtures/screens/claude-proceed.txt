@@ -1,0 +1,5 @@
+ This shell -c script runs rm and could not be checked
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
