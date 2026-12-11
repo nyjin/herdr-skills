@@ -38,7 +38,7 @@ It only looks at runs recorded in `runs.json` (SKILL.md step 3 records each work
 | Field | Meaning |
 |---|---|
 | `name`, `branch` | the worker and its branch |
-| `summary` | what it was started to do: the one-line task summary given to `runs.py add` (SKILL.md step 3), or for an older run its brief's title; `null` when neither exists |
+| `summary` | what it was started to do: the one-line task summary given to `start.py --summary` (SKILL.md step 3), or for an older run its brief's title; `null` when neither exists |
 | `agent_status` | herdr's status for the worker (`idle`, `done`, `working`, `blocked`); `null` when no agent is there or its place is closed |
 | `last_activity` | the branch's last commit, or when the run started if the branch has no commits |
 | `work` | where its work stands against the branch it came from (below); `work.text` is the wording for the table |

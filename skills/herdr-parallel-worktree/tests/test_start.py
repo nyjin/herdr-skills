@@ -104,6 +104,23 @@ class StartTest(unittest.TestCase):
         with open(brief) as f:
             self.assertIn(f"- Worktree: `{wt}` (branch `b-a`)", f.read())
 
+    def test_from_a_linked_worktree(self):
+        # the worker starts from the session's checkout (its HEAD and branch); a relative convention path
+        # resolves against the main checkout, which names the repository
+        co = os.path.join(self.tmp, "co")
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", "-b", "side", co], env=self.env, check=True)
+        subprocess.run(["git", "-C", co, "commit", "-q", "--allow-empty", "-m", "side"], env=self.env, check=True)
+        brief = self.brief("z")
+        r = subprocess.run([sys.executable, START, "--name", "z", "--summary", "s", "--brief", brief, "--root", co,
+                            "--branch", "b-z", "--base", "HEAD", "--path", ".worktrees/z"], env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = self.runs("z")[0]
+        head = subprocess.run(["git", "-C", co, "rev-parse", "HEAD"], env=self.env, capture_output=True,
+                              text=True).stdout.strip()
+        self.assertEqual((run["worktree"], run["root"], run["base"], run["from_branch"]),
+                         (os.path.join(self.repo, ".worktrees", "z"), self.repo, head, "side"))
+
     def test_dir_worker_is_not_in_runs(self):
         work = os.path.join(self.tmp, "work")
         os.makedirs(work)

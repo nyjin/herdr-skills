@@ -12,8 +12,9 @@ Modes:
   --root ...   a new worker with a worktree (SKILL.md steps 1-3), recorded in runs.json for cleanup and resume.
                ROOT is the checkout the worker starts from (the session's checkout, or the main checkout):
                --base resolves there (HEAD is its HEAD) and --from-branch defaults to its branch, or the base
-               commit on a detached HEAD. A relative --path resolves against ROOT's top level. --label names a
-               workspace herdr makes for the worktree (default N; a dispatch plan's <plan> for <plan>-impl).
+               commit on a detached HEAD. A relative --path resolves against the repository's main checkout.
+               --label names a workspace herdr makes for the worktree (default N; a dispatch plan's <plan> for
+               <plan>-impl).
   --dir DIR    a worker without a worktree, working in DIR (outside git or ignored by it); not in runs.json.
   --tab-of W   another tab in recorded worker W's workspace and worktree (a dispatch plan's <plan>-rev): no
                placement, no first-tab reuse, not in runs.json.
@@ -162,6 +163,11 @@ def precheck(a, cfg):
         if not os.path.isdir(a.dir):
             raise Failed(f"--dir must be an existing directory: {a.dir}")
         return
+    rc, out, err = run([sys.executable, script("runs.py"), "root", "--path", a.root])
+    if rc != 0:
+        raise Failed(err)
+    if a.path and not os.path.isabs(os.path.expanduser(a.path)):   # a convention resolves against the repository
+        a.path = os.path.normpath(os.path.join(json.loads(out)["root"], a.path))
     rc, out, err = run([sys.executable, script("runs.py"), "show", "--root", a.root, "--name", a.name])
     if rc != 0:
         raise Failed(err)

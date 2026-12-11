@@ -45,7 +45,7 @@ A template's HTML comments are guidance for filling each section; read and follo
 | Placeholder | Value |
 |---|---|
 | `{{name}}` | task name |
-| `{{summary}}` | one-line task summary; the same sentence as `SUMMARY` in step 3 |
+| `{{summary}}` | one-line task summary; the same sentence as `start.py --summary` in SKILL.md step 3 |
 
 If a user template has other `{{...}}` placeholders, fill them from the request based on their names. If one cannot be filled, treat it like any other unsettled value (an assumption, or the worker's first step).
 
