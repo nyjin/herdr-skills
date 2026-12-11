@@ -166,7 +166,8 @@ check_release() {
 }
 
 # Unit tests (tests/test_*.py) of every skill and herdr plugin, each run from its own directory. The live_*.py and
-# hook_cost.py scripts start claude and are run by hand.
+# hook_cost.py scripts start claude and are run by hand; live_agents.py starts real claude, codex and agy workers
+# in the real herdr.
 # Python units run unittest on their tests/*.py; Rust units (a Cargo.toml) run cargo test. A glob that matches
 # nothing (no herdr-plugins/ folder) stays literal and fails both tests, so it is skipped.
 check_unit() {
