@@ -30,6 +30,8 @@ Usage:
                                           backs up what it overwrites in the trash, checks every copy byte for byte,
                                           and exits 1 when any file failed
   runs.py mark-cleaned --root ROOT --name N [--agent A] [--session-id SID]
+                                          also takes the run's worktree out of agy's trusted workspaces when
+                                          start.py added it there (agy_trusted), and nothing else
   runs.py mark-open --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
   runs.py relocate --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
                                           an open run reopened in a new place
@@ -58,6 +60,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import agy_trust  # noqa: E402
 import owners  # noqa: E402
 
 
@@ -757,6 +761,12 @@ def cmd_mark_cleaned(a):
     if a.agent:
         r["agent"] = a.agent
     r["state"], r["cleaned_at"] = "cleaned", now()
+    if r.get("agy_trusted"):   # start.py added the worktree to agy's trusted workspaces; take exactly that out
+        try:
+            agy_trust.remove(r["worktree"])
+            r["agy_trusted"] = False
+        except (agy_trust.AgyTrustError, OSError) as e:
+            print(f"warning: {r['worktree']} stays in agy's trusted workspaces: {e}", file=sys.stderr)
     save(runs)
     print(json.dumps(r, ensure_ascii=False, indent=2))
 

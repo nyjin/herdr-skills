@@ -80,6 +80,8 @@ class RunsTest(unittest.TestCase):
         for k in ("HERDR_DOWN", "WS_STATUS", "WS_STATUS_MAP", "FOCUSED_WS", "FOCUSED_TABS", "TABS", "CLOSED", "WORKTREES",
                   "AGENTS"):
             self.env.pop(k, None)
+        self.agy = os.path.join(self.tmp, "agy-settings.json")   # never the user's agy settings
+        self.env["HERDR_PW_AGY_SETTINGS"] = self.agy
         self.repo = self.make_repo("repo")
 
     def tearDown(self):
@@ -800,6 +802,20 @@ class RunsTest(unittest.TestCase):
         self.runs("mark-cleaned", "--root", self.repo, "--name", "w1")
         self.assertIn("no open run named w1", self.runs("relocate", "--root", self.repo, "--name", "w1",
                                                         "--workspace", "w2", "--pane", "w2:p1", ok=False))
+
+    def test_mark_cleaned_removes_only_the_trust_it_added(self):
+        # decision 15: cleanup takes out the agy trust start.py added, and nothing the user trusted
+        a, b = os.path.join(self.tmp, "a"), os.path.join(self.tmp, "b")
+        with open(self.agy, "w") as f:
+            json.dump({"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x", a, b]}, f)
+        for name, wt, extra in (("a", a, ["--agy-trusted"]), ("b", b, [])):
+            self.runs("add", "--name", name, "--root", self.repo, "--branch", name, "--base", "abc",
+                      "--from-branch", "main", "--worktree", wt, "--workspace", "w1", "--pane", "w1:p1",
+                      "--placement", "workspace", "--agent", "agy", *extra)
+        self.runs("mark-cleaned", "--root", self.repo, "--name", "a")
+        self.runs("mark-cleaned", "--root", self.repo, "--name", "b")
+        with open(self.agy) as f:
+            self.assertEqual(json.load(f), {"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x", b]})
 
     def test_mark_open_still_only_reopens_cleaned_runs(self):
         self.add()
