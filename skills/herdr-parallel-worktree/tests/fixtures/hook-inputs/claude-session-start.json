@@ -1,0 +1,8 @@
+{
+ "session_id": "29a1aedb-425c-45f1-8132-14234a56bf44",
+ "transcript_path": "/tmp/probe/home",
+ "cwd": "/tmp/probe/worktree",
+ "hook_event_name": "SessionStart",
+ "source": "startup",
+ "model": "claude-opus-5-5"
+}

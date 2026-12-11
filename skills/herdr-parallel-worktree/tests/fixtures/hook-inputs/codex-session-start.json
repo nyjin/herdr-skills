@@ -1,0 +1,9 @@
+{
+ "session_id": "01a265c2-474c-7fc2-bfbd-24e453fd16df",
+ "transcript_path": "/tmp/probe/home",
+ "cwd": "/tmp/probe/worktree",
+ "hook_event_name": "SessionStart",
+ "model": "gpt-6.2-sol",
+ "permission_mode": "default",
+ "source": "startup"
+}

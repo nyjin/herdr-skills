@@ -32,6 +32,7 @@ This design trims what is unused, fixes the drift, and replaces the long step-by
 12. The orchestrator can give a worker a predefined command with parameters (for example "wrap up"), the instructions kept in a predefined file.
 13. Whether to send instructions inline or as a file path is decided by measured cost (content size, the receiver's context); the guidance states the direction and the numbers, not a rigid threshold.
 14. (2026-12-07) codex and agy workers get the same guards as claude workers, by their own hooks (5.14), designed on minimal measurements.
+15. (2026-12-12) agy's folder trust: the start script adds the worktree it has just made to agy's `trustedWorkspaces` before starting an agy worker there, and cleanup takes that entry out again. The maintainer's agy model is Gemini 4 Neon (medium).
 
 ## 3. Evidence
 
@@ -173,7 +174,7 @@ What this says about delivery: a pointed-to file's content enters the worker's c
     "agents": {
       "claude": {"args": ["--dangerously-skip-permissions"], "model": "opus", "effort": "medium"},
       "codex":  {"args": ["--yolo"], "model": "gpt-6.2-sol", "effort": "high"},
-      "agy":    {"args": ["--dangerously-skip-permissions"], "model": "gemini-4-carbon", "effort": "medium"}
+      "agy":    {"args": ["--dangerously-skip-permissions"], "model": "gemini-4-neon", "effort": "medium"}
     },
     "defaultAgent": "claude",
     "hooks": "on"
@@ -186,7 +187,7 @@ How each agent is started:
 |---|---|---|---|---|---|
 | claude | `claude` | `--model M` | `--effort E` | positional | `--dangerously-skip-permissions`, `--permission-mode bypassPermissions` (either spelling) |
 | codex | `codex` | `-m M` | `-c model_reasoning_effort=E` | positional | (no `--add-dir`; see section 6) |
-| agy | `agy` | `--model M` (section 6) | `--effort E` | `-i LINE` (section 6) | `--dangerously-skip-permissions` |
+| agy | `agy` | `--model M` | `--effort E` | `-i LINE` | (never `--add-dir`: it becomes agy's first workspace; section 6) |
 
 ### 5.6 What a worker writes
 
@@ -200,6 +201,8 @@ The closing paragraph (`finalize-brief.py`) keeps its last sentence, which the s
 - a worker without a worktree (`--dir`), which is not recorded in `runs.json`, as today;
 - another tab in an existing worker's worktree (`--tab-of <worker>`, for a dispatch plan's `<plan>-rev`): no placement, no first-tab reuse, no `runs.py add`;
 - a tab that replaces one under the same name (`--replace`, for a fresh `<plan>-impl`): the new tab first, then the old one closed, then `runs.py relocate`.
+
+For an agy worker in a worktree it has just made, it adds that path to `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json` (decision 15: agy asks for every new path, section 6) and records that it did, so `runs.py mark-cleaned` removes exactly that entry. Paths it did not add are never touched.
 
 Every tab it opens is also recorded in a small registry of its own, `DATA_DIR/agents.json` (name, agent, model, effort, pane, session reference, whether report hooks are attached, the result path). `send.py` and `wait.py` read it. `runs.json` keeps its meaning: worktree workers, for cleanup and resume.
 
@@ -291,17 +294,35 @@ A codex or agy worker is held to the same rules as a claude worker: it creates n
 - The shell rule needs no new parsing (`git worktree add` in command position, as today). The `apply_patch` paths are new parsing and get tests with recorded inputs.
 - Like Claude Code's, these hooks are a guardrail, not a sandbox (codex's own documentation says the same of its tool hooks).
 
-## 6. To measure in phase 2, before building on it
+## 6. Measured in phase 2 (2026-12-12)
 
-- claude: what the `Stop` hook input carries (the last reply, or only `transcript_path`); whether hooks from `--settings` add to the user's hooks rather than replace them; whether a turn that ends with background work running can be told apart (input fields, transcript); whether auto mode with `--add-dir "$BRIEFS"` shows the directory trust question (if it does, move where briefs live for those workers).
-- Every agent, interactively through `herdr agent start`: one worker started on the built-in arguments of 5.5 (the probes ran headless or on bypass arguments), and the start marker arriving.
-- codex (format, deny under `workspace-write` and `--yolo`, `SessionStart` context, `Stop` input and `session_id` are measured, section 3.4): whether herdr reports a codex worker's agent and session; trusting the user-level hooks once in an interactive session, and that trust holding after a skill update that does not change the registered command; whether `--approve-for-me`'s sandbox can read `BRIEFS` and whether its hooks may write `DATA_DIR`; the positional prompt through `herdr agent start`; whether `Stop` runs when an API error or usage limit ends the turn.
-- agy (tool names, deny, the `Stop` input and the lack of `SessionStart` context are measured in `-p` with a workspace `hooks.json`): the user-level group fires the same way in an interactive session; `--model gemini-4-carbon --effort medium` or the combined `gemini-4-carbon-medium`; `-i LINE` through `herdr agent start`; whether `--add-dir` asks for trust; the names of any other file-writing tools (only `write_file` and `edit_file` were seen).
-- codex and agy: whether a headless run started from a worker (`agy -p`, `codex exec`) fires the user-level hooks, which decides how much the own-agent check of 5.8 is relied on.
-- Pasted content: whether opus, codex and agy workers follow a follow-up that arrives as `<pasted_content>`.
-- `dispatch.md`'s two remaining unverified points: a hop sent while the reviewer tab is `working`, and a hop to a `blocked` reviewer tab.
+Each point was checked once, with throwaway tabs started through `herdr agent start` (claude 2.1.345, codex 0.173.0, agy 1.5.29) and probe hooks guarded by `HERDR_PW_WORKER`; every probe file, hook entry and trust entry they added was removed afterwards.
 
-Each is checked once, by hand or a throwaway probe, and its answer written into this document; only behaviour that has to keep holding gets a test.
+| Point | Result | What the build does with it |
+|---|---|---|
+| claude `Stop` input | `last_assistant_message` (the reply), `background_tasks` (each with `status`), `session_id`, `permission_mode`, `context_window` | `report.py` reads the reply from the input; `send.py` can read the receiver's context from `context_window` |
+| A claude turn that ends while its own background work runs | `Stop` fires with `background_tasks: [{"status": "running", …}]`; when the work ends, a new turn ends with `background_tasks: []` | a turn end with running background tasks is not reported (5.8) |
+| claude hooks from `--settings` | they run beside the user's hooks: the global `SessionStart` role still reached the session | 5.8 as designed |
+| claude `--permission-mode auto` with `--add-dir "$BRIEFS"` | no trust question; the briefs folder was not on the trust list before | keep `--add-dir` for claude workers that do not bypass |
+| A line sent to a working claude tab | delivered and folded into the running turn (one reply covered both) | `send.py` and `dispatch.md`: a hop to a working tab joins its current turn, it is not a turn of its own |
+| A line sent to a `blocked` tab | rejected with `agent_blocked` before anything is sent (`herdr agent prompt --help`) | `send.py` refuses and says so (5.10) |
+| Pasted follow-up (3.7 KB, 27 lines) | followed by opus, codex and agy; each said it looked pasted | the delivery guidance of 5.10 holds for all three agents |
+| codex start | the positional prompt arrives; a folder trust question appears once per repository ("Trusting will apply to the repository root"), answered by the user | report the question; nothing for the skill to do after the first time |
+| codex hooks | user-level `~/.codex/hooks.json` entries need trust once in `/hooks` (stored in `~/.codex/config.toml` `[hooks.state]` by file, event and definition hash); trusting after start does not reach a session already running; trust held after the hook script's content changed while the registered command stayed the same | register a fixed command (5.8); the report after start says to open `/hooks` once |
+| codex worker records | herdr reports the agent as `codex` but no session reference | the start marker supplies it (`session_id` in every hook input) |
+| codex `--approve-for-me` | the worker read a brief outside its workspace without asking; hooks wrote outside the workspace (they run outside the sandbox) | no `--add-dir` needed for codex |
+| Nested runs | `codex exec` and `agy -p` started with a worker's environment fire the user-level hooks under the worker's name; their session references differ from the worker's (codex ids share a time prefix, so compare whole ids) | the own-agent and own-session check of 5.8 is required; only the marker written while the start script waits is taken as the worker's session |
+| agy start | `-i LINE` delivers the first instruction; interactive mode runs in auto mode on this account (the `-p` warning does not apply) | |
+| agy model flags | `--model gemini-4-carbon --effort low` and `--model gemini-4-carbon-low` both run | pass `--model M --effort E`, as for claude |
+| agy hooks | the user-level group fires interactively and in `agy -p`; `SessionStart` input has `conversationId`; file tools are `write_file` (`Append` for appends) and `edit_file`; renames, deletes and new directories go through `run_command` | 5.14's table holds; the shell rule covers the rest |
+| agy `--add-dir` | the added folder becomes agy's first workspace: hook `cwd` and `workspacePaths[0]` name it, not the worktree. Without `--add-dir`, agy in auto mode read a brief outside its workspace without asking | no `--add-dir` for agy; the guards find an agy worker's home from its record, not from `cwd` |
+| agy folder trust | every new worktree path asks "Do you trust the contents of this project?", also under a trusted repository and also with `--dangerously-skip-permissions`; the user answers it | open (section 11) |
+| claude, codex, agy `Stop` after an API error or usage limit | not triggered (cannot be produced on demand); claude has `StopFailure` | `wait.py` also ends when herdr shows the worker idle with no report for a while, as `stopped` without a reply |
+
+New findings for phase 2 to fix:
+
+- A command that holds a quoted string spanning lines anywhere (for example `python3 -c "…"` over several lines) is split into lines before parsing, the quotes no longer balance, and `route.py` takes any `git worktree add` in it for a branch checkout, denying a detached one. Parse the whole command, not line by line.
+- The six minor items phase 1 deferred: the handoff note matches the word alone; `HEAD`, `main~1` and `other^0` count as branches; the deny texts do not say that `--detach` passes; the READMEs do not say `on` drops removed entries; the test named `test_sub_bash_is_judged_after_it_runs_not_before`; unused helpers in `live_hooks.py`.
 
 ## 7. Tests
 
@@ -312,7 +333,8 @@ Keep tests that pin behaviour that must keep holding; one-time checks are done w
 Each phase is one herdr worker in `.worktrees/<name>`, one after the other: both rewrite SKILL.md.
 
 1. **Trim** (5.1–5.4, the README changes that follow): small and mechanical, behaviour-removing, `feat!`. Two items wait for phase 2 because they need the start script: 5.4 #5 (the start script deletes the draft; until then `dispatch.md` keeps "delete the draft") and moving the `--add-dir` explanation into code (5.2). 5.6 also waits: workers must not start ending turns with `## Question` before the orchestrator has a way to receive it. Nothing is left to measure first: the `Agent` reply field 5.3 relies on was measured (section 3.4).
-2. **Agents and reports** (5.5–5.11 and 5.14, after section 6's measurements): new scripts, config, report hooks and guards for every agent, SKILL.md steps rewritten, `deliver.md`, `dispatch.md`, `resume.md` brought in line, READMEs. If it grows too large for one worker, the guards of 5.14 can follow as a third phase.
+2. **Agents and the start and send scripts** (5.5, 5.7, 5.10, decision 15): config, `agents.py`, `tabs.py`, `start.py`, `send.py`, the commands, `runs.py`'s agent fields and agy trust cleanup, SKILL.md steps 1–3 and delivery, `deliver.md`, `dispatch.md`, `resume.md`, READMEs. `feat`.
+3. **Reports, waiting and guards** (5.6, 5.8, 5.9, 5.14, section 6's findings): the closing paragraph and `## Question`, `report.py`, the start marker and claude's `--settings`, `wait.py`, per-agent hook registration, `route.py` for codex and agy, the parsing fix and phase 1's deferred minors, SKILL.md steps 4–5. `feat`.
 
 Then 5.12 with the user.
 
@@ -338,4 +360,4 @@ File and function names beyond those given; the event and result file formats be
 
 ## 11. Open
 
-Nothing. The guards for codex and agy workers (formerly open here) are decision 14 and section 5.14.
+Nothing. agy's folder trust is decision 15.

@@ -1,0 +1,19 @@
+{
+ "session_id": "29a1aedb-425c-45f1-8132-14234a56bf44",
+ "transcript_path": "/tmp/probe/home",
+ "cwd": "/tmp/probe/worktree",
+ "prompt_id": "4952b03f-b626-4b98-82e4-f7ebafaae4b7",
+ "permission_mode": "auto",
+ "effort": {
+  "level": "low"
+ },
+ "model": "claude-opus-5-5",
+ "context_window": {
+  "context_window_size": 1000000
+ },
+ "hook_event_name": "Stop",
+ "stop_hook_active": false,
+ "last_assistant_message": "## Result\nready",
+ "background_tasks": [],
+ "session_crons": []
+}

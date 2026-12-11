@@ -1,0 +1,27 @@
+{
+ "session_id": "29a1aedb-425c-45f1-8132-14234a56bf44",
+ "transcript_path": "/tmp/probe/home",
+ "cwd": "/tmp/probe/worktree",
+ "prompt_id": "74176a55-d52b-4013-a782-75ab0a83f1ea",
+ "permission_mode": "auto",
+ "effort": {
+  "level": "low"
+ },
+ "model": "claude-opus-5-5",
+ "context_window": {
+  "context_window_size": 1000000
+ },
+ "hook_event_name": "Stop",
+ "stop_hook_active": false,
+ "last_assistant_message": "waiting",
+ "background_tasks": [
+  {
+   "id": "bx9q01xjb",
+   "type": "shell",
+   "status": "running",
+   "description": "Wait 25 seconds in background",
+   "command": "sleep 25"
+  }
+ ],
+ "session_crons": []
+}

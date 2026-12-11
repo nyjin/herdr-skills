@@ -1,0 +1,11 @@
+{
+ "session_id": "01a265c2-474c-7fc2-bfbd-24e453fd16df",
+ "turn_id": "01a265c2-523e-72f1-aa5e-4824118ae47d",
+ "transcript_path": "/tmp/probe/home",
+ "cwd": "/tmp/probe/worktree",
+ "hook_event_name": "Stop",
+ "model": "gpt-6.2-sol",
+ "permission_mode": "default",
+ "stop_hook_active": false,
+ "last_assistant_message": "## Result\nready"
+}
