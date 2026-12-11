@@ -104,6 +104,21 @@ def dialog_cleared(env, pane, timeout_s=600):
     return False
 
 
+def marker_after_dialog(env, name, timeout_s=20):
+    """hooks_live from the registry once the agent started behind the dialog: start.py's output had none."""
+    path = os.path.join(env["HERDR_SKILLS_DATA_HOME"], "herdr-parallel-worktree", "agents.json")
+    deadline = time.time() + timeout_s
+    while True:
+        try:
+            with open(path, encoding="utf-8") as f:
+                live = (json.load(f).get(name) or {}).get("hooks_live")
+        except (OSError, ValueError):
+            live = None
+        if live or time.time() >= deadline:
+            return bool(live)
+        time.sleep(1)
+
+
 def run_agent(agent, env, repo, briefs, registered, made):
     name = f"live-{agent}"
     rc, out, err = script(env, "start.py", "--name", name, "--summary", f"Live check of a {agent} worker",
@@ -115,6 +130,7 @@ def run_agent(agent, env, repo, briefs, registered, made):
         print(f"      {agent}: answer the dialog in tab {out.get('tab')}:\n{out.get('dialog', '')[-600:]}", flush=True)
         if dialog_cleared(env, out["pane"]):
             rc = 0
+            out["hooks_live"] = marker_after_dialog(env, name)
     if rc != 0:
         check("L1", agent, "start.py exits 0", "FAIL", f"exit {rc}: {err[-300:] or (out or {}).get('dialog', '')}")
         return

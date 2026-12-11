@@ -213,6 +213,13 @@ class SkillTextTest(unittest.TestCase):
         self.assertNotIn("--lines 200", read(SKILL_MD))
         self.assertIn("screen", section(read(SKILL_MD), "Never"))
 
+    def test_no_text_from_before_reports_and_agent_guards(self):
+        # codex and agy workers are guarded (hooks.md); a worker asks under `## Question`, never in its pane
+        text = read(SKILL_MD)
+        for old in ("claude sessions only", "in its own pane", "edits `~/.claude/settings.json` (a backup"):
+            with self.subTest(text=old):
+                self.assertNotIn(old, text)
+
     def test_agent_hook_events_are_documented(self):
         sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
         import agents

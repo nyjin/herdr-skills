@@ -77,6 +77,18 @@ class WaitTest(unittest.TestCase):
 
     def test_gone(self):
         self.assertEqual(self.wait("a", FAKE_HERDR_AGENT_GET="agent_not_found"), {"name": "a", "kind": "gone"})
+        # told once: the next wait that still names it does not return it again
+        self.assertEqual(self.wait("a", timeout=500, FAKE_HERDR_AGENT_GET="agent_not_found"), {"kind": "timeout"})
+
+    def test_gone_needs_repeated_errors(self):
+        # one poll with an error is not enough (a passing herdr error)
+        r = subprocess.run([sys.executable, WAIT, "--name", "a", "--timeout-ms", "100", "--poll-ms", "2000"],
+                           env=dict(self.env, FAKE_HERDR_AGENT_GET="agent_not_found"), capture_output=True, text=True)
+        self.assertEqual(json.loads(r.stdout), {"kind": "timeout"})
+
+    def test_a_name_never_started_is_not_gone(self):
+        # dispatch.md's wait may name <plan>-rev before the reviewer tab exists
+        self.assertEqual(self.wait("never", timeout=500, FAKE_HERDR_AGENT_GET="agent_not_found"), {"kind": "timeout"})
 
     def test_quiet_worker_is_stopped_without_report(self):
         out = self.wait("a", grace=200, FAKE_HERDR_AGENT_STATUS="idle")

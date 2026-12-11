@@ -18,7 +18,8 @@ What ends the wait, checked every --poll-ms:
   classifies a reply.
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked` (an approval or a dialog). Told once
   per blocked spell. Never answer it: tell the user.
-- {"name", "kind": "gone"} when herdr no longer knows the worker's agent, three polls in a row.
+- {"name", "kind": "gone"} when herdr no longer knows the worker's agent, three polls in a row; told once. A name
+  with no entry in DATA_DIR/agents.json (a tab not started yet) is watched for events only.
 - {"name", "kind": "stopped", "reason": "no report"} when the worker has been `idle` or `done` for --grace-ms with
   no report: a turn that ended without its hook (an API error or usage limit, or hooks that did not run). Only for a
   worker that has not reported yet or was seen working during this wait, not while its own background task runs
@@ -146,14 +147,19 @@ def poll(names, state, grace_ms):
             event = result_file_event(name, tab)
             if event:
                 return event
+        if not tab:
+            continue   # never started (yet): only its events count
         info, err = herdr("agent", "get", name)
         s = state.setdefault(name, {"worked": False})
         if err:   # gone only when herdr keeps saying so: a passing error must not drop a worker
             s["errors"] = s.get("errors", 0) + (err != "herdr_unavailable")
-            if s["errors"] >= GONE_AFTER:
+            if s["errors"] >= GONE_AFTER and not tab.get("gone_told"):
+                tabs.update(name, gone_told=True)
                 return {"name": name, "kind": "gone"}
             continue
         s["errors"] = 0
+        if tab.get("gone_told"):
+            tabs.update(name, gone_told=False)
         status = ((info or {}).get("agent") or {}).get("agent_status")
         if status != "blocked" and tab.get("approval_told"):
             tabs.update(name, approval_told=False)

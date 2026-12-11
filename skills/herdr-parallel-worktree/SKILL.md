@@ -63,7 +63,7 @@ When the user asks to turn the hooks on or off, remove them, or check them ("tur
 python3 "<skill directory>/scripts/hooks/manage.py" <on|off|remove|status> --skill-dir "<skill directory>"
 ```
 
-Before `on` or `remove`, tell the user it edits `~/.claude/settings.json` (a backup is written first). After updating the skill, `on` again picks up changed hook events.
+Before `on` or `remove`, tell the user it edits `~/.claude/settings.json` (and for `remove`, also the codex and agy hook files; a backup is written first). After updating the skill, `on` again picks up changed hook events.
 
 ## 0. Preconditions
 
@@ -87,7 +87,7 @@ git -C "$CHECKOUT" status --porcelain --untracked-files=all
 git -C "$CHECKOUT" cat-file -e "HEAD:<path the task touches>" 2>/dev/null || echo "not in HEAD"
 ```
 
-If a path the task touches is missing from HEAD or modified (` M`, `??`), start from `HEAD` anyway. Say in the brief that this path has changes in the source checkout the worker cannot see, so the worker raises it in its own pane if it needs them, and put it in the report (step 4): to include them, the user commits and you deliver a follow-up (`references/deliver.md`). The orchestrator never commits or stashes on the user's behalf. Changes unrelated to the tasks need no mention.
+If a path the task touches is missing from HEAD or modified (` M`, `??`), start from `HEAD` anyway. Say in the brief that this path has changes in the source checkout the worker cannot see, so the worker asks under `## Question` if it needs them, and put it in the report (step 4): to include them, the user commits and you deliver a follow-up (`references/deliver.md`). The orchestrator never commits or stashes on the user's behalf. Changes unrelated to the tasks need no mention.
 
 **Cleanup waits for the report.** Nothing here decides which earlier workers may go: the ones that can be cleaned up are listed at the end of the report after the new workers start (step 4), and the user picks.
 
@@ -129,7 +129,7 @@ More tasks means more concurrent agent sessions, which hit usage limits sooner. 
 - **Branch**: follow the repository's branch convention (e.g. `feature/PROJ-101`)
 - **Base**: defaults to `CHECKOUT`'s current `HEAD` (`--base HEAD`); the user may name another commit
 - **Worktree path**: follow the repository's convention (step 0); relative conventions resolve against ROOT
-- **Agent, model, effort**: you pass them because you know the task. Leave them out to use the config's defaults (`defaultAgent`, and each agent's `model` and `effort`); run `codex` or `agy` only when the user or the task asks for it. The hooks (the worker role, the worktree and write guards) act in claude sessions only for now: a codex or agy worker gets neither, so its brief must say where it may write. A value you pass replaces the default for that worker only, and `--arg=VALUE` (repeatable) replaces that agent's configured arguments for that worker
+- **Agent, model, effort**: you pass them because you know the task. Leave them out to use the config's defaults (`defaultAgent`, and each agent's `model` and `effort`); run `codex` or `agy` only when the user or the task asks for it. A codex or agy worker gets the worker role and the worktree and write guards only once its hooks are registered (`references/hooks.md`); until then its brief must say where it may write. A value you pass replaces the default for that worker only, and `--arg=VALUE` (repeatable) replaces that agent's configured arguments for that worker
 
 The worker lands under its repository's space, by one rule (`scripts/place.py`, which `start.py` runs, and `scripts/hooks/spaces.py`):
 

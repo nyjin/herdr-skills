@@ -106,7 +106,7 @@ The reviewer tab's first brief carries this section after the first review's pro
 
 ## 6. Waiting
 
-Each tab reports the end of every turn by hook (`references/hooks.md`, "Turn-end reports"). After each start, follow-up or hop, wait for the plan's tabs in the background, one wait for both:
+Each tab reports the end of every turn by hook (`references/hooks.md`, "Turn-end reports"). After each start, follow-up or hop, wait for the plan's tabs in the background, one wait for the tabs started so far (leave out `<plan>-rev` until the reviewer tab exists):
 
 ```bash
 python3 "<skill directory>/scripts/wait.py" --name <plan>-impl --name <plan>-rev --timeout-ms 1800000
