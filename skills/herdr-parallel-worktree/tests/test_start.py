@@ -133,7 +133,7 @@ class StartTest(unittest.TestCase):
 
     def test_dialog_exits_2_without_answering(self):
         out, _ = self.start("q", expect=2, env={"FAKE_HERDR_AGENT_START": "agent_not_ready"})
-        self.assertIn("dialog", out)
+        self.assertIn("Do not push or open a pull request.", out["dialog"])   # the screen, as herdr prints it
         self.assertEqual(self.calls("pane", "send-keys") + self.calls("pane", "send-text"), [])
         # the worker exists, so it is recorded: cleanup and the report find it like any other
         self.assertEqual(self.runs("q")[0]["state"], "open")

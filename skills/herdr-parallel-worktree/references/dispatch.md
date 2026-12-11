@@ -21,11 +21,12 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
 - **Reviewer tab `<plan>-rev`**, in the same workspace and worktree, started at the first review:
 
   ```bash
+  BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-parallel-worktree/briefs"
   python3 "<skill directory>/scripts/start.py" --tab-of <plan>-impl --name <plan>-rev --summary '<description of the dispatch>' --brief "<brief>" --role "reviewer of plan <plan>" --outside "$BRIEFS/<plan>" "shared review folder"
   ```
 
   `--tab-of` takes the workspace and worktree from `<plan>-impl`'s record: no placement, no reuse of the workspace's first tab (it is in use), and no `runs.json` record (the worktree is `<plan>-impl`'s). Handle its exit codes as SKILL.md step 3 says. Re-reviews go to this tab too.
-- **The reviewer tab cannot write in the implementer's worktree**: the hooks stop its `Write`/`Edit` there. It writes its verdicts in `$BRIEFS/<plan>/`.
+- **The reviewer tab cannot write in the implementer's worktree**: the hooks stop its `Write`/`Edit` there (a claude tab; a codex or agy tab is not guarded yet, so its brief says so). It writes its verdicts in `$BRIEFS/<plan>/`.
 - **A model or effort the dispatch names** goes to that tab: `--model <model>` (and `--effort <effort>`) on its `start.py` call.
 
 | The other skill says | You do |
@@ -40,6 +41,7 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
 A fresh implementer keeps the name `<plan>-impl`, so the hooks and the reviewer tab still know it. Start it with `--replace`, with the requested `--model` (above) and a new brief (section 4) whose instructions are the new dispatch's prompt plus the path of the previous implementer's report:
 
 ```bash
+BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-parallel-worktree/briefs"
 python3 "<skill directory>/scripts/start.py" --replace --name <plan>-impl --summary '<description of the dispatch>' --brief "<brief>" --role "implementer of plan <plan>" --outside "$BRIEFS/<plan>" "shared review folder" --model <model>
 ```
 

@@ -803,6 +803,17 @@ class RunsTest(unittest.TestCase):
         self.assertIn("no open run named w1", self.runs("relocate", "--root", self.repo, "--name", "w1",
                                                         "--workspace", "w2", "--pane", "w2:p1", ok=False))
 
+    def test_parallel_adds_keep_every_record(self):
+        # workers started at the same time (start.py runs runs.py add for each) must all be recorded
+        procs = [subprocess.Popen([sys.executable, RUNS_PY, "add", "--name", f"p{i}", "--root", self.repo, "--branch",
+                                   f"p{i}", "--base", "abc", "--from-branch", "main", "--worktree",
+                                   os.path.join(self.tmp, f"p{i}"), "--workspace", "w1", "--pane", f"w1:p{i}",
+                                   "--placement", "workspace"], env=self.env, stdout=subprocess.DEVNULL)
+                 for i in range(8)]
+        for p in procs:
+            self.assertEqual(p.wait(), 0)
+        self.assertEqual(sorted(r["name"] for r in self.registry()), sorted(f"p{i}" for i in range(8)))
+
     def test_mark_cleaned_removes_only_the_trust_it_added(self):
         # decision 15: cleanup takes out the agy trust start.py added, and nothing the user trusted
         a, b = os.path.join(self.tmp, "a"), os.path.join(self.tmp, "b")

@@ -130,8 +130,9 @@ def main():
                                    "workspace_id": pane.split(":")[0],
                                    "agent_status": os.environ.get("FAKE_HERDR_PANE_STATUS", "working"),
                                    "agent": "claude", "session_id": "fake-session"}}})
-    if args[:2] == ["pane", "read"]:
-        reply({"result": {"text": "Commit your work. Do not push or open a pull request.\n$ "}})
+    if args[:2] == ["pane", "read"]:   # herdr prints the screen as plain text, not JSON
+        print("Commit your work. Do not push or open a pull request.\n$ ")
+        sys.exit(0)
     if args[:2] == ["agent", "start"]:
         how = os.environ.get("FAKE_HERDR_AGENT_START", "working")
         if how in ("timeout", "agent_not_ready", "agent_pane_busy"):

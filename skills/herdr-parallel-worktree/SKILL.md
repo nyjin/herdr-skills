@@ -129,7 +129,7 @@ More tasks means more concurrent agent sessions, which hit usage limits sooner. 
 - **Branch**: follow the repository's branch convention (e.g. `feature/PROJ-101`)
 - **Base**: defaults to `CHECKOUT`'s current `HEAD` (`--base HEAD`); the user may name another commit
 - **Worktree path**: follow the repository's convention (step 0); relative conventions resolve against ROOT
-- **Agent, model, effort**: you pass them because you know the task. Leave them out to use the config's defaults (`defaultAgent`, and each agent's `model` and `effort`); run `codex` or `agy` only when the user or the task asks for it. A value you pass replaces the default for that worker only, and `--arg=VALUE` (repeatable) replaces that agent's configured arguments for that worker
+- **Agent, model, effort**: you pass them because you know the task. Leave them out to use the config's defaults (`defaultAgent`, and each agent's `model` and `effort`); run `codex` or `agy` only when the user or the task asks for it. The hooks (the worker role, the worktree and write guards) act in claude sessions only for now: a codex or agy worker gets neither, so its brief must say where it may write. A value you pass replaces the default for that worker only, and `--arg=VALUE` (repeatable) replaces that agent's configured arguments for that worker
 
 The worker lands under its repository's space, by one rule (`scripts/place.py`, which `start.py` runs, and `scripts/hooks/spaces.py`):
 

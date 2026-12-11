@@ -107,9 +107,18 @@ def herdr(*args):
     return data["result"], None
 
 
+def pane_text(pane, source, lines):
+    """What the pane shows: `herdr pane read` prints plain text, not JSON."""
+    try:
+        p = subprocess.run(["herdr", "pane", "read", pane, "--source", source, "--lines", str(lines)],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return p.stdout.rstrip() if p.returncode == 0 else ""
+
+
 def screen(pane, lines=40):
-    result, _ = herdr("pane", "read", pane, "--source", "visible", "--lines", str(lines))
-    return (result or {}).get("text") or ""
+    return pane_text(pane, "visible", lines)
 
 
 def git(cwd, *args):
@@ -271,8 +280,7 @@ def show_brief(pane, brief):
     _, err = herdr("pane", "wait-output", pane, "--match", LAST_LINE, "--source", "recent-unwrapped",
                    "--timeout", "15000")
     if err:
-        result, _ = herdr("pane", "read", pane, "--source", "recent-unwrapped", "--lines", "5")
-        text = (result or {}).get("text") or ""
+        text = pane_text(pane, "recent-unwrapped", 5)
         if LAST_LINE not in text:   # not just a shell slow to report it
             raise Failed(f"the brief did not show in the worker's tab; it shows:\n{text}")
 

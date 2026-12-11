@@ -51,6 +51,7 @@ All output is JSON on stdout; errors go to stderr with exit code 1.
 """
 import argparse
 import datetime
+import fcntl
 import filecmp
 import json
 import os
@@ -844,6 +845,12 @@ def main():
     g.add_argument("--apply", action="store_true")
     s.add_argument("--approve", action="append", metavar="PATH")   # a path the plan said to ask about, approved
     a = p.parse_args()
+    if a.cmd in ("add", "mark-cleaned", "mark-open", "relocate"):
+        # read, change and write runs.json under one lock: workers started at the same time (start.py) must not
+        # overwrite each other's records
+        os.makedirs(data_dir(), exist_ok=True)
+        lock = open(registry_path() + ".lock", "a")
+        fcntl.flock(lock, fcntl.LOCK_EX)
     {"root": cmd_root, "add": cmd_add, "scan": cmd_scan, "mark-cleaned": cmd_mark_cleaned,
      "mark-open": cmd_mark_open, "relocate": cmd_relocate, "show": cmd_show,
      "copy-ignored": cmd_copy_ignored}[a.cmd](a)

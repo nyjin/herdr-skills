@@ -6,7 +6,7 @@ The skill's description is kept short on purpose: it sits in every session's con
 
 ## Who is calling
 
-The caller decides the answer. A subagent's tool calls carry an `agent_id`; a herdr worker started by this skill has `HERDR_PW_WORKER=<name>` in its environment (`start.py`, SKILL.md step 3, puts it into the tab's environment). Everything else is the main session.
+The hooks act in claude sessions only: a codex or agy worker gets neither the role nor these guards yet, so its brief must say where it may write. The caller decides the answer. A subagent's tool calls carry an `agent_id`; a herdr worker started by this skill has `HERDR_PW_WORKER=<name>` in its environment (`start.py`, SKILL.md step 3, puts it into the tab's environment). Everything else is the main session.
 
 ## What each hook does
 
