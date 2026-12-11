@@ -70,22 +70,19 @@ PANE="$(python3 "<skill directory>/scripts/worker-pane.py" --workspace "$W" --wo
 P="$(printf '%s' "$PANE" | jq -r .pane)"
 ```
 
-Handle its output as SKILL.md step 3 says. When its place still exists and only the agent exited, use the recorded pane instead: it is the worker's own, and still carries `HERDR_PW_WORKER`. Start there only once its shell is at the prompt (`herdr pane process-info --pane "$P" | jq '.result.process_info | .foreground_process_group_id == .shell_pid'` prints `true`); otherwise report what `herdr pane read "$P" --source visible --lines 20` shows and stop.
+Handle its output as SKILL.md step 3 handles `start.py`'s (`settled`, `reused_root_tab`); `shell_ready: false` means the shell did not reach its prompt: report what `herdr pane read "$P" --source visible --lines 20` shows and stop. When its place still exists and only the agent exited, use the recorded pane instead: it is the worker's own, and still carries `HERDR_PW_WORKER`. Start there only once its shell is at the prompt (`herdr pane process-info --pane "$P" | jq '.result.process_info | .foreground_process_group_id == .shell_pid'` prints `true`); otherwise report what `herdr pane read "$P" --source visible --lines 20` shows and stop.
 
 ```bash
 BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-parallel-worktree/briefs"
-ARGS=(<worker args, if they apply to this agent>)
-ADD=()
-case " ${ARGS[*]} " in
-  *" --dangerously-skip-permissions "*|*" --permission-mode bypassPermissions "*|*" --permission-mode=bypassPermissions "*) ;;
-  *) ADD=(--add-dir "$BRIEFS") ;;
-esac
-herdr agent start <name> --kind <agent> --pane "$P" --timeout 20000 -- "${ARGS[@]}" "${ADD[@]}" <resume arguments you found>
+ARGV=(); while IFS= read -r a; do ARGV+=("$a"); done < <(python3 "<skill directory>/scripts/agents.py" argv --agent <agent> --model <model> --effort <effort> --add-dir "$BRIEFS" | jq -r '.[]')
+herdr agent start <name> --kind <agent> --pane "$P" --timeout 20000 -- "${ARGV[@]}" <resume arguments you found>
 ```
 
-The tab's `HERDR_PW_WORKER` marks the resumed claude as worker `<name>`, exactly as for a new worker. `--add-dir "$BRIEFS"` lets it read follow-up files (`references/deliver.md`). It is left out when `ARGS` bypass permissions, as in SKILL.md step 3: bypass already reaches `BRIEFS`, and `--add-dir` would add Claude Code's trust question, whose default answer, "No, exit", closes the worker. Leave `"${ADD[@]}"` out for an agent that has no such option.
+`agents.py argv` builds the agent's configured arguments, model and effort, the same way `start.py` does: pass the record's `model` and `effort` (leave them out for an older record without them), so it resumes as it ran. It adds `--add-dir "$BRIEFS"` only for a claude whose arguments do not bypass permissions (the reason is in its docstring), so a resumed worker can read follow-up files. The tab's `HERDR_PW_WORKER` marks the resumed agent as worker `<name>`, exactly as for a new worker.
 
-`config.json`'s `workerArgs` were written for the agent the worker was started with; pass them only if they belong to this agent. If there is a follow-up instruction ("resume proj-101 and fix the failing test", or a handoff for this worker), resume without it first, then deliver it with `references/deliver.md` steps 2, 4 and 5: a file plus one line, which a resumed worker follows with its earlier conversation intact (tested). Handle `timeout`, `agent_pane_busy`, `blocked` and `agent_not_ready` exactly as in SKILL.md step 3.
+Handle the result as `start.py` does: `idle`, `done` or `working` is running. `timeout` means the turn is still going: read `herdr pane get "$P" | jq -r .result.pane.agent_status`, and for `working`, `idle`, `done`, `blocked` or `unknown` name it with `herdr agent rename "$P" <name>`. `agent_pane_busy`: wait a second and run the same `agent start` again, up to three times. `blocked` or `agent_not_ready`: a dialog is open; never answer it with your own choice (SKILL.md step 3, exit 2).
+
+If there is a follow-up instruction ("resume proj-101 and fix the failing test", or a handoff for this worker), resume without it first, then send it with `references/deliver.md` steps 2, 4 and 5; a resumed worker follows it with its earlier conversation intact (tested).
 
 ## 4. Verify, record and report
 

@@ -14,16 +14,16 @@ python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
 
 ## 2. Write the follow-up
 
-Write the instructions as a file, exactly like a first brief, so the worker reads them in full instead of receiving pasted text:
+The follow-up holds the block's `goal`, its `steps`, and its `done:` (what was already changed, and where, so the worker does not redo or fight it), or the user's request. Send it inline when the worker should act on it now; write it as a file when its context is still small, it may need only part of it, or it must be kept (SKILL.md, "Sending work to a running worker", has the numbers). For a file:
 
 ```bash
 BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-parallel-worktree/briefs"
 FOLLOWUP="$BRIEFS/<name>-followup-$(date +%Y%m%d-%H%M%S).md"
 ```
 
-Write `$FOLLOWUP` with the Write tool: the block's `goal`, its `steps`, and its `done:` (what was already changed, and where, so the worker does not redo or fight it). Then finalize it like a brief: `python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"`, adding `--workdir "<its directory>"` for a worker without a worktree. Workers started by this skill can read `BRIEFS`, through `--add-dir` or through `workerArgs` that bypass permissions (SKILL.md step 3).
+Write `$FOLLOWUP` with the Write tool, then finalize it like a brief: `python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"`, adding `--workdir "<its directory>"` for a worker without a worktree. Workers started by this skill can read `BRIEFS` (`scripts/agents.py` gives a claude worker `--add-dir` for it unless its arguments bypass permissions).
 
-## 3. Make sure a claude is running there
+## 3. Make sure its agent is running there
 
 Check the record against herdr, in this order:
 
@@ -53,28 +53,15 @@ python3 "<skill directory>/scripts/runs.py" relocate --root "$ROOT" --name <name
 
 A resumed worker keeps its conversation: in testing it remembered what it had done before and followed the follow-up.
 
-## 4. Wait until it is free
+## 4. Send it
 
 ```bash
-herdr agent get <name> | jq -r .result.agent.agent_status
+python3 "<skill directory>/scripts/send.py" --name <name> --file "$FOLLOWUP"
+python3 "<skill directory>/scripts/send.py" --name <name> --text '<the follow-up>'
 ```
 
-- `blocked`: a dialog is open. **Never answer it with your own choice.** Tell the user what the worker is waiting for (an answer they give you may be relayed exactly with `herdr pane send-keys`), and deliver after the dialog is handled.
-- `working`: wait for the current turn, so the follow-up becomes its own turn:
+`--file` sends one line pointing to the file, which arrives as a plain user message. `send.py` waits while the worker is `working` (up to `--wait-ms`, ten minutes by default, then sends anyway: a line sent to a working worker joins its running turn without interrupting it). It sends nothing while the worker is `blocked` (exit 3): a dialog is open. **Never answer it with your own choice.** Tell the user what the worker is waiting for (an answer they give you may be relayed exactly with `herdr pane send-keys`), and send after the dialog is handled.
 
-  ```bash
-  herdr agent wait <name> --until idle --until done --timeout 600000
-  ```
+## 5. Check that it was taken up
 
-  If the wait times out, send anyway: a prompt sent while a worker is working is queued and runs after the current work finishes, without interrupting it (tested).
-- `idle` / `done`: go on.
-
-## 5. Send one line pointing to the file
-
-```bash
-herdr agent prompt <name> "[<name>] Follow-up: read $FOLLOWUP and follow it."
-```
-
-A single line like this arrives as a plain user message, not as pasted content (tested), so the worker takes it as the user's instruction.
-
-Check that it was taken up: `herdr agent read <name> --source recent-unwrapped --lines 40` should show the worker reading the file. Then tell the user, in one line, that `<name>` has the follow-up, and continue with SKILL.md steps 4 and 5 for that worker.
+`herdr agent read <name> --source recent-unwrapped --lines 40` should show the worker reading the file or acting on the text. Then tell the user, in one line, that `<name>` has the follow-up, and continue with SKILL.md steps 4 and 5 for that worker.

@@ -1,0 +1,14 @@
+{
+ "session_id": "01a24bf2-42fb-7dd2-95e4-a9f060c67ea9",
+ "turn_id": "01a24bf2-4f13-78a1-b8fc-938fe566cc99",
+ "transcript_path": "/tmp/probe/home",
+ "cwd": "/tmp/probe/ws",
+ "hook_event_name": "PreToolUse",
+ "model": "gpt-6.2-sol",
+ "permission_mode": "bypassPermissions",
+ "tool_name": "apply_patch",
+ "tool_input": {
+  "command": "*** Begin Patch\n*** Add File: allowed.txt\n+a\n*** End Patch"
+ },
+ "tool_use_id": "exec-bdc01af1-2692-4825-a769-3d41cecbc0db"
+}

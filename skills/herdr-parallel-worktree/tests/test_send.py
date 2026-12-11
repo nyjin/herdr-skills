@@ -1,0 +1,99 @@
+"""Tests for scripts/send.py against tests/fake_herdr.py, with a temporary DATA_DIR. Nothing reaches a real herdr.
+Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SKILL_DIR = os.path.dirname(HERE)
+SEND = os.path.join(SKILL_DIR, "scripts", "send.py")
+sys.path.insert(0, HERE)
+import fake_herdr  # noqa: E402
+
+
+class SendTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.fake = os.path.join(self.tmp, "fake")
+        os.makedirs(self.fake)
+        self.data = os.path.join(self.tmp, "data", "herdr-parallel-worktree")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_"))}
+        self.env = dict(env, HERDR_SKILLS_DATA_HOME=os.path.dirname(self.data), FAKE_HERDR_DIR=self.fake,
+                        PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"])
+
+    def send(self, *args, expect=0, **env):
+        r = subprocess.run([sys.executable, SEND, "--name", "w", *args], env=dict(self.env, **env),
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, expect, r.stderr)
+        return json.loads(r.stdout) if r.stdout.strip() else r.stderr
+
+    def calls(self, *prefix):
+        return [c for c in fake_herdr.calls(self.fake) if c[:len(prefix)] == list(prefix)]
+
+    def put(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def test_blocked_is_refused(self):
+        out = self.send("--text", "hi", expect=3, FAKE_HERDR_AGENT_STATUS="blocked")
+        self.assertEqual((out["sent"], out["status_before"]), (False, "blocked"))
+        self.assertEqual(self.calls("agent", "prompt"), [])
+        # turning blocked between the check and the send: herdr refuses before sending anything
+        out = self.send("--text", "hi", expect=3, FAKE_HERDR_PROMPT="agent_blocked")
+        self.assertFalse(out["sent"])
+
+    def test_working_waits_then_sends(self):
+        out = self.send("--text", "hi", "--wait-ms", "5000", FAKE_HERDR_AGENT_STATUS="working")
+        self.assertTrue(out["sent"])
+        names = [c[:2] for c in fake_herdr.calls(self.fake)]
+        self.assertLess(names.index(["agent", "wait"]), names.index(["agent", "prompt"]))
+        self.assertEqual(self.calls("agent", "wait")[0],
+                         ["agent", "wait", "w", "--until", "idle", "--until", "done", "--until", "blocked",
+                          "--timeout", "5000"])
+
+    def test_file_sends_one_pointer_line(self):
+        out = self.send("--file", "/b/f.md")
+        self.assertEqual(self.calls("agent", "prompt"),
+                         [["agent", "prompt", "w", "[w] Follow-up: read /b/f.md and follow it."]])
+        self.assertEqual(out["arrives_as"], "plain")
+
+    def test_command_lookup_order_and_params(self):
+        checkout = os.path.join(self.tmp, "repo")
+        self.put(os.path.join(checkout, ".claude", "herdr-commands", "wrap-up.md"), "repo: {{reason}}\n")
+        self.put(os.path.join(self.data, "commands", "wrap-up.md"), "user: {{reason}}\n")
+        self.send("--command", "wrap-up", "--param", "reason=limit", "--checkout", checkout)
+        self.send("--command", "wrap-up", "--param", "reason=limit")
+        self.send("--command", "continue")
+        sent = [c[3] for c in self.calls("agent", "prompt")]
+        self.assertEqual(sent[:2], ["repo: limit", "user: limit"])
+        with open(os.path.join(SKILL_DIR, "assets", "commands", "continue.md")) as f:
+            self.assertEqual(sent[2], f.read().strip())
+        self.assertIn("not found", self.send("--command", "../x", expect=1))
+
+    def test_unfilled_placeholder_fails(self):
+        self.assertIn("{{reason}}", self.send("--command", "wrap-up", expect=1))
+        self.assertEqual(self.calls("agent", "prompt"), [])
+
+    def test_arrives_as(self):
+        for text, how in (("a" * 800, "plain"), ("a" * 801, "pasted"), ("a\nb", "pasted")):
+            with self.subTest(size=len(text)):
+                self.assertEqual(self.send("--text", text)["arrives_as"], how)
+        self.assertEqual(self.send("--text", "é")["bytes"], 2)
+
+    def test_receiver_context_from_its_newest_event(self):
+        self.assertIsNone(self.send("--text", "x")["receiver_context_tokens"])
+        events = os.path.join(self.data, "events")
+        self.put(os.path.join(events, "w-1.json"), json.dumps({"name": "w", "context_tokens": 100}))
+        self.put(os.path.join(events, "w-x-2.json"), json.dumps({"name": "w-x", "context_tokens": 999}))
+        self.assertEqual(self.send("--text", "x")["receiver_context_tokens"], 100)
+
+
+if __name__ == "__main__":
+    unittest.main()

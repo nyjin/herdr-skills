@@ -1,0 +1,23 @@
+{
+ "artifactDirectoryPath": "/tmp/probe/home",
+ "conversationId": "9fcb25d2-ea6f-4698-9ce2-2eebe164a78f",
+ "cwd": "/tmp/probe/ws",
+ "hookEventName": "PreToolUse",
+ "lastUserInput": "Do these in order with your file tools where you have them: 1) append the line 'two' to a.txt; 2) rename a.txt to b.txt; 3) create a directory named d; 4) delete b.txt. Then reply done.",
+ "modelName": "gemini-4-hydrogen-low",
+ "rootConversationId": "9fcb25d2-ea6f-4698-9ce2-2eebe164a78f",
+ "stepIdx": 4,
+ "toolCall": {
+  "args": {
+   "CommandLine": "mv a.txt b.txt && mkdir -p d && rm b.txt",
+   "WaitMsBeforeAsync": 5000,
+   "toolSummary": "Rename, mkdir, and delete file"
+  },
+  "id": "call_2826529252408614507",
+  "name": "run_command"
+ },
+ "transcriptPath": "/tmp/probe/home",
+ "workspacePaths": [
+  "/tmp/probe/ws"
+ ]
+}

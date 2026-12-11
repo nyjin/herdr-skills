@@ -1,0 +1,24 @@
+{
+ "artifactDirectoryPath": "/tmp/probe/home",
+ "conversationId": "9fcb25d2-ea6f-4698-9ce2-2eebe164a78f",
+ "cwd": "/tmp/probe/ws",
+ "hookEventName": "PreToolUse",
+ "lastUserInput": "Do these in order with your file tools where you have them: 1) append the line 'two' to a.txt; 2) rename a.txt to b.txt; 3) create a directory named d; 4) delete b.txt. Then reply done.",
+ "modelName": "gemini-4-hydrogen-low",
+ "rootConversationId": "9fcb25d2-ea6f-4698-9ce2-2eebe164a78f",
+ "stepIdx": 2,
+ "toolCall": {
+  "id": "call_synthesized",
+  "name": "edit_file",
+  "args": {
+   "Path": "/tmp/probe/ws/allowed.txt",
+   "Target": "a",
+   "Replacement": "c"
+  }
+ },
+ "transcriptPath": "/tmp/probe/home",
+ "workspacePaths": [
+  "/tmp/probe/ws"
+ ],
+ "_note": "synthesized from the write_file input: edit_file was seen in a probe (args Path, Target, Replacement) whose file was not kept"
+}

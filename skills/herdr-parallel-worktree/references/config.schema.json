@@ -4,9 +4,133 @@
   "description": "Lives at DATA_DIR/config.json as defined in SKILL.md's Configuration section (the same place in the user's home regardless of install method). Values differ per person, so it is never kept in the repository. Every key is optional and falls back to its default; the first run writes a file with the defaults.",
   "type": "object",
   "properties": {
+    "agents": {
+      "type": "object",
+      "description": "Worker defaults per agent (scripts/agents.py). The built-in args are claude `[\"--permission-mode\", \"auto\"]`, codex `[\"--approve-for-me\"]` and agy `[]`, none of which bypasses permissions; no model or effort is built in.",
+      "properties": {
+        "claude": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Absent: the built-in default."
+            },
+            "model": {
+              "type": "string",
+              "description": "The model the agent starts on. Absent: the agent's own default. A model the orchestrator passes replaces it for that worker."
+            },
+            "effort": {
+              "type": "string",
+              "description": "The reasoning effort. Absent: the agent's own default. An effort the orchestrator passes replaces it for that worker."
+            }
+          },
+          "additionalProperties": false,
+          "description": "claude workers"
+        },
+        "codex": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Absent: the built-in default."
+            },
+            "model": {
+              "type": "string",
+              "description": "The model the agent starts on. Absent: the agent's own default. A model the orchestrator passes replaces it for that worker."
+            },
+            "effort": {
+              "type": "string",
+              "description": "The reasoning effort. Absent: the agent's own default. An effort the orchestrator passes replaces it for that worker."
+            }
+          },
+          "additionalProperties": false,
+          "description": "codex workers"
+        },
+        "agy": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Absent: the built-in default."
+            },
+            "model": {
+              "type": "string",
+              "description": "The model the agent starts on. Absent: the agent's own default. A model the orchestrator passes replaces it for that worker."
+            },
+            "effort": {
+              "type": "string",
+              "description": "The reasoning effort. Absent: the agent's own default. An effort the orchestrator passes replaces it for that worker."
+            }
+          },
+          "additionalProperties": false,
+          "description": "agy workers"
+        }
+      },
+      "additionalProperties": false,
+      "default": {
+        "claude": {
+          "args": [
+            "--permission-mode",
+            "auto"
+          ]
+        },
+        "codex": {
+          "args": [
+            "--approve-for-me"
+          ]
+        },
+        "agy": {
+          "args": []
+        }
+      },
+      "examples": [
+        {
+          "claude": {
+            "args": [
+              "--dangerously-skip-permissions"
+            ],
+            "model": "opus",
+            "effort": "medium"
+          },
+          "codex": {
+            "args": [
+              "--yolo"
+            ],
+            "model": "gpt-6.2-sol",
+            "effort": "high"
+          },
+          "agy": {
+            "args": [
+              "--dangerously-skip-permissions"
+            ],
+            "model": "gemini-4-neon",
+            "effort": "medium"
+          }
+        }
+      ]
+    },
+    "defaultAgent": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "codex",
+        "agy"
+      ],
+      "default": "claude",
+      "description": "The agent a worker runs when the orchestrator names none."
+    },
     "workerArgs": {
       "type": "array",
-      "description": "Arguments for the worker claude, passed as-is after `herdr agent start ... --`. An empty array uses each worker's settings default permission mode.",
+      "description": "Legacy: the worker claude's arguments from earlier versions. Read as `agents.claude.args` when that is absent, so an existing config keeps starting workers as before.",
       "items": {
         "type": "string"
       },
@@ -18,8 +142,7 @@
           "--dangerously-skip-permissions"
         ],
         []
-      ],
-      "default": []
+      ]
     },
     "hooks": {
       "type": "string",

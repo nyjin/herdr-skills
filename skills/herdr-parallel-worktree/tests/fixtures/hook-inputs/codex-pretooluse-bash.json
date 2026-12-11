@@ -1,0 +1,14 @@
+{
+ "session_id": "01a265c2-474c-7fc2-bfbd-24e453fd16df",
+ "turn_id": "01a265c2-523e-72f1-aa5e-4824118ae47d",
+ "transcript_path": "/tmp/probe/home",
+ "cwd": "/tmp/probe/worktree",
+ "hook_event_name": "PreToolUse",
+ "model": "gpt-6.2-sol",
+ "permission_mode": "default",
+ "tool_name": "Bash",
+ "tool_input": {
+  "command": "ls ."
+ },
+ "tool_use_id": "exec-e112a32e-aff8-41a9-a848-051126900ae0"
+}

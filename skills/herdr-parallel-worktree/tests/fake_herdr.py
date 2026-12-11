@@ -12,6 +12,11 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_REPO_KEY  the repo_key `workspace get` reports for any workspace, and `worktree list` for the repository
   FAKE_HERDR_SOURCE_WS the space `worktree list` says herdr knows for the repository (unset: none)
   FAKE_HERDR_REPO      the repository `worktree create` uses when called without --cwd (e.g. with --workspace)
+  FAKE_HERDR_AGENT_START  how `agent start` answers: unset `working`; `idle`, `done` or `blocked` as its status;
+                       `timeout`, `agent_not_ready` or `agent_pane_busy` as herdr's error code
+  FAKE_HERDR_PANE_STATUS  the agent_status `pane get` reports (default working)
+  FAKE_HERDR_AGENT_STATUS the agent_status `agent get` reports (default idle)
+  FAKE_HERDR_PROMPT    set to a herdr error code (agent_blocked, ...) for `agent prompt` to answer with
 
 Install it as `herdr` on PATH with fake_herdr.install(bin_dir).
 """
@@ -71,7 +76,8 @@ def main():
             src["source_workspace_id"] = os.environ["FAKE_HERDR_SOURCE_WS"]
         reply({"result": {"source": src, "worktrees": []}})
     if args[:2] == ["tab", "get"] and len(args) > 2:
-        reply({"result": {"tab": {"tab_id": args[2], "agent_status": "idle", "focused": False}}})
+        reply({"result": {"tab": {"tab_id": args[2], "agent_status": "idle", "focused": False,
+                                  "label": state.get("labels", {}).get(args[2])}}})
     if args[:2] == ["workspace", "list"]:
         reply({"result": {"workspaces": state["workspaces"]}})
     if args[:2] == ["worktree", "open"]:
@@ -111,19 +117,34 @@ def main():
         wid = opt("--workspace") or "wf0"
         n = state.setdefault("tabs", 0) + 1
         state["tabs"] = n
+        state.setdefault("labels", {})[f"{wid}:t{n + 1}"] = opt("--label")
         save()
         reply({"result": {"tab": {"tab_id": f"{wid}:t{n + 1}"}, "root_pane": {"pane_id": f"{wid}:p{n + 1}"}}})
     if args[:2] == ["pane", "process-info"]:
         reply({"result": {"process_info": {"shell_pid": 1, "foreground_process_group_id": 1}}})
-    if args[:2] in (["pane", "run"], ["agent", "rename"], ["pane", "wait-output"]):
+    if args[:2] in (["pane", "run"], ["agent", "rename"], ["pane", "wait-output"], ["tab", "close"]):
         reply({"result": {"type": "ok"}})
     if args[:2] == ["pane", "get"]:
-        reply({"result": {"pane": {"pane_id": args[2] if len(args) > 2 else "", "agent_status": "working",
+        pane = args[2] if len(args) > 2 else ""
+        reply({"result": {"pane": {"pane_id": pane, "tab_id": pane.replace(":p", ":t"),
+                                   "workspace_id": pane.split(":")[0],
+                                   "agent_status": os.environ.get("FAKE_HERDR_PANE_STATUS", "working"),
                                    "agent": "claude", "session_id": "fake-session"}}})
-    if args[:2] == ["pane", "read"]:
-        reply({"result": {"text": "Commit your work. Do not push or open a pull request.\n$ "}})
+    if args[:2] == ["pane", "read"]:   # herdr prints the screen as plain text, not JSON
+        print("Commit your work. Do not push or open a pull request.\n$ ")
+        sys.exit(0)
     if args[:2] == ["agent", "start"]:
-        reply({"result": {"type": "agent_started", "status": "working"}})
+        how = os.environ.get("FAKE_HERDR_AGENT_START", "working")
+        if how in ("timeout", "agent_not_ready", "agent_pane_busy"):
+            reply({"error": {"code": how, "message": f"fake herdr: {how}"}}, 1)
+        reply({"result": {"type": "agent_started", "status": how}})
+    if args[:2] == ["agent", "get"] and len(args) > 2:
+        reply({"result": {"agent": {"name": args[2], "agent_status": os.environ.get("FAKE_HERDR_AGENT_STATUS", "idle"),
+                                    "tab_id": "wf1:t1", "pane_id": "wf1:p1"}}})
+    if args[:2] == ["agent", "prompt"]:
+        if os.environ.get("FAKE_HERDR_PROMPT"):
+            reply({"error": {"code": os.environ["FAKE_HERDR_PROMPT"], "message": "fake herdr"}}, 1)
+        reply({"result": {"type": "ok"}})
     if args[:2] == ["agent", "wait"]:
         reply({"result": {"status": "done"}})
     if args[:2] == ["agent", "read"]:

@@ -18,7 +18,8 @@ Usage:
   runs.py root --path P                   the repository P belongs to: {"root": its main checkout, "checkout": the
                                           checkout P is in (git rev-parse --show-toplevel)}
   runs.py add --name N --root ROOT --branch B --base SHA --from-branch FB --worktree WT --workspace W --pane P
-              --placement workspace|tab [--brief PATH] [--summary TEXT]
+              --placement workspace|tab [--brief PATH] [--summary TEXT] [--agent A] [--model M] [--effort E]
+              [--agy-trusted]                 scripts/start.py records each worktree worker this way
   runs.py scan (--root ROOT | --all) [--fetch]
                                           every open run of ROOT (or of every repository): where its work stands,
                                           cleanable or what blocks it (JSON), sorted by status: done, working,
@@ -29,6 +30,8 @@ Usage:
                                           backs up what it overwrites in the trash, checks every copy byte for byte,
                                           and exits 1 when any file failed
   runs.py mark-cleaned --root ROOT --name N [--agent A] [--session-id SID]
+                                          also takes the run's worktree out of agy's trusted workspaces when
+                                          start.py added it there (agy_trusted), and nothing else
   runs.py mark-open --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
   runs.py relocate --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
                                           an open run reopened in a new place
@@ -48,6 +51,7 @@ All output is JSON on stdout; errors go to stderr with exit code 1.
 """
 import argparse
 import datetime
+import fcntl
 import filecmp
 import json
 import os
@@ -57,6 +61,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import agy_trust  # noqa: E402
 import owners  # noqa: E402
 
 
@@ -203,10 +209,13 @@ def cmd_add(a):
     runs.append({
         "name": a.name, "root": root, "branch": a.branch, "base": a.base, "from_branch": a.from_branch,
         "worktree": a.worktree, "workspace": a.workspace, "pane": a.pane, "placement": a.placement,
-        "brief": a.brief, "summary": a.summary, **session_fields(current_session(a.pane)), "state": "open",
+        "brief": a.brief, "summary": a.summary, **session_fields(current_session(a.pane)),
+        "model": a.model, "effort": a.effort, "agy_trusted": a.agy_trusted, "state": "open",
         "created_at": now(),
         "cleaned_at": None,
     })
+    if a.agent:   # start.py knows the agent it started; herdr may not report one yet (codex reports no session)
+        runs[-1]["agent"] = a.agent
     save(runs)
     print(json.dumps(runs[-1], ensure_ascii=False))
 
@@ -753,6 +762,12 @@ def cmd_mark_cleaned(a):
     if a.agent:
         r["agent"] = a.agent
     r["state"], r["cleaned_at"] = "cleaned", now()
+    if r.get("agy_trusted"):   # start.py added the worktree to agy's trusted workspaces; take exactly that out
+        try:
+            agy_trust.remove(r["worktree"])
+            r["agy_trusted"] = False
+        except (agy_trust.AgyTrustError, OSError) as e:
+            print(f"warning: {r['worktree']} stays in agy's trusted workspaces: {e}", file=sys.stderr)
     save(runs)
     print(json.dumps(r, ensure_ascii=False, indent=2))
 
@@ -810,6 +825,8 @@ def main():
     s.add_argument("--placement", choices=PLACEMENTS, required=True)   # place.py's output; no default to fall back on
     s.add_argument("--brief")
     s.add_argument("--summary")   # the one-line task summary of SKILL.md step 3 (the brief's title)
+    s.add_argument("--agent"); s.add_argument("--model"); s.add_argument("--effort")   # what start.py started
+    s.add_argument("--agy-trusted", action="store_true")   # start.py added the worktree to agy's trusted workspaces
     s = sub.add_parser("scan")
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--root")
@@ -828,6 +845,12 @@ def main():
     g.add_argument("--apply", action="store_true")
     s.add_argument("--approve", action="append", metavar="PATH")   # a path the plan said to ask about, approved
     a = p.parse_args()
+    if a.cmd in ("add", "mark-cleaned", "mark-open", "relocate"):
+        # read, change and write runs.json under one lock: workers started at the same time (start.py) must not
+        # overwrite each other's records
+        os.makedirs(data_dir(), exist_ok=True)
+        lock = open(registry_path() + ".lock", "a")
+        fcntl.flock(lock, fcntl.LOCK_EX)
     {"root": cmd_root, "add": cmd_add, "scan": cmd_scan, "mark-cleaned": cmd_mark_cleaned,
      "mark-open": cmd_mark_open, "relocate": cmd_relocate, "show": cmd_show,
      "copy-ignored": cmd_copy_ignored}[a.cmd](a)

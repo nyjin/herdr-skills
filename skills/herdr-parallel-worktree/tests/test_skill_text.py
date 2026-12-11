@@ -1,10 +1,10 @@
-"""The skill's own text stays in step with its code: SKILL.md's config check and table name exactly the keys of
-references/config.schema.json, SKILL.md points to the dispatch guide and names both ways a dispatching skill is
+"""The skill's own text stays in step with its code: the config check (agents.py) and SKILL.md's table name exactly
+the keys of references/config.schema.json, SKILL.md points to the dispatch guide and names both ways a dispatching skill is
 loaded (the `Skill` tool and a `/name` prompt), brief-filling.md documents the finalize-brief.py options that
-write a brief's Environment and On completion sections, every `runs.py` call in the docs uses a real subcommand and
-real options, cleanup.md explains every `work.state` that `runs.py scan` can report, every worker start line
-passes `--add-dir "$BRIEFS"` only when the worker's arguments do not bypass permissions, and SKILL.md and cleanup.md
-name the repository by its main checkout while a new worker starts from the checkout the session works in.
+write a brief's Environment and On completion sections, every `runs.py`, `start.py`, `send.py` and `agents.py` call in
+the docs uses real subcommands and options, cleanup.md explains every `work.state` that `runs.py scan` can report, an
+agent started by hand takes its arguments from `agents.py argv`, and SKILL.md and cleanup.md name the repository by
+its main checkout while a new worker starts from the checkout the session works in.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
 import glob
@@ -23,6 +23,9 @@ RESUME = os.path.join(REFS, "resume.md")
 DELIVER = os.path.join(REFS, "deliver.md")
 PLACE = os.path.join(SKILL_DIR, "scripts", "place.py")
 RUNS = os.path.join(SKILL_DIR, "scripts", "runs.py")
+START_PY = os.path.join(SKILL_DIR, "scripts", "start.py")
+SEND_PY = os.path.join(SKILL_DIR, "scripts", "send.py")
+AGENTS_PY = os.path.join(SKILL_DIR, "scripts", "agents.py")
 CLEANUP = os.path.join(REFS, "cleanup.md")
 HOOKS_MD = os.path.join(REFS, "hooks.md")
 REPO = os.path.dirname(os.path.dirname(SKILL_DIR))
@@ -32,14 +35,10 @@ OPTION = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
 # `place.py <sub> <args>` up to the end of that command: a closing `)`, a pipe, `;`, `&&` or the end of the line
 PLACE_CALL = re.compile(r'place\.py"?\s+([a-z]+)\b([^\n`)|;&]*)')
 RUNS_CALL = re.compile(r'runs\.py"?\s+([a-z][a-z-]*)\b([^\n`)|;&]*)')
-# a worker start: a `herdr agent start … --kind` command, or step 3's argument list quoted on its own
-START = re.compile(r'herdr agent start .*--kind|-- "\$\{ARGS\[@\]\}"')
-# the one condition every start uses: `--add-dir "$BRIEFS"` unless ARGS bypass permissions
-ADD_BLOCK = """ADD=()
-case " ${ARGS[*]} " in
-  *" --dangerously-skip-permissions "*|*" --permission-mode bypassPermissions "*|*" --permission-mode=bypassPermissions "*) ;;
-  *) ADD=(--add-dir "$BRIEFS") ;;
-esac"""
+START_CALL = re.compile(r'start\.py"?([^\n`)|;&]*)')
+SEND_CALL = re.compile(r'send\.py"?([^\n`)|;&]*)')
+AGENTS_CALL = re.compile(r'agents\.py"?\s+([a-z][a-z-]*)\b([^\n`)|;&]*)')
+ARG_VALUE = re.compile(r"--arg=\S+")   # --arg=--yolo: the value is the agent's option, not the script's
 
 
 def read(path):
@@ -54,10 +53,10 @@ def doc_paths():
             yield os.path.join(REFS, f)
 
 
-def help_text(script, sub):
+def help_text(script, sub=None):
     import subprocess
     import sys
-    r = subprocess.run([sys.executable, script, sub, "--help"], capture_output=True, text=True)
+    r = subprocess.run([sys.executable, script, *([sub] if sub else []), "--help"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     return r.stdout
 
@@ -82,9 +81,12 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("herdr pane send-keys", never)
 
     def test_config_keys_match_the_schema(self):
-        m = re.search(r"keys - \[([^\]]*)\]", read(SKILL_MD))
-        self.assertIsNotNone(m, "SKILL.md has no `keys - [...]` in its config check")
-        self.assertEqual(set(re.findall(r'"([^"]+)"', m.group(1))), schema_keys())
+        # SKILL.md's config check is agents.py check-config: the keys it accepts are the schema's
+        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
+        import agents
+        self.assertIn('agents.py" check-config', section(read(SKILL_MD), "Configuration"))
+        self.assertEqual(set(agents.TOP_KEYS), schema_keys())
+        self.assertEqual(set(agents.AGENTS), set(json.loads(read(SCHEMA))["properties"]["agents"]["properties"]))
 
     def test_config_table_lists_every_key(self):
         rows = set(re.findall(r"^\| `(\w+)` \|", section(read(SKILL_MD), "Configuration"), re.M))
@@ -135,7 +137,8 @@ class SkillTextTest(unittest.TestCase):
         self.assertTrue(used, "no place.py call in the docs")
 
     def test_runs_py_records_placement(self):
-        for path, cmd in ((SKILL_MD, "add"), (RESUME, "mark-open"), (RESUME, "relocate"), (DELIVER, "relocate")):
+        # start.py records a new worker with its placement (StartTest)
+        for path, cmd in ((RESUME, "mark-open"), (RESUME, "relocate"), (DELIVER, "relocate")):
             # lines that run the command (they pass --name), not prose that mentions it
             lines = [l for l in read(path).splitlines() if re.search(r'runs\.py"? ' + cmd + r"\b.*--name", l)]
             with self.subTest(doc=os.path.basename(path), cmd=cmd):
@@ -153,7 +156,44 @@ class SkillTextTest(unittest.TestCase):
                 with self.subTest(doc=os.path.basename(path), call=f"runs.py {sub}{rest}"):
                     self.assertIn(sub, subs)
                     self.assertEqual(set(OPTION.findall(rest)) - offered[sub], set())
-        self.assertTrue({"add", "scan", "mark-cleaned"} <= used, used)
+        self.assertTrue({"scan", "mark-cleaned"} <= used, used)
+
+    def test_start_send_and_agents_calls_in_docs_exist(self):
+        # every call of the scripts in SKILL.md and references/ uses options the script's parser accepts
+        offered = {"start.py": set(OPTION.findall(help_text(START_PY))) | {"--arg"},
+                   "send.py": set(OPTION.findall(help_text(SEND_PY)))}
+        agent_subs = {s: set(OPTION.findall(help_text(AGENTS_PY, s))) for s in ("check-config", "argv")}
+        used = {}
+        for path in doc_paths():
+            doc, text = os.path.basename(path), read(path)
+            for script, pattern in (("start.py", START_CALL), ("send.py", SEND_CALL)):
+                for rest in pattern.findall(text):
+                    opts = set(OPTION.findall(ARG_VALUE.sub("--arg", rest)))
+                    if opts:
+                        used.setdefault(script, set()).add(doc)
+                    with self.subTest(doc=doc, call=f"{script}{rest}"):
+                        self.assertEqual(opts - offered[script], set())
+            for sub, rest in AGENTS_CALL.findall(text):
+                used.setdefault(f"agents.py {sub}", set()).add(doc)
+                with self.subTest(doc=doc, call=f"agents.py {sub}{rest}"):
+                    self.assertIn(sub, agent_subs)
+                    self.assertEqual(set(OPTION.findall(rest)) - agent_subs[sub], set())
+        self.assertIn("SKILL.md", used.get("start.py", ()))
+        self.assertIn("SKILL.md", used.get("send.py", ()))
+        self.assertIn("deliver.md", used.get("send.py", ()))
+        self.assertIn("SKILL.md", used.get("agents.py check-config", ()))
+        self.assertIn("resume.md", used.get("agents.py argv", ()))
+
+    def test_agent_commands_come_from_agents_py(self):
+        # --add-dir under bypass (user decision 2026-11-21) is decided in agents.py alone (AgentsTest); a doc that
+        # starts an agent by hand takes its arguments from `agents.py argv`
+        for path in doc_paths():
+            text = read(path)
+            with self.subTest(doc=os.path.basename(path)):
+                self.assertNotIn("ADD=(--add-dir", text)
+                for line in (l for l in text.splitlines() if l.lstrip().startswith("herdr agent start ")):
+                    self.assertIn('"${ARGV[@]}"', line)
+                    self.assertIn('agents.py" argv', text)
 
     def test_cleanup_scans_the_current_repository_or_all(self):
         scans = [rest for sub, rest in RUNS_CALL.findall(read(CLEANUP)) if sub == "scan"]
@@ -169,14 +209,18 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("the repository's main checkout, also when this session works in a linked worktree", pre)
         self.assertIn("remember `ROOT`, `CHECKOUT` and", pre)
         self.assertNotIn("--show-toplevel)", text)
-        from_checkout = [l for l in text.splitlines()
-                         if re.match(r"(BASE|FROM_BRANCH)=", l) or re.match(r"git -C \S+ (status|cat-file)", l)]
-        self.assertEqual(len(from_checkout), 4, from_checkout)
+        from_checkout = [l for l in text.splitlines() if re.match(r"git -C \S+ (status|cat-file)", l)]
+        self.assertEqual(len(from_checkout), 2, from_checkout)
         for line in from_checkout:
             with self.subTest(line=line):
                 self.assertIn('git -C "$CHECKOUT"', line)
-        self.assertIn("- Base: defaults to `CHECKOUT`'s current `HEAD`", text)
-        self.assertIn("relative conventions resolve against ROOT", section(text, "1. Create the worktree"))
+        # start.py takes BASE and the branch to merge back to from the checkout it is given (StartTest)
+        starts = [rest for rest in START_CALL.findall(text) if "--branch" in rest]
+        self.assertTrue(starts)
+        for rest in starts:
+            self.assertIn('--root "$CHECKOUT"', rest)
+        self.assertIn("- **Base**: defaults to `CHECKOUT`'s current `HEAD`", text)
+        self.assertIn("relative conventions resolve against ROOT", section(text, "1. Decide each worker"))
         # the repository template is read from the checkout the worker is based on, as before
         filling = read(BRIEF_FILLING)
         self.assertIn('"$CHECKOUT/.claude/herdr-brief-template.md"', filling)
@@ -205,13 +249,6 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("in the scan's order (by status)", show)
         self.assertIn("in the same order", show)
 
-    def test_add_records_the_summary(self):
-        # the cleanup list shows what each worker is for from this summary
-        lines = [l for l in read(SKILL_MD).splitlines() if re.search(r'runs\.py"? add\b.*--name', l)]
-        self.assertTrue(lines, "no runs.py add line in SKILL.md")
-        for line in lines:
-            self.assertIn("--summary", line)
-
     def test_cleanup_documents_every_work_state(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("runs", RUNS)
@@ -232,43 +269,6 @@ class SkillTextTest(unittest.TestCase):
         for name in sorted(runs.CACHES) + [f"*{s}" for s in runs.CACHE_SUFFIXES]:
             with self.subTest(cache=name):
                 self.assertIn(f"`{name}`", text)
-
-    def test_start_lines_pass_add_dir_only_without_bypass(self):
-        # user decision (2026-11-21): under bypass, `--add-dir` adds no access and brings Claude Code's directory
-        # trust question, whose default "No, exit" closes the worker, so every start passes `"${ADD[@]}"` from the
-        # same condition: written out where the start's block reads its arguments, or taken from step 3
-        starts = []
-        for path in doc_paths():
-            text = read(path)
-            lines = [l for l in text.splitlines() if START.search(l)]
-            starts += lines
-            for line in lines:
-                with self.subTest(doc=os.path.basename(path), line=line):
-                    self.assertIn('"${ADD[@]}"', line)
-                    self.assertNotIn("--add-dir", line)
-                    self.assertTrue(ADD_BLOCK in text or "with `ADD` set as step 3 sets it" in line, line)
-            self.assertEqual(text.count("ADD=(--add-dir"), text.count(ADD_BLOCK), os.path.basename(path))
-        self.assertGreaterEqual(len(starts), 3, starts)
-        for path in (SKILL_MD, RESUME):
-            self.assertIn(ADD_BLOCK, read(path), os.path.basename(path))
-
-    def test_add_block_leaves_out_add_dir_only_under_bypass(self):
-        import subprocess
-        cases = {
-            (): True,
-            ("--enable-auto-mode",): True,
-            ("--permission-mode", "acceptEdits"): True,
-            ("--allow-dangerously-skip-permissions",): True,
-            ("--dangerously-skip-permissions",): False,
-            ("--model", "opus", "--dangerously-skip-permissions"): False,
-            ("--permission-mode", "bypassPermissions"): False,
-            ("--permission-mode=bypassPermissions",): False,
-        }
-        script = 'BRIEFS=/briefs; ARGS=("$@")\n' + ADD_BLOCK + '\nprintf "%s\\n" "${ADD[@]}"'
-        for args, passed in cases.items():
-            with self.subTest(args=args):
-                r = subprocess.run(["bash", "-c", script, "_", *args], capture_output=True, text=True, check=True)
-                self.assertEqual(r.stdout.split(), ["--add-dir", "/briefs"] if passed else [])
 
     def test_finalize_options_documented(self):
         text = read(BRIEF_FILLING)

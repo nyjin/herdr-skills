@@ -38,7 +38,7 @@ It only looks at runs recorded in `runs.json` (SKILL.md step 3 records each work
 | Field | Meaning |
 |---|---|
 | `name`, `branch` | the worker and its branch |
-| `summary` | what it was started to do: the one-line task summary given to `runs.py add` (SKILL.md step 3), or for an older run its brief's title; `null` when neither exists |
+| `summary` | what it was started to do: the one-line task summary given to `start.py --summary` (SKILL.md step 3), or for an older run its brief's title; `null` when neither exists |
 | `agent_status` | herdr's status for the worker (`idle`, `done`, `working`, `blocked`); `null` when no agent is there or its place is closed |
 | `last_activity` | the branch's last commit, or when the run started if the branch has no commits |
 | `work` | where its work stands against the branch it came from (below); `work.text` is the wording for the table |
@@ -131,7 +131,7 @@ python3 "<skill directory>/scripts/runs.py" mark-cleaned --root "<root from scan
 
 `remove_command` is `herdr worktree remove --workspace <id>` while the workspace is open. If the user already closed the workspace, the worktree has no workspace to remove it with, so it is `git -C <root> worktree remove <path>`. For a tab worker (`placement: tab`) it is `git -C <root> worktree remove <path> && herdr tab close <tab>`: herdr never opened that worktree, and only the worker's own tab closes, after the worktree is gone. The tab counts as the worker's only while it still carries the worker's name, the label `worker-pane.py` gave it; once it is closed, or carries another label (ids reused after a herdr restart, or a tab the user took over), it is neither judged nor closed, and the command is just the first part. A dispatch plan's `<plan>-impl` placed as a tab has its reviewer tab `<plan>-rev` beside it in the same worktree (`references/dispatch.md`): the scan judges that tab too (the run is left out while it is working, blocked or being viewed) and its `remove_command` closes it as well. All of them refuse to delete uncommitted changes.
 
-Remove first, then mark. If the removal fails (for example, a change appeared since the scan), do not retry with `--force`; report it and leave the run open. For a run whose worktree is already gone (`remove_command: null`), only run `mark-cleaned`: the branch still exists, so it can be resumed like any cleaned run. The scan re-reads the agent and session reference from the pane just before removal, so the record holds the latest ones.
+Remove first, then mark. For an agy worker whose worktree `start.py` added to agy's trusted workspaces, `mark-cleaned` also takes that one entry out of agy's settings; paths the user trusted stay. If the removal fails (for example, a change appeared since the scan), do not retry with `--force`; report it and leave the run open. For a run whose worktree is already gone (`remove_command: null`), only run `mark-cleaned`: the branch still exists, so it can be resumed like any cleaned run. The scan re-reads the agent and session reference from the pane just before removal, so the record holds the latest ones.
 
 ### Copying ignored files into the main checkout
 

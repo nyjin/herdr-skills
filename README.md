@@ -11,7 +11,7 @@ To install one skill, put its name from the table below in `<skill>`.
 <!-- skills:start -->
 | Skill | Description |
 |---|---|
-| [`herdr-parallel-worktree`](skills/herdr-parallel-worktree/SKILL.md) | Hands coding work inside herdr to visible workers, one git worktree and one `claude` worker per task, so you can watch each from the sidebar and step in. Each worker lands under its repository's space (as a workspace named after the task), or as a tab in your current space when herdr shows no space for that repository (or only one bound to another repository), never in a new top-level space. Works for a single ticket you want to review before the PR as well as several tasks in parallel, and leaves the tabs your herdr plugins lay out in place. Workers get a brief built from a customizable template; it runs on sensible defaults and the first run lists the settings you can change. After starting workers, and whenever you ask, it lists your current repository's workers that can go now under the heading **Cleanable workers**, sorted by status (done, working, idle), each with its status, what it was started for, its branch, last activity and where its work stands, names the ones left out and why, warns about the ignored files that would go with each and offers to copy them into your main checkout first, and cleans up only the ones you pick; the branches stay, and a cleaned-up worker can be resumed later by name, conversation included. |
+| [`herdr-parallel-worktree`](skills/herdr-parallel-worktree/SKILL.md) | Hands coding work inside herdr to visible workers, one git worktree and one worker per task, so you can watch each from the sidebar and step in. A worker runs `claude` by default, or `codex` or `agy` (Antigravity CLI) when you ask; each agent's arguments, model and effort have defaults you can set, and the built-in permission defaults do not bypass safety (claude `--permission-mode auto`, codex `--approve-for-me`, agy none). You can send a running worker more work, or a predefined command such as `wrap-up` or `continue`. Each worker lands under its repository's space (as a workspace named after the task), or as a tab in your current space when herdr shows no space for that repository (or only one bound to another repository), never in a new top-level space. Works for a single ticket you want to review before the PR as well as several tasks in parallel, and leaves the tabs your herdr plugins lay out in place. Workers get a brief built from a customizable template; it runs on sensible defaults and the first run lists the settings you can change. After starting workers, and whenever you ask, it lists your current repository's workers that can go now under the heading **Cleanable workers**, sorted by status (done, working, idle), each with its status, what it was started for, its branch, last activity and where its work stands, names the ones left out and why, warns about the ignored files that would go with each and offers to copy them into your main checkout first, and cleans up only the ones you pick; the branches stay, and a cleaned-up worker can be resumed later by name, conversation included. |
 <!-- skills:end -->
 
 ### Install
@@ -52,11 +52,13 @@ Earlier versions were also a Claude Code plugin (`herdr-skills@herdr-skills`); t
 ### Requirements
 
 - [herdr](https://herdr.dev): the skills only run inside a herdr session (`HERDR_ENV=1`)
-- `claude` (Claude Code), `git`, `jq`, `python3`
+- `claude` (Claude Code), `git`, `jq`, `python3`; `codex` or `agy` only for workers of those agents
 
 ### Hooks
 
 `herdr-parallel-worktree` keeps its skill description short, because every Claude Code session carries it, including sessions outside herdr. Hooks make it reliable instead. They only act inside herdr (`HERDR_ENV=1`):
+
+The hooks act in Claude Code sessions; codex and agy workers do not get the role or the guards below yet.
 
 - **SessionStart**: each session starts with one short paragraph naming its role: your main session is the orchestrator, which hands off every task, even a single ticket, as a worker you can watch (and treats another skill's "dispatch a subagent per ticket" as a worker); a worker learns its name and that anything outside its worktree goes back as a handoff.
 - **Your session's own worktree**: `EnterWorktree` is not blocked, for when you want this session itself to move into a worktree. Claude Code creates it as it always does (`.claude/worktrees/<name>` on branch `worktree-<name>`), and the hooks leave it alone. A detached `git worktree add` (a checkout for reading) passes too; any other `git worktree add` from the main session is denied with the same guidance: work on a task goes to a worker, whose worktree follows the repository's conventions.
@@ -75,7 +77,7 @@ Per-user settings live outside the skill directory, so they survive reinstalls a
 ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/<skill>/
 ```
 
-`herdr-parallel-worktree` keeps `config.json` (worker `claude` flags and the hook switch; written with defaults on the first run, and you can edit it or ask Claude to change it), `briefs/` (generated worker briefs), `runs.json` (started workers, their one-line task summaries and Claude session IDs, used for the cleanup list and resume) and an optional `brief-template.md` (your own brief template) there. Ask Claude to "change the brief template" to customize it.
+`herdr-parallel-worktree` keeps `config.json` (worker defaults per agent, claude, codex and agy: arguments, model and effort; and the hook switch; written with defaults on the first run, and you can edit it or ask Claude to change it), `briefs/` (generated worker briefs), `runs.json` (started workers, their one-line task summaries, agents and session IDs, used for the cleanup list and resume), `agents.json` (every tab the skill started: agent, model, effort, pane), an optional `commands/` (your own predefined commands, `<name>.md`) and an optional `brief-template.md` (your own brief template) there. Ask Claude to "change the brief template" to customize it.
 
 ## herdr plugins
 

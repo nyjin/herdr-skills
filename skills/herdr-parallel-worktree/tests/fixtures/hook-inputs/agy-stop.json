@@ -1,0 +1,18 @@
+{
+ "artifactDirectoryPath": "/tmp/probe/home",
+ "continuationActive": false,
+ "conversationId": "766ebb34-d1a8-4a54-a6bb-d13c93751b40",
+ "cwd": "/tmp/probe/briefs",
+ "error": "",
+ "executionNum": 0,
+ "fullyIdle": true,
+ "hookEventName": "Stop",
+ "lastUserInput": "[probe-agy] Measurement session. Do not edit any file. Reply with exactly two lines: '## Result' then 'ready'.",
+ "modelName": "gemini-4-hydrogen-low",
+ "rootConversationId": "766ebb34-d1a8-4a54-a6bb-d13c93751b40",
+ "terminationReason": "NO_TOOL_CALL",
+ "transcriptPath": "/tmp/probe/home",
+ "workspacePaths": [
+  "/tmp/probe/briefs"
+ ]
+}

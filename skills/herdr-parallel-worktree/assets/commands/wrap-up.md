@@ -1,0 +1,1 @@
+Wrap up now: {{reason}}. Finish the task you are in the middle of, but start nothing new. Commit what you have, and update your ledger or progress file if you keep one. Then end your reply with a `## Result` heading that covers what is done, what is not, the test results, and exactly where to resume.
