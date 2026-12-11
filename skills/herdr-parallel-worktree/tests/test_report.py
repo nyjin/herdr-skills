@@ -105,6 +105,13 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(len(self.events()), 1)
         self.assertFalse(tabs.get("w")["background"])
 
+    def test_background_turn_with_a_result_reports_it(self):
+        # a worker that leaves a server running and ends with ## Result would never wake itself (review I1)
+        self.worker()
+        self.report("claude", "stop", fixture("claude-stop-background.json", last_assistant_message="## Result\nok"))
+        self.assertEqual([e["kind"] for e in self.events()], ["done"])
+        self.assertFalse(tabs.get("w").get("background"))
+
     def test_codex_stop_prints_json(self):
         self.worker("codex")
         self.assertEqual(json.loads(self.report("codex", "stop", fixture("codex-stop-result.json"))), {})

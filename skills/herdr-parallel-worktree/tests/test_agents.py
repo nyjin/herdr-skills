@@ -66,6 +66,34 @@ class AgentsTest(unittest.TestCase):
                                            args=["--dangerously-skip-permissions"]),
                          ["--dangerously-skip-permissions", "--model", "fable", "--effort", "xhigh", "--", "L"])
 
+    def test_resumed_worker_gets_report_hooks_and_a_fresh_marker(self):
+        # resume.md builds the command with `agents.py argv --worker N --pane P` (review I2)
+        env = dict(os.environ, HERDR_SKILLS_DATA_HOME=self.tmp)
+        data = os.path.join(self.tmp, "herdr-parallel-worktree")
+        os.makedirs(data)
+        with open(os.path.join(data, "agents.json"), "w") as f:
+            json.dump({"w": {"name": "w", "agent": "claude", "pane": "old", "session": "s0", "hooks_live": True,
+                             "marker_until": 1}}, f)
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "claude",
+                            "--worker", "w", "--pane", "w9:p1"], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        argv = json.loads(r.stdout)
+        settings = os.path.join(data, "settings", "w.json")
+        self.assertEqual(argv[argv.index("--settings") + 1], settings)
+        with open(settings) as f:
+            self.assertEqual(set(json.load(f)["hooks"]), {"SessionStart", "Stop", "StopFailure", "PreToolUse"})
+        with open(os.path.join(data, "agents.json")) as f:
+            entry = json.load(f)["w"]
+        self.assertEqual((entry["pane"], entry["session"], entry["hooks_live"]), ("w9:p1", None, None))
+        self.assertGreater(entry["marker_until"], 1)
+        # codex and agy: no --settings, the marker is armed all the same
+        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "codex",
+                            "--worker", "x", "--pane", "w9:p2"], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("--settings", json.loads(r.stdout))
+        with open(os.path.join(data, "agents.json")) as f:
+            self.assertEqual(json.load(f)["x"]["agent"], "codex")
+
     def test_invalid_config_names_the_key(self):
         with self.assertRaisesRegex(agents.ConfigError, "nope"):
             agents.load_config(self.write({"nope": 1}))

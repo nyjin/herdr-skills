@@ -43,8 +43,9 @@ What it does, in order. Every check that can fail runs before anything is made: 
    status and name the agent (a failed rename is a failure: send.py and the hooks find the worker by name);
    retry `agent_pane_busy` up to three times, a second apart. Then read the visible screen for a dialog.
 6. Wait up to 15 s (HERDR_PW_MARKER_MS) for the start marker. When none arrives (hooks registered but not
-   trusted, or skipped), finalize the brief with --result-path and send the worker that line (send.py): its reports
-   come through the result file. With a dialog open, the marker window stays open for 10 minutes instead.
+   trusted, or skipped), close the marker window, finalize the brief with --result-path and send the worker that
+   line (send.py): its reports come through the result file. With a dialog open, the marker window stays open for
+   10 minutes instead, and a codex or agy brief gets the --result-path line (the worker reads it after the dialog).
 7. Record it: `runs.py add` (worktree mode). On a failure the tab registry entry is taken back.
 
 Exit codes:
@@ -172,25 +173,13 @@ def hooks_registered(agent):
         return False
 
 
-def claude_settings(name):
-    """DATA_DIR/settings/<name>.json: the report hooks of a claude worker, passed with --settings (they run beside
-    the user's own hooks; the user's settings are not touched)."""
-    report = os.path.join(HERE, "hooks", "report.py")
-    hook = lambda arg: {"hooks": [{"type": "command", "command": f'python3 -S "{report}" --agent claude {arg}'}]}
-    settings = {"hooks": {"SessionStart": [hook("session-start")], "Stop": [hook("stop")],
-                          "StopFailure": [hook("stop-failure")],
-                          "PreToolUse": [dict(matcher="AskUserQuestion", **hook("ask"))]}}
-    path = os.path.join(tabs.data_dir(), "settings", f"{name}.json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=2)
-        f.write("\n")
-    return path
-
-
 def wait_for_marker(name):
-    """Whether the worker's SessionStart hook took the start marker within HERDR_PW_MARKER_MS (default 15 s)."""
+    """Whether the worker's SessionStart hook took the start marker within HERDR_PW_MARKER_MS (default 15 s) from
+    now; the marker window stays open at least that long."""
     deadline = now_ms() + int(os.environ.get("HERDR_PW_MARKER_MS") or MARKER_MS)
+    entry = tabs.get(name) or {}
+    if (entry.get("marker_until") or 0) < deadline:
+        tabs.update(name, marker_until=deadline)
     while True:
         if (tabs.get(name) or {}).get("hooks_live"):
             return True
@@ -466,7 +455,7 @@ def main(argv=None):
 
         line = f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it."
         line = line.replace("\n", " ").replace("\t", " ")
-        settings = claude_settings(a.name) if agent == "claude" else None
+        settings = agents.claude_settings(a.name) if agent == "claude" else None
         argv_ = agents.agent_argv(agent, cfg, line, model=model, effort=effort, args=a.arg, settings=settings)
         old_entry = tabs.get(a.name)
         started = now_ms()
@@ -485,14 +474,16 @@ def main(argv=None):
         line_sent = None
         if hooks and dialog is not None:   # the agent starts once the user answers: keep the marker open
             tabs.update(a.name, marker_until=now_ms() + DIALOG_WINDOW_MS)
-        elif hooks and not wait_for_marker(a.name):
+            if agent != "claude":   # codex hooks may be untrusted too: the brief, read after the dialog, asks
+                a.ask_result_file = True
+                finalize(a.brief, a, home, a.branch, workdir=bool(a.dir))
+        elif hooks and not wait_for_marker(a.name) and tabs.close_marker(a.name, now_ms()):
             # registered is not live (not trusted, or skipped): the worker writes its section to the file itself
             a.ask_result_file = True
             finalize(a.brief, a, home, a.branch, workdir=bool(a.dir))
             rc, _, _ = run([sys.executable, script("send.py"), "--name", a.name, "--text",
                             result_line(a.result_path), "--wait-ms", "2000"])
             line_sent = rc == 0
-            tabs.update(a.name, hooks_live=False)
 
         recorded = []
         if a.replace and mode == "worktree":

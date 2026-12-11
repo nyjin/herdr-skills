@@ -215,7 +215,7 @@ class SkillTextTest(unittest.TestCase):
 
     def test_agent_hook_events_are_documented(self):
         sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-        import start
+        import agents
         hooks_md = read(HOOKS_MD)
         events = {e for agent in ("codex", "agy") for e in manage.agent_hook_entries(agent, SKILL_DIR)}
         import tempfile
@@ -223,7 +223,7 @@ class SkillTextTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             os.environ["HERDR_SKILLS_DATA_HOME"] = d
             try:
-                with open(start.claude_settings("x")) as f:
+                with open(agents.claude_settings("x")) as f:
                     events |= set(json.load(f)["hooks"])
             finally:
                 os.environ.pop("HERDR_SKILLS_DATA_HOME") if old is None else os.environ.__setitem__(

@@ -17,7 +17,8 @@ Usage:
 - Prints {"sent", "bytes" (UTF-8), "arrives_as", "status_before", "receiver_context_tokens"}. "arrives_as" is
   "pasted" when the text has a newline or is over 800 characters: herdr then delivers it wrapped as pasted
   content, else as a plain user message (measured: 800 characters plain, 1,600 pasted).
-  "receiver_context_tokens" is the context_tokens of the worker's newest turn-end event (DATA_DIR/events/), or
+  "receiver_context_tokens" is the context_tokens of the worker's newest turn-end event (DATA_DIR/events/, seen
+  ones included), or
   null when there is none.
 
   A refusal adds "reason": "blocked" or "dialog" (then "dialog" holds the prompt line).
@@ -107,7 +108,9 @@ def command_text(a):
 
 def context_tokens(name):
     newest = None
-    for path in glob.glob(os.path.join(tabs.data_dir(), "events", f"{glob.escape(name)}-*.json")):
+    events = os.path.join(tabs.data_dir(), "events")
+    for path in (glob.glob(os.path.join(events, f"{glob.escape(name)}-*.json"))
+                 + glob.glob(os.path.join(events, "seen", f"{glob.escape(name)}-*.json"))):
         try:
             with open(path, encoding="utf-8") as f:
                 event = json.load(f)

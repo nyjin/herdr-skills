@@ -15,8 +15,10 @@ or agy's `conversationId`). A codex or agy run started inside a worker inherits 
 agent, or another session: it reports nothing (design doc, sections 5.8 and 6).
 
 The reply is claude's and codex's `last_assistant_message`, or the `content` of the last PLANNER_RESPONSE line of
-agy's `transcriptPath`. A claude turn that ends while one of its own background tasks runs reports nothing: the
-worker wakes itself when the task ends, and a later turn end reports. It sets `background` on the tab, so wait.py
+agy's `transcriptPath`. A claude turn that ends without a heading while one of its own background tasks runs
+reports nothing: the worker wakes itself when the task ends, and a later turn end reports. A turn that ends with
+`## Result` or `## Question` reports, whatever still runs (a server it left running never wakes it). The quiet
+turn sets `background` on the tab, so wait.py
 does not take the quiet pane for a stop meanwhile. A reply with a line `## Result` is `done`, a line `## Question`
 is `question` (the later of the two wins), anything else `stopped`.
 
@@ -137,12 +139,12 @@ def handle(agent, arg, event):
         else:
             reply = event.get("last_assistant_message") or ""
             if agent == "claude":
-                if any(isinstance(t, dict) and t.get("status") == "running"
-                       for t in event.get("background_tasks") or []):
-                    tabs.update(name, background=True)
-                    return None
                 tokens = claude_tokens(event)
         kind, excerpt = classify(reply)
+        if (agent == "claude" and kind == "stopped" and any(
+                isinstance(t, dict) and t.get("status") == "running" for t in event.get("background_tasks") or [])):
+            tabs.update(name, background=True)   # it wakes itself when the task ends
+            return None
     if tab.get("background"):
         tabs.update(name, background=False)
     write_event(name, agent, kind, reply, excerpt, session, tokens, reason)

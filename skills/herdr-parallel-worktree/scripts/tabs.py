@@ -82,6 +82,17 @@ def take_marker(name, session, now_ms):
         return True
 
 
+def close_marker(name, now_ms):
+    """start.py stopped waiting for the start marker: when none arrived (hooks_live still None), the reports are not
+    live and the marker window closes. Returns whether this call closed it; a marker taken meanwhile stands."""
+    with _locked() as entries:
+        e = entries.get(name)
+        if not e or e.get("hooks_live") is not None:
+            return False
+        e.update(hooks_live=False, marker_until=now_ms)
+        return True
+
+
 def drop(name):
     with _locked() as entries:
         entries.pop(name, None)

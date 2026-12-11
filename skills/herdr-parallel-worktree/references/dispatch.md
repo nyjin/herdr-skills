@@ -26,7 +26,7 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
   ```
 
   `--tab-of` takes the workspace and worktree from `<plan>-impl`'s record: no placement, no reuse of the workspace's first tab (it is in use), and no `runs.json` record (the worktree is `<plan>-impl`'s). Handle its exit codes as SKILL.md step 3 says. Re-reviews go to this tab too.
-- **The reviewer tab cannot write in the implementer's worktree**: the hooks stop its `Write`/`Edit` there (a claude tab; a codex or agy tab is not guarded yet, so its brief says so). It writes its verdicts in `$BRIEFS/<plan>/`.
+- **The reviewer tab cannot write in the implementer's worktree**: the hooks stop its writes there (a codex or agy tab only once its hooks are registered, `references/hooks.md`; until then its brief says so). It writes its verdicts in `$BRIEFS/<plan>/`.
 - **A model or effort the dispatch names** goes to that tab: `--agent claude --model <model>` (and `--effort <effort>`) on its `start.py` call. Always pass `--agent` with `--model`: the dispatch names a Claude model, and without `--agent` a config whose `defaultAgent` is codex or agy would start that agent on it.
 
 | The other skill says | You do |

@@ -31,6 +31,16 @@ class TabsTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_close_marker_only_when_none_arrived(self):
+        # start.py gives up waiting: a marker taken meanwhile stands (review M2)
+        tabs.record(entry("a"))
+        self.assertTrue(tabs.close_marker("a", 9000))
+        self.assertEqual((tabs.get("a")["hooks_live"], tabs.get("a")["marker_until"]), (False, 9000))
+        self.assertFalse(tabs.take_marker("a", "s", 9500))
+        tabs.record(entry("b", hooks_live=True, session="s"))
+        self.assertFalse(tabs.close_marker("b", 9000))
+        self.assertTrue(tabs.get("b")["hooks_live"])
+
     def test_record_get_update_drop(self):
         self.assertIsNone(tabs.get("a"))
         tabs.record(entry("a"))

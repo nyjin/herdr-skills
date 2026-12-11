@@ -4,8 +4,12 @@
 Usage:
   agents.py check-config     validate DATA_DIR/config.json; on the first run (no file) write the built-in defaults.
                              Prints {"config": path, "first_run": bool}; an invalid file exits 1 with the reason.
-  agents.py argv --agent A [--model M] [--effort E] [--arg=X]... [--first-line L]
+  agents.py argv --agent A [--model M] [--effort E] [--arg=X]... [--first-line L] [--worker N --pane P]
                              the arguments that follow `--` in `herdr agent start ... --kind A`, as a JSON list.
+                             --worker (resume.md: a worker started again in pane P) also arms its turn-end reports:
+                             claude gets --settings with its report hooks (DATA_DIR/settings/N.json), and the
+                             worker's entry in DATA_DIR/agents.json gets the new pane and a fresh start marker
+                             window, so the resumed session's SessionStart hook is taken as the worker's own.
                              --arg (repeatable) replaces the agent's configured args for this call; write it as
                              --arg=VALUE, since a value starting with "-" is otherwise read as an option.
 
@@ -35,6 +39,12 @@ import argparse
 import json
 import os
 import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tabs  # noqa: E402
+
+MARKER_WINDOW_MS = 40000   # herdr agent start waits up to 20 s; the SessionStart hook comes within that
 
 AGENTS = ("claude", "codex", "agy")
 DEFAULT_ARGS = {"claude": ["--permission-mode", "auto"], "codex": ["--approve-for-me"], "agy": []}
@@ -139,6 +149,32 @@ def agent_argv(agent, cfg, first_line, model=None, effort=None, args=None, setti
     return out + (["--", first_line] if first_line is not None else [])
 
 
+def claude_settings(name):
+    """DATA_DIR/settings/<name>.json: the report hooks of a claude worker, passed with --settings (they run beside
+    the user's own hooks; the user's settings are not touched)."""
+    report = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "report.py")
+    hook = lambda arg: {"hooks": [{"type": "command", "command": f'python3 -S "{report}" --agent claude {arg}'}]}  # noqa
+    settings = {"hooks": {"SessionStart": [hook("session-start")], "Stop": [hook("stop")],
+                          "StopFailure": [hook("stop-failure")],
+                          "PreToolUse": [dict(matcher="AskUserQuestion", **hook("ask"))]}}
+    path = os.path.join(tabs.data_dir(), "settings", f"{name}.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(settings, f, indent=2)
+        f.write("\n")
+    return path
+
+
+def arm_worker(name, agent, pane):
+    """A worker started again (resume): its registry entry gets the new pane and an open start marker window."""
+    now = int(time.time() * 1000)
+    entry = tabs.get(name) or {"name": name, "mode": "worktree",
+                               "result_path": os.path.join(tabs.data_dir(), "results", f"{name}.md")}
+    entry.update(agent=agent, pane=pane, session=None, hooks_live=None, started_at=now,
+                 marker_until=now + MARKER_WINDOW_MS, background=False)
+    tabs.record(entry)
+
+
 def cmd_check_config(env=os.environ):
     path = config_path(env)
     first = not os.path.exists(path)
@@ -166,13 +202,22 @@ def main(argv=None):
     s.add_argument("--effort")
     s.add_argument("--arg", action="append", help="replaces the configured args; write --arg=VALUE")
     s.add_argument("--first-line")
+    s.add_argument("--worker", metavar="N", help="a resumed worker: arm its turn-end reports (needs --pane)")
+    s.add_argument("--pane", metavar="P", help="with --worker: the pane it starts in")
     a = p.parse_args(argv)
+    if a.cmd == "argv" and bool(a.worker) != bool(a.pane):
+        p.error("--worker and --pane go together")
     if a.cmd == "check-config":
         return cmd_check_config()
     try:
         cfg = load_config(config_path())
-        print(json.dumps(agent_argv(a.agent or cfg["defaultAgent"], cfg, a.first_line, model=a.model,
-                                    effort=a.effort, args=a.arg)))
+        agent = a.agent or cfg["defaultAgent"]
+        settings = None
+        if a.worker:
+            arm_worker(a.worker, agent, a.pane)
+            settings = claude_settings(a.worker) if agent == "claude" else None
+        print(json.dumps(agent_argv(agent, cfg, a.first_line, model=a.model, effort=a.effort, args=a.arg,
+                                    settings=settings)))
     except ConfigError as e:
         print(f"{config_path()}: {e}", file=sys.stderr)
         return 1

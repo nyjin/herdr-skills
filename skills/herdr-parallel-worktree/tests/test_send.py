@@ -106,6 +106,10 @@ class SendTest(unittest.TestCase):
         self.put(os.path.join(events, "w-1.json"), json.dumps({"name": "w", "context_tokens": 100}))
         self.put(os.path.join(events, "w-x-2.json"), json.dumps({"name": "w-x", "context_tokens": 999}))
         self.assertEqual(self.send("--text", "x")["receiver_context_tokens"], 100)
+        # wait.py moves an event it returned to events/seen/: still the newest known (review I3)
+        os.makedirs(os.path.join(events, "seen"))
+        os.replace(os.path.join(events, "w-1.json"), os.path.join(events, "seen", "w-1.json"))
+        self.assertEqual(self.send("--text", "x")["receiver_context_tokens"], 100)
 
 
 if __name__ == "__main__":

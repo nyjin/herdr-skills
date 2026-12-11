@@ -136,9 +136,20 @@ class StartTest(unittest.TestCase):
         self.assertEqual(self.calls("agent", "prompt"), [["agent", "prompt", "m", line]])
         tab = self.registry()["m"]
         self.assertEqual((tab["hooks_live"], tab["result_path"]), (False, result))
-        self.assertEqual(tab["marker_until"], tab["started_at"] + 20000)
+        self.assertLessEqual(tab["marker_until"], int(__import__("time").time() * 1000))   # closed on giving up
         with open(brief) as f:
             self.assertIn(line, f.read())
+
+    def test_dialog_with_codex_hooks_puts_the_result_line_in_the_brief(self):
+        # codex asks for folder trust once per repository; its hooks may not be trusted yet either (review M3)
+        subprocess.run([sys.executable, os.path.join(SCRIPTS, "hooks", "manage.py"), "agent-hooks", "on", "--agent",
+                        "codex", "--skill-dir", os.path.dirname(SCRIPTS)], env=self.env, check=True,
+                       capture_output=True)
+        screen = os.path.join(HERE, "fixtures", "screens", "codex-folder-trust.txt")
+        out, brief = self.start("k", "--agent", "codex", expect=2, env={"FAKE_HERDR_SCREEN": screen})
+        with open(brief) as f:
+            self.assertIn("as it stands, to " + out["result_path"], f.read())
+        self.assertEqual(self.calls("agent", "prompt"), [])
 
     def test_unregistered_codex_hooks_go_in_the_brief(self):
         # no codex hooks registered: the brief asks for the result file before the worker reads it, so no wait and

@@ -105,6 +105,31 @@ class WaitTest(unittest.TestCase):
                          ("a", "question", "## Question\nWhich port?", result))
         self.assertEqual(self.wait("a", timeout=300), {"kind": "timeout"})   # the same writing counts once
 
+    def test_not_live_after_the_marker_window(self):
+        # hooks_live never set (a dialog held the start) and the marker window is over: the result file counts
+        tabs.update("a", hooks_live=None, marker_until=int(time.time() * 1000) - 1)
+        result = tabs.get("a")["result_path"]
+        os.makedirs(os.path.dirname(result))
+        with open(result, "w") as f:
+            f.write("## Result\nok\n")
+        self.assertEqual(self.wait("a")["kind"], "done")
+
+    def test_quiet_while_focused_does_not_wake(self):
+        # the user is working in the worker's tab: its quiet turn is theirs (review M4)
+        self.assertEqual(self.wait("a", timeout=500, grace=100, FAKE_HERDR_FOCUSED="1"), {"kind": "timeout"})
+
+    def test_an_event_another_wait_took_is_skipped(self):
+        import wait
+        self.assertFalse(wait.mark_seen(os.path.join(self.events, "gone-1.json")))   # review M5
+
+    def test_events_before_the_tab_started_are_stale(self):
+        # a reused name (--replace, or a cleaned worker's name): its earlier events are not this tab's (review M6)
+        old = self.event("a", "20261212-010000-000001")
+        past = time.time() - 3600
+        os.utime(old, (past, past))
+        self.assertEqual(self.wait("a", timeout=300), {"kind": "timeout"})
+        self.assertTrue(os.path.exists(os.path.join(self.events, "seen", os.path.basename(old))))
+
     def test_timeout(self):
         self.assertEqual(self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="working"), {"kind": "timeout"})
 

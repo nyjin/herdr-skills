@@ -8,19 +8,21 @@ Usage:
 What ends the wait, checked every --poll-ms:
 - The oldest unseen turn-end event of a named worker (DATA_DIR/events/, written by scripts/hooks/report.py): the
   event as report.py wrote it ({name, agent, kind: done | question | stopped, time, result, excerpt, session,
-  context_tokens, reason}). It is moved to events/seen/, so no later wait returns it. A `stopped` event of a worker
+  context_tokens, reason}). It is moved to events/seen/, so no later wait returns it. An event older than the tab
+  (an earlier worker under the same name) is moved there without waking. A `stopped` event of a worker
   whose pane the user is viewing (herdr `focused`) is moved to seen without waking: the user's own conversation
   there ends turns without a heading.
-- For a worker whose report hooks are not live (`hooks_live: false` in DATA_DIR/agents.json), its result_path
+- For a worker whose report hooks are not live (`hooks_live: false` in DATA_DIR/agents.json, or no start marker
+  by the end of its marker window), its result_path
   written since it started or since a wait last returned it: an event of the same shape, classified as report.py
   classifies a reply.
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked` (an approval or a dialog). Told once
   per blocked spell. Never answer it: tell the user.
-- {"name", "kind": "gone"} when herdr no longer knows the worker's agent.
+- {"name", "kind": "gone"} when herdr no longer knows the worker's agent, three polls in a row.
 - {"name", "kind": "stopped", "reason": "no report"} when the worker has been `idle` or `done` for --grace-ms with
   no report: a turn that ended without its hook (an API error or usage limit, or hooks that did not run). Only for a
   worker that has not reported yet or was seen working during this wait, not while its own background task runs
-  (report.py marks the tab), and once per quiet spell.
+  (report.py marks the tab) or while the user views its pane, and once per quiet spell.
 - {"kind": "timeout"} after --timeout-ms.
 
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree. Always exits 0.
@@ -39,6 +41,9 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "hooks"))
 import tabs  # noqa: E402
 from report import classify  # noqa: E402
+
+
+GONE_AFTER = 3   # polls in a row on which herdr no longer knows the agent
 
 
 def now_ms():
@@ -93,9 +98,14 @@ def unseen_events(names):
 
 
 def mark_seen(path):
+    """Move an event to events/seen/; False when another wait took it first."""
     seen = os.path.join(os.path.dirname(path), "seen")
-    os.makedirs(seen, exist_ok=True)
-    shutil.move(path, os.path.join(seen, os.path.basename(path)))
+    try:
+        os.makedirs(seen, exist_ok=True)
+        shutil.move(path, os.path.join(seen, os.path.basename(path)))
+    except OSError:
+        return False
+    return True
 
 
 def result_file_event(name, tab):
@@ -119,20 +129,31 @@ def result_file_event(name, tab):
 def poll(names, state, grace_ms):
     for _, path, event in unseen_events(names):
         tab = tabs.get(event["name"]) or {}
-        mark_seen(path)
+        try:
+            stale = os.path.getmtime(path) * 1000 < (tab.get("started_at") or 0)
+        except OSError:
+            continue
+        if not mark_seen(path) or stale:   # taken by another wait, or an earlier tab's under the same name
+            continue
         tabs.update(event["name"], reported=True, quiet=False)
         if event.get("kind") == "stopped" and focused(tab):
             continue
         return event
     for name in names:
         tab = tabs.get(name) or {}
-        if tab.get("hooks_live") is False:
+        if tab.get("hooks_live") is False or (tab and tab.get("hooks_live") is None
+                                              and now_ms() > (tab.get("marker_until") or 0)):
             event = result_file_event(name, tab)
             if event:
                 return event
         info, err = herdr("agent", "get", name)
-        if err and err != "herdr_unavailable":
-            return {"name": name, "kind": "gone"}
+        s = state.setdefault(name, {"worked": False})
+        if err:   # gone only when herdr keeps saying so: a passing error must not drop a worker
+            s["errors"] = s.get("errors", 0) + (err != "herdr_unavailable")
+            if s["errors"] >= GONE_AFTER:
+                return {"name": name, "kind": "gone"}
+            continue
+        s["errors"] = 0
         status = ((info or {}).get("agent") or {}).get("agent_status")
         if status != "blocked" and tab.get("approval_told"):
             tabs.update(name, approval_told=False)
@@ -141,17 +162,17 @@ def poll(names, state, grace_ms):
             pane = ((info or {}).get("agent") or {}).get("pane_id") or tab.get("pane") or ""
             return {"name": name, "kind": "approval", "screen": screen(pane)}
         if status == "working":
-            state[name] = {"worked": True}
+            s["worked"] = True
+            s.pop("since", None)
             if tab.get("quiet"):
                 tabs.update(name, quiet=False)
             continue
-        s = state.setdefault(name, {"worked": False})
         if status not in ("idle", "done"):
             s.pop("since", None)
             continue
         s.setdefault("since", now_ms())
         if (now_ms() - s["since"] >= grace_ms and not tab.get("background") and not tab.get("quiet")
-                and (s["worked"] or not tab.get("reported"))):
+                and (s["worked"] or not tab.get("reported")) and not focused(tab)):
             if tab:
                 tabs.update(name, quiet=True)
             return {"name": name, "kind": "stopped", "reason": "no report"}
