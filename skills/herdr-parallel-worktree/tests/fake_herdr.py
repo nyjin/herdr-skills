@@ -15,6 +15,8 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_AGENT_START  how `agent start` answers: unset `working`; `idle`, `done` or `blocked` as its status;
                        `timeout`, `agent_not_ready` or `agent_pane_busy` as herdr's error code
   FAKE_HERDR_PANE_STATUS  the agent_status `pane get` reports (default working)
+  FAKE_HERDR_AGENT_STATUS the agent_status `agent get` reports (default idle)
+  FAKE_HERDR_PROMPT    set to a herdr error code (agent_blocked, ...) for `agent prompt` to answer with
 
 Install it as `herdr` on PATH with fake_herdr.install(bin_dir).
 """
@@ -131,6 +133,13 @@ def main():
         if how in ("timeout", "agent_not_ready", "agent_pane_busy"):
             reply({"error": {"code": how, "message": f"fake herdr: {how}"}}, 1)
         reply({"result": {"type": "agent_started", "status": how}})
+    if args[:2] == ["agent", "get"] and len(args) > 2:
+        reply({"result": {"agent": {"name": args[2], "agent_status": os.environ.get("FAKE_HERDR_AGENT_STATUS", "idle"),
+                                    "tab_id": "wf1:t1", "pane_id": "wf1:p1"}}})
+    if args[:2] == ["agent", "prompt"]:
+        if os.environ.get("FAKE_HERDR_PROMPT"):
+            reply({"error": {"code": os.environ["FAKE_HERDR_PROMPT"], "message": "fake herdr"}}, 1)
+        reply({"result": {"type": "ok"}})
     if args[:2] == ["agent", "wait"]:
         reply({"result": {"status": "done"}})
     if args[:2] == ["agent", "read"]:
