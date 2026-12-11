@@ -143,6 +143,40 @@ class StartTest(unittest.TestCase):
         out, _ = self.start("t", env={"FAKE_HERDR_AGENT_START": "timeout", "FAKE_HERDR_PANE_STATUS": "working"})
         self.assertEqual(out["status"], "working")
         self.assertEqual(self.calls("agent", "rename"), [["agent", "rename", out["pane"], "t"]])
+        # herdr's `unknown` still means an agent runs there: name and record it, do not drop it
+        out, _ = self.start("u", env={"FAKE_HERDR_AGENT_START": "timeout", "FAKE_HERDR_PANE_STATUS": "unknown"})
+        self.assertEqual(out["status"], "unknown")
+        self.assertEqual(self.runs("u")[0]["state"], "open")
+
+    def test_usage_error_is_not_the_dialog_code(self):
+        # exit 2 means "a dialog is open, the worker is recorded"; a mistyped call must not read that way
+        r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
+                            "--root", self.repo, "--branch", "b"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        r = subprocess.run([sys.executable, START, "--name", "x", "--arg", "--yolo"], env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stderr)
+
+    def test_agy_trust_is_taken_back_when_the_start_fails(self):
+        self.config({"agents": {"agy": {}}})
+        self.start("v", "--agent", "agy", expect=1,
+                   env={"FAKE_HERDR_AGENT_START": "timeout", "FAKE_HERDR_PANE_STATUS": ""})
+        with open(self.agy) as f:
+            self.assertEqual(json.load(f)["trustedWorkspaces"], [])
+        # an agy settings file that cannot be read stops the start before anything is made
+        with open(self.agy, "w") as f:
+            f.write("{not json")
+        self.start("w", "--agent", "agy", expect=1)
+        self.assertEqual(len(self.calls("worktree", "create")), 1)
+
+    def test_closing_paragraph_ends_with_the_line_start_waits_for(self):
+        import importlib.util
+        import start
+        spec = importlib.util.spec_from_file_location("finalize", os.path.join(SCRIPTS, "finalize-brief.py"))
+        finalize = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(finalize)
+        for tail in (finalize.TAIL, finalize.NO_BRANCH_TAIL):
+            self.assertTrue(tail.endswith(start.LAST_LINE), tail)
 
     def test_agy_trust_added_once_and_other_keys_kept(self):
         self.config({"agents": {"agy": {"model": "gemini-4-neon", "effort": "medium"}}})
@@ -196,6 +230,19 @@ class StartTest(unittest.TestCase):
         self.assertEqual(self.registry()["p-rev"]["mode"], "tab-of")
         with open(brief) as f:
             self.assertIn(f"- Worktree: `{impl['home']}` (branch `b-p-impl`)", f.read())
+
+    def test_tab_modes_follow_the_runs_record(self):
+        # a run moved by runs.py relocate (deliver.md, resume.md): the new tab goes where the worker now is, and a
+        # tab id that no longer carries the worker's label is never closed
+        old, _ = self.start("p-impl")
+        subprocess.run([sys.executable, RUNS, "relocate", "--root", self.repo, "--name", "p-impl", "--workspace",
+                        "wNEW", "--pane", "wNEW:p9"], env=self.env, check=True, capture_output=True)
+        new, _ = self.start("p-impl", "--replace", worktree=False)
+        self.assertEqual(new["workspace"], "wNEW")
+        self.assertEqual(self.calls("tab", "close"), [])
+        self.assertEqual(self.runs("p-impl")[0]["workspace"], "wNEW")
+        rev, _ = self.start("p-rev", "--tab-of", "p-impl", worktree=False)
+        self.assertEqual(rev["workspace"], "wNEW")
 
     def test_replace_opens_new_then_closes_old(self):
         old, _ = self.start("p-impl")

@@ -10,7 +10,7 @@ Usage:
   key=value, fails while any {{...}} is left, and sends the result inline.
 - The worker's state decides first (`herdr agent get N`): `blocked` is refused before anything is sent (exit 3),
   as herdr itself refuses a prompt to a blocked agent with agent_blocked. `working` waits for the turn to end
-  (`herdr agent wait N --until idle --until done --timeout <wait-ms>`) and sends either way: a line sent to a
+  (`herdr agent wait N --until idle --until done --until blocked --timeout <wait-ms>`) and sends either way: a line sent to a
   working tab joins its running turn.
 - Prints {"sent", "bytes" (UTF-8), "arrives_as", "status_before", "receiver_context_tokens"}. "arrives_as" is
   "pasted" when the text has a newline or is over 800 characters: herdr then delivers it wrapped as pasted
@@ -130,7 +130,8 @@ def main(argv=None):
             print(f"{a.name} is blocked on a dialog: nothing was sent", file=sys.stderr)
             return 3
         if status == "working":
-            herdr("agent", "wait", a.name, "--until", "idle", "--until", "done", "--timeout", str(a.wait_ms))
+            herdr("agent", "wait", a.name, "--until", "idle", "--until", "done", "--until", "blocked",
+                  "--timeout", str(a.wait_ms))   # a dialog during the wait ends it: herdr then refuses the prompt
         _, err = herdr("agent", "prompt", a.name, text)
         if err == "agent_blocked":
             print(json.dumps(out))

@@ -98,10 +98,10 @@ If you find one, remove it before the worker starts: replace that sentence in th
 
 ## 4. Finalize
 
-Once the brief is filled, finalize it with the script.
+A first brief is finalized by `start.py` (SKILL.md step 3), which runs `scripts/finalize-brief.py` with the worker's worktree and branch (or `--workdir`) and passes on its own `--role`, `--outside` and `--then`: give those options to `start.py`, not to a separate finalize run, or the Environment section `start.py` writes replaces them. A follow-up file (`references/deliver.md` step 2) is finalized by hand:
 
 ```bash
-python3 "<skill directory>/scripts/finalize-brief.py" "$BRIEF"
+python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"
 ```
 
 The script:
@@ -116,8 +116,8 @@ Options write two sections; a rerun replaces them:
 - `--then FILE` writes `## On completion` from that file, just before the closing paragraph: what the worker does after committing, such as handing a re-review to another tab (`references/dispatch.md` section 5). The file must not contain `#` or `##` heading lines: sections are replaced by heading, so a heading inside it duplicates on a rerun.
 
 ```bash
-python3 "<skill directory>/scripts/finalize-brief.py" "$BRIEF" \
-  --role "implementer" --worktree "$WT" --branch feature/PROJ-101 \
+python3 "<skill directory>/scripts/start.py" --name proj-101 --summary 'Update the API docs' --brief "<brief path>" \
+  --root "$CHECKOUT" --branch feature/PROJ-101 --base HEAD --role "implementer" \
   --outside "/abs/path/to/api-docs" "the API docs this ticket updates"
 ```
 

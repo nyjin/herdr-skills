@@ -52,6 +52,11 @@ def _save(path, data):
     os.replace(tmp, path)
 
 
+def readable():
+    """Raise AgyTrustError when the settings file exists but add() could not change it."""
+    _load(settings_path())
+
+
 def add(path):
     """Trust `path` in agy. Returns True when this call added it, False when it was already trusted."""
     settings = settings_path()

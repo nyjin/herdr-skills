@@ -18,6 +18,7 @@ Modes:
   --dir DIR    a worker without a worktree, working in DIR (outside git or ignored by it); not in runs.json.
   --tab-of W   another tab in recorded worker W's workspace and worktree (a dispatch plan's <plan>-rev): no
                placement, no first-tab reuse, not in runs.json.
+  --tab-of and --replace find the worker's place in runs.json when it is an open run there, else in agents.json.
   --replace    a fresh tab in place of the recorded tab named N (a fresh <plan>-impl), in the same workspace and
                worktree: the new tab first, then the old one closed (so the workspace never loses its last tab and
                the agent name is free), then the agent started and `runs.py relocate` when N is in runs.json.
@@ -43,8 +44,8 @@ Exit codes:
   2  a dialog is open on the worker's screen (herdr `blocked` or `agent_not_ready`): the same object plus
      "dialog", the visible screen (40 lines). Nothing was answered. The worker is recorded: it exists, and once
      the user handles the dialog it carries on with its first line. Do not run start.py again for it.
-  1  failure, the reason on stderr; nothing is recorded. When it fails after the worktree or tab was made, the
-     message names what is left.
+  1  failure (a usage error too), the reason on stderr; nothing is recorded. When it fails after the worktree or
+     tab was made, the message names what is left; an agy trust entry it added is taken out again.
 
 HERDR_PW_QUIET_MS shortens worker-pane.py's wait for plugins (tests only).
 """
@@ -129,15 +130,34 @@ def finalize(brief, a, home, branch=None, workdir=False):
 
 
 def recorded_tab(name):
+    """The tab registry's entry for `name`, with its place taken from runs.json when the worker is an open run
+    there: runs.py relocate and mark-open (deliver.md, resume.md) move a worker without touching agents.json."""
     entry = tabs.get(name)
     if not entry:
         raise Failed(f"no tab named {name} is recorded in {tabs.registry_path()}")
-    if not entry.get("workspace"):   # recorded before the workspace was kept: ask herdr
-        info, _ = herdr("pane", "get", entry.get("pane") or "")
-        entry["workspace"] = ((info or {}).get("pane") or {}).get("workspace_id")
-        if not entry["workspace"]:
-            raise Failed(f"cannot tell the workspace of {name}: its pane {entry.get('pane')} is gone")
+    entry = dict(entry)
+    if entry.get("mode") == "worktree" and entry.get("root"):
+        rc, out, _ = run([sys.executable, script("runs.py"), "show", "--root", entry["root"], "--name", name])
+        open_runs = [r for r in json.loads(out or "[]") if r.get("state") == "open"] if rc == 0 else []
+        if open_runs:
+            r = open_runs[-1]
+            entry.update(pane=r["pane"], placement=r.get("placement") or entry.get("placement"), home=r["worktree"],
+                         workspace=r["workspace"] if r.get("placement") != "tab" else None, tab=None)
+    info, _ = herdr("pane", "get", entry.get("pane") or "")
+    pane = (info or {}).get("pane") or {}
+    entry["tab"] = pane.get("tab_id") or entry.get("tab")
+    entry["workspace"] = entry.get("workspace") or pane.get("workspace_id")
+    if not entry["workspace"]:
+        raise Failed(f"cannot tell the workspace of {name}: its pane {entry.get('pane')} is gone")
     return entry
+
+
+def close_if_labelled(tab, name):
+    """Close the old tab only while it still carries the worker's label: after a herdr restart its id may name
+    another tab, which is not this skill's to close."""
+    info, _ = herdr("tab", "get", tab)
+    if ((info or {}).get("tab") or {}).get("label") == name:
+        herdr("tab", "close", tab)
 
 
 def home_branch(home):
@@ -163,6 +183,11 @@ def precheck(a, cfg):
         if not os.path.isdir(a.dir):
             raise Failed(f"--dir must be an existing directory: {a.dir}")
         return
+    if (a.agent or cfg["defaultAgent"]) == "agy":
+        try:
+            agy_trust.readable()
+        except agy_trust.AgyTrustError as e:
+            raise Failed(f"cannot trust an agy worktree: {e}")
     rc, out, err = run([sys.executable, script("runs.py"), "root", "--path", a.root])
     if rc != 0:
         raise Failed(err)
@@ -267,9 +292,9 @@ def start_agent(a, agent, pane, argv):
         # the turn is still running, so herdr did not name the agent: read the pane and name it here
         info, _ = herdr("pane", "get", pane)
         status = ((info or {}).get("pane") or {}).get("agent_status")
-        if status in RUNNING + ("blocked",):
+        if status in RUNNING + ("blocked", "unknown"):   # unknown: an agent is there, its state not yet read
             herdr("agent", "rename", pane, a.name)
-        if status in RUNNING:
+        if status in RUNNING + ("unknown",):
             return status, None
         if status == "blocked":
             return status, screen(pane)
@@ -308,6 +333,11 @@ def main(argv=None):
     p.add_argument("--from-branch")
     p.add_argument("--trust-repository", action="store_true", help="passed to herdr; only after the user checked")
     p.add_argument("--label", help="the label of a workspace herdr makes for the worktree (default: --name)")
+    def usage_error(message):   # exit 2 means a dialog is open; a mistyped call is a plain failure
+        p.print_usage(sys.stderr)
+        print(f"start.py: error: {message}", file=sys.stderr)
+        sys.exit(1)
+    p.error = usage_error
     a = p.parse_args(argv)
     if a.root and not (a.branch and (a.base or a.existing)):
         p.error("--root needs --branch and --base or --existing")
@@ -319,6 +349,8 @@ def main(argv=None):
     a.brief = os.path.abspath(a.brief)
 
     made = []   # what exists once a later step fails
+    trusted = recorded_run = False
+    home = None
     try:
         try:
             cfg = agents.load_config(agents.config_path())
@@ -340,7 +372,6 @@ def main(argv=None):
             raise Failed(err)
         if a.draft and os.path.exists(a.draft):
             os.remove(a.draft)
-        trusted = False
         if agent == "agy" and a.root:   # a worktree this call has just made (place.py never reuses one)
             try:
                 trusted = agy_trust.add(home)
@@ -348,16 +379,10 @@ def main(argv=None):
                 raise Failed(f"cannot add {home} to agy's trusted workspaces: {e}")
             if trusted:
                 made.append(f"agy trust for {home} in {agy_trust.settings_path()}")
-        try:
-            pane = open_tab(a, placed, home, reuse_root=bool(a.root))
-        except Failed:
-            if trusted:
-                agy_trust.remove(home)
-                made.pop()
-            raise
+        pane = open_tab(a, placed, home, reuse_root=bool(a.root))
         made.append(f"tab {pane['tab']}")
         if a.replace and a.old_tab.get("tab") and a.old_tab["tab"] != pane["tab"]:
-            herdr("tab", "close", a.old_tab["tab"])   # only once the new tab exists
+            close_if_labelled(a.old_tab["tab"], a.name)   # only once the new tab exists
         show_brief(pane["pane"], a.brief)
 
         line = f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it."
@@ -387,6 +412,7 @@ def main(argv=None):
             rc, _, err = run(rec)
             if rc != 0:
                 raise Failed(f"runs.py add failed: {err}")
+            recorded_run = True
             recorded.append("runs.json")
         tabs.record({"name": a.name, "agent": agent, "model": model, "effort": effort, "mode": mode,
                      "pane": pane["pane"], "tab": pane["tab"], "workspace": placed["workspace"],
@@ -396,6 +422,12 @@ def main(argv=None):
         recorded.append("agents.json")
     except Failed as e:
         print(str(e), file=sys.stderr)
+        if trusted and not recorded_run:   # no record would ever let mark-cleaned take it out again
+            try:
+                agy_trust.remove(home)
+                made = [m for m in made if not m.startswith("agy trust")]
+            except (agy_trust.AgyTrustError, OSError):
+                pass
         if made:
             print("Left in place: " + "; ".join(made) + ".", file=sys.stderr)
         return 1

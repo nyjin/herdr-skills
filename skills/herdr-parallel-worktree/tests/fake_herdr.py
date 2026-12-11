@@ -76,7 +76,8 @@ def main():
             src["source_workspace_id"] = os.environ["FAKE_HERDR_SOURCE_WS"]
         reply({"result": {"source": src, "worktrees": []}})
     if args[:2] == ["tab", "get"] and len(args) > 2:
-        reply({"result": {"tab": {"tab_id": args[2], "agent_status": "idle", "focused": False}}})
+        reply({"result": {"tab": {"tab_id": args[2], "agent_status": "idle", "focused": False,
+                                  "label": state.get("labels", {}).get(args[2])}}})
     if args[:2] == ["workspace", "list"]:
         reply({"result": {"workspaces": state["workspaces"]}})
     if args[:2] == ["worktree", "open"]:
@@ -116,6 +117,7 @@ def main():
         wid = opt("--workspace") or "wf0"
         n = state.setdefault("tabs", 0) + 1
         state["tabs"] = n
+        state.setdefault("labels", {})[f"{wid}:t{n + 1}"] = opt("--label")
         save()
         reply({"result": {"tab": {"tab_id": f"{wid}:t{n + 1}"}, "root_pane": {"pane_id": f"{wid}:p{n + 1}"}}})
     if args[:2] == ["pane", "process-info"]:
@@ -123,7 +125,9 @@ def main():
     if args[:2] in (["pane", "run"], ["agent", "rename"], ["pane", "wait-output"], ["tab", "close"]):
         reply({"result": {"type": "ok"}})
     if args[:2] == ["pane", "get"]:
-        reply({"result": {"pane": {"pane_id": args[2] if len(args) > 2 else "",
+        pane = args[2] if len(args) > 2 else ""
+        reply({"result": {"pane": {"pane_id": pane, "tab_id": pane.replace(":p", ":t"),
+                                   "workspace_id": pane.split(":")[0],
                                    "agent_status": os.environ.get("FAKE_HERDR_PANE_STATUS", "working"),
                                    "agent": "claude", "session_id": "fake-session"}}})
     if args[:2] == ["pane", "read"]:

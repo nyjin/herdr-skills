@@ -75,8 +75,8 @@ On failure, say that this is not inside herdr, or what `runs.py` reports (not a 
 
 **Decide the target repository (`ROOT`) and the source checkout (`CHECKOUT`) once, here.** Unless the user names a repository, `<target path>` is this session's working directory. The output gives both:
 
-- `ROOT` is its `root`: the repository's main checkout, also when this session works in a linked worktree of it. It names the repository: every `--root`, the records in `runs.json`, the cleanup list's current repository, and a relative worktree convention, which resolves against it.
-- `CHECKOUT` is its `checkout`: the checkout `<target path>` is in (`git rev-parse --show-toplevel`), the main checkout itself or the linked worktree this session works in. A new worker starts from it: its `HEAD` (`BASE`), its branch (`FROM_BRANCH`) and its uncommitted changes.
+- `ROOT` is its `root`: the repository's main checkout, also when this session works in a linked worktree of it. It names the repository: every `runs.py --root`, the records in `runs.json`, the cleanup list's current repository, and a relative worktree convention, which resolves against it.
+- `CHECKOUT` is its `checkout`: the checkout `<target path>` is in (`git rev-parse --show-toplevel`), the main checkout itself or the linked worktree this session works in. A new worker starts from it (`start.py --root "$CHECKOUT"`): its `HEAD`, its branch (where the work merges back) and its uncommitted changes.
 
 From then on, run every git command as `git -C "$ROOT"` or, for `HEAD`, the branch and uncommitted changes, `git -C "$CHECKOUT"`, instead of relying on the current directory: a `cd` or a cwd reset in between could otherwise create worktrees from the wrong repository. Shell variables do not survive between Bash calls, so remember `ROOT`, `CHECKOUT` and each worker's brief path, and put the values directly into later commands.
 
@@ -184,9 +184,11 @@ herdr agent wait <name> --timeout 1800000
 
 ```bash
 herdr agent read <name> --source recent-unwrapped --lines 200
-git -C "$WT" log --oneline "$BASE"..HEAD
-git -C "$WT" diff --stat "$BASE"
+git -C "<home>" log --oneline "<base>"..HEAD
+git -C "<home>" diff --stat "<base>"
 ```
+
+`<home>` and `<base>` are the worktree and base commit from step 3's output.
 
 Report a table per task: `name | branch | commits | change summary | tests | open issues`. If `## Result` is cut off on screen, raise `--lines`. If it still does not show, ask the worker to write its result to a temp file and reply with only the path, then read that file.
 
@@ -197,7 +199,7 @@ If a `## Result` contains `HERDR-HANDOFF` blocks, route them exactly as in step 
 ```bash
 python3 "<skill directory>/scripts/send.py" --name <name> --text '<instructions>'
 python3 "<skill directory>/scripts/send.py" --name <name> --file "<path>"
-python3 "<skill directory>/scripts/send.py" --name <name> --command wrap-up --param reason='<why>'
+python3 "<skill directory>/scripts/send.py" --name <name> --command wrap-up --param reason='<why>' --checkout "$CHECKOUT"
 ```
 
 `send.py` waits while the worker is `working` (a line sent to a working worker joins its running turn), refuses while it is `blocked` (exit 3; handle the dialog as in step 3), and reports what it sent: `bytes`, `arrives_as` (`plain`, or `pasted` for text with a newline or over 800 characters) and the receiver's last known context size. A handoff for a worker, or more work the user gives it, goes through `references/deliver.md`.
@@ -206,7 +208,7 @@ Inline or a file is decided by cost, and what drives the cost is the receiver's 
 
 - Instructions a working worker must act on now go inline (`--text`). Several lines or more than about 800 characters arrive as pasted content; opus, codex and agy all followed a 3.7 KB pasted follow-up.
 - A file (`--file`) fits when the receiver's context is still small (the first brief, which is also kept on record), when it may need only part of the material (references), or when the text must survive for later (resume, audit).
-- `--command <name>` sends a predefined instruction inline, `{{key}}` filled from `--param key=value`: `wrap-up` (finish the task in progress, start nothing new, commit, and end with a `## Result` that says where to resume; `reason`) and `continue` (check the state of the run and carry on). A file `<name>.md` in the repository's `.claude/herdr-commands/` or in `DATA_DIR/commands/` adds a command or replaces one of these.
+- `--command <name>` sends a predefined instruction inline, `{{key}}` filled from `--param key=value`: `wrap-up` (finish the task in progress, start nothing new, commit, and end with a `## Result` that says where to resume; `reason`) and `continue` (check the state of the run and carry on). A file `<name>.md` in `$CHECKOUT/.claude/herdr-commands/` (`--checkout`; without it, the worker's own checkout) or in `DATA_DIR/commands/` adds a command or replaces one of these.
 
 ## 6. Clean up and resume
 

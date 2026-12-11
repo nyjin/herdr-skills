@@ -55,7 +55,8 @@ class SendTest(unittest.TestCase):
         names = [c[:2] for c in fake_herdr.calls(self.fake)]
         self.assertLess(names.index(["agent", "wait"]), names.index(["agent", "prompt"]))
         self.assertEqual(self.calls("agent", "wait")[0],
-                         ["agent", "wait", "w", "--until", "idle", "--until", "done", "--timeout", "5000"])
+                         ["agent", "wait", "w", "--until", "idle", "--until", "done", "--until", "blocked",
+                          "--timeout", "5000"])
 
     def test_file_sends_one_pointer_line(self):
         out = self.send("--file", "/b/f.md")
