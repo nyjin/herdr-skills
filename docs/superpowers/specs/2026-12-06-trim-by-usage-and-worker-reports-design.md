@@ -217,7 +217,7 @@ In the worktree mode it does:
 - Records the worker with `runs.py add`: `--summary` is required, `--from-branch` is worked out from the source checkout when not given, and the agent kind, model and effort are recorded.
 - Prints one JSON object with everything the report after start needs (placement and why, tab, plugins that reacted, branch, base, worktree, brief, agent, model, effort, status).
 
-Resume keeps its own reference but builds the agent command through the same code, so arguments and `--add-dir` are decided in one place.
+Resume keeps its own reference but builds the agent command through the same code (`agents.py argv`, which also arms a resumed worker's reports), so its arguments are decided in one place.
 
 ### 5.8 Worker reports
 

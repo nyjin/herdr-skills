@@ -242,7 +242,7 @@ class SkillTextTest(unittest.TestCase):
             self.assertIn(text, hooks_md)
 
     def test_agent_commands_come_from_agents_py(self):
-        # --add-dir under bypass (user decision 2026-11-21) is decided in agents.py alone (AgentsTest); a doc that
+        # an agent's arguments are decided in agents.py alone (AgentsTest; no --add-dir for any agent); a doc that
         # starts an agent by hand takes its arguments from `agents.py argv`
         for path in doc_paths():
             text = read(path)
