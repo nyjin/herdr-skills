@@ -106,16 +106,17 @@ The reviewer tab's first brief carries this section after the first review's pro
 
 ## 6. Waiting
 
-Tabs never report to you; you pull. After each start, follow-up or hop, wait for the tab in the background:
+Each tab reports the end of every turn by hook (`references/hooks.md`, "Turn-end reports"). After each start, follow-up or hop, wait for the plan's tabs in the background, one wait for both:
 
 ```bash
-herdr agent wait <name> --until idle --until done --until blocked --timeout 1800000
+python3 "<skill directory>/scripts/wait.py" --name <plan>-impl --name <plan>-rev --timeout-ms 1800000
 ```
 
-In Claude Code, run it with the Bash tool's `run_in_background`: you are notified when it ends, and stay free for the user meanwhile.
+In Claude Code, run it with the Bash tool's `run_in_background`: you are notified when it ends, and stay free for the user meanwhile. It prints one report; act on it as SKILL.md step 4 says, then wait again.
 
-- `idle` / `done`: read the `## Result` (SKILL.md step 5) and check it against `herdr agent get <name>`, the files it names in `$BRIEFS/<plan>/` and `git -C "<WT>" log`. Trust the files: no verdict file means no verdict yet, so wait again.
+- `done`: read the report's `result` file (SKILL.md step 5) and check it against the files it names in `$BRIEFS/<plan>/` and `git -C "<WT>" log`. Trust the files: no verdict file means no verdict yet, so wait again.
+- `question`: as in SKILL.md step 4; the answer goes to that tab with `send.py`.
 - After a fix that hands over the re-review, read the implementer's `Handoff` line. Sent: wait for `<plan>-rev` the same way and read the verdict. Not sent: send the re-review yourself, as a follow-up to `<plan>-rev` pointing to the request file (`deliver.md` steps 4 and 5).
-- `blocked` or `timeout`: as in SKILL.md step 4. Never answer a tab's dialog with your own choice.
+- `approval`, `stopped`, `gone` or `timeout`: as in SKILL.md step 4. Never answer a tab's dialog with your own choice.
 - You decide every next step and count the fix rounds: the other skill's limits are yours to apply, and the tabs do not count them. Record each outcome in the other skill's ledger.
 - Never send anything to the orchestrator's pane (yours), and never tell a tab to: herdr submits the line together with whatever the user has half-typed there (tested).

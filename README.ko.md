@@ -58,12 +58,13 @@ npx skills add nyjin/herdr-skills -s herdr-parallel-worktree -a claude-code -g
 
 `herdr-parallel-worktree`는 스킬 설명(description)을 일부러 짧게 둡니다. 설명은 herdr 밖의 세션까지 포함해 모든 Claude Code 세션에 들어가기 때문입니다. 대신 훅이 스킬이 제때 쓰이게 하고, 이 훅들은 herdr 안(`HERDR_ENV=1`)에서만 동작합니다.
 
-훅은 Claude Code 세션에서만 동작합니다. codex와 agy 작업자는 아직 아래 역할 안내와 가드를 받지 않습니다.
+codex와 agy 작업자도 각자의 훅 파일(`~/.codex/hooks.json`, `~/.gemini/config/hooks.json`)로 같은 역할 안내와 가드를 받습니다. Claude에게 "codex용 herdr 훅 등록해줘"(또는 agy)라고 하면 한 번 등록되고, codex는 `/hooks`에서 한 번 신뢰해 달라고 합니다.
 
 - **SessionStart**: 세션이 시작할 때 자기 역할을 한 문단으로 알려 줍니다. 메인 세션은 오케스트레이터로서 작업을 넘길 때는 티켓 한 건이라도 지켜볼 수 있는 작업자로 띄우고, 다른 스킬이 "티켓마다 서브에이전트를 띄우라"고 해도 작업자로 띄웁니다. 작업자는 자기 이름과, worktree 밖의 일은 handoff로 돌려준다는 것을 듣습니다.
 - **세션 자신의 worktree**: `EnterWorktree`는 이 세션 자체를 worktree로 옮기고 싶을 때를 위해 막지 않습니다. Claude Code가 평소대로 `.claude/worktrees/<name>`에 `worktree-<name>` 브랜치로 만들고, 훅은 손대지 않습니다. 브랜치 없이 읽기용으로 만드는 `git worktree add`(detached checkout)도 통과합니다. 메인 세션의 그 밖의 `git worktree add`는 같은 안내로 막습니다. 작업은 작업자에게 가고, 작업자의 worktree는 저장소 관례를 따릅니다.
 - **PreToolUse**: 다른 에이전트에게 자기 worktree에서 일을 맡기는 것은 스킬을 거칩니다. 메인 세션의 worktree 격리 서브에이전트는 막고 스킬로 안내합니다. worktree를 만들려는 서브에이전트는 멈춰서 작업을 `HERDR-HANDOFF` 블록으로 돌려주고, 스킬이 띄운 워커는 직접 작업하라는 안내를 받습니다. `EnterWorktree`로 이미 있는 worktree에 들어가는 것과 읽기용 detached checkout은 누구에게도 막지 않습니다. 서브에이전트나 워커가 자기 worktree 밖의 파일을 고치려 해도 같은 방식으로 막고, 그곳의 주인이 누구인지 알려 줍니다.
 - **PostToolUse**: 메인 세션이 띄운 서브에이전트의 답에 `HERDR-HANDOFF` 블록이 있으면, 그 블록을 어떻게 처리할지 한 줄로 알려 줍니다.
+- **턴 종료 보고**: 작업자는 턴이 끝날 때마다 보고합니다. 끝냈으면 `## Result`, 결정이 필요하면 `## Question`, 둘 다 없이 멈췄으면 멈춤으로 보고합니다. 메인 세션은 작업자 화면을 읽는 대신 이 보고를 백그라운드에서 기다리고, 이미 정해진 질문은 직접 답하고 나머지는 사용자에게 묻습니다. claude 작업자는 자기 `--settings`로, codex와 agy 작업자는 위에서 등록한 항목으로 이 훅을 받으며, 훅 스위치와 상관없이 동작합니다.
 
 모든 handoff에는 **주인(owner)**이 적혀 있고, 메인 세션이 주인에 따라 처리합니다. 그 worktree의 워커가 주인이면 그 워커에게 후속 작업으로 넘깁니다(필요하면 다시 열거나 재개합니다). 사용자의 main checkout이면 무엇이 바뀌었는지 알리고 묻습니다. 주인이 없으면 바로 새 워커를 띄우고 나서 알려 줍니다. 훅은 프롬프트 문구가 아니라 도구 호출과 그 결과를 보고 판단합니다. herdr 밖에서는 python을 띄우기 전에 끝나고, 일반 메인 세션에서는 편집마다 도는 훅이 아무 일도 하기 전에 끝납니다.
 
@@ -77,7 +78,7 @@ npx skills add nyjin/herdr-skills -s herdr-parallel-worktree -a claude-code -g
 ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/<skill>/
 ```
 
-`herdr-parallel-worktree`는 이곳에 `config.json`(에이전트별 작업자 기본값. claude, codex, agy 각각의 인자, 모델, effort와 훅 스위치. 처음 실행할 때 기본값으로 만들어지며, 직접 고치거나 Claude에게 바꿔 달라고 하면 됩니다), `briefs/`(만들어진 작업자 지시서), `runs.json`(띄운 작업자와 그 한 줄 작업 요약, 에이전트와 세션 ID를 기록하며, 정리 목록과 재개에 쓰임), `agents.json`(스킬이 띄운 모든 탭의 에이전트, 모델, effort, pane), 선택적으로 `commands/`(내가 정한 명령, `<이름>.md`), 그리고 선택적으로 `brief-template.md`(내 지시서 템플릿)를 둡니다. 템플릿을 바꾸려면 Claude에게 "지시서 템플릿 바꿔줘"라고 하세요.
+`herdr-parallel-worktree`는 이곳에 `config.json`(에이전트별 작업자 기본값. claude, codex, agy 각각의 인자, 모델, effort와 훅 스위치. 처음 실행할 때 기본값으로 만들어지며, 직접 고치거나 Claude에게 바꿔 달라고 하면 됩니다), `briefs/`(만들어진 작업자 지시서), `runs.json`(띄운 작업자와 그 한 줄 작업 요약, 에이전트와 세션 ID를 기록하며, 정리 목록과 재개에 쓰임), `agents.json`(스킬이 띄운 모든 탭의 에이전트, 모델, effort, pane, 보고가 살아 있는지), `results/`와 `events/`(작업자의 턴 종료 답과 보고), `settings/`(claude 작업자마다의 보고 훅), 선택적으로 `commands/`(내가 정한 명령, `<이름>.md`), 그리고 선택적으로 `brief-template.md`(내 지시서 템플릿)를 둡니다. 템플릿을 바꾸려면 Claude에게 "지시서 템플릿 바꿔줘"라고 하세요.
 
 ## herdr 플러그인
 
