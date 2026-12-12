@@ -33,6 +33,7 @@ This design trims what is unused, fixes the drift, and replaces the long step-by
 13. Whether to send instructions inline or as a file path is decided by measured cost (content size, the receiver's context); the guidance states the direction and the numbers, not a rigid threshold.
 14. (2026-12-07) codex and agy workers get the same guards as claude workers, by their own hooks (5.14), designed on minimal measurements.
 15. (2026-12-12) agy's folder trust: the start script adds the worktree it has just made to agy's `trustedWorkspaces` before starting an agy worker there, and cleanup takes that entry out again. The maintainer's agy model is Gemini 4 Neon (medium).
+16. (2026-12-12) The guards become two rules, each with one short message written at the level a model needs, because they fire rarely; the other-repository check goes (5.15).
 
 ## 3. Evidence
 
@@ -278,7 +279,7 @@ Phase 1 removes behaviour (three hooks): its commit is `feat!` with a `BREAKING 
 
 ### 5.14 Guards for codex and agy workers
 
-A codex or agy worker is held to the same rules as a claude worker: it creates no worktree and starts no worker, and it writes nowhere another session works (another worker's worktree, a main checkout other than its own, a repository its briefs do not list). The rules stay in `route.py` and `owners.py`; what is new is reading each agent's hook input and answering in its format.
+A codex or agy worker is held to the same rules as a claude worker: it creates no worktree and starts no worker, and it writes nowhere another session works (another worker's worktree, a main checkout other than its own) (phase 4 removes the other-repository check, 5.15). The rules stay in `route.py` and `owners.py`; what is new is reading each agent's hook input and answering in its format.
 
 | | claude | codex | agy |
 |---|---|---|---|
@@ -289,11 +290,23 @@ A codex or agy worker is held to the same rules as a claude worker: it creates n
 | Worker role at start | `SessionStart` context | `SessionStart` `hookSpecificOutput.additionalContext` | the brief (5.6): its `SessionStart` adds no context |
 | Turn end (5.8) | `Stop`, `StopFailure` | `Stop` (`last_assistant_message`) | `Stop` (`transcriptPath`, `terminationReason`, `error`) |
 
-- `route.py` takes `--agent codex|agy` and turns that agent's input into the event shape it already judges (a shell command, or the paths a write touches), then writes the denial in that agent's format. The deny texts stay as they are, `HERDR-HANDOFF` block included: both agents showed the reason to the model.
+- `route.py` takes `--agent codex|agy` and turns that agent's input into the event shape it already judges (a shell command, or the paths a write touches), then writes the denial in that agent's format. The deny texts are claude's, `HERDR-HANDOFF` block included (shortened in 5.15): both agents showed the reason to the model.
 - Only the worker rules are ported: every call in a codex or agy worker is the worker's (codex reports a subagent's calls under the parent session). The main-session and subagent rules stay claude-only: the orchestrator is a claude session.
 - These hooks act only when `HERDR_PW_WORKER` is set, and, like the report hook, only for the worker's own agent (5.8), so an agy run started from inside a claude worker is not judged as that worker. Errors give no output: agy fails open on hook errors, and codex continues the call when a hook fails.
 - The shell rule needs no new parsing (`git worktree add` in command position, as today). The `apply_patch` paths are new parsing and get tests with recorded inputs.
 - Like Claude Code's, these hooks are a guardrail, not a sandbox (codex's own documentation says the same of its tool hooks).
+
+### 5.15 Guards in two rules (phase 4)
+
+The guards fire rarely (section 3.1: the first-dispatch stop 8 times, the subagent stop 18, the main session's `git worktree add` once, the rest never), so they stay, merged into two rules with one short message each, written for the model that reads it.
+
+- **A. The main session hands task work to a worker.** Its first task dispatch from a main checkout (saved as a draft; once per session; read-only agent types pass), a `git worktree add` that makes a branch, and an `Agent` or `Task` with worktree isolation get one message; the dispatch stop adds the draft's path. `EnterWorktree` and detached checkouts pass.
+- **B. A worker or subagent stays in its own worktree.** Creating a worktree that makes a branch, and writing where the owner is not itself (another worker's worktree, a worktree it shares as a tab under another name included; a linked worktree nobody owns; the main checkout, which a main-session subagent may still write), get one message naming what was stopped and its owner, then the `HERDR-HANDOFF` block: a worker puts it in its `## Result`, a subagent at the end of its reply. codex and agy workers get the same rule (5.14).
+- **Removed: the other-repository check.** It never fired, and it alone reread the worker's briefs. A worker's write into another repository is no longer checked; its role text still says not to. `finalize-brief.py --outside` still writes `- Outside path:` lines for the worker to read; paths outside git stay free.
+- A message says what was stopped, whose it is and what to do next, with "do not retry another way" and "do not ask to bypass this" as a clause each. The handoff block keeps its fields; its preamble is one line.
+- Unchanged: which calls are judged and how, the role texts, the note after an `Agent` call, the report hooks.
+- Tests assert decisions and what the model or the main session relies on, not wording; one test pins the length limits. `live_hooks.py`, run by hand, checks that a model still acts on the short messages.
+- `feat!`, since a check is removed; released in one major release with whatever section 11 settles.
 
 ## 6. Measured in phase 2 (2026-12-12)
 
@@ -336,6 +349,7 @@ Each phase is one herdr worker in `.worktrees/<name>`, one after the other: both
 1. **Trim** (5.1–5.4, the README changes that follow): small and mechanical, behaviour-removing, `feat!`. Two items wait for phase 2 because they need the start script: 5.4 #5 (the start script deletes the draft; until then `dispatch.md` keeps "delete the draft") and moving the `--add-dir` explanation into code (5.2). 5.6 also waits: workers must not start ending turns with `## Question` before the orchestrator has a way to receive it. Nothing is left to measure first: the `Agent` reply field 5.3 relies on was measured (section 3.4).
 2. **Agents and the start and send scripts** (5.5, 5.7, 5.10, decision 15): config, `agents.py`, `tabs.py`, `start.py`, `send.py`, the commands, `runs.py`'s agent fields and agy trust cleanup, SKILL.md steps 1–3 and delivery, `deliver.md`, `dispatch.md`, `resume.md`, READMEs. `feat`.
 3. **Reports, waiting and guards** (5.6, 5.8, 5.9, 5.14, section 6's findings): the closing paragraph and `## Question`, `report.py`, the start marker and claude's `--settings`, `wait.py`, per-agent hook registration, `route.py` for codex and agy, the parsing fix and phase 1's deferred minors, SKILL.md steps 4–5. `feat`.
+4. **Guards in two rules** (5.15): route.py, owners.py, references/hooks.md, the SKILL.md lines on outside paths. feat!.
 
 Then 5.12 with the user.
 
@@ -361,4 +375,4 @@ File and function names beyond those given; the event and result file formats be
 
 ## 11. Open
 
-Nothing. agy's folder trust is decision 15.
+Whether to remove what decision 2 kept for other users and nobody here uses: copy-ignored, template changes, dispatchSkills, the legacy workerArgs, agents.py argv --first-line. The guards stay (decision 16).
