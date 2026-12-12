@@ -131,7 +131,7 @@ What this says about delivery: a pointed-to file's content enters the worker's c
 ### 5.2 Move out of SKILL.md
 
 - The Hooks section's account of how each hook works goes to `references/hooks.md`. SKILL.md keeps what the orchestrator does when a hook sends it here, that installing hooks was the user's choice, and the `manage.py` commands.
-- Configuration details (the first-run notice, `dispatchSkills`, template lookup and changes) go to `references/config.schema.json` descriptions and `references/brief-filling.md`. `dispatchSkills` keeps working: a config that sets it must not turn invalid (decision 2).
+- Configuration details (the first-run notice, `dispatchSkills`, template lookup and changes) go to `references/config.schema.json` descriptions and `references/brief-filling.md`. `dispatchSkills` keeps working: a config that sets it must not turn invalid (decision 2). (Decision 19 removes `dispatchSkills` and template lookup and changes, 5.17.)
 - Resume becomes a one-line pointer to `references/resume.md`.
 - The four copies of the `--add-dir` explanation become code in the start script (5.7) and one sentence in `references/hooks.md` or the script's docstring.
 - Never keeps one line per rule; the explanations stay in the step that applies them.
@@ -169,7 +169,7 @@ What this says about delivery: a pointed-to file's content enters the worker's c
 - Built-in defaults are exactly these. `model` and `effort` are optional per agent; without them the agent starts on its own default. Model names are not built in: they change (Gemini 4 Argon retired on 2026-11-30 while another tool still defaults to it).
 - agy's default is no mode option: `--mode auto` is agy's default where the account has it, and elsewhere it only prints a warning (measured).
 - A value the orchestrator passes (`--agent`, `--model`, `--effort`) replaces the default for that worker; `--arg` (repeatable) replaces that agent's `args` for this run only.
-- `workerArgs` (the old key) is read as `agents.claude.args` when that is absent, so existing configs keep working. `dispatchSkills` and `hooks` are unchanged.
+- `workerArgs` (the old key) is read as `agents.claude.args` when that is absent, so existing configs keep working. `dispatchSkills` and `hooks` are unchanged. (Decision 19 removes `workerArgs` and `dispatchSkills`, 5.17.)
 - The first run writes the built-in defaults above, so the user sees what to edit, and the first-run notice says so in a few lines (details in the reference).
 - The maintainer's own config, applied after phase 2 (5.12):
 
@@ -278,7 +278,7 @@ With the user's go-ahead, once phase 2 is installed (the maintainer's install is
 
 ### 5.13 Compatibility and release
 
-Phase 1 removes behaviour (three hooks): its commit is `feat!` with a `BREAKING CHANGE` footer, so CI publishes v1.0.0. Phase 2 is `feat`. Old configs keep working (`workerArgs`, `dispatchSkills`), and old hook registrations exit quietly until `manage.py on` refreshes them.
+Phase 1 removes behaviour (three hooks): its commit is `feat!` with a `BREAKING CHANGE` footer, so CI publishes v1.0.0. Phase 2 is `feat`. Old configs keep working (`workerArgs`, `dispatchSkills`; both removed in phase 4, 5.17), and old hook registrations exit quietly until `manage.py on` refreshes them.
 
 ### 5.14 Guards for codex and agy workers
 
@@ -360,7 +360,7 @@ New findings for phase 2 to fix:
 
 ## 7. Tests
 
-Keep tests that pin behaviour that must keep holding; one-time checks are done without code. Remove the tests of removed hooks. Add: the start script's command building per agent (defaults, overrides, legacy `workerArgs`, never `--add-dir`); `report.py`'s classification from recorded claude, codex and agy hook inputs; `route.py`'s codex and agy input handling from the recorded probe inputs (`apply_patch` paths, `write_file`, `edit_file`, `run_command`) and its deny output per agent; `wait.py` and `send.py` against `fake_herdr.py`; config validation of the new keys; and the pins named in 5.3 and 5.4. Existing doc-to-script pins extend to the new scripts' options.
+Keep tests that pin behaviour that must keep holding; one-time checks are done without code. Remove the tests of removed hooks. Add: the start script's command building per agent (defaults, overrides, legacy `workerArgs` until 5.17, never `--add-dir`); `report.py`'s classification from recorded claude, codex and agy hook inputs; `route.py`'s codex and agy input handling from the recorded probe inputs (`apply_patch` paths, `write_file`, `edit_file`, `run_command`) and its deny output per agent; `wait.py` and `send.py` against `fake_herdr.py`; config validation of the new keys; and the pins named in 5.3 and 5.4. Existing doc-to-script pins extend to the new scripts' options.
 
 ## 8. Phases
 

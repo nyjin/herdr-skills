@@ -2,7 +2,7 @@
 name: herdr-parallel-worktree
 license: MIT
 description: >-
-  Lets one Claude session hand coding work inside herdr (HERDR_ENV=1) to visible workers: each task gets its own git worktree and its own claude in the herdr sidebar, where the user can watch and step in. Use it when a task, even a single ticket, should run in its own worktree or branch that the user can watch or step into (for example to review before the PR), when several tasks or alternative fixes should run at the same time, when a subagent or hook hands back a HERDR-HANDOFF block, or to give an existing worker more work, resume it or clean it up; it also manages the worker brief template and its hooks. Not for quick edits done in this session, explanations, or anything outside herdr.
+  Lets one Claude session hand coding work inside herdr (HERDR_ENV=1) to visible workers: each task gets its own git worktree and its own claude in the herdr sidebar, where the user can watch and step in. Use it when a task, even a single ticket, should run in its own worktree or branch that the user can watch or step into (for example to review before the PR), when several tasks or alternative fixes should run at the same time, when a subagent or hook hands back a HERDR-HANDOFF block, or to give an existing worker more work, resume it or clean it up; it also manages its hooks. Not for quick edits done in this session, explanations, or anything outside herdr.
 ---
 
 # herdr parallel worktree
@@ -40,7 +40,7 @@ Every started worker is also recorded in `DATA_DIR/runs.json` by `scripts/runs.p
    python3 "<skill directory>/scripts/agents.py" check-config
    ```
 
-3. **First run** (`first_run: true`): the check wrote the built-in defaults. Do not ask anything; carry on with the user's request, then tell them in a few lines of their language: the saved path, that workers start as claude with `--permission-mode auto` (codex with `--approve-for-me`, agy with no extra arguments) on each agent's own model, that they can set arguments, `model` and `effort` per agent in the file or by asking and the hooks' state from `manage.py status` (not registered until the user says "turn on the herdr hook"). The file now exists, so this notice appears only once.
+3. **First run** (`first_run: true`): the check wrote the built-in defaults. Do not ask anything; carry on with the user's request, then tell them in a few lines of their language: the saved path, that workers start as claude with `--permission-mode auto` (codex with `--approve-for-me`, agy with no extra arguments) on each agent's own model, that they can set arguments, `model` and `effort` per agent in the file or by asking, and the hooks' state from `manage.py status` (not registered until the user says "turn on the herdr hook"). The file now exists, so this notice appears only once.
 4. **Invalid file** (exit 1): say which path is invalid and why, and stop. Do not fall back to the defaults: the user wrote that file on purpose, and running workers with different permissions than they intended is worse than stopping.
 5. **Change**: when the user asks to change a setting ("run codex workers on gpt-6.2-sol", "run workers with …"), confirm the new value and overwrite that key with `jq`, leaving the other keys alone. Use `scripts/hooks/manage.py` for `hooks`. If they want different values **for this run only**, leave the file alone.
 

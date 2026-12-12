@@ -2,8 +2,9 @@
 """Hand-run acceptance check with real claude, codex and agy workers (plan 2026-12-12, Task B8; criterion C5).
 
 It starts real agents in the real herdr, so it never runs in scripts/check.sh: run it by hand from a session inside
-herdr (HERDR_ENV=1), from the orchestrator and not from a worker tab (start.py refuses inside a worker), after the report hooks are registered (claude needs nothing; codex and agy need
-`manage.py agent-hooks on`, and codex their trust in /hooks). It makes a throwaway data folder and a throwaway git
+herdr (HERDR_ENV=1), from the orchestrator and not from a worker tab (start.py refuses inside a worker), after the
+report hooks are registered (claude needs nothing; codex and agy need `manage.py agent-hooks on`, and codex their
+trust in /hooks). It makes a throwaway data folder and a throwaway git
 repository at a fixed path, ~/.cache/herdr-live-agents/repo, removed and made again on each run: claude and codex
 ask to trust that folder once, and the user's answer holds for later runs. It starts one worker per agent on the
 cheapest model (claude haiku with effort low, codex with model_reasoning_effort=low, agy gemini-4-hydrogen-low)

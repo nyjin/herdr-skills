@@ -89,7 +89,7 @@ python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"
 The script:
 - strips HTML comments (guidance) outside code blocks
 - fails on leftover `{{...}}`, `[NEEDS CLARIFICATION` or sections with no content, reporting line numbers. Fix them and run it again
-- appends the closing paragraph exactly once at the end: commit, end with `## Result` when done or with `## Question` when a decision is needed, do not push. If the template already contains it, it is removed and re-added
+- appends the closing paragraph exactly once at the end: commit, end with `## Result` when done or with `## Question` when a decision is needed, do not push. If the brief already contains it, it is removed and re-added
 
 Options write these sections and lines; a rerun replaces them, and keeps what an earlier run wrote for an option it is not given:
 
