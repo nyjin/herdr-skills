@@ -78,7 +78,7 @@ Per-user settings live outside the skill directory, so they survive reinstalls a
 ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/<skill>/
 ```
 
-`herdr-parallel-worktree` keeps `config.json` (worker defaults per agent, claude, codex and agy: arguments, model and effort; and the hook switch; written with defaults on the first run, and you can edit it or ask Claude to change it), `briefs/` (generated worker briefs), `runs.json` (started workers, their one-line task summaries, agents and session IDs, used for the cleanup list and resume), `agents.json` (every tab the skill started: agent, model, effort, pane, whether its reports are live), `results/` and `events/` (the workers' turn-end replies and reports), `settings/` (each claude worker's report hooks) and an optional `commands/` (your own predefined commands, `<name>.md`) there.
+`herdr-parallel-worktree` keeps `config.json` (worker defaults per agent, claude, codex and agy: arguments, model and effort; and the hook switch; written with defaults on the first run, and you can edit it or ask Claude to change it), `briefs/` (generated worker briefs), `runs.json` (started workers, their one-line task summaries, agents and worktrees, used for the cleanup list and resume; a worker's session is found in its agent's own store when needed), `agents.json` (every tab the skill started: agent, model, effort, pane, whether its reports are live), `results/` and `events/` (the workers' turn-end replies and reports), `settings/` (each claude worker's report hooks) and an optional `commands/` (your own predefined commands, `<name>.md`) there.
 
 ## herdr plugins
 

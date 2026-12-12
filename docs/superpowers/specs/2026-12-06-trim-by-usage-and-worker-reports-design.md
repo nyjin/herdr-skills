@@ -349,6 +349,8 @@ The stores, measured 2026-12-12:
 
 Known limit: when another session ran later in the same directory (a tab sharing the worktree, or one the user opened), the store's newest session is that one. The script's help says so.
 
+From the review (2026-12-12): `cleanup.md` runs `sessions.py` before removing a worktree, while herdr still reports the worker's own session; afterwards only the store is left, and a dispatch plan's `<plan>-rev` shares its `<plan>-impl`'s worktree. `--name` always gives one entry for a worker its records know (`session: null` when none is found) and `[]` for a name nothing knows. Names are not unique across repositories: when an entry's `dir` is not the record's `worktree`, `resume.md` and `cleanup.md` use `--dir <worktree>`.
+
 Removed with it: `runs.py` no longer reads or records sessions (`add`, `scan`, `mark-open`, `relocate`, `mark-cleaned`), `mark-cleaned` loses `--session-id` and `--agent`, and the scan loses `session_id` and `session_source`; its `agent` is the one `start.py` recorded. `agents.json`'s `session` stays: the report hooks use it to tell the worker's own session. `references/resume.md` and `cleanup.md` find the session with `sessions.py --name`. An old record's session fields stay in the file, unread. `feat!`.
 
 ## 6. Measured in phase 2 (2026-12-12)

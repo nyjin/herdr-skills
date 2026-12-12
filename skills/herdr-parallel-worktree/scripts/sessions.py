@@ -16,7 +16,8 @@ one (source "herdr"), else the newest one for the directory in the agent's store
   agy     ~/.gemini/antigravity-cli/history.jsonl, the last line for the dir that has a conversationId
 
 The directory is herdr's cwd, else the record's (agents.json home, else the latest runs.json worktree); the agent
-is herdr's, else the record's, else every store is read. Known limit: when another session ran later in the same
+is herdr's, else the record's, else every store is read. A name neither herdr nor a record knows gives [].
+Names are not unique across repositories: when the entry's dir is not the worktree you mean, use --dir. Known limit: when another session ran later in the same
 directory (a tab sharing the worktree, or one the user opened), the store's newest session is that one.
 It never writes a file. Exit 0 when it ran, found or not; 1 on bad arguments.
 """
@@ -64,11 +65,13 @@ def record(name):
     """(dir, agent) from this skill's records: agents.json's entry, else the latest runs.json entry of that name."""
     base = os.environ.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
     data = os.path.join(base, "herdr-parallel-worktree")
-    tab = read_json(os.path.join(data, "agents.json"), {})
-    tab = tab.get(name) if isinstance(tab, dict) else None
-    runs = [r for r in read_json(os.path.join(data, "runs.json"), []) if isinstance(r, dict) and r.get("name") == name]
+    tabs = read_json(os.path.join(data, "agents.json"), {})
+    tab = tabs.get(name) if isinstance(tabs, dict) else None
+    tab = tab if isinstance(tab, dict) else {}
+    runs = read_json(os.path.join(data, "runs.json"), [])
+    runs = [r for r in runs if isinstance(r, dict) and r.get("name") == name] if isinstance(runs, list) else []
     run = runs[-1] if runs else {}
-    return (tab or {}).get("home") or run.get("worktree"), (tab or {}).get("agent") or run.get("agent")
+    return tab.get("home") or run.get("worktree"), tab.get("agent") or run.get("agent")
 
 
 def claude_store(d):
@@ -127,9 +130,7 @@ def judge(name, agent, status, d, herdr_session=None):
             found = STORES[kind](d)
             if found:
                 entries.append((kind, dict(found, source="store")))
-        if not entries and agent:
-            entries.append((agent, None))
-    elif agent:
+    if not entries and (agent or name):   # --name always gets its entry; --dir only for an agent it knows
         entries.append((agent, None))
     return [{"name": name, "agent": kind, "status": status, "dir": d, "session": s,
              "resume": RESUME[kind].format(s["id"]) if s and kind in RESUME else None} for kind, s in entries]
@@ -144,19 +145,21 @@ def main():
         a = p.parse_args()
     except SystemExit as e:   # argparse exits 2 on bad arguments; this script's contract is 1
         raise SystemExit(1 if e.code else 0)
-    if a.name:
+    if a.dir is not None:
+        a.dir = os.path.abspath(a.dir)
+    if a.name is not None:
         found = herdr("agent", "get", a.name).get("agent")
         agents = [found] if isinstance(found, dict) else []
     else:
         agents = [x for x in herdr("agent", "list").get("agents") or []
                   if isinstance(x, dict) and same(x.get("cwd"), a.dir)]
-    rec_dir, rec_agent = record(a.name) if a.name else (a.dir, None)
+    rec_dir, rec_agent = record(a.name) if a.name is not None else (a.dir, None)
     out = []
     for x in agents:
         sess = x.get("agent_session") if isinstance(x.get("agent_session"), dict) else None
         out += judge(x.get("name") or a.name, x.get("agent") or (sess or {}).get("agent") or rec_agent,
                      x.get("agent_status"), x.get("cwd") or rec_dir, sess)
-    if not agents:
+    if not agents and (a.name is None or rec_dir or rec_agent):   # [] for a name nothing knows
         out = judge(a.name, rec_agent, None, rec_dir)
     print(json.dumps(out, ensure_ascii=False, indent=2))
 

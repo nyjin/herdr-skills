@@ -114,7 +114,13 @@ Then let the user pick:
 
 Map the numbers or options to the entries of the table that was shown, by `root` and `name` (a name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `name`); for one that no longer is, report its blockers and leave it.
 
-Run the entry's `remove_command`, then mark it with the entry's own `root`:
+First find its session for the report (section 4), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a dispatch plan's `<plan>-rev` works in its `<plan>-impl`'s worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` and the entry named `<name>` instead:
+
+```bash
+python3 "<skill directory>/scripts/sessions.py" --name <name>
+```
+
+Then run the entry's `remove_command`, and mark it with the entry's own `root`:
 
 ```bash
 <remove_command from scan>
@@ -127,11 +133,7 @@ Remove first, then mark. For an agy worker whose worktree `start.py` added to ag
 
 ## 4. Report
 
-Report every cleaned worker with the clues needed to bring it back, in a table. Its session and the command that resumes it come from `sessions.py`, which finds the session in the agent's own store (the record keeps none); for a cleaned worker it reads the record's worktree and agent:
-
-```bash
-python3 "<skill directory>/scripts/sessions.py" --name <name>
-```
+Report every cleaned worker with the clues needed to bring it back, in a table. Its session and the command that resumes it are the `sessions.py` entry from step 3 (the record keeps none):
 
 
 | Name | For | Branch | Work | Agent | Session ID | To resume |

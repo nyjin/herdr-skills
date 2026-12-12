@@ -109,6 +109,11 @@ class SessionsTest(unittest.TestCase):
         [e] = self.run_sessions("--name", "w1")
         self.assertEqual((e["name"], e["agent"], e["status"], e["dir"], e["session"]["id"]),
                          ("w1", "claude", None, self.dir, "s"))
+        # agents.json, which every start writes, comes before runs.json
+        self.record("agents.json", {"w1": {"name": "w1", "home": self.dir + "-tab", "agent": "claude"}})
+        self.claude_session("t", 1000, cwd=self.dir + "-tab")
+        [e] = self.run_sessions("--name", "w1")
+        self.assertEqual((e["dir"], e["session"]["id"]), (self.dir + "-tab", "t"))
 
 
 if __name__ == "__main__":

@@ -29,17 +29,17 @@ The record holds facts, not instructions:
 
 | Field | What it tells you |
 |---|---|
-| `agent` | the agent `start.py` started (`claude`, `codex`, `agy`) — also the `--kind` for `herdr agent start` |
+| `agent` | the agent `start.py` started (`claude`, `codex`, `agy`) — also the `--kind` for `herdr agent start`; for an older record without it, the `sessions.py` entry's `agent` |
 | `worktree` | the exact path the agent ran in. The agents store their sessions per working directory, so recreate this path exactly |
 | `branch` | what to check out there |
 
-The record keeps no session. Find it with:
+The skill records no session (an older record's `session_id` is stale: ignore it). Find it with:
 
 ```bash
 python3 "<skill directory>/scripts/sessions.py" --name <name>
 ```
 
-It asks herdr first: an agent herdr reports `working` or `blocked` is still running, so there is nothing to resume. Otherwise its entry has `session` (`id`, and `source`: `herdr` when herdr reported it, `store` when it is the newest session for the worktree in the agent's own store) and `resume`, the agent's command that resumes it. The store's newest session is someone else's when another session ran later in the same worktree (a tab sharing it, or one the user opened); say so if the user may have done that. `session: null`: no session was found for the worktree; say the conversation cannot come back and ask whether to start a fresh session there instead.
+It asks herdr first: an agent herdr reports `working` or `blocked` is still running, so there is nothing to resume. Otherwise its entry has `session` (`id`, and `source`: `herdr` when herdr reported it, `store` when it is the newest session for the worktree in the agent's own store) and `resume`, the agent's command that resumes it. The store's newest session is someone else's when another session ran later in the same worktree (a tab sharing it, or one the user opened); say so if the user may have done that. If the entry's `dir` is not the record's `worktree`, it is a worker of the same name in another repository: run `sessions.py --dir <worktree>` instead. `[]` or `session: null`: no session was found for the worktree; say the conversation cannot come back and ask whether to start a fresh session there instead.
 
 ## 2. Recreate the worktree at the same path
 
