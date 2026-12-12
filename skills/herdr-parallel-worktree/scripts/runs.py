@@ -24,7 +24,7 @@ Usage:
                                           every open run of ROOT (or of every repository): where its work stands,
                                           cleanable or what blocks it (JSON), sorted by status: done, working,
                                           idle, then any other
-  runs.py mark-cleaned --root ROOT --name N [--agent A] [--session-id SID]
+  runs.py mark-cleaned --root ROOT --name N
                                           also takes the run's worktree out of agy's trusted workspaces when
                                           start.py added it there (agy_trusted), and nothing else
   runs.py mark-open --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
@@ -40,9 +40,8 @@ A record without it was written before 0.9.0 and is a "workspace" run. A tab wor
 its tab, never by the space it runs in, which is not this skill's to close; a dispatch plan's `<plan>-impl` tab
 brings its unrecorded `<plan>-rev` tab in the same worktree along (references/dispatch.md).
 
-It records clues, not procedures: which agent herdr saw in the pane and the session reference herdr's
-integration reported (the same data herdr uses to resume agents after a server restart), plus the worktree
-path and branch. How to resume a given agent is left to the orchestrator to work out at resume time.
+It records no session: scripts/sessions.py finds a worker's session when it is needed. A record keeps the agent
+start.py started, the worktree path and the branch; session fields an older record holds are ignored.
 
 All output is JSON on stdout; errors go to stderr with exit code 1.
 """
@@ -183,19 +182,6 @@ def find(runs, root, name, state=None):
     return hits[-1] if hits else None
 
 
-def current_session(pane):
-    """Return herdr's agent_session for the pane ({agent, kind, source, value}) or None."""
-    info = herdr_json("pane", "get", pane)
-    if not info:
-        return None
-    return (info.get("pane") or {}).get("agent_session") or None
-
-
-def session_fields(sess):
-    sess = sess or {}
-    return {"agent": sess.get("agent"), "session_id": sess.get("value"), "session_source": sess.get("source")}
-
-
 def cmd_add(a):
     runs = load()
     root = norm_root(a.root)
@@ -204,13 +190,11 @@ def cmd_add(a):
     runs.append({
         "name": a.name, "root": root, "branch": a.branch, "base": a.base, "from_branch": a.from_branch,
         "worktree": a.worktree, "workspace": a.workspace, "pane": a.pane, "placement": a.placement,
-        "brief": a.brief, "summary": a.summary, **session_fields(current_session(a.pane)),
+        "brief": a.brief, "summary": a.summary, "agent": a.agent,
         "model": a.model, "effort": a.effort, "agy_trusted": a.agy_trusted, "state": "open",
         "created_at": now(),
         "cleaned_at": None,
     })
-    if a.agent:   # start.py knows the agent it started; herdr may not report one yet (codex reports no session)
-        runs[-1]["agent"] = a.agent
     save(runs)
     print(json.dumps(runs[-1], ensure_ascii=False))
 
@@ -263,9 +247,6 @@ def tab_facts(r):
             tab = {}
     facts = {"tab": info.get("tab_id") if tab else None, "tab_open": bool(tab),
              "agent_status": tab.get("agent_status"), "focused": tab.get("focused", False)}
-    sess = info.get("agent_session")
-    if tab and sess and sess.get("value"):
-        facts.update(session_fields(sess))
     ids, err = companion_tabs(r)
     if err:
         return None, err
@@ -288,10 +269,6 @@ def workspace_facts(r):
     wsinfo = (ws or {}).get("workspace") or {}
     facts = {"workspace_open": bool(wsinfo), "agent_status": wsinfo.get("agent_status"),
              "focused": wsinfo.get("focused", False)}
-    if wsinfo:
-        sess = current_session(r["pane"])
-        if sess and sess.get("value"):
-            facts.update(session_fields(sess))
     return facts, None
 
 
@@ -588,9 +565,7 @@ def cmd_scan(a):
                 "name": r["name"], "branch": r["branch"], "root": root, "summary": summary(r),
                 "worktree": r["worktree"], "workspace": r["workspace"], **facts,
                 "created_at": r.get("created_at"), "last_activity": last_activity(r, work), "work": work,
-                "cleanable": not blockers, "blockers": blockers,
-                "agent": facts.get("agent") or r.get("agent"),
-                "session_id": facts.get("session_id") or r.get("session_id")})
+                "cleanable": not blockers, "blockers": blockers, "agent": r.get("agent")})
         wl = (herdr_json("worktree", "list", "--cwd", root) if os.path.isdir(root) else None) or {}
         for w in wl.get("worktrees", []):
             if w.get("is_linked_worktree") and os.path.realpath(w.get("path") or "/") not in tracked:
@@ -605,10 +580,6 @@ def cmd_mark_cleaned(a):
     r = find(runs, norm_root(a.root), a.name, "open")
     if not r:
         die(f"no open run named {a.name}")
-    if a.session_id:
-        r["session_id"] = a.session_id
-    if a.agent:
-        r["agent"] = a.agent
     r["state"], r["cleaned_at"] = "cleaned", now()
     if r.get("agy_trusted"):   # start.py added the worktree to agy's trusted workspaces; take exactly that out
         try:
@@ -626,10 +597,6 @@ def cmd_mark_open(a):
     if not r:
         die(f"no cleaned run named {a.name}")
     r.update(state="open", workspace=a.workspace, pane=a.pane, cleaned_at=None, placement=a.placement or placement(r))
-    # The resumed (or freshly started) agent may report a different agent or session; keep the clues current.
-    sess = current_session(a.pane)
-    if sess and sess.get("value"):
-        r.update(session_fields(sess))
     save(runs)
     print(json.dumps(r, ensure_ascii=False))
 
@@ -642,9 +609,6 @@ def cmd_relocate(a):
         die(f"no open run named {a.name}")
     r.update(workspace=a.workspace, pane=a.pane, placement=a.placement or placement(r))
     r.update({k: getattr(a, k) for k in ("agent", "model", "effort") if getattr(a, k, None)})
-    sess = current_session(a.pane)
-    if sess and sess.get("value"):
-        r.update(session_fields(sess))
     save(runs)
     print(json.dumps(r, ensure_ascii=False))
 
@@ -682,7 +646,6 @@ def main():
     g.add_argument("--all", action="store_true")
     s.add_argument("--fetch", action="store_true")
     s = sub.add_parser("mark-cleaned"); s.add_argument("--root", required=True); s.add_argument("--name", required=True)
-    s.add_argument("--session-id"); s.add_argument("--agent")
     for cmd in ("mark-open", "relocate"):
         s = sub.add_parser(cmd); s.add_argument("--root", required=True); s.add_argument("--name", required=True)
         s.add_argument("--workspace", required=True); s.add_argument("--pane", required=True)

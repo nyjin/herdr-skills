@@ -52,7 +52,7 @@ Each entry keeps `root`, the repository's main checkout (the recorded root when 
 | `cleanable`, `blockers` | whether it can be cleaned up now, and what blocks it |
 | `worktree_exists` | `false` when the worktree directory is gone and only the record is left |
 | `ignored` | `{files, bytes, paths, caches, text}`: what git ignores in the worktree and cleaning up deletes with it (below); `null` when the worktree is gone or git cannot tell |
-| `remove_command`, `agent`, `session_id` | as before; `remove_command` is `null` when there is nothing to remove or herdr could not be queried |
+| `remove_command`, `agent`, `session_id` (removed 2026-12-12: `sessions.py` finds the session, trim design 5.18) | as before; `remove_command` is `null` when there is nothing to remove or herdr could not be queried |
 | `placement`, `workspace`, `workspace_open` or `tab`, `tab_open`, `companions` | as before |
 
 ### Where the work stands
