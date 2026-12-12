@@ -31,7 +31,7 @@ The worker brief template is the skill's `assets/brief-template.md`; how to fill
 
 Schema: `references/config.schema.json`.
 
-Every started worker is also recorded in `DATA_DIR/runs.json` by `scripts/runs.py` (step 3). Cleanup and resume rely on it: herdr cannot tell which worktrees this skill created, and a worker can only be resumed if the clues are kept — which agent ran, the session reference herdr's integration reported, and the worktree path.
+Every started worker is also recorded in `DATA_DIR/runs.json` by `scripts/runs.py` (step 3). Cleanup and resume rely on it: herdr cannot tell which worktrees this skill created, and a worker can only be resumed if the clues are kept — which agent ran, the worktree path and the branch. The skill keeps no session: `scripts/sessions.py` finds a worker's session when it is needed (`references/resume.md`).
 
 1. **Location**: `DATA_DIR/config.json`, where `DATA_DIR` is `${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree/`. It does not depend on how the skill was installed, so settings survive skill updates.
 2. **Check** it before starting workers:

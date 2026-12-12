@@ -2,7 +2,7 @@
 
 Use when the user asks to bring back a worker — "resume proj-101", "reopen proj-101", "continue the payments worker" (in any language). It works for workers that were cleaned up (`references/cleanup.md`) and for open workers whose agent has exited.
 
-This document gives clues and a way of working, not a per-agent recipe. Agents and their options change faster than any table could be kept current, so work out how to resume the agent in front of you, confirm it on the installed version, and check that it actually worked.
+This document gives clues and a way of working, not a per-agent recipe. `sessions.py` names the session and a resume command for claude, codex and agy; confirm the command on the installed version, and check that it actually worked.
 
 ## 1. Gather the clues
 
@@ -25,18 +25,21 @@ python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
   python3 "<skill directory>/scripts/runs.py" relocate --root "$ROOT" --name <name> --workspace "$W" --pane "$P" --placement "$PLACEMENT"
   ```
 
-The record holds facts herdr reported, not instructions:
+The record holds facts, not instructions:
 
 | Field | What it tells you |
 |---|---|
-| `agent` | which agent herdr detected in the pane (e.g. `claude`, `codex`) — also the `--kind` for `herdr agent start` |
-| `session_id`, `session_source` | the native session reference the agent's herdr integration reported. herdr itself uses this same reference to resume agents after a server restart |
-| `worktree` | the exact path the agent ran in. Many agents store or look up sessions per working directory, so recreate this path exactly |
+| `agent` | the agent `start.py` started (`claude`, `codex`, `agy`) — also the `--kind` for `herdr agent start`; for an older record without it, the `sessions.py` entry's `agent` |
+| `worktree` | the exact path the agent ran in. The agents store their sessions per working directory, so recreate this path exactly |
 | `branch` | what to check out there |
 
-If you can tell where this agent keeps its sessions (its documentation or `--help` usually says), check that the reference still exists before recreating anything; if it does not, say the conversation cannot come back and ask whether to start a fresh session there instead.
+The skill records no session (an older record's `session_id` is stale: ignore it). Find it with:
 
-If `session_id` is missing, the agent's herdr integration did not report one (not installed, or too old). The conversation may still be recoverable through the agent's own "continue the latest session in this directory" option, if it has one.
+```bash
+python3 "<skill directory>/scripts/sessions.py" --name <name>
+```
+
+It asks herdr first: an agent herdr reports `working` or `blocked` is still running, so there is nothing to resume. Otherwise its entry has `session` (`id`, and `source`: `herdr` when herdr reported it, `store` when it is the newest session for the worktree in the agent's own store) and `resume`, the agent's command that resumes it. The store's newest session is someone else's when another session ran later in the same worktree (a tab sharing it, or one the user opened); say so if the user may have done that. If the entry's `dir` is not the record's `worktree`, it is a worker of the same name in another repository: run `sessions.py --dir <worktree>` instead. Several entries come when the agent is unknown (an older record without `agent`) and more than one store has a session for the worktree: take the one whose `agent` is the record's; when the record has none, show them with their `updated_at` and ask the user. `[]` or `session: null`: no session was found for the worktree; say the conversation cannot come back and ask whether to start a fresh session there instead.
 
 ## 2. Recreate the worktree at the same path
 
@@ -55,13 +58,9 @@ ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"
 
 `--existing` checks out the branch instead of creating it. `ROOT_TAB` and `ROOT_PANE` are the first tab and pane of a workspace herdr just made; `place.py` leaves them out for a tab placement and for a workspace that was already open, whose first tab may be the user's.
 
-## 3. Work out how to resume this agent
+## 3. Resume this agent
 
-Find the agent's native way to resume a session by its reference, starting from the most authoritative source:
-
-1. **herdr's own restore behaviour.** herdr resumes agents after a server restart with each agent's native resume command; its session-state documentation (https://herdr.dev/docs/session-state/, or `herdr --skill`) describes how. What herdr does is the best hint, because it uses the same session reference you have.
-2. **The installed agent.** `<agent> --help` (and subcommand help) shows what this version actually supports. Confirm the option exists here before relying on it; documentation may describe a newer or older version.
-3. **The agent's documentation**, when the first two leave it unclear.
+The resume arguments are `sessions.py`'s `resume` without the agent's name (`--resume <id>` for claude, `resume <id>` for codex, `--conversation <id>` for agy). Confirm the option exists on the installed version (`<agent> --help`, and subcommand help) before relying on it; if it does not, herdr's session-state documentation (https://herdr.dev/docs/session-state/, or `herdr --skill`) and the agent's own documentation say how this version resumes a session.
 
 Then start it in a tab of its own. Reopening or recreating the worktree as a workspace fires herdr's plugins again, and they may start programs in the workspace's panes, so the worker gets its tab exactly as in SKILL.md step 3: the new workspace's first tab when the plugin log shows no plugin reacted, else a new tab:
 
@@ -90,7 +89,5 @@ Check that the conversation really came back: `herdr agent read <name> --source 
 ```bash
 python3 "<skill directory>/scripts/runs.py" mark-open --root "$ROOT" --name <name> --workspace "$W" --pane "$P" --placement "$PLACEMENT"
 ```
-
-`mark-open` re-reads the agent and session reference from the pane, so a fresh session started in place of the old one replaces the stale clues.
 
 Tell the user where `<name>` is back in the sidebar (its workspace and the space it is under, or its tab in this session's space), and which command resumed it, so they can reuse it themselves. Continue with SKILL.md steps 4 and 5 if a follow-up instruction was given.

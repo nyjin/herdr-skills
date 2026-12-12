@@ -701,8 +701,8 @@ class RunsTest(unittest.TestCase):
     def test_relocate_updates_an_open_run_whose_workspace_moved(self):
         self.add()
         r = self.runs("relocate", "--root", self.repo, "--name", "w1", "--workspace", "w24", "--pane", "w24:p1")
-        self.assertEqual((r["state"], r["workspace"], r["pane"], r["session_id"]),
-                         ("open", "w24", "w24:p1", "sess-w24:p1"))
+        self.assertEqual((r["state"], r["workspace"], r["pane"]), ("open", "w24", "w24:p1"))
+        self.assertNotIn("session_id", r)                                     # sessions.py finds it when needed
         shown = self.runs("show", "--root", self.repo, "--name", "w1")
         self.assertEqual([(x["workspace"], x["pane"]) for x in shown], [("w24", "w24:p1")])
 

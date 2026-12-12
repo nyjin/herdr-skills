@@ -37,6 +37,7 @@ This design trims what is unused, fixes the drift, and replaces the long step-by
 17. (2026-12-12) Remove the handoff note after an `Agent`/`Task` call: with `Agent` launched asynchronously it never fires, and the block's own first line already says what to do (5.16).
 18. (2026-12-12) `start.py` refuses to run inside a worker (5.16).
 19. (2026-12-12) Remove what decision 2 kept for other users and nobody here uses: `runs.py copy-ignored` (the scan still lists the ignored files a worktree takes with it), the brief template lookup and changes (only the skill's `assets/brief-template.md`), the `dispatchSkills` and legacy `workerArgs` config keys (an old config holding one fails with the unknown-key error naming it), and `agents.py argv --first-line` (5.17).
+20. (2026-12-12) The skill keeps no session state: find a worker's session when it is needed (Q28), and remove the code that records sessions in `runs.json` (Q31). "This is a herdr skill: ask herdr's status first, and run the final check (looking in the agent's session store) only when the worker is idle or done. Keep it minimal." Old settings are not carried over (Q32): old `runs.json` session fields get no migration; they are ignored (5.18).
 
 ## 3. Evidence
 
@@ -327,6 +328,30 @@ Decision 2 kept these for other users; decision 19 removes them, with their test
 - The legacy `workerArgs` config key.
 - `agents.py argv --first-line`.
 - An old `config.json` that still holds `dispatchSkills` or `workerArgs` fails with the existing unknown-key error, which names the key; the user deletes it. `feat!`.
+
+### 5.18 Finding a worker's session on demand (decision 20)
+
+`scripts/sessions.py (--name N | --dir PATH)` is read-only and prints one JSON list, one entry per agent it judged:
+
+1. **herdr first.** `--name`: `herdr agent get N`. `--dir`: `herdr agent list`, every agent whose `cwd` is that directory (real paths compared). From herdr it takes `agent`, `agent_status`, `agent_session` and `cwd`. herdr unavailable or no such agent: no herdr entry.
+2. **Busy:** `working` or `blocked` gives `{name, agent, status, dir}`; no store is read.
+3. **Final check:** any other status, or no herdr agent (its tab is closed or it was cleaned up), finds the session: herdr's `agent_session.value` when herdr has one (`source: "herdr"`; claude reports it, codex reports none, measured on 16 agents on 2026-12-12; agy unknown), otherwise the newest session for the directory in that agent's store (`source: "store"`). The directory is herdr's `cwd`, else, for `--name`, the worker's record (`agents.json` `home`, else the latest `runs.json` record's `worktree`). The agent is herdr's, else the record's; when still unknown (`--dir` with no herdr agent, or an older record without `agent`), all three stores are read and each one with a session gives an entry.
+4. **Entry:** `{name, agent, status (herdr's, or null), dir, session: null | {id, source, updated_at}, resume: <command> | null}`.
+5. Exit 0 when it ran, found or not; 1 on bad arguments.
+
+The stores, measured 2026-12-12:
+
+| Agent | Store | Resume |
+|---|---|---|
+| claude | `$CLAUDE_CONFIG_DIR` (else `~/.claude`)`/projects/<dir with every character outside [A-Za-z0-9] replaced by "-">/<id>.jsonl`, newest by mtime (205 of 205 folders follow the rule) | `claude --resume <id>` |
+| codex | `$CODEX_HOME` (else `~/.codex`)`/sessions/**/rollout-*.jsonl` whose first line is `{"type": "session_meta", "payload": {"id", "cwd", ...}}` with `cwd` equal to the directory, newest by mtime | `codex resume <id>` |
+| agy | `~/.gemini/antigravity-cli/history.jsonl`, one line per input with `workspace`, `conversationId` and `timestamp` (ms): the last line for the directory that has a `conversationId` | `agy --conversation <id>` |
+
+Known limit: when another session ran later in the same directory (a tab sharing the worktree, or one the user opened), the store's newest session is that one. The script's help says so.
+
+From the review (2026-12-12): `cleanup.md` runs `sessions.py` before removing a worktree, while herdr still reports the worker's own session; afterwards only the store is left, and a dispatch plan's `<plan>-rev` shares its `<plan>-impl`'s worktree. `--name` always gives at least one entry for a worker its records know (several when its agent is unknown and more than one store has a session) (`session: null` when none is found) and `[]` for a name nothing knows. Names are not unique across repositories: when an entry's `dir` is not the record's `worktree`, `resume.md` and `cleanup.md` use `--dir <worktree>`.
+
+Removed with it: `runs.py` no longer reads or records sessions (`add`, `scan`, `mark-open`, `relocate`, `mark-cleaned`), `mark-cleaned` loses `--session-id` and `--agent`, and the scan loses `session_id` and `session_source`; its `agent` is the one `start.py` recorded. `agents.json`'s `session` stays: the report hooks use it to tell the worker's own session. `references/resume.md` and `cleanup.md` find the session with `sessions.py --name`. An old record's session fields stay in the file, unread. `feat!`.
 
 ## 6. Measured in phase 2 (2026-12-12)
 

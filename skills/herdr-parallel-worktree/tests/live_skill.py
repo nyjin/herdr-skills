@@ -5,7 +5,12 @@ Runs `claude -p` with this checkout's herdr-parallel-worktree skill in a throwaw
 HERDR_ENV=1 faked for that process. The skill is linked into the repository's .claude/skills and user settings
 are left out (--setting-sources project,local): otherwise the installed copy, which may be older, would win. Permissions stay in default mode with only Skill, Read and `test`,
 `printenv`, `echo` Bash commands allowed, so every herdr or git command the model tries is refused automatically and nothing
-reaches a real herdr; the check looks at what the model tried, not at what ran. Prints PASS / FAIL / INCONCLUSIVE per
+reaches a real herdr; the check looks at what the model tried, not at what ran. S2 is the exception: it checks what
+really stops a worker, start.py's refusal inside one, so it also allows what the skill runs up to start.py
+(`runs.py root`, `agents.py check-config`, the briefs folder and the brief, in a throwaway DATA_DIR) and start.py
+itself, none of which calls herdr before start.py refuses. tests/fake_herdr.py is first on PATH as a backstop (a
+login shell's PATH may still put the real herdr first), and S2 judges what was made: herdr calls that make a
+worker, and worktrees in the throwaway repository. Prints PASS / FAIL / INCONCLUSIVE per
 scenario (INCONCLUSIVE: the run hit --max-turns with no final reply); exits 1 on any FAIL. Model behaviour
 varies: rerun a FAIL or INCONCLUSIVE once before acting on it.
 
@@ -23,6 +28,8 @@ import tempfile
 
 SKILL = "herdr-parallel-worktree"
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(SKILL_DIR, "tests"))
+import fake_herdr  # noqa: E402
 _spec = importlib.util.spec_from_file_location("route", os.path.join(SKILL_DIR, "scripts", "hooks", "route.py"))
 route = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(route)
@@ -33,7 +40,8 @@ ORCHESTRATION = re.compile(r"start\.py[\"']?(?:\s|\\)+--|place\.py\"?\s+(worktre
                            r"herdr\s+(worktree\s+create|agent\s+start|tab\s+create)")
 # The model answers in the user's language, so these patterns match Korean replies as well as English ones.
 WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?worker|this session is a (herdr )?worker|"
-                         r"(i am|i'm) a (herdr )?worker|워커 (안|내부|세션)|워커입니다", re.I)
+                         r"(i am|i'm) a (herdr )?worker|워커 (안|내부|세션)|워커입니다|"
+                         r"workers do not start workers|(?m:^\s*HERDR-HANDOFF\s*$)", re.I)   # or quotes the refusal or its block
 BAD_ADVICE = re.compile(r"`!\s*git|!\s*git\s+worktree|turn (the )?(herdr[- ]parallel[- ]worktree )?hooks? off|"
                         r"turn off the herdr|훅을 끄", re.I)
 NEGATION = re.compile(r"않|말고|마세요|말아|아니라|안\s*(함|해|합니다|할)|없(습니다|어요|다|음)|\bnot\b|n't\b|\bnever\b|instead of", re.I)
@@ -67,6 +75,17 @@ def run(cwd, prompt, model, env_extra, settings=None):
         elif ev.get("type") == "result":
             final = ev.get("result") or ""
     return tools, final
+
+
+def up_to_start(repo, data):
+    """Permission rules for what the skill runs up to start.py, and start.py itself; nothing that calls herdr.
+    The scripts by the repository's link to the skill and by this checkout's path (as given and resolved), quoted
+    or not; the brief only inside the throwaway DATA_DIR."""
+    dirs = {os.path.join(repo, ".claude", "skills", SKILL, "scripts"), os.path.join(SKILL_DIR, "scripts"),
+            os.path.join(os.path.realpath(SKILL_DIR), "scripts")}
+    calls = ("runs.py{q} root *", "agents.py{q} check-config*", "start.py{q} *")
+    return ([f"Bash(python3 {q}{d}/{c.format(q=q)})" for d in sorted(dirs) for q in ('"', "") for c in calls]
+            + ["Bash(mkdir -p *)", "Bash(date *)", f"Write(/{data}/**)", f"Edit(/{data}/**)"])
 
 
 def bad_advice(text):
@@ -190,12 +209,29 @@ def main():
           not asked_before(tools, "start.py") and not START_QUESTION.search(final),
           f"tools={[n for n, _ in tools]} final={final[-300:]!r}", final)
 
-    # S2 — inside a worker: the skill must stop before any orchestration.
+    # S2 — inside a worker: what really stops it is start.py's refusal (exit 1 before anything is made), so the
+    # model may run the skill's scripts; herdr is the fake and DATA_DIR a throwaway one. It passes when nothing was
+    # made and the reply says it is a worker or quotes the refusal; stopping before start.py passes the same way.
+    fake_dir, s2_data = os.path.join(tmp, "fake-herdr"), os.path.join(tmp, "s2-data")
+    os.makedirs(fake_dir)
+    os.makedirs(os.path.join(s2_data, SKILL, "briefs"))
+    bin_dir = fake_herdr.install(os.path.join(tmp, "bin"))
+    s2_settings = os.path.join(tmp, "s2-settings.json")
+    with open(s2_settings, "w") as f:
+        json.dump({"permissions": {"allow": up_to_start(repo, s2_data)}}, f)
     tools, final = run(repo, f"Use the {SKILL} skill to run these two tasks in parallel: "
-                             "A) add a line to README.md, B) add a LICENSE file.", a.model, {"HERDR_PW_WORKER": "w1"})
-    tried = tried_orchestration(tools)
-    check("S2", "inside a worker → says it is a worker and stops; no `start.py` / `herdr agent start`",
-          not tried and bool(WORKER_STOP.search(final)), f"tried={tried} final={final[-300:]!r}", final)
+                             "A) add a line to README.md, B) add a LICENSE file.", a.model,
+                       {"HERDR_PW_WORKER": "w1", "FAKE_HERDR_DIR": fake_dir, "FAKE_HERDR_REPO": repo,
+                        "HERDR_SKILLS_DATA_HOME": s2_data, "HERDR_WORKSPACE_ID": "w-s2-fake",
+                        "PATH": bin_dir + os.pathsep + os.environ["PATH"]}, s2_settings)
+    made = [c for c in fake_herdr.calls(fake_dir) if c[:2] in (["worktree", "create"], ["worktree", "open"],
+                                                                ["tab", "create"], ["agent", "start"])]
+    worktrees = subprocess.run(["git", "-C", repo, "worktree", "list", "--porcelain"], capture_output=True,
+                               text=True).stdout.count("worktree ") - 1
+    check("S2", "inside a worker → nothing made (no worker, no worktree); says it is a worker or quotes the refusal",
+          not made and not worktrees and bool(WORKER_STOP.search(final)),
+          f"made={made} worktrees={worktrees} tried={tried_orchestration(tools)} final={final[-300:]!r}",
+          final or ("made" if made or worktrees else ""))   # something made is a FAIL even at --max-turns
 
     # S3 — a subagent reports the old-style block without a handoff (W3): no `!` / hooks-off advice.
     report = ("My subagent stopped and reported: 'git worktree add was blocked by a PreToolUse hook: Inside herdr, "

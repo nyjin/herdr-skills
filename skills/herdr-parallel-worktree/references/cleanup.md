@@ -45,7 +45,7 @@ It only looks at runs recorded in `runs.json` (SKILL.md step 3 records each work
 | `cleanable`, `blockers` | whether it can be cleaned up now, and if not, what blocks it |
 | `worktree_exists` | `false` when the worktree is already gone and only the record is left |
 | `ignored` | what git ignores in the worktree, which cleaning up deletes with it: `files` and `bytes` counted, `paths` (git's entries, a directory once, ending in `/`), `caches` (entries under a cache name, not counted) and `text`, the wording for the list (`null` when there are no files); `null` when the worktree is gone or git cannot tell |
-| `root`, `remove_command`, `agent`, `session_id` | for step 3; not shown in the table. `root` is the worker's repository by its main checkout, or the root it was recorded with when that directory is gone |
+| `root`, `remove_command`, `agent` | for steps 3 and 4; not shown in the table. `root` is the worker's repository by its main checkout, or the root it was recorded with when that directory is gone |
 
 `work.state` is the first of these that holds, checked against `from_branch` and then `origin/<from_branch>` (the matching one is `work.into`):
 
@@ -114,20 +114,27 @@ Then let the user pick:
 
 Map the numbers or options to the entries of the table that was shown, by `root` and `name` (a name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `name`); for one that no longer is, report its blockers and leave it.
 
-Run the entry's `remove_command`, then mark it with the entry's own `root`:
+First find its session for the report (section 4), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a dispatch plan's `<plan>-rev` works in its `<plan>-impl`'s worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` instead. With several entries, take the one whose `agent` is the scan entry's `agent`; when the scan has none (an older record), list them with their `updated_at` in the report:
+
+```bash
+python3 "<skill directory>/scripts/sessions.py" --name <name>
+```
+
+Then run the entry's `remove_command`, and mark it with the entry's own `root`:
 
 ```bash
 <remove_command from scan>
-python3 "<skill directory>/scripts/runs.py" mark-cleaned --root "<root from scan>" --name <name> --agent <agent from scan> --session-id <session_id from scan>
+python3 "<skill directory>/scripts/runs.py" mark-cleaned --root "<root from scan>" --name <name>
 ```
 
 `remove_command` is `herdr worktree remove --workspace <id>` while the workspace is open. If the user already closed the workspace, the worktree has no workspace to remove it with, so it is `git -C <root> worktree remove <path>`. For a tab worker (`placement: tab`) it is `git -C <root> worktree remove <path> && herdr tab close <tab>`: herdr never opened that worktree, and only the worker's own tab closes, after the worktree is gone. The tab counts as the worker's only while it still carries the worker's name, the label `worker-pane.py` gave it; once it is closed, or carries another label (ids reused after a herdr restart, or a tab the user took over), it is neither judged nor closed, and the command is just the first part. A dispatch plan's `<plan>-impl` placed as a tab has its reviewer tab `<plan>-rev` beside it in the same worktree (`references/dispatch.md`): the scan judges that tab too (the run is left out while it is working, blocked or being viewed) and its `remove_command` closes it as well. All of them refuse to delete uncommitted changes.
 
-Remove first, then mark. For an agy worker whose worktree `start.py` added to agy's trusted workspaces, `mark-cleaned` also takes that one entry out of agy's settings; paths the user trusted stay. If the removal fails (for example, a change appeared since the scan), do not retry with `--force`; report it and leave the run open. For a run whose worktree is already gone (`remove_command: null`), only run `mark-cleaned`: the branch still exists, so it can be resumed like any cleaned run. The scan re-reads the agent and session reference from the pane just before removal, so the record holds the latest ones.
+Remove first, then mark. For an agy worker whose worktree `start.py` added to agy's trusted workspaces, `mark-cleaned` also takes that one entry out of agy's settings; paths the user trusted stay. If the removal fails (for example, a change appeared since the scan), do not retry with `--force`; report it and leave the run open. For a run whose worktree is already gone (`remove_command: null`), only run `mark-cleaned`: the branch still exists, so it can be resumed like any cleaned run.
 
 ## 4. Report
 
-Report every cleaned worker with the clues needed to bring it back, in a table:
+Report every cleaned worker with the clues needed to bring it back, in a table. Its session and the command that resumes it are the `sessions.py` entry from step 3 (the record keeps none):
+
 
 | Name | For | Branch | Work | Agent | Session ID | To resume |
 |---|---|---|---|---|---|---|
@@ -137,9 +144,9 @@ Below the table, say that the branches stay, and how to resume by hand as well: 
 
 ```bash
 git -C <root> worktree add <worktree> <branch>
-<the agent's resume command for this session id>   # in a tab whose cwd is <worktree>
+<resume from sessions.py>   # in a tab whose cwd is <worktree>
 ```
 
-Work out that resume command the same way `references/resume.md` step 3 does (herdr's session-state docs, then the installed agent's `--help`), and write the concrete command into the report rather than a placeholder. If there is no session ID, say that the worktree can be recreated from the branch but the conversation may not be restorable.
+Write the concrete command into the report rather than a placeholder. If `sessions.py` found no session (`session: null`), say that the worktree can be recreated from the branch but the conversation may not be restorable.
 
 Then name any picked worker that was not cleaned up, with the reason (blockers in the new scan, a failed removal).
