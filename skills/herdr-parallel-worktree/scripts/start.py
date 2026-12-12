@@ -368,6 +368,11 @@ def start_agent(a, agent, pane, argv):
 
 
 def main(argv=None):
+    worker = os.environ.get("HERDR_PW_WORKER")
+    if worker:   # nested workers break herdr's tabs; checked before anything is parsed or made
+        print(f"herdr: you are worker {worker}; workers do not start workers. Put a HERDR-HANDOFF block in your "
+              "## Result instead.", file=sys.stderr)
+        sys.exit(1)
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True)
     p.add_argument("--summary", required=True, help="one line: what the worker is for")
