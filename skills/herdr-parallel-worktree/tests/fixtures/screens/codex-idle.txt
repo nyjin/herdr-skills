@@ -1,0 +1,5 @@
+• ## Result
+  ready
+› Ask Codex to do anything
+  GPT-6.2-Sol low · /tmp/probe/worktree · Check start.py live
+  ← for agents · ? for shortcuts

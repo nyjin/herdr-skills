@@ -54,8 +54,8 @@ Exit codes:
      agy_trusted, recorded, hooks_live (true: the reports and guards are live; false: they are not, and the
      worker writes its section to result_path itself; null: a dialog holds the start), result_path, and
      result_line_sent when start.py had to send the result-path line.
-  2  a dialog is open on the worker's screen (herdr `blocked` or `agent_not_ready`, or a prompt of scripts/dialogs.py
-     on the visible screen whatever herdr's status, since herdr may report a dialog as `idle`): the same object plus
+  2  a dialog is open on the worker's screen (herdr `blocked` or `agent_not_ready`, or a dialog scripts/dialogs.py
+     recognizes on the visible screen whatever herdr's status, since herdr may report a dialog as `idle`): the same object plus
      "dialog", the visible screen (40 lines). Nothing was answered. The worker is recorded: it exists, and once
      the user handles the dialog it carries on with its first line. Do not run start.py again for it.
   1  failure (a usage error too), the reason on stderr; nothing is recorded. When it fails after the worktree or
