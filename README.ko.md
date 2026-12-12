@@ -97,7 +97,6 @@ herdr 자체의 플러그인입니다. Claude Code가 아니라 `herdr plugin in
 |---|---|
 | `skills/<name>/` | 스킬 하나: `SKILL.md`, `references/`, `assets/`, `scripts/`, 그리고 자기 `tests/` |
 | `herdr-plugins/<name>/` | herdr 플러그인 하나: `herdr-plugin.toml`, 스크립트, `README.md` / `README.ko.md`, 그리고 자기 `tests/` |
-| `docs/superpowers/` | 설계 문서(`specs/`)와 구현 계획(`plans/`) |
 | `scripts/check.sh` | 저장소 검사 전부. 로컬과 CI에서 똑같이 돌립니다 |
 | `scripts/release.sh` | `skills/`가 바뀌었을 때 CI에서 스킬 릴리스를 만듭니다 |
 | `install.sh` | 스킬 개별 설치 |

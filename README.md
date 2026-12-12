@@ -97,7 +97,6 @@ None live here at the moment. [peek](https://github.com/nyjin/herdr-peek), which
 |---|---|
 | `skills/<name>/` | one Agent Skill: `SKILL.md`, `references/`, `assets/`, `scripts/`, and its `tests/` |
 | `herdr-plugins/<name>/` | one herdr plugin: `herdr-plugin.toml`, its scripts, `README.md` / `README.ko.md`, and its `tests/` |
-| `docs/superpowers/` | design documents (`specs/`) and implementation plans (`plans/`) |
 | `scripts/check.sh` | every repository check, run the same way locally and in CI |
 | `scripts/release.sh` | publishes a skills release from CI when `skills/` changed |
 | `install.sh` | installs skills individually |
