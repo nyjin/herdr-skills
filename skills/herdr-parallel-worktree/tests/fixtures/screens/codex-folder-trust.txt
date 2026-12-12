@@ -1,4 +1,4 @@
-87h0000gn/T/herdr-live-agents-xm_wbw2h/repo/.worktrees/live-codex
+/tmp/probe/repo/.worktrees/live-codex
 
   Note: You’re in a subdirectory of a Git project. Trusting will apply to the repository root:
   /tmp/probe/repo

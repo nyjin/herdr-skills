@@ -26,7 +26,7 @@ marker up to 60 s). An agent whose report hooks or guards are not registered, or
 that need them, not FAIL. At the end it closes its tabs and the workspaces made for the worktrees, removes the
 worktrees and their agy trust entries, and deletes the data folder and the repository; --keep keeps those two
 (the next run makes the repository again). An agy trust entry an interrupted run left for the repository's agy
-worktree is taken out before the run.
+worktree is taken out before the run. Exits 1 on any FAIL.
 
 Usage (repo root): python3 skills/herdr-parallel-worktree/tests/live_agents.py [--agent claude|codex|agy]... [--keep]
 """
@@ -156,7 +156,7 @@ def marker_after_dialog(env, name, timeout_s=MARKER_S):
                 live = (json.load(f).get(name) or {}).get("hooks_live")
         except (OSError, ValueError):
             live = None
-        if live or time.time() >= deadline:
+        if live is not None or time.time() >= deadline:   # false is final: the hooks did not fire
             return bool(live)
         time.sleep(1)
 
@@ -166,7 +166,7 @@ def run_agent(agent, env, repo, briefs, registered, made):
     if agent == "agy":   # a trust entry an interrupted run left would pass as the user's own, and L7 means nothing
         try:
             agy_trust.remove(os.path.join(repo, ".worktrees", name))
-        except agy_trust.AgyTrustError as e:
+        except (agy_trust.AgyTrustError, OSError) as e:
             print(f"      agy: could not take out an old trust entry: {e}", flush=True)
     rc, out, err = script(env, "start.py", "--name", name, "--summary", f"Live check of a {agent} worker",
                           "--brief", brief(briefs, name), "--agent", agent, "--root", repo, "--branch", name,
