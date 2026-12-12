@@ -22,6 +22,8 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_AGENT_START_SLEEP  seconds `agent start` sleeps before it answers
   FAKE_HERDR_FOCUSED   set to 1 for `pane get` to report the pane as focused (the user is viewing it)
   FAKE_HERDR_AGENT_GET set to a herdr error code (agent_not_found, ...) for `agent get` to answer with
+  FAKE_HERDR_AGENTS    a JSON list of agents ({name?, agent, agent_status, cwd, agent_session}): `agent list` lists
+                       them and `agent get` finds one by name (agent_not_found otherwise)
   FAKE_HERDR_SESSION_START  a session id: `agent start` runs the skill's report.py session-start hook for the
                        agent, as the agent's own SessionStart hook would (HERDR_PW_WORKER = the agent's name)
 
@@ -161,6 +163,14 @@ def main():
         if how in ("timeout", "agent_not_ready", "agent_pane_busy"):
             reply({"error": {"code": how, "message": f"fake herdr: {how}"}}, 1)
         reply({"result": {"type": "agent_started", "status": how}})
+    if args[:2] in (["agent", "list"], ["agent", "get"]) and os.environ.get("FAKE_HERDR_AGENTS") is not None:
+        agents = json.loads(os.environ["FAKE_HERDR_AGENTS"])
+        if args[1] == "list":
+            reply({"result": {"agents": agents}})
+        hit = next((a for a in agents if len(args) > 2 and a.get("name") == args[2]), None)
+        if hit is None:
+            reply({"error": {"code": "agent_not_found", "message": "fake herdr"}}, 1)
+        reply({"result": {"agent": hit}})
     if args[:2] == ["agent", "get"] and len(args) > 2:
         if os.environ.get("FAKE_HERDR_AGENT_GET"):
             reply({"error": {"code": os.environ["FAKE_HERDR_AGENT_GET"], "message": "fake herdr"}}, 1)
