@@ -45,7 +45,7 @@ It only looks at runs recorded in `runs.json` (SKILL.md step 3 records each work
 | `cleanable`, `blockers` | whether it can be cleaned up now, and if not, what blocks it |
 | `worktree_exists` | `false` when the worktree is already gone and only the record is left |
 | `ignored` | what git ignores in the worktree, which cleaning up deletes with it: `files` and `bytes` counted, `paths` (git's entries, a directory once, ending in `/`), `caches` (entries under a cache name, not counted) and `text`, the wording for the list (`null` when there are no files); `null` when the worktree is gone or git cannot tell |
-| `root`, `remove_command`, `agent` | for step 3; not shown in the table. `root` is the worker's repository by its main checkout, or the root it was recorded with when that directory is gone |
+| `root`, `remove_command`, `agent` | for steps 3 and 4; not shown in the table. `root` is the worker's repository by its main checkout, or the root it was recorded with when that directory is gone |
 
 `work.state` is the first of these that holds, checked against `from_branch` and then `origin/<from_branch>` (the matching one is `work.into`):
 
@@ -114,7 +114,7 @@ Then let the user pick:
 
 Map the numbers or options to the entries of the table that was shown, by `root` and `name` (a name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `name`); for one that no longer is, report its blockers and leave it.
 
-First find its session for the report (section 4), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a dispatch plan's `<plan>-rev` works in its `<plan>-impl`'s worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` and the entry named `<name>` instead:
+First find its session for the report (section 4), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a dispatch plan's `<plan>-rev` works in its `<plan>-impl`'s worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` instead. With several entries, take the one whose `agent` is the scan entry's `agent`; when the scan has none (an older record), list them with their `updated_at` in the report:
 
 ```bash
 python3 "<skill directory>/scripts/sessions.py" --name <name>

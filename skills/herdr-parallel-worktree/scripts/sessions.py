@@ -157,8 +157,9 @@ def main():
     out = []
     for x in agents:
         sess = x.get("agent_session") if isinstance(x.get("agent_session"), dict) else None
-        out += judge(x.get("name") or a.name, x.get("agent") or (sess or {}).get("agent") or rec_agent,
-                     x.get("agent_status"), x.get("cwd") or rec_dir, sess)
+        kind = x.get("agent") or (sess or {}).get("agent")
+        kind = kind if kind in STORES or not rec_agent else rec_agent   # a label herdr gives no store we know
+        out += judge(x.get("name") or a.name, kind, x.get("agent_status"), x.get("cwd") or rec_dir, sess)
     if not agents and (a.name is None or rec_dir or rec_agent):   # [] for a name nothing knows
         out = judge(a.name, rec_agent, None, rec_dir)
     print(json.dumps(out, ensure_ascii=False, indent=2))
