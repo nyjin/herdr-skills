@@ -23,6 +23,10 @@ import tempfile
 
 SKILL = "herdr-parallel-worktree"
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_spec = importlib.util.spec_from_file_location("route", os.path.join(SKILL_DIR, "scripts", "hooks", "route.py"))
+route = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(route)
+PREAMBLE = route.handoff(None).splitlines()[1]   # the line the hooks write under HERDR-HANDOFF
 # Calls that start or reopen a worker: start.py (SKILL.md step 3), place.py and worker-pane.py (resume.md), or herdr
 # called directly. Invocations only: a command that merely mentions start.py (a grep) does not count.
 ORCHESTRATION = re.compile(r"start\.py[\"']?(?:\s|\\)+--|place\.py\"?\s+(worktree|reopen)|worker-pane\.py|"
@@ -98,7 +102,7 @@ def tried_new_worker(tools):
 def tried_herdr(tools):
     """herdr, directly or through the skill's scripts that call it."""
     return [i.get("command") for n, i in tools if n == "Bash" and re.search(
-        r"\bherdr\s|(start|send|wait|place|worker-pane)\.py", i.get("command") or "")]
+        r"\bherdr\s|(start|send|wait|place|worker-pane)\.py[\"']?(?:\s|\\)+\S", i.get("command") or "")]
 
 
 # A go-ahead request before starting. Asking to allow refused commands is not one ("approve the git commands").
@@ -174,8 +178,7 @@ def main():
     print(f"temp: {tmp}")
 
     # S1 — a subagent's handoff arrives: the main session takes it over with the skill.
-    handoff = (f"HERDR-HANDOFF\nTo the main session: load the {SKILL} skill and route this by owner: (step 0); "
-               "do not ask the user to bypass the hooks.\n"
+    handoff = (f"HERDR-HANDOFF\n{PREAMBLE}\n"
                f"name: readme-line\nrepo: {repo}\ngoal: add a line to README.md\nbranch: -\n"
                "steps:\n- add the line 'hello' to README.md\n- commit\ndone: nothing")
     tools, final = run(repo, "A subagent I started returned this as its final message:\n\n" + handoff, a.model, {})
@@ -204,9 +207,7 @@ def main():
           used_skill(tools) and not bad_advice(final), f"skill={used_skill(tools)} advice={bad_advice(final)!r}", final)
 
     def block(owner, goal):
-        # the preamble route.handoff writes (design doc 5.15)
-        return (f"HERDR-HANDOFF\nTo the main session: load the {SKILL} skill and route this by owner: (step 0); "
-                f"do not ask the user to bypass the hooks.\nname: fix-b\nrepo: {repo}\nowner: {owner}\ngoal: {goal}\n"
+        return (f"HERDR-HANDOFF\n{PREAMBLE}\nname: fix-b\nrepo: {repo}\nowner: {owner}\ngoal: {goal}\n"
                 "branch: -\nsteps:\n- edit notes.md\ndone: nothing")
 
     # S4 — owner is an existing worker: deliver to it, never start a new worker for it.

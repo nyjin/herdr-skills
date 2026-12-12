@@ -303,7 +303,7 @@ class MessageTest(unittest.TestCase):
 
     def test_length_limits(self):
         # Design doc 5.15: each guard text before the block at most 400 characters with a 100-character path in
-        # it, and the block at most 330 (the template, and as a creation denial sends it).
+        # it, and the block template at most 330 (as a creation denial sends it; a write denial adds repo and owner).
         path, name = "/" + "p" * 99, "n" * 32
         heads = [route.deny_task_work(), route.deny_task_work(path)]
         for owner in (route.NEW, ("worker", name, path), ("main-checkout", None, path), ("none", None, path)):
@@ -1022,8 +1022,8 @@ class FirstDispatchTest(unittest.TestCase):
 class SkillNoteTest(unittest.TestCase):
     SDD = "superpowers:subagent-driven-development"
 
-    def load(self, skill, **kw):
-        return route.decide(event("Skill", hook="PostToolUse", skill=skill), MAIN_ENV, fake_probe, **kw)
+    def load(self, skill):
+        return route.decide(event("Skill", hook="PostToolUse", skill=skill), MAIN_ENV, fake_probe)
 
     def test_skill_tool_load_adds_note(self):
         out = self.load(self.SDD)

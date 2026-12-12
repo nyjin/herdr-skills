@@ -423,7 +423,6 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
             if isinstance(skill, str) and skill in DISPATCH_SKILLS:
                 return {"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                                "additionalContext": note_dispatch_skill(skill)}}
-            return None
         return None
     if hook == "SessionStart":
         if who not in ("main", "worker"):

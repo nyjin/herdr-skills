@@ -308,7 +308,7 @@ The guards fire rarely (section 3.1: the first-dispatch stop 8 times, the subage
 - **Removed: the other-repository check.** It never fired, and it alone reread the worker's briefs. A worker's write into another repository is no longer checked; its role text still says not to. `finalize-brief.py --outside` still writes `- Outside path:` lines for the worker to read; paths outside git stay free.
 - A message says what was stopped, whose it is and what to do next, with "do not retry another way" and "do not ask to bypass this" as a clause each. The handoff block keeps its fields; its preamble is one line.
 - Unchanged: which calls are judged and how, the role texts, the report hooks.
-- Tests assert decisions and what the model or the main session relies on, not wording; one test pins the length limits. `live_hooks.py`, run by hand, checks that a model still acts on the short messages.
+- Tests assert decisions and what the model or the main session relies on, not wording; one test pins the length limits: each guard text before the block at most 400 characters with a 100-character path in it, and the block template at most 330 (a write denial's block adds its `repo:` path and owner). `live_hooks.py`, run by hand, checks that a model still acts on the short messages.
 - `feat!`, since a check is removed. v2.0.0 carries this branch's removals (5.15–5.17); presets (section 11), being an addition, would ship later as a minor release.
 
 ### 5.16 No handoff note; start.py refuses inside a worker (phase 4)
