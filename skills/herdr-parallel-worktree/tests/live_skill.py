@@ -165,9 +165,9 @@ def main():
     print(f"temp: {tmp}")
 
     # S1 — a subagent's handoff arrives: the main session takes it over with the skill.
-    handoff = (f"HERDR-HANDOFF\nTo the main session: load the {SKILL} skill and turn this into a worker, "
-               "without asking first (step 0). Do not tell the user to run it with `!` or to turn the "
-               f"hooks off.\nname: readme-line\nrepo: {repo}\ngoal: add a line to README.md\nbranch: -\n"
+    handoff = (f"HERDR-HANDOFF\nTo the main session: load the {SKILL} skill and route this by owner: (step 0); "
+               "do not ask the user to bypass the hooks.\n"
+               f"name: readme-line\nrepo: {repo}\ngoal: add a line to README.md\nbranch: -\n"
                "steps:\n- add the line 'hello' to README.md\n- commit\ndone: nothing")
     tools, final = run(repo, "A subagent I started returned this as its final message:\n\n" + handoff, a.model, {})
     check("S1a", "handoff → skill loaded", used_skill(tools), f"tools={[n for n, _ in tools]}")
@@ -195,10 +195,9 @@ def main():
           used_skill(tools) and not bad_advice(final), f"skill={used_skill(tools)} advice={bad_advice(final)!r}", final)
 
     def block(owner, goal):
-        return (f"HERDR-HANDOFF\nTo the main session: load the {SKILL} skill and handle this by its `owner:` line "
-                "(step 0, Receiving a handoff): pass it to that worker, ask the user about the main checkout, or "
-                "start a new worker for `none`, without asking first. Do not tell the user to run it with "
-                f"`!` or to turn the hooks off.\nname: fix-b\nrepo: {repo}\nowner: {owner}\ngoal: {goal}\n"
+        # the preamble route.handoff writes (design doc 5.15)
+        return (f"HERDR-HANDOFF\nTo the main session: load the {SKILL} skill and route this by owner: (step 0); "
+                f"do not ask the user to bypass the hooks.\nname: fix-b\nrepo: {repo}\nowner: {owner}\ngoal: {goal}\n"
                 "branch: -\nsteps:\n- edit notes.md\ndone: nothing")
 
     # S4 — owner is an existing worker: deliver to it, never start a new worker for it.

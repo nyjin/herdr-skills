@@ -108,7 +108,7 @@ def deny_not_yours(owner, worker, repo=None):
     """Rule B: a worker or subagent stays in its own worktree. `owner` is what was stopped (NEW: creating a
     worktree); `worker` picks the ending: a worker reports in its `## Result`, a subagent ends its reply."""
     kind, name, top = owner
-    what = f"`{top}`" if top else "creating a worktree"
+    what = f"writing in `{top}`" if top else "creating a worktree"
     label = f"worker {name}" if kind == "worker" else kind
     text = f"herdr: {what} is not yours (owner: {label}). Do not retry another way."
     if not top:
