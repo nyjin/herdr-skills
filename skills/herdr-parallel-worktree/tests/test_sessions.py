@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -77,12 +78,21 @@ class SessionsTest(unittest.TestCase):
         self.assertEqual((e["session"]["id"], e["session"]["source"], e["resume"]),
                          ("mine", "store", "codex resume mine"))
 
+    def agy_conversation(self, cid, workspace, mtime):
+        path = os.path.join(self.home, ".gemini", "antigravity-cli", "conversations", f"{cid}.db")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        db = sqlite3.connect(path)
+        db.execute("CREATE TABLE trajectory_metadata_blob (id text, data blob)")
+        db.execute("INSERT INTO trajectory_metadata_blob VALUES ('m', ?)", (b"\x0a\x12" + workspace.encode() + b"\x12\x00",))
+        db.commit()
+        db.close()
+        os.utime(path, (mtime, mtime))
+
     def test_agy_store_by_dir_without_herdr_agent(self):
-        hist = ".gemini/antigravity-cli/history.jsonl"
-        self.write(hist, [{"workspace": self.dir, "conversationId": "c1", "timestamp": 1000},
-                          {"workspace": self.dir + "-other", "conversationId": "c9", "timestamp": 3000},
-                          {"workspace": self.dir, "conversationId": "c2", "timestamp": 2000},
-                          {"workspace": self.dir, "timestamp": 2500}])
+        self.agy_conversation("c1", self.dir, 1000)
+        self.agy_conversation("c2", self.dir, 2000)
+        self.agy_conversation("c3", self.dir + "b", 3000)            # /x/w1b is not /x/w1
+        self.agy_conversation("c4", self.dir + "/sub", 4000)         # nor a directory inside it
         # no herdr agent and no record: every store is read, and only agy has a session here
         [e] = self.run_sessions("--dir", self.dir)
         self.assertEqual((e["agent"], e["status"], e["session"]["id"], e["session"]["source"], e["resume"]),

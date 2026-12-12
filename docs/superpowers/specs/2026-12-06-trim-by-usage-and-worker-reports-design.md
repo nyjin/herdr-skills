@@ -345,7 +345,7 @@ The stores, measured 2026-12-12:
 |---|---|---|
 | claude | `$CLAUDE_CONFIG_DIR` (else `~/.claude`)`/projects/<dir with every character outside [A-Za-z0-9] replaced by "-">/<id>.jsonl`, newest by mtime (205 of 205 folders follow the rule) | `claude --resume <id>` |
 | codex | `$CODEX_HOME` (else `~/.codex`)`/sessions/**/rollout-*.jsonl` whose first line is `{"type": "session_meta", "payload": {"id", "cwd", ...}}` with `cwd` equal to the directory, newest by mtime | `codex resume <id>` |
-| agy | `~/.gemini/antigravity-cli/history.jsonl`, one line per input with `workspace`, `conversationId` and `timestamp` (ms): the last line for the directory that has a `conversationId` | `agy --conversation <id>` |
+| agy | `~/.gemini/antigravity-cli/conversations/<id>.db` (SQLite, opened read-only), newest by mtime: the first whose `trajectory_metadata_blob` `data` holds the directory's path (as given or resolved) not followed by another path character, so `/x/a` is not `/x/ab`. agy records the workspace there from the first turn (5 of 5 conversations checked; one started with `--add-dir` records that directory first, and `start.py` never passes it). Not `history.jsonl`: it lists typed inputs only, so it misses the first instruction `start.py` passes with `-i` and returned an earlier run's conversation (measured on main 08f8b15, 2026-12-12) | `agy --conversation <id>` |
 
 Known limit: when another session ran later in the same directory (a tab sharing the worktree, or one the user opened), the store's newest session is that one. The script's help says so.
 

@@ -13,7 +13,7 @@ one (source "herdr"), else the newest one for the directory in the agent's store
 
   claude  $CLAUDE_CONFIG_DIR (else ~/.claude)/projects/<dir, every character outside [A-Za-z0-9] as "-">/<id>.jsonl
   codex   $CODEX_HOME (else ~/.codex)/sessions/**/rollout-*.jsonl whose first line's session_meta cwd is the dir
-  agy     ~/.gemini/antigravity-cli/history.jsonl, the last line for the dir that has a conversationId
+  agy     ~/.gemini/antigravity-cli/conversations/<id>.db whose trajectory_metadata_blob holds the dir
 
 The directory is herdr's cwd, else the record's (agents.json home, else the latest runs.json worktree); the agent
 is herdr's, else the record's, else every store is read. A name neither herdr nor a record knows gives [].
@@ -28,7 +28,9 @@ import glob
 import json
 import os
 import re
+import sqlite3
 import subprocess
+import urllib.parse
 
 RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "agy": "agy --conversation {}"}
 
@@ -98,21 +100,22 @@ def codex_store(d):
 
 
 def agy_store(d):
-    path = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "history.jsonl")
-    found = None
-    try:
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(e, dict) and e.get("conversationId") and same(e.get("workspace"), d):
-                    found = e
-    except OSError:
-        return None
-    ts = (found or {}).get("timestamp")
-    return found and {"id": found["conversationId"], "updated_at": iso(ts / 1000) if isinstance(ts, (int, float)) else None}
+    """The newest conversation whose metadata holds the directory: agy records its workspace there from the first
+    turn (history.jsonl lists typed inputs only, so it misses the instruction start.py passes with -i)."""
+    folder = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "conversations")
+    wants = [re.compile(re.escape(x.encode()) + rb"(?![A-Za-z0-9._~/-])") for x in {d, real(d)}]
+    for path in sorted(glob.glob(os.path.join(folder, "*.db")), key=os.path.getmtime, reverse=True):
+        try:
+            db = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True)
+            try:
+                rows = db.execute("SELECT data FROM trajectory_metadata_blob").fetchall()
+            finally:
+                db.close()
+        except sqlite3.Error:
+            continue
+        if any(isinstance(r[0], bytes) and w.search(r[0]) for r in rows for w in wants):
+            return {"id": os.path.basename(path)[:-len(".db")], "updated_at": iso(os.path.getmtime(path))}
+    return None
 
 
 STORES = {"claude": claude_store, "codex": codex_store, "agy": agy_store}
