@@ -36,6 +36,7 @@ This design trims what is unused, fixes the drift, and replaces the long step-by
 16. (2026-12-12) The guards become two rules, each with one short message written at the level a model needs, because they fire rarely; the other-repository check goes (5.15).
 17. (2026-12-12) Remove the handoff note after an `Agent`/`Task` call: with `Agent` launched asynchronously it never fires, and the block's own first line already says what to do (5.16).
 18. (2026-12-12) `start.py` refuses to run inside a worker (5.16).
+19. (2026-12-12) Remove what decision 2 kept for other users and nobody here uses: `runs.py copy-ignored` (the scan still lists the ignored files a worktree takes with it), the brief template lookup and changes (only the skill's `assets/brief-template.md`), the `dispatchSkills` and legacy `workerArgs` config keys (an old config holding one fails with the unknown-key error naming it), and `agents.py argv --first-line` (5.17).
 
 ## 3. Evidence
 
@@ -134,7 +135,7 @@ What this says about delivery: a pointed-to file's content enters the worker's c
 - Resume becomes a one-line pointer to `references/resume.md`.
 - The four copies of the `--add-dir` explanation become code in the start script (5.7) and one sentence in `references/hooks.md` or the script's docstring.
 - Never keeps one line per rule; the explanations stay in the step that applies them.
-- Kept although rarely used, as the default path for others or too new to judge: template changes, `copy-ignored`, first-tab reuse, the embedded-instruction check on pasted text, the three worktree-creation guards and the write guard.
+- Kept although rarely used, as the default path for others or too new to judge (template changes and `copy-ignored` removed later, decision 19): template changes, `copy-ignored`, first-tab reuse, the embedded-instruction check on pasted text, the three worktree-creation guards and the write guard.
 
 ### 5.3 Hook fixes
 
@@ -308,13 +309,24 @@ The guards fire rarely (section 3.1: the first-dispatch stop 8 times, the subage
 - A message says what was stopped, whose it is and what to do next, with "do not retry another way" and "do not ask to bypass this" as a clause each. The handoff block keeps its fields; its preamble is one line.
 - Unchanged: which calls are judged and how, the role texts, the report hooks.
 - Tests assert decisions and what the model or the main session relies on, not wording; one test pins the length limits. `live_hooks.py`, run by hand, checks that a model still acts on the short messages.
-- `feat!`, since a check is removed; released in one major release with whatever section 11 settles.
+- `feat!`, since a check is removed. v2.0.0 carries this branch's removals (5.15–5.17); presets (section 11), being an addition, would ship later as a minor release.
 
 ### 5.16 No handoff note; start.py refuses inside a worker (phase 4)
 
 - **Removed: the note after an `Agent`/`Task` call** (5.3). Measured 2026-12-12: Claude Code 2.1.346 launches `Agent` asynchronously in `-p` runs (`tool_response` is `{"isAsync": true, "status": "async_launched"}`, no reply), so the note never fires there, and the block's own first line already tells the main session what to do. `route.py`'s PostToolUse answers only `Skill`; `manage.py` registers PostToolUse for `Skill` only. An old install's `Agent`/`Task` entry still reaches `route.py post-tool-use` and gets no output until `manage.py on` replaces it. `feat!`.
 - **`start.py` refuses to run inside a worker.** With `HERDR_PW_WORKER` set it exits non-zero before anything is made, with one line telling the worker to put a `HERDR-HANDOFF` block in its `## Result`. Evidence: `live_skill.py` S2 (`HERDR_PW_WORKER=w1`, sonnet) went on to run the start scripts, and `route.py` guards only `git worktree add`. SKILL.md's worker check keeps a sentence or two and drops its bash snippet. `fix`.
 - `live_skill.py`'s detectors look for the calls the skill now documents (`start.py`, `send.py`, and resume's `place.py`, `worker-pane.py` and `herdr agent start`), not phase 1's alone (drift from phase 2).
+
+### 5.17 Removing what nobody here uses (phase 4)
+
+Decision 2 kept these for other users; decision 19 removes them, with their tests and every text that describes them.
+
+- `runs.py copy-ignored`, with its plan, backup and copy helpers. The scan's `ignored` listing stays: the cleanup list still says which ignored files go with each worktree. `cleanup.md` loses the copy question and its section.
+- The brief template lookup and changes: only the skill's `assets/brief-template.md` is used. The repository template (`$CHECKOUT/.claude/herdr-brief-template.md`), the user template (`$DATA_DIR/brief-template.md`), `brief-filling.md`'s sections on picking and changing the template, the start report's `Template:` line and the first-run notice's template sentence go. Placeholders other than the default template's need no handling.
+- The `dispatchSkills` config key: `route.py` uses its built-in list.
+- The legacy `workerArgs` config key.
+- `agents.py argv --first-line`.
+- An old `config.json` that still holds `dispatchSkills` or `workerArgs` fails with the existing unknown-key error, which names the key; the user deletes it. `feat!`.
 
 ## 6. Measured in phase 2 (2026-12-12)
 
@@ -357,7 +369,7 @@ Each phase is one herdr worker in `.worktrees/<name>`, one after the other: both
 1. **Trim** (5.1–5.4, the README changes that follow): small and mechanical, behaviour-removing, `feat!`. Two items wait for phase 2 because they need the start script: 5.4 #5 (the start script deletes the draft; until then `dispatch.md` keeps "delete the draft") and moving the `--add-dir` explanation into code (5.2). 5.6 also waits: workers must not start ending turns with `## Question` before the orchestrator has a way to receive it. Nothing is left to measure first: the `Agent` reply field 5.3 relies on was measured (section 3.4).
 2. **Agents and the start and send scripts** (5.5, 5.7, 5.10, decision 15): config, `agents.py`, `tabs.py`, `start.py`, `send.py`, the commands, `runs.py`'s agent fields and agy trust cleanup, SKILL.md steps 1–3 and delivery, `deliver.md`, `dispatch.md`, `resume.md`, READMEs. `feat`.
 3. **Reports, waiting and guards** (5.6, 5.8, 5.9, 5.14, section 6's findings): the closing paragraph and `## Question`, `report.py`, the start marker and claude's `--settings`, `wait.py`, per-agent hook registration, `route.py` for codex and agy, the parsing fix and phase 1's deferred minors, SKILL.md steps 4–5. `feat`.
-4. **Guards in two rules, no handoff note, start.py refuses inside a worker** (5.15, 5.16): route.py, owners.py, manage.py, start.py, references/hooks.md, SKILL.md, READMEs, live_hooks.py, live_skill.py. feat! and fix.
+4. **Guards in two rules, no handoff note, start.py refuses inside a worker, and removing what nobody here uses** (5.15–5.17): route.py, owners.py, manage.py, start.py, references/hooks.md, SKILL.md, READMEs, live_hooks.py, live_skill.py, runs.py, agents.py, cleanup.md, brief-filling.md, config.schema.json. feat! and fix.
 
 Then 5.12 with the user.
 
@@ -370,8 +382,7 @@ File and function names beyond those given; the event and result file formats be
 - agy's built-in default has no mode option (5.5).
 - No model names are built in; only the maintainer's config names them.
 - The three worktree-creation guards stay, with the write guard.
-- `copy-ignored`, first-tab reuse, template changes and the embedded-instruction check stay.
-- `dispatchSkills` keeps working; only its explanation moves.
+- First-tab reuse and the embedded-instruction check stay. `copy-ignored`, template changes, `dispatchSkills`, `workerArgs` and `agents.py argv --first-line` stayed until decision 19 removed them.
 - No stage table in the skill; `wait_full_suite_slot.sh` stays personal; `watch_*` stay personal and call `send.py`.
 - Approval waits are detected by herdr's `blocked` status, not per-agent hooks.
 - The orchestrator answers questions already settled and asks the user the rest.
@@ -383,6 +394,4 @@ File and function names beyond those given; the event and result file formats be
 
 ## 11. Open
 
-Whether to remove what decision 2 kept for other users and nobody here uses: copy-ignored, template changes, dispatchSkills, the legacy workerArgs, agents.py argv --first-line. The guards stay (decision 16).
-
-Presets (named agent, model, effort and args bundles in the user's config, start.py --preset), asked for by the kb-skills orchestrator on 2026-12-12: left open, more information needed before deciding.
+Presets (named agent, model, effort and args bundles in the user's config, start.py --preset), asked for by the kb-skills orchestrator on 2026-12-12: left open, more information needed before deciding. Being an addition, it would ship later as a minor release.
