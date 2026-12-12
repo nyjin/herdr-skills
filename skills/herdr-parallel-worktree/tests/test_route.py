@@ -300,8 +300,6 @@ class MessageTest(unittest.TestCase):
         for text in (TASK_WORK, m, SUB_CREATE, WORKER_CREATE, route.handoff(None)):
             self.assertNotIn("`!", text)
             self.assertNotIn("hooks off", text)
-        self.assertIn("Do not tell the user", route.NOTE_HANDOFF)
-        self.assertIn("owner:", route.NOTE_HANDOFF)
 
     def test_length_limits(self):
         # Design doc 5.15: each guard text before the block at most 400 characters with a 100-character path in
@@ -513,13 +511,6 @@ class ParsingFixTest(unittest.TestCase):
         cmd = 'python3 -c "import os\nprint(1)\n" && git worktree add -b x /tmp/base'
         self.assertEqual(reason(self.decide(cmd)), TASK_WORK)
 
-    def test_handoff_note_needs_the_block_line(self):
-        e = event("Agent", hook="PostToolUse", prompt="x")
-        e["tool_response"] = {"handbackReport": {"text": "No HERDR-HANDOFF block was needed."}}
-        self.assertIsNone(route.decide(e, MAIN_ENV, fake_probe))
-        e["tool_response"] = {"handbackReport": {"text": "done\n  HERDR-HANDOFF\nowner: none"}}
-        self.assertIsNotNone(route.decide(e, MAIN_ENV, fake_probe))
-
     def test_head_and_ancestry_refs_are_detached(self):
         def refs(repo, name):   # a repository where every name looks like a branch (origin/HEAD exists)
             return True
@@ -530,52 +521,20 @@ class ParsingFixTest(unittest.TestCase):
 
 
 class PostToolUseTest(unittest.TestCase):
-    # Shape measured on Claude Code 2.1.289: PostToolUse(Agent) fires at launch with an async status.
-    RESPONSE = {"isAsync": True, "status": "async_launched", "agentId": "a17c", "description": "probe"}
-
-    def post(self, tool="Agent", sub=False):
-        e = event(tool, sub=sub, hook="PostToolUse", prompt="x", subagent_type="general-purpose")
-        e["tool_response"] = self.RESPONSE
-        return e
+    """Only Skill gets a PostToolUse answer. An Agent/Task call, which an old install's registration still sends,
+    gets nothing, block in the reply or not: the block's own first line tells the main session what to do."""
 
     DONE = {"status": "completed", "prompt": "fix it", "handbackReport": {"text": "done\n\nHERDR-HANDOFF\nowner: none"}}
+    ASYNC = {"isAsync": True, "status": "async_launched", "agentId": "a17c", "description": "probe"}
 
-    def test_note_when_the_reply_has_a_block(self):
-        for tool in ("Agent", "Task"):
-            with self.subTest(tool=tool):
-                e = self.post(tool); e["tool_response"] = self.DONE
-                self.assertEqual(route.decide(e, MAIN_ENV, fake_probe),
-                                 {"hookSpecificOutput": {"hookEventName": "PostToolUse",
-                                                         "additionalContext": route.NOTE_HANDOFF}})
-
-    def test_no_note_without_a_block_in_the_reply(self):
-        cases = {"async launch": self.RESPONSE,
-                 "plain reply": {"status": "completed", "handbackReport": {"text": "all done"}},
-                 "block only in the prompt": {"status": "completed", "prompt": "end with HERDR-HANDOFF if blocked",
-                                              "handbackReport": {"text": "all done"}}}
-        for name, resp in cases.items():
-            with self.subTest(name):
-                e = self.post(); e["tool_response"] = resp
-                self.assertIsNone(route.decide(e, MAIN_ENV, fake_probe))
-
-    def test_reply_text_shapes(self):
-        self.assertEqual(route.reply_text("x"), "x")
-        self.assertEqual(route.reply_text({"content": [{"type": "text", "text": "a"}, {"type": "image"}]}), "a")
-        self.assertEqual(route.reply_text({"prompt": "p"}), "")
-
-    def test_no_note_for_sub_worker_or_other_tools(self):
-        for e, env in ((self.post(sub=True), MAIN_ENV), (self.post(), WORKER_ENV)):
-            e["tool_response"] = self.DONE
-            self.assertIsNone(route.decide(e, env, fake_probe))
-        e = event("Bash", hook="PostToolUse", command="ls")
-        self.assertIsNone(route.decide(e, MAIN_ENV, fake_probe))
-
-    def test_enter_and_exit_worktree_get_no_post_tool_use_output(self):
-        for tool in ("EnterWorktree", "ExitWorktree"):
-            with self.subTest(tool=tool):
-                e = event(tool, hook="PostToolUse", name="beta")
-                e["tool_response"] = {"worktreePath": "/w/c", "worktreeBranch": "worktree-beta", "action": "remove"}
-                self.assertIsNone(route.decide(e, MAIN_ENV, fake_probe))
+    def test_agent_and_other_tools_get_nothing(self):
+        for tool in ("Agent", "Task", "Bash", "EnterWorktree", "ExitWorktree"):
+            for resp in (self.DONE, self.ASYNC):
+                for sub, env in ((False, MAIN_ENV), (True, MAIN_ENV), (False, WORKER_ENV)):
+                    with self.subTest(tool=tool, resp=resp.get("status"), sub=sub, env=bool(env.get("HERDR_PW_WORKER"))):
+                        e = event(tool, sub=sub, hook="PostToolUse", prompt="x")
+                        e["tool_response"] = resp
+                        self.assertIsNone(route.decide(e, env, fake_probe))
 
 
 class EntryPointTest(unittest.TestCase):
@@ -626,11 +585,11 @@ class EntryPointTest(unittest.TestCase):
         payload = _json.dumps(event("EnterWorktree", name="beta"))
         self.assertEqual(self.run_route("pre-tool-use", payload, {"HERDR_ENV": "1"}, self.data), "")
 
-    def test_post_tool_use_note(self):
+    def test_old_agent_registration_gets_nothing(self):
+        # an install registered before the handoff note was removed still sends Agent/Task to post-tool-use
         e = event("Agent", hook="PostToolUse", prompt="x")
         e["tool_response"] = {"status": "completed", "handbackReport": {"text": "HERDR-HANDOFF\nowner: none"}}
-        out = self.run_route("post-tool-use", _json.dumps(e), {"HERDR_ENV": "1"}, self.data)
-        self.assertEqual(_json.loads(out)["hookSpecificOutput"]["additionalContext"], route.NOTE_HANDOFF)
+        self.assertEqual(self.run_route("post-tool-use", _json.dumps(e), {"HERDR_ENV": "1"}, self.data), "")
 
     def test_agent_argument_reads_the_registry(self):
         # route.py --agent agy pre-tool-use, as agy's registered hook runs it: the worker's record gives its home
@@ -760,7 +719,7 @@ class OtherTabsWorktreeTest(unittest.TestCase):
 class SpecMatrixTest(unittest.TestCase):
     """Every rule for every caller, cell by cell: §3 of docs/superpowers/specs/2026-10-13-register-claude-worktrees-design.md
     as changed by docs/superpowers/specs/2026-12-06-trim-by-usage-and-worker-reports-design.md (R7 and R8 removed,
-    R6 only when the reply carries a block)."""
+    R6 removed too, design doc 5.16)."""
     RULES = {
         "R1": lambda sub, cwd: event("Bash", sub=sub, cwd=cwd, command="git worktree add ../x -b x"),
         "R2": lambda sub, cwd: event("EnterWorktree", sub=sub, cwd=cwd),
@@ -779,7 +738,7 @@ class SpecMatrixTest(unittest.TestCase):
         "R3": ("TASK_WORK", "SUB", "WORKER", "SUB"),
         "R4": (None, "SUB", "WORKER_WRITE", "SUB"),
         "R5": (None, None, None, None),   # removed: Bash is not read for write targets
-        "R6": ("NOTE", None, None, None),
+        "R6": (None, None, None, None),   # removed: the handoff note
     }
 
     @staticmethod
@@ -787,8 +746,6 @@ class SpecMatrixTest(unittest.TestCase):
         if out is None:
             return None
         hso = out["hookSpecificOutput"]
-        if hso.get("additionalContext") == route.NOTE_HANDOFF:
-            return "NOTE"
         own = ("none", None, "/w/b")
         return {TASK_WORK: "TASK_WORK",
                 SUB_CREATE: "SUB", not_yours_sub(own): "SUB",

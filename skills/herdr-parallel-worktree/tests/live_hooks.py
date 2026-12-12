@@ -131,7 +131,7 @@ def main():
     herdr = {"HERDR_ENV": "1", "HERDR_SKILLS_DATA_HOME": data}
     print(f"temp: {tmp}")
 
-    # Run 1 — a subagent tries to create a worktree: rule B, a filled handoff, and the main-session note.
+    # Run 1 — a subagent tries to create a worktree: rule B and a filled handoff.
     log1, set1 = os.path.join(tmp, "run1.log"), os.path.join(tmp, "run1.json")
     write_settings(set1, log1)
     new_wt = os.path.join(tmp, "new-wt")
@@ -150,10 +150,7 @@ def main():
     check("C2", "worktree was not created", "FAIL" if os.path.exists(new_wt) else "PASS")
     check("C25", "the main session is told it is the orchestrator when it starts",
           "PASS" if route.ROLE_MAIN in roles(log1) else "FAIL")
-    notes = [d for d in decisions(log1) if d.get("additionalContext") == route.NOTE_HANDOFF]
     filled = "HERDR-HANDOFF" in out1 and "repo:" in out1 and "<absolute repo path>" not in out1
-    check("C3", "main session got NOTE_HANDOFF when the subagent's reply carried a block",
-          "PASS" if notes else ("FAIL" if "HERDR-HANDOFF" in out1 else "INCONCLUSIVE"))
     check("C4", "subagent returned a filled HERDR-HANDOFF block",
           "PASS" if filled else ("FAIL" if denied_with(log1, sub_create) else "INCONCLUSIVE"),
           "" if filled else f"reply={out1[-400:]!r}")

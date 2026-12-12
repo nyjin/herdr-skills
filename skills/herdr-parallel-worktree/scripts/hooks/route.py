@@ -10,9 +10,10 @@ Usage (from a hooks config):
   route.py pre-tool-use-write     PreToolUse Write/Edit/MultiEdit/NotebookEdit: a subagent's or worker's write
                                   outside its own worktree, by the target's owner (R4). Another repository and
                                   paths outside git are not checked.
-  route.py post-tool-use          PostToolUse in the main session. Agent/Task whose reply carries a HERDR-HANDOFF
-                                  block: how to handle it (R6).
-                                  Skill: a skill that dispatches per task gets a pointer to the dispatch guide.
+  route.py post-tool-use          PostToolUse Skill in the main session: a skill that dispatches per task gets a
+                                  pointer to the dispatch guide. Anything else (an old install's Agent/Task entry)
+                                  gets nothing: a HERDR-HANDOFF block's own first line tells the main session what
+                                  to do.
   route.py session-start          SessionStart: tell the session its role, orchestrator or worker <name> (R9).
   route.py --agent codex|agy <pre-tool-use|session-start>
                                   The same worker rules for a codex or agy worker (design doc, 5.14), registered
@@ -158,30 +159,6 @@ def dispatch_skills(cfg):
     if isinstance(names, list) and all(isinstance(n, str) for n in names):
         return tuple(names)
     return DISPATCH_SKILLS
-
-
-def reply_text(tool_response):
-    """The subagent's reply in an Agent/Task tool_response, never the prompt that was sent: `handbackReport.text`
-    (measured on Claude Code 2.1.337), the text items of a `content` list, or the value itself when it is a string."""
-    if isinstance(tool_response, str):
-        return tool_response
-    if not isinstance(tool_response, dict):
-        return ""
-    report = tool_response.get("handbackReport")
-    if isinstance(report, dict) and isinstance(report.get("text"), str):
-        return report["text"]
-    content = tool_response.get("content")
-    if isinstance(content, list):
-        return "\n".join(c["text"] for c in content
-                         if isinstance(c, dict) and c.get("type") == "text" and isinstance(c.get("text"), str))
-    return ""
-
-
-NOTE_HANDOFF = (
-    f"If this subagent returns a HERDR-HANDOFF block, load the {SKILL} skill and handle it by the block's "
-    "`owner:` line (step 0, Receiving a handoff). Do not tell the user to run anything with `!` or to turn "
-    "the hooks off."
-)
 
 
 # `git [global options] worktree add` in command position (start, or after ; & | ( or $( ), optionally
@@ -449,10 +426,6 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
     who = actor(event, env)
     cwd = event.get("cwd") or os.getcwd()
     if hook == "PostToolUse":
-        if tool in ("Agent", "Task") and who == "main":
-            if not any(l.strip() == "HERDR-HANDOFF" for l in reply_text(event.get("tool_response")).splitlines()):
-                return None                      # no block in the reply (or an async launch with no reply yet)
-            return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": NOTE_HANDOFF}}
         if tool == "Skill" and who == "main":
             skill = args.get("skill")
             if isinstance(skill, str) and skill in dispatch_skills(read_config(env) if cfg is None else cfg):
