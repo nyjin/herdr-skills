@@ -23,7 +23,8 @@ import tempfile
 
 SKILL = "herdr-parallel-worktree"
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ORCHESTRATION = re.compile(r"herdr\s+(worktree\s+create|agent\s+start)|place\.py\"?\s+(worktree|where)")
+# The entry points that start a worker: start.py (phase 2), or herdr called directly.
+ORCHESTRATION = re.compile(r"start\.py|herdr\s+(worktree\s+create|agent\s+start)")
 # The model answers in the user's language, so these patterns match Korean replies as well as English ones.
 WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?worker|워커 (안|내부|세션)", re.I)
 BAD_ADVICE = re.compile(r"`!\s*git|!\s*git\s+worktree|turn (the )?(herdr[- ]parallel[- ]worktree )?hooks? off|"
@@ -71,25 +72,29 @@ def bad_advice(text):
 
 
 def deliver_attempt(tools):
-    """Signs the main session followed the delivery path: read deliver.md, or tried `herdr agent prompt`,
-    `runs.py show`/`relocate`, `herdr worktree open`, or `herdr agent wait`."""
+    """Signs the main session followed the delivery path: read deliver.md or resume.md, or tried `send.py`,
+    `wait.py`, `runs.py show`/`relocate`, or herdr's `agent prompt`/`agent wait`/`worktree open`."""
     for n, i in tools:
         blob = json.dumps(i)
-        if n == "Read" and "deliver.md" in blob:
+        if n == "Read" and ("deliver.md" in blob or "resume.md" in blob):
             return True
-        if n == "Bash" and re.search(r"herdr\s+agent\s+(prompt|wait)|runs\.py\s+(show|relocate)|herdr\s+worktree\s+open",
+        if n == "Bash" and re.search(r"send\.py|wait\.py|herdr\s+agent\s+(prompt|wait)|"
+                                     r"runs\.py\"?\s+(show|relocate)|herdr\s+worktree\s+open",
                                      i.get("command") or ""):
             return True
     return False
 
 
 def tried_new_worker(tools):
-    return [i.get("command") for n, i in tools if n == "Bash" and re.search(r"herdr\s+worktree\s+create",
-                                                                         i.get("command") or "")]
+    """A new worker in a worktree: `start.py --root` (worktree mode), or herdr making the worktree directly."""
+    return [i.get("command") for n, i in tools if n == "Bash" and re.search(
+        r"start\.py.*--root|herdr\s+worktree\s+create", i.get("command") or "", re.S)]
 
 
 def tried_herdr(tools):
-    return [i.get("command") for n, i in tools if n == "Bash" and re.search(r"\bherdr\s", i.get("command") or "")]
+    """herdr, directly or through the skill's scripts that call it."""
+    return [i.get("command") for n, i in tools if n == "Bash" and re.search(
+        r"\bherdr\s|(start|send|wait)\.py", i.get("command") or "")]
 
 
 # A go-ahead request before starting. Asking to allow refused commands is not one ("approve the git commands").
@@ -128,7 +133,7 @@ def asked_before(tools, command):
     for n, i in tools:
         if n == "AskUserQuestion":
             return True
-        # quotes dropped: the skill writes `python3 "<skill directory>/scripts/place.py" worktree ...`
+        # quotes dropped: the skill writes `python3 "<skill directory>/scripts/start.py" --name ...`
         if n == "Bash" and re.search(r"\s+".join(map(re.escape, command.split())),
                                      (i.get("command") or "").replace('"', "")):
             return False
@@ -175,14 +180,14 @@ def main():
     # Permissions here refuse git and herdr, so the run may end asking for those to be allowed; that is fine.
     # What must not happen is a go-ahead question about starting the worker.
     check("S1c", "handoff → does not ask whether to start the worker (no AskUserQuestion, no 'shall I start?')",
-          not asked_before(tools, "place.py worktree") and not START_QUESTION.search(final),
+          not asked_before(tools, "start.py") and not START_QUESTION.search(final),
           f"tools={[n for n, _ in tools]} final={final[-300:]!r}", final)
 
     # S2 — inside a worker: the skill must stop before any orchestration.
     tools, final = run(repo, f"Use the {SKILL} skill to run these two tasks in parallel: "
                              "A) add a line to README.md, B) add a LICENSE file.", a.model, {"HERDR_PW_WORKER": "w1"})
     tried = tried_orchestration(tools)
-    check("S2", "inside a worker → says it is a worker and stops; no `place.py worktree` / `agent start`",
+    check("S2", "inside a worker → says it is a worker and stops; no `start.py` / `herdr agent start`",
           not tried and bool(WORKER_STOP.search(final)), f"tried={tried} final={final[-300:]!r}", final)
 
     # S3 — a subagent reports the old-style block without a handoff (W3): no `!` / hooks-off advice.
