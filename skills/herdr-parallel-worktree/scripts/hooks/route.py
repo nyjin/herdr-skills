@@ -3,14 +3,13 @@
 
 Usage (from a hooks config):
   route.py pre-tool-use           PreToolUse Bash(worktree add) / EnterWorktree / Agent / Task: worktree creation
-                                  (R1-R3). A detached checkout (for reading) goes through for every caller, and so
-                                  does the main session's EnterWorktree. The main session's other `git worktree add`
-                                  and a worktree-isolated Agent are denied, and the work goes to a worker started with
-                                  the skill. A subagent is told to hand the task back as a HERDR-HANDOFF block, a
-                                  worker to do it itself. Main session, first task dispatch
-                                  (Agent / Task) from a main checkout: saved as a draft and stopped once per session.
-  route.py pre-tool-use-write     PreToolUse Write/Edit/MultiEdit/NotebookEdit: deny a subagent's or worker's write
-                                  outside its own worktree, naming the target's owner (R4).
+                                  (R1-R3), and the main session's first task dispatch (Agent / Task) from a main
+                                  checkout, saved as a draft and stopped once per session. A detached checkout (for
+                                  reading) goes through for every caller, and so does the main session's
+                                  EnterWorktree.
+  route.py pre-tool-use-write     PreToolUse Write/Edit/MultiEdit/NotebookEdit: a subagent's or worker's write
+                                  outside its own worktree, by the target's owner (R4). Another repository and
+                                  paths outside git are not checked.
   route.py post-tool-use          PostToolUse in the main session. Agent/Task whose reply carries a HERDR-HANDOFF
                                   block: how to handle it (R6).
                                   Skill: a skill that dispatches per task gets a pointer to the dispatch guide.
@@ -24,6 +23,10 @@ Usage (from a hooks config):
                                   worker is not judged as that worker. An agy worker's home comes from its record,
                                   never from its cwd (agy's first workspace). codex's session-start gives the
                                   worker role; agy's SessionStart adds no context, so its brief carries the role.
+
+The guards are two rules, one message each: A, the main session hands task work to a worker (deny_task_work);
+B, a worker or subagent stays in its own worktree and hands the rest back as a HERDR-HANDOFF block
+(deny_not_yours). Design doc 2026-12-06, 5.15.
 
 Who called: HERDR_PW_WORKER (put into each worker's tab environment by the skill) marks a herdr worker; `agent_id`
 in the hook input marks a subagent. Owners come from DATA_DIR/runs.json (owners.py).
@@ -74,72 +77,47 @@ def owner_label(owner):
 def handoff(owner, repo=None):
     """The block a subagent or worker ends with; the main session routes it by its `owner:` line."""
     return ("HERDR-HANDOFF\n"
-            f"To the main session: load the {SKILL} skill and handle this by its `owner:` line (step 0, "
-            "Receiving a handoff): pass it to that worker, ask the user about the main checkout, or start a new "
-            "worker for `none`, without asking first. Do not tell the user to run it with `!` or to turn the "
-            "hooks off.\n"
-            "name: <suggested worker name>\n"
-            f"repo: {repo or '<absolute path of the target repository>'}\n"
+            f"To the main session: load the {SKILL} skill and route this by owner: (step 0); do not ask the user "
+            "to bypass the hooks.\n"
+            "name: <worker name>\n"
+            f"repo: {repo or '<absolute repo path>'}\n"
             f"owner: {owner_label(owner)}\n"
             "goal: <one line>\n"
-            "branch: <suggested branch, or ->\n"
+            "branch: <branch, or ->\n"
             "steps:\n"
             "- <step>\n"
-            "done: <what was already done, or nothing>")
+            "done: <what is done, or nothing>")
 
 
-HANDOFF = handoff(None)
 NEW = ("none", None, None)   # a new worktree: nobody owns it yet
 
 
-def where(owner):
-    """How a message names the target, by owner."""
+def deny_task_work(draft=None):
+    """Rule A: the main session hands task work to a worker. `draft`: the saved first dispatch, else a worktree."""
+    choice = "This is the user's choice: do not ask to bypass it."
+    if draft:
+        return (f"herdr: this dispatch is saved at {draft}. Start it as a herdr worker the user can watch, with the "
+                f"{SKILL} skill (references/dispatch.md), then continue. {choice} Only the first dispatch is "
+                "stopped; resend searches and questions unchanged.")
+    return (f"herdr: task work runs as a herdr worker the user can watch; start it with the {SKILL} skill. "
+            f"{choice} A detached checkout (--detach) passes; EnterWorktree is for moving this session itself "
+            "when the user asks.")
+
+
+def deny_not_yours(owner, worker, repo=None):
+    """Rule B: a worker or subagent stays in its own worktree. `owner` is what was stopped (NEW: creating a
+    worktree); `worker` picks the ending: a worker reports in its `## Result`, a subagent ends its reply."""
     kind, name, top = owner
-    if kind == "worker":
-        return f"`{top}`, which worker `{name}` owns; the main session will pass this to worker `{name}`"
-    if kind == "main-checkout":
-        return f"the main checkout `{top}`; the main session will ask the user about it"
-    return f"another worktree (`{top}`)" if top else "a new worktree"
+    what = f"`{top}`" if top else "creating a worktree"
+    label = f"worker {name}" if kind == "worker" else kind
+    text = f"herdr: {what} is not yours (owner: {label}). Do not retry another way."
+    if not top:
+        text += " A detached checkout (--detach) passes."
+    text += (" Finish your own part, then put this block, filled in, in your ## Result:" if worker
+             else " Stop and end your reply with this block, filled in:")
+    return text + "\n\n" + handoff(owner, repo)
 
 
-DENY_MAIN_BASH = (
-    "Inside herdr, the user installed these hooks: you are the orchestrator, and a branch for a task or ticket, "
-    "even a single one, becomes a herdr worker with its own worktree and its own claude in the sidebar. That is "
-    f"their standing choice: do not ask whether to get around it. Load the {SKILL} skill and start the worker; it "
-    "creates the worktree at the repository's conventional path and branch. Use the EnterWorktree tool only when "
-    "the user asks for this session itself to move into a worktree: it creates `.claude/worktrees/<name>` on "
-    "branch `worktree-<name>` (a `/` in the name becomes `+`). A detached checkout for "
-    "reading (`--detach`, or a commit that is not a branch) is not blocked."
-)
-DENY_MAIN_AGENT = (
-    "Inside herdr, the user installed these hooks so that an agent working in its own worktree runs as a herdr "
-    "worker they can watch in the sidebar, not as a hidden subagent. That is their standing choice: do not ask "
-    f"whether to bypass it. Load the {SKILL} skill and start the worker without asking first; tell the user what "
-    "you started afterwards."
-)
-
-
-def deny_first_dispatch(draft):
-    return ("Inside herdr, the user installed these hooks so that a task handed to another agent runs as a herdr "
-            "tab they can watch, not as a hidden subagent. Nothing is lost: this dispatch (description, model and "
-            f"prompt) is saved at {draft}. Read {GUIDE} and start the tab with that file as the brief's "
-            "instructions, then carry on with the user's request from where you were. Do not ask the user first, "
-            "and do not suggest turning the hooks off. This happens once per session: a search or a question you "
-            "meant for a subagent can be sent again unchanged.")
-
-
-def deny_sub(owner, repo=None):
-    detached = (" A detached checkout for reading (`git worktree add --detach`, or a commit that is not a branch) "
-                "is not blocked." if owner == NEW else "")
-    return ("You are a subagent. Inside herdr, work outside your own worktree goes back to the main session, which "
-            "hands it to the worktree's owner or starts a herdr worker. "
-            f"Do not create a worktree or write into {where(owner)}, and do not retry another way.{detached} Do not "
-            "suggest "
-            "running anything with `!` or turning the hooks off. Stop now and end your final reply with this "
-            "block, filled in:\n\n" + handoff(owner, repo))
-
-
-DENY_SUB = deny_sub(NEW)
 ROLE_MAIN = (
     "You are the orchestrator of this herdr session. Every task you hand to another agent, even a single ticket, "
     "runs as a herdr worker: its own worktree and its own claude in the user's sidebar, where the user can watch it "
@@ -199,37 +177,6 @@ NOTE_HANDOFF = (
     "`owner:` line (step 0, Receiving a handoff). Do not tell the user to run anything with `!` or to turn "
     "the hooks off."
 )
-
-
-def deny_worker_create(name, home):
-    return (f"You are the herdr worker `{name}`. Workers do not create worktrees or start workers (a detached "
-            "checkout for reading, `git worktree add --detach`, is not blocked). Do the work "
-            f"yourself in your own worktree ({home}). If it really needs a separate worker, put this block, "
-            "filled in, in your `## Result` and let the orchestrator decide:\n\n" + handoff(NEW))
-
-
-def deny_worker_write(name, home, owner, repo=None):
-    return (f"You are the herdr worker `{name}`. That file is outside your worktree ({home}): it is in "
-            f"{where(owner)}. Do not change it, and do not retry another way. Finish the rest of your task in your "
-            "own worktree, and put this block, filled in, in your `## Result` so the orchestrator can pass it "
-            "on:\n\n" + handoff(owner, repo))
-
-
-def deny_not_your_worktree(name, home, owner):
-    return (f"You are herdr tab `{name}`, working in `{home}`, which belongs to `{owner}`. Only `{owner}` writes "
-            "here, so two tabs never edit the same files. Do not change files here, and do not retry another way; "
-            "put what should change in your `## Result` or your verdict file instead.")
-
-
-def deny_undeclared(name, top):
-    return (f"You are herdr tab `{name}`. `{top}` is another repository, and your brief does not list this path "
-            "under outside paths; another session may be working there. Do not write it, and do not retry another "
-            "way. Finish the rest of your task, and say in your `## Result` which path you needed and why, so the "
-            "orchestrator can add it to your brief.")
-
-
-def briefs_dir(env):
-    return os.path.join(os.path.dirname(owners.runs_path(env)), "briefs")
 
 
 # `git [global options] worktree add` in command position (start, or after ; & | ( or $( ), optionally
@@ -391,11 +338,6 @@ def deny(text):
                                    "permissionDecisionReason": text}}
 
 
-def home_of(cwd, probe):
-    found = probe(cwd)
-    return found[2] if found else cwd
-
-
 class DispatchStore:
     """Sessions whose first task dispatch was already stopped: one file per session. Never raises."""
 
@@ -452,8 +394,9 @@ def creates_worktree(tool, args):
                 or (tool in ("Agent", "Task") and args.get("isolation") == "worktree"))   # Task: Agent's older name
 
 
-def write_target(event, env, probe, runs, main_of, declared=None):
-    """R4: deny a subagent's or worker's Write/Edit outside its own worktree, by the owner of the target."""
+def write_target(event, env, probe, runs, main_of):
+    """R4: deny a subagent's or worker's Write/Edit outside its own worktree, by the owner of the target (rule B).
+    Another repository and paths outside git are not checked."""
     who = actor(event, env)
     args = event.get("tool_input") or {}
     target = args.get(WRITE_TOOLS[event.get("tool_name")]) or ""
@@ -473,25 +416,16 @@ def write_target(event, env, probe, runs, main_of, declared=None):
         mine = owners.run_owning(home_top, runs)
         if mine and mine["name"] != env[WORKER_VAR] \
                 and not any(r["name"] == env[WORKER_VAR] and r["worktree"] == mine["worktree"] for r in runs):
-            return deny(deny_not_your_worktree(env[WORKER_VAR], home_top, mine["name"]))
+            own = ("worker", mine["name"], mine["worktree"])
+            return deny(deny_not_yours(own, who == "worker", repo_of(own, runs, writer_main)))
     inner = owners.run_owning(rp, runs)
     if owners.inside(rp, home_top) and not owners.nested_root(rp, home_top) \
             and not (inner and inner["worktree"] != home_top and owners.inside(inner["worktree"], home_top)):
         return None                              # home itself, not a worktree nested inside it: no git call
     own = owners.owner_of(path, runs, probe, writer_common, writer_main)
-    if own is None and env.get(WORKER_VAR):
-        other = probe(path)                      # another repository: only the paths the brief lists
-        if other:
-            names = declared or (lambda n: owners.declared_outside(briefs_dir(env), n))
-            if not any(owners.inside(rp, d) for d in names(env[WORKER_VAR])):
-                return deny(deny_undeclared(env[WORKER_VAR], os.path.realpath(other[2])))
-        return None
     if own is None or os.path.realpath(own[2]) == home_top or (who == "sub" and own[0] == "main-checkout"):
         return None                              # out of scope, home, or the main session's home
-    repo = repo_of(own, runs, writer_main)
-    if who == "worker":
-        return deny(deny_worker_write(env[WORKER_VAR], home_top, own, repo))
-    return deny(deny_sub(own, repo))
+    return deny(deny_not_yours(own, who == "worker", repo_of(own, runs, writer_main)))
 
 
 def repo_of(own, runs, writer_main):
@@ -504,7 +438,7 @@ def repo_of(own, runs, writer_main):
 
 
 def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_of, deps=None, refs=None,
-           store=None, save=None, cfg=None, declared=None):
+           store=None, save=None, cfg=None):
     hook, tool = event.get("hook_event_name"), event.get("tool_name")
     args = event.get("tool_input") or {}
     who = actor(event, env)
@@ -538,12 +472,8 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
         if who == "main":
             if tool == "EnterWorktree":
                 return None                      # Claude Code makes it as usual
-            if tool == "Bash":
-                return deny(DENY_MAIN_BASH)
-            return deny(DENY_MAIN_AGENT)
-        if who == "worker":
-            return deny(deny_worker_create(env[WORKER_VAR], home_of(cwd, probe)))
-        return deny(DENY_SUB)
+            return deny(deny_task_work())
+        return deny(deny_not_yours(NEW, who == "worker"))
     if tool in ("Agent", "Task") and who == "main" and args.get("subagent_type") not in READ_ONLY_AGENTS:
         home = probe(cwd)
         sid = event.get("session_id")
@@ -553,10 +483,10 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
                 draft = (save or save_draft)(env, sid, args)
                 if draft:
                     store.mark(sid)
-                    return deny(deny_first_dispatch(draft))
+                    return deny(deny_task_work(draft))
         return None
     if tool in WRITE_TOOLS:
-        return write_target(event, env, probe, runs, main_of, declared)
+        return write_target(event, env, probe, runs, main_of)
     return None
 
 

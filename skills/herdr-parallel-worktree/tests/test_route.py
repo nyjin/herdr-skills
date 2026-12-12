@@ -56,6 +56,27 @@ def decide_fake(e, env, runs=()):
     return route.decide(e, env, fake_probe, runs=list(runs), main_of=lambda p: "/r")
 
 
+# The two guard messages (design doc 2026-12-06, 5.15): rule A for the main session, rule B for a worker or a
+# subagent, which names the owner and ends with a HERDR-HANDOFF block.
+TASK_WORK = route.deny_task_work()
+
+
+def not_yours(owner, worker, repo=None):
+    return route.deny_not_yours(owner, worker, repo)
+
+
+def not_yours_sub(owner, repo=None):
+    return not_yours(owner, False, repo)
+
+
+def not_yours_worker(owner, repo=None):
+    return not_yours(owner, True, repo)
+
+
+SUB_CREATE = not_yours(route.NEW, False)       # a subagent creating a worktree
+WORKER_CREATE = not_yours(route.NEW, True)     # a worker creating one
+
+
 def reason(out):
     assert out is not None, "expected a deny, got no output"
     hso = out["hookSpecificOutput"]
@@ -96,35 +117,35 @@ class CreationTest(unittest.TestCase):
         for tool, args in self.CASES:
             if tool == "Bash":
                 with self.subTest(args=args):
-                    self.assertEqual(reason(self.decide(tool, args, False, MAIN_ENV)), route.DENY_MAIN_BASH)
+                    self.assertEqual(reason(self.decide(tool, args, False, MAIN_ENV)), TASK_WORK)
 
     def test_main_isolated_agent_is_sent_to_the_skill(self):
         for tool, args in self.CASES:
             if tool in ("Agent", "Task"):
                 with self.subTest(tool=tool):
-                    self.assertEqual(reason(self.decide(tool, args, False, MAIN_ENV)), route.DENY_MAIN_AGENT)
+                    self.assertEqual(reason(self.decide(tool, args, False, MAIN_ENV)), TASK_WORK)
 
     def test_sub_is_told_to_hand_off(self):
         for tool, args in self.CASES:
             with self.subTest(tool=tool, args=args):
-                self.assertEqual(reason(self.decide(tool, args, True, MAIN_ENV)), route.DENY_SUB)
+                self.assertEqual(reason(self.decide(tool, args, True, MAIN_ENV)), SUB_CREATE)
 
     def test_worker_is_told_to_do_it_itself(self):
         for tool, args in self.CASES:
             with self.subTest(tool=tool, args=args):
                 r = reason(route.decide(event(tool, cwd="/w/a", **args), WORKER_ENV, fake_probe))
-                self.assertEqual(r, route.deny_worker_create("w1", "/w/a"))
+                self.assertEqual(r, WORKER_CREATE)
 
     def test_worker_sub_is_told_to_hand_off(self):
         for tool, args in self.CASES:
             with self.subTest(tool=tool, args=args):
                 r = reason(route.decide(event(tool, sub=True, cwd="/w/a", **args), WORKER_ENV, fake_probe))
-                self.assertEqual(r, route.DENY_SUB)
+                self.assertEqual(r, SUB_CREATE)
 
     def test_incident_command_from_the_saju_session(self):
         cmd = "git worktree add ../kb-skills-fix-normalize -b fix/normalize-alias"
         self.assertEqual(reason(route.decide(event("Bash", sub=True, command=cmd), MAIN_ENV, fake_probe)),
-                         route.DENY_SUB)
+                         SUB_CREATE)
 
     def test_allowed_creation_lookalikes(self):
         allowed = [
@@ -168,7 +189,7 @@ class DetachedCheckoutTest(unittest.TestCase):
                     "git worktree add /tmp/x $REF",               # unknown until the shell runs it
                     "git worktree add --detach /tmp/a && git worktree add /tmp/b -b x"):
             with self.subTest(cmd=cmd):
-                self.assertEqual(reason(self.decide(cmd)), route.DENY_MAIN_BASH)
+                self.assertEqual(reason(self.decide(cmd)), TASK_WORK)
 
     def test_ref_lookup_runs_in_the_repository_the_command_names(self):
         seen = []
@@ -184,8 +205,8 @@ class DetachedCheckoutTest(unittest.TestCase):
 
     def test_redirections_are_not_arguments(self):
         # `2` in `2>&1` must not be taken for a commit-ish, and the saju command with its pipe still passes
-        self.assertEqual(reason(self.decide("git worktree add /tmp/x 2>&1")), route.DENY_MAIN_BASH)
-        self.assertEqual(reason(self.decide("git worktree add /tmp/x > /tmp/log")), route.DENY_MAIN_BASH)
+        self.assertEqual(reason(self.decide("git worktree add /tmp/x 2>&1")), TASK_WORK)
+        self.assertEqual(reason(self.decide("git worktree add /tmp/x > /tmp/log")), TASK_WORK)
         self.assertIsNone(self.decide("git worktree add -q /tmp/kb-base d449dd7 2>&1 | tail -1"))
 
     def test_branch_ref_with_real_git(self):
@@ -214,86 +235,79 @@ class DetachedCheckoutTest(unittest.TestCase):
                     "git worktree add -Bx3 ../x3 HEAD~1", "git worktree add ../x4 @{-1}",
                     "git worktree add ../x5 -"):
             with self.subTest(cmd=cmd):
-                self.assertEqual(reason(self.decide(cmd, sub=True)), route.DENY_SUB)
-                self.assertEqual(reason(self.decide(cmd)), route.DENY_MAIN_BASH)
+                self.assertEqual(reason(self.decide(cmd, sub=True)), SUB_CREATE)
+                self.assertEqual(reason(self.decide(cmd)), TASK_WORK)
 
     def test_unknown_repository_or_arguments_are_branch_checkouts(self):
         # after a cd the commit-ish names a ref in a repository the hook did not look in; `$` is known only at run time
         for cmd in ("cd /o && git worktree add ../b-fix develop", "(cd /o; git worktree add ../b develop)",
                     "pushd /o && git worktree add ../b develop", "OPT=-b; git worktree add $OPT x ../x"):
             with self.subTest(cmd=cmd):
-                self.assertEqual(reason(self.decide(cmd, sub=True)), route.DENY_SUB)
+                self.assertEqual(reason(self.decide(cmd, sub=True)), SUB_CREATE)
                 self.assertEqual(reason(route.decide(event("Bash", cwd="/w/a", command=cmd), WORKER_ENV, fake_probe,
-                                                     refs=fake_refs)), route.deny_worker_create("w1", "/w/a"))
+                                                     refs=fake_refs)), WORKER_CREATE)
         self.assertIsNone(self.decide("cd /o && git worktree add --detach ../b develop", sub=True))
 
     def test_branch_checkouts_stay_denied_for_subagents_and_workers(self):
         cmd = "git worktree add -b x ../x"
-        self.assertEqual(reason(self.decide(cmd, sub=True)), route.DENY_SUB)
+        self.assertEqual(reason(self.decide(cmd, sub=True)), SUB_CREATE)
         self.assertEqual(reason(route.decide(event("Bash", cwd="/w/a", command=cmd), WORKER_ENV, fake_probe,
-                                             refs=fake_refs)), route.deny_worker_create("w1", "/w/a"))
+                                             refs=fake_refs)), WORKER_CREATE)
 
 
 class MessageTest(unittest.TestCase):
-    def test_sub_message_carries_the_handoff_block(self):
-        self.assertIn("\nHERDR-HANDOFF\n", "\n" + route.DENY_SUB + "\n")
-        self.assertTrue(route.HANDOFF.startswith("HERDR-HANDOFF\nTo the main session:"))
-        self.assertIn("by its `owner:` line", route.HANDOFF.splitlines()[1])
-        fields = [l.split(":")[0] for l in route.HANDOFF.splitlines()[2:] if not l.startswith("- ")]
+    """What the model or the main session acts on, not wording: the block's fields and owner line, the owner and
+    path in rule B, the ending a worker or a subagent gets, the draft path in rule A, and the length limits."""
+
+    def block(self, text):
+        self.assertIn("\n\nHERDR-HANDOFF\n", text)
+        return "HERDR-HANDOFF\n" + text.split("\n\nHERDR-HANDOFF\n", 1)[1]
+
+    def test_block_fields_and_owner_line(self):
+        fields = [l.split(":")[0] for l in route.handoff(None).splitlines()[2:] if not l.startswith("- ")]
         self.assertEqual(fields, ["name", "repo", "owner", "goal", "branch", "steps", "done"])
+        self.assertIn("owner:", route.handoff(None).splitlines()[1])   # the preamble routes by owner:
+        for owner, line in ((("worker", "b", "/w/b"), "b"), (("main-checkout", None, "/r"), "main-checkout"),
+                            (("none", None, "/w/c"), "none"), (route.NEW, "none"),
+                            (None, "<worker name | main-checkout | none>")):
+            with self.subTest(owner=owner):
+                self.assertIn(f"\nowner: {line}\n", route.handoff(owner))
+        self.assertIn("\nrepo: /r\n", route.handoff(route.NEW, "/r"))
 
-    def test_handoff_owner_line(self):
-        self.assertIn("\nowner: b\n", route.handoff(("worker", "b", "/w/b")))
-        self.assertIn("\nowner: main-checkout\n", route.handoff(("main-checkout", None, "/r")))
-        self.assertIn("\nowner: none\n", route.handoff(("none", None, "/w/c")))
-        self.assertIn("\nowner: <worker name | main-checkout | none>\n", route.handoff(None))
+    def test_rule_b_names_target_owner_and_ending(self):
+        for worker in (True, False):
+            for owner, label in ((("worker", "b", "/w/b"), "worker b"), (("main-checkout", None, "/r"), "main-checkout"),
+                                 (("none", None, "/w/c"), "none"), (route.NEW, "none")):
+                with self.subTest(owner=owner, worker=worker):
+                    m = not_yours(owner, worker, "/r")
+                    head = m.split("\n\n", 1)[0]
+                    self.assertIn(f"(owner: {label})", head)
+                    self.assertIn(f"`{owner[2]}`" if owner[2] else "--detach", head)
+                    self.assertIn("## Result" if worker else "end your reply", head)
+                    self.assertEqual(self.block(m), route.handoff(owner, "/r"))
 
-    def test_owner_specific_wording(self):
-        m = route.deny_sub(("worker", "b", "/w/b"))
-        self.assertIn("worker `b`", m)
-        self.assertIn("/w/b", m)
-        self.assertIn("ask the user", route.deny_sub(("main-checkout", None, "/r")))
-        w = route.deny_worker_write("w1", "/w/a", ("worker", "b", "/w/b"))
-        self.assertIn("`w1`", w)
-        self.assertIn("## Result", w)
-        self.assertIn("\nowner: b\n", w)
-        self.assertNotEqual(w, route.deny_worker_create("w1", "/w/a"))
-        self.assertIn("by the block's `owner:` line", route.NOTE_HANDOFF)
+    def test_rule_a_carries_the_draft_path_and_no_block(self):
+        self.assertIn("EnterWorktree", TASK_WORK)
+        self.assertIn(route.SKILL, TASK_WORK)
+        m = route.deny_task_work("/d/briefs/dispatch-s-1.md")
+        self.assertIn("/d/briefs/dispatch-s-1.md", m)
+        self.assertIn(route.SKILL, m)
+        for text in (TASK_WORK, m):
+            self.assertNotIn("HERDR-HANDOFF", text)
 
-    def test_messages_never_suggest_bang_to_subagents(self):
-        self.assertIn("Do not suggest", route.DENY_SUB)
-        self.assertIn("Do not tell the user", route.NOTE_HANDOFF)
-
-    def test_no_message_asks_before_a_worker_starts(self):
-        # Workers start without a question; whatever the user should know comes in the report afterwards
-        own = ("none", None, "/w/c")
-        for m in (route.HANDOFF, route.DENY_SUB, route.deny_sub(own), route.NOTE_HANDOFF, route.DENY_MAIN_AGENT,
-                  route.DENY_MAIN_BASH, route.deny_worker_create("w1", "/w/a")):
-            with self.subTest(m=m[:60]):
-                self.assertNotIn("confirm", m.lower())
-
-    def test_main_messages_say_the_routing_is_the_users_own_setup(self):
-        # A denial reads as "the user said no" unless it says whose rule it is; this one is the user's own choice
-        for m in (route.DENY_MAIN_AGENT, route.DENY_MAIN_BASH):
-            with self.subTest(m=m[:60]):
-                self.assertIn("the user installed these hooks", m)
-                self.assertIn("do not ask", m)
-
-    def test_main_messages_name_the_next_step_and_no_way_around(self):
-        # The old exception clause ("tell the user to run it with `!` or turn the hooks off") made the main
-        # session stop and ask; each message now names the one tool that does what was asked.
-        self.assertIn("EnterWorktree", route.DENY_MAIN_BASH)
-        self.assertIn(route.SKILL, route.DENY_MAIN_AGENT)
-        for m in (route.DENY_MAIN_BASH, route.DENY_MAIN_AGENT):
-            self.assertNotIn("`!", m)
-            self.assertNotIn("turn off", m)
-            self.assertNotIn("turn the hooks off", m)
-
-    def test_worker_message_names_worker_and_home(self):
-        m = route.deny_worker_create("w1", "/w/a")
-        self.assertIn("`w1`", m)
-        self.assertIn("/w/a", m)
-        self.assertIn("HERDR-HANDOFF", m)
+    def test_length_limits(self):
+        # Design doc 5.15: each guard text before the block at most 400 characters with a 100-character path in
+        # it, and the block at most 330 (the template, and as a creation denial sends it).
+        path, name = "/" + "p" * 99, "n" * 32
+        heads = [route.deny_task_work(), route.deny_task_work(path)]
+        for owner in (route.NEW, ("worker", name, path), ("main-checkout", None, path), ("none", None, path)):
+            for worker in (True, False):
+                heads.append(not_yours(owner, worker, path).split("\n\nHERDR-HANDOFF\n", 1)[0])
+        for text in heads:
+            with self.subTest(text=text[:60]):
+                self.assertLessEqual(len(text), 400)
+        for block in (route.handoff(None), route.handoff(route.NEW)):
+            self.assertLessEqual(len(block), 330)
 
 
 import subprocess
@@ -307,7 +321,7 @@ class WriteRuleTest(unittest.TestCase):
                           ("NotebookEdit", "notebook_path")):
             with self.subTest(tool=tool):
                 out = route.decide(event(tool, sub=True, **{key: "/w/b/f.py"}), MAIN_ENV, fake_probe)
-                self.assertEqual(reason(out), route.deny_sub(("none", None, "/w/b"), "/r"))
+                self.assertEqual(reason(out), not_yours_sub(("none", None, "/w/b"), "/r"))
 
     def test_sub_bash_is_not_read_for_write_targets(self):
         # Bash is not read for write targets: only creating a worktree is judged before a command runs
@@ -329,7 +343,7 @@ class WriteRuleTest(unittest.TestCase):
 
     def test_worker_sub_write_into_other_worktree_is_denied(self):
         out = route.decide(event("Edit", sub=True, cwd="/w/a", file_path="/w/b/f.py"), WORKER_ENV, fake_probe)
-        self.assertEqual(reason(out), route.deny_sub(("none", None, "/w/b")))
+        self.assertEqual(reason(out), not_yours_sub(("none", None, "/w/b")))
 
 
 class GitProbeTest(unittest.TestCase):
@@ -364,20 +378,19 @@ class GitProbeTest(unittest.TestCase):
         wt_real = os.path.realpath(self.wt)
         out = route.decide(event("Write", sub=True, cwd=os.path.realpath(self.repo),
                                  file_path=os.path.join(self.wt, "f.py")), MAIN_ENV)
-        self.assertEqual(reason(out), route.deny_sub(("none", None, wt_real), os.path.realpath(self.repo)))
+        self.assertEqual(reason(out), not_yours_sub(("none", None, wt_real), os.path.realpath(self.repo)))
         self.assertIsNone(route.decide(event("Write", sub=True, cwd=wt_real,
                                              file_path=os.path.join(self.wt, "f.py")), MAIN_ENV))
 
     def test_new_file_in_missing_dir_of_other_worktree(self):
         path = os.path.join(self.wt, "new", "deeper", "f.py")
         out = route.decide(event("Write", sub=True, cwd=self.repo, file_path=path), MAIN_ENV)
-        self.assertEqual(reason(out), route.deny_sub(("none", None, os.path.realpath(self.wt)), os.path.realpath(self.repo)))
+        self.assertEqual(reason(out), not_yours_sub(("none", None, os.path.realpath(self.wt)), os.path.realpath(self.repo)))
 
     def test_worker_write_into_real_main_checkout(self):
         out = route.decide(event("Write", cwd=self.wt, file_path=os.path.join(self.repo, "f.py")), WORKER_ENV)
-        self.assertEqual(reason(out), route.deny_worker_write(
-            "w1", os.path.realpath(self.wt), ("main-checkout", None, os.path.realpath(self.repo)),
-            os.path.realpath(self.repo)))
+        self.assertEqual(reason(out), not_yours_worker(("main-checkout", None, os.path.realpath(self.repo)),
+                                                       os.path.realpath(self.repo)))
 
     def test_outside_git_is_none(self):
         self.assertIsNone(route.git_probe(os.path.join(self.tmp, "f.py")))
@@ -442,7 +455,7 @@ class AgentGuardTest(unittest.TestCase):
     def test_codex_bash_worktree_add_is_denied(self):
         e = agent_fixture("codex-pretooluse-bash.json", cwd="/w/a", tool_input={"command": "git worktree add ../x -b x"})
         self.assertEqual(reason(self.decide(e, "codex", self.CODEX_TAB)),
-                         route.deny_worker_create("w1", "/w/a"))
+                         WORKER_CREATE)
 
     def test_agy_write_outside_home_is_denied(self):
         e = agent_fixture("agy-pretooluse-write-file.json")
@@ -490,7 +503,7 @@ class ParsingFixTest(unittest.TestCase):
         cmd = 'python3 -c "import os\nprint(1)\n" && git worktree add --detach /tmp/base'
         self.assertIsNone(self.decide(cmd))
         cmd = 'python3 -c "import os\nprint(1)\n" && git worktree add -b x /tmp/base'
-        self.assertEqual(reason(self.decide(cmd)), route.DENY_MAIN_BASH)
+        self.assertEqual(reason(self.decide(cmd)), TASK_WORK)
 
     def test_handoff_note_needs_the_block_line(self):
         e = event("Agent", hook="PostToolUse", prompt="x")
@@ -508,7 +521,7 @@ class ParsingFixTest(unittest.TestCase):
                                                fake_probe, refs=refs))
 
     def test_deny_texts_say_a_detached_checkout_passes(self):
-        for text in (route.DENY_SUB, route.deny_worker_create("w1", "/w/a")):
+        for text in (SUB_CREATE, WORKER_CREATE):
             self.assertIn("--detach", text)
 
 
@@ -618,11 +631,13 @@ class EntryPointTest(unittest.TestCase):
     def test_agent_argument_reads_the_registry(self):
         # route.py --agent agy pre-tool-use, as agy's registered hook runs it: the worker's record gives its home
         repo, home = os.path.join(self.data, "repo"), os.path.join(self.data, "home")
-        for d in (repo, home):   # the write goes to another repository the brief does not list
+        for d in (repo, home):   # the write goes to a checkout another worker owns
             os.makedirs(d)
             subprocess.run(["git", "init", "-q", d], check=True)
         reg = os.path.join(self.data, "herdr-parallel-worktree")
         os.makedirs(reg, exist_ok=True)
+        with open(os.path.join(reg, "runs.json"), "w") as f:
+            _json.dump([{"name": "other", "worktree": repo, "state": "open"}], f)
         with open(os.path.join(reg, "agents.json"), "w") as f:
             _json.dump({"w1": {"name": "w1", "agent": "agy", "home": os.path.join(self.data, "home"),
                                "session": None}}, f)
@@ -718,11 +733,11 @@ class OtherTabsWorktreeTest(unittest.TestCase):
         return decide_fake(event("Write", sub=sub, cwd="/w/a", file_path="/w/a/x.py"), self.env(name), runs)
 
     def test_reviewer_tab_cannot_write_in_the_implementers_worktree(self):
-        self.assertEqual(reason(self.write("p-rev")), route.deny_not_your_worktree("p-rev", "/w/a", "p-impl"))
+        self.assertEqual(reason(self.write("p-rev")), not_yours_worker(("worker", "p-impl", "/w/a"), "/r"))
 
     def test_its_subagent_too(self):
         self.assertEqual(reason(self.write("p-rev", sub=True)),
-                         route.deny_not_your_worktree("p-rev", "/w/a", "p-impl"))
+                         not_yours_sub(("worker", "p-impl", "/w/a"), "/r"))
 
     def test_owner_tab_writes_its_worktree(self):
         self.assertIsNone(self.write("p-impl"))
@@ -735,7 +750,7 @@ class OtherTabsWorktreeTest(unittest.TestCase):
                 {"name": "p-impl", "worktree": "/w/a", "state": "open"}]
         self.assertIsNone(self.write("p-impl", runs=runs))
         self.assertEqual(reason(self.write("p-rev", runs=runs)),
-                         route.deny_not_your_worktree("p-rev", "/w/a", "old"))
+                         not_yours_worker(("worker", "old", "/w/a"), "/r"))
 
 
 class SpecMatrixTest(unittest.TestCase):
@@ -755,9 +770,9 @@ class SpecMatrixTest(unittest.TestCase):
               "worker": (False, "/w/a", WORKER_ENV), "worker-sub": (True, "/w/a", WORKER_ENV)}
     #          main     sub    worker    worker-sub
     TABLE = {
-        "R1": ("MAIN_BASH", "SUB", "WORKER", "SUB"),
+        "R1": ("TASK_WORK", "SUB", "WORKER", "SUB"),
         "R2": (None, "SUB", "WORKER", "SUB"),        # the main session's EnterWorktree goes through (2026-10-13)
-        "R3": ("MAIN_AGENT", "SUB", "WORKER", "SUB"),
+        "R3": ("TASK_WORK", "SUB", "WORKER", "SUB"),
         "R4": (None, "SUB", "WORKER_WRITE", "SUB"),
         "R5": (None, None, None, None),   # removed: Bash is not read for write targets
         "R6": ("NOTE", None, None, None),
@@ -771,11 +786,11 @@ class SpecMatrixTest(unittest.TestCase):
         if hso.get("additionalContext") == route.NOTE_HANDOFF:
             return "NOTE"
         own = ("none", None, "/w/b")
-        return {route.DENY_MAIN_BASH: "MAIN_BASH", route.DENY_MAIN_AGENT: "MAIN_AGENT",
-                route.DENY_SUB: "SUB", route.deny_sub(own): "SUB",
-                route.deny_sub(own, "/r"): "SUB",
-                route.deny_worker_create("w1", "/w/a"): "WORKER",
-                route.deny_worker_write("w1", "/w/a", own): "WORKER_WRITE"}.get(hso.get("permissionDecisionReason"), "OTHER")
+        return {TASK_WORK: "TASK_WORK",
+                SUB_CREATE: "SUB", not_yours_sub(own): "SUB",
+                not_yours_sub(own, "/r"): "SUB",
+                WORKER_CREATE: "WORKER",
+                not_yours_worker(own): "WORKER_WRITE"}.get(hso.get("permissionDecisionReason"), "OTHER")
 
     def test_every_cell(self):
         for rule, expected in self.TABLE.items():
@@ -798,14 +813,14 @@ class ReviewFixTest(unittest.TestCase):
 
     def test_commands_after_a_heredoc_still_count(self):
         cmd = "cat <<'EOF' > notes.md\nhello\nEOF\ngit worktree add ../x"
-        self.assertEqual(reason(route.decide(event("Bash", command=cmd), MAIN_ENV, fake_probe)), route.DENY_MAIN_BASH)
+        self.assertEqual(reason(route.decide(event("Bash", command=cmd), MAIN_ENV, fake_probe)), TASK_WORK)
 
     def test_quoted_global_option_with_space_is_still_creation(self):
         for cmd in ('git -C "/Users/x/my repo" worktree add ../wt -b t',
                     "git -C '/Users/x/my repo' worktree add ../wt -b t"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(reason(route.decide(event("Bash", command=cmd), MAIN_ENV, fake_probe)),
-                                 route.DENY_MAIN_BASH)
+                                 TASK_WORK)
 
     def test_failed_probe_of_cwd_allows(self):
         def probe(path):   # the target resolves, the session's own directory does not (timeout, deleted cwd)
@@ -821,8 +836,8 @@ class R4OwnerMatrixTest(unittest.TestCase):
                "worker": (False, "/w/a", WORKER_ENV), "worker-sub": (True, "/w/a", WORKER_ENV)}
 
     def expected(self, who, target):
-        sub_deny = lambda own: route.deny_sub(own, "/r")
-        wk_deny = lambda own: route.deny_worker_write("w1", "/w/a", own, "/r")
+        sub_deny = lambda own: not_yours_sub(own, "/r")
+        wk_deny = lambda own: not_yours_worker(own, "/r")
         table = {
             "main":       {"home": None, "worker": None, "main": None, "none": None, "out": None},
             "sub":        {"home": None, "worker": sub_deny(self.WORKER), "main": None,
@@ -847,40 +862,25 @@ class R4OwnerMatrixTest(unittest.TestCase):
 
     def test_relative_path_resolves_against_cwd(self):
         out = decide_fake(event("Edit", cwd="/w/a", file_path="../b/f.py"), WORKER_ENV, self.RUNS)
-        self.assertEqual(reason(out), route.deny_worker_write("w1", "/w/a", self.WORKER, "/r"))
+        self.assertEqual(reason(out), not_yours_worker(self.WORKER, "/r"))
 
 
-class OutsidePathTest(unittest.TestCase):
-    """R4: a worker writes into another repository only where its brief lists the path under outside paths."""
+class OtherRepositoryTest(unittest.TestCase):
+    """R4 does not check another repository (design doc 5.15): a worker's write there passes, its own main checkout
+    stays denied, and paths outside git stay free."""
 
-    def run_it(self, path, declared, env=WORKER_ENV, sub=False):
+    def run_it(self, path, env=WORKER_ENV, sub=False):
         e = event("Write", sub=sub, cwd="/w/b", file_path=path)
-        return route.decide(e, env, fake_probe, runs=[], main_of=lambda p: "/r", declared=declared)
+        return route.decide(e, env, fake_probe, runs=[], main_of=lambda p: "/r")
 
-    def test_undeclared_other_repo_is_denied(self):
-        out = self.run_it("/o/f", lambda n: [])
-        self.assertEqual(reason(out), route.deny_undeclared("w1", "/o"))
+    def test_other_repository_and_outside_git_pass(self):
+        for env, sub in ((WORKER_ENV, False), (WORKER_ENV, True), (MAIN_ENV, False), (MAIN_ENV, True)):
+            with self.subTest(worker=bool(env.get("HERDR_PW_WORKER")), sub=sub):
+                self.assertIsNone(self.run_it("/o/f", env, sub))
+                self.assertIsNone(self.run_it("/x/f", env, sub))
 
-    def test_declared_other_repo_passes_on_boundaries(self):
-        declared = lambda n: ["/o/out"]
-        self.assertIsNone(self.run_it("/o/out/f", declared))
-        self.assertEqual(reason(self.run_it("/o/outside/f", declared)), route.deny_undeclared("w1", "/o"))
-
-    def test_outside_git_stays_free(self):
-        self.assertIsNone(self.run_it("/x/f", lambda n: []))
-
-    def test_declared_main_checkout_still_denied(self):
-        out = self.run_it("/r/f", lambda n: ["/r"])
-        self.assertIn("is in", reason(out))
-        self.assertNotIn("another repository", reason(out))
-
-    def test_worker_subagent_follows_the_same_rules(self):
-        out = self.run_it("/o/f", lambda n: [], sub=True)
-        self.assertEqual(reason(out), route.deny_undeclared("w1", "/o"))
-
-    def test_main_session_and_its_subagents_unchanged(self):
-        self.assertIsNone(self.run_it("/o/f", lambda n: [], env=MAIN_ENV))
-        self.assertIsNone(self.run_it("/o/f", lambda n: [], env=MAIN_ENV, sub=True))
+    def test_own_main_checkout_still_denied(self):
+        self.assertEqual(reason(self.run_it("/r/f")), not_yours_worker(("main-checkout", None, "/r"), "/r"))
 
 
 class EarlyExitTest(unittest.TestCase):
@@ -962,12 +962,12 @@ class NestedWorktreeTest(unittest.TestCase):
     def test_r4_subagent_write_into_a_nested_worker_worktree_is_denied(self):
         out = route.decide(event("Write", sub=True, cwd=self.repo, file_path=os.path.join(self.wa, "f.py")),
                            MAIN_ENV, runs=self.runs)
-        self.assertEqual(reason(out), route.deny_sub(("worker", "a", self.wa), self.repo))
+        self.assertEqual(reason(out), not_yours_sub(("worker", "a", self.wa), self.repo))
 
     def test_r4_nested_unrecorded_worktree_is_owner_none(self):
         out = route.decide(event("Edit", sub=True, cwd=self.repo, file_path=os.path.join(self.wb, "x", "f.py")),
                            MAIN_ENV, runs=self.runs)
-        self.assertEqual(reason(out), route.deny_sub(("none", None, self.wb), self.repo))
+        self.assertEqual(reason(out), not_yours_sub(("none", None, self.wb), self.repo))
 
     def test_r4_plain_home_write_still_allowed(self):
         self.assertIsNone(route.decide(event("Write", sub=True, cwd=self.repo,
@@ -1002,13 +1002,8 @@ class FirstDispatchTest(unittest.TestCase):
     def test_first_task_dispatch_is_stopped_once(self):
         saved = set()
         out, _ = self.run_decide(event("Agent", **self.AGENT), saved=saved)
-        want = ("Inside herdr, the user installed these hooks so that a task handed to another agent runs as a "
-                "herdr tab they can watch, not as a hidden subagent. Nothing is lost: this dispatch (description, "
-                f"model and prompt) is saved at {self.DRAFT}. Read {route.GUIDE} and start the tab with that file "
-                "as the brief's instructions, then carry on with the user's request from where you were. Do not "
-                "ask the user first, and do not suggest turning the hooks off. This happens once per session: a "
-                "search or a question you meant for a subagent can be sent again unchanged.")
-        self.assertEqual(reason(out), want)
+        self.assertEqual(reason(out), route.deny_task_work(self.DRAFT))
+        self.assertIn(self.DRAFT, reason(out))
         again, _ = self.run_decide(event("Agent", **self.AGENT), saved=saved)
         self.assertIsNone(again)
 
@@ -1053,7 +1048,7 @@ class FirstDispatchTest(unittest.TestCase):
 
     def test_worktree_isolation_keeps_its_own_deny(self):
         out, saved = self.run_decide(event("Agent", isolation="worktree", **self.AGENT))
-        self.assertEqual(reason(out), route.DENY_MAIN_AGENT)
+        self.assertEqual(reason(out), TASK_WORK)
         self.assertEqual(saved, set())
 
     def test_store_survives_bad_dir(self):

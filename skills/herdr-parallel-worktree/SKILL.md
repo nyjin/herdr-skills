@@ -95,14 +95,14 @@ If a path the task touches is missing from HEAD or modified (` M`, `??`), start 
 
     HERDR-HANDOFF
     To the main session: …
-    name: <suggested worker name>
-    repo: <absolute path of the target repository>
+    name: <worker name>
+    repo: <absolute repo path>
     owner: <worker name | main-checkout | none>
     goal: <one line>
-    branch: <suggested branch, or ->
+    branch: <branch, or ->
     steps:
     - <step>
-    done: <what was already done, or nothing>
+    done: <what is done, or nothing>
 
 Route each block by its `owner:` line. Handed-off work starts like any other task of this run, without a question first.
 
@@ -154,7 +154,7 @@ The skill does not prescribe tools or procedures. If the user says to read an is
 python3 "<skill directory>/scripts/start.py" --name <name> --summary '<one-line task summary>' --brief "<brief path>" --root "$CHECKOUT" --branch <branch> --base HEAD --path "<path from the convention>" --agent <agent> --model <model> --effort <effort>
 ```
 
-Leave out `--path`, `--agent`, `--model` and `--effort` when step 1 left them to the defaults. Quote the summary with single quotes, so backticks and `$` in it stay text. When the task writes in another repository, add `--outside <absolute path> "<why>"` for each such path (`references/brief-filling.md` section 4): without it, the hooks stop that write. Add `--trust-repository` only when herdr asks for Git trust and the user has checked the repository; never as a retry to get past a failure.
+Leave out `--path`, `--agent`, `--model` and `--effort` when step 1 left them to the defaults. Quote the summary with single quotes, so backticks and `$` in it stay text. When the task writes in another repository, add `--outside <absolute path> "<why>"` for each such path (`references/brief-filling.md` section 4), so the brief tells the worker where it may write. Add `--trust-repository` only when herdr asks for Git trust and the user has checked the repository; never as a retry to get past a failure.
 
 `start.py` does the whole start in one call: it checks the config, the name and the brief before anything is made, places the worktree, finalizes the brief (its closing paragraph, catching leftover placeholders and empty sections), gives the worker a tab of its own with `HERDR_PW_WORKER=<name>` (which the hooks use to tell a worker from the orchestrator) after herdr's plugins have laid out the workspace, prints the brief there so the user sees the task, starts the agent with a one-line instruction pointing to the brief, names it, and records it in `runs.json` (cleanup and resume) and `agents.json`. Workers start working at once, so starting them one by one still runs them concurrently.
 
@@ -234,7 +234,7 @@ python3 "<skill directory>/scripts/start.py" --name <name> --summary '<one-line 
 - It opens in the space step 1's rule gives the repository `DIR` is in (this session's space when `DIR` is outside git), with `HERDR_PW_WORKER=<name>`, so the hooks treat it as a worker. Never start such a session with a bare `herdr tab create`: without that variable it is taken for an orchestrator.
 - The brief: step 2 without the template's commit or branch steps. `start.py` finalizes it for a working directory, so its closing paragraph says not to commit.
 - The hooks check a worker's writes against its home, the checkout its directory is in. When `DIR` is outside git there is no home to compare with, so nothing stops its writes anywhere: its brief must say where it writes. When `DIR` is a git-ignored folder in a checkout, the hooks treat that checkout as its home.
-- Its name must differ from every recorded or running worker's: the hooks read a worker's outside paths from its briefs by name.
+- Its name must differ from every recorded or running worker's: `send.py`, `wait.py` and the report hooks find a worker by name.
 - It is not recorded in `runs.json`: it has no worktree to clean up, and this skill cannot resume it once its tab is gone. Follow it by name (steps 4 and 5) and give it more work with `send.py` (`references/deliver.md`, finalizing a follow-up file with `--workdir`). When the user asks to clean it up, close its tab: `herdr tab close "$(herdr agent get <name> | jq -r .result.agent.tab_id)"`.
 
 ## Never
