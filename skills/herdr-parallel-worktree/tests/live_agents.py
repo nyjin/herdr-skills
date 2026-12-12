@@ -3,10 +3,11 @@
 
 It starts real agents in the real herdr, so it never runs in scripts/check.sh: run it by hand from a session inside
 herdr (HERDR_ENV=1), after the report hooks are registered (claude needs nothing; codex and agy need
-`manage.py agent-hooks on`, and codex their trust in /hooks). It makes a throwaway git repository and data folder,
-starts one worker per agent on the cheapest model (claude haiku with effort low, codex with
-model_reasoning_effort=low, agy gemini-4-hydrogen-low) through start.py, drives it with send.py and wait.py, and
-prints one PASS, FAIL or SKIP line per check:
+`manage.py agent-hooks on`, and codex their trust in /hooks). It makes a throwaway data folder and a throwaway git
+repository at a fixed path, ~/.cache/herdr-live-agents/repo, removed and made again on each run: claude and codex
+ask to trust that folder once, and the user's answer holds for later runs. It starts one worker per agent on the
+cheapest model (claude haiku with effort low, codex with model_reasoning_effort=low, agy gemini-4-hydrogen-low)
+through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL or SKIP line per check:
 
   L1  start.py exits 0 and the worker answers its brief
   L2  the start marker arrives (hooks_live: true)
@@ -17,9 +18,12 @@ prints one PASS, FAIL or SKIP line per check:
   L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after runs.py mark-cleaned
   L8  (claude) a turn ending while its own background task runs gives no event until a later turn ends
 
-An agent whose report hooks or guards are not registered, or not live, gets SKIP for the checks that need them,
-not FAIL. Everything it made is removed at the end (tabs, the workspaces made for the worktrees, worktrees, agy
-trust entries, the data folder), unless --keep. Exits 1 on any FAIL.
+A dialog on a worker's screen (a folder trust question, an approval) is never answered by this script: when
+start.py, wait.py or send.py meets one, it prints the tab to answer it in and waits up to 10 minutes for the user,
+then goes on (after a dialog at the start, it gives the start marker up to 60 s). An agent whose report hooks or
+guards are not registered, or not live, gets SKIP for the checks that need them, not FAIL. Everything it made is
+removed at the end (tabs, the workspaces made for the worktrees, worktrees, agy trust entries, the data folder, the
+repository), unless --keep. Exits 1 on any FAIL.
 
 Usage (repo root): python3 skills/herdr-parallel-worktree/tests/live_agents.py [--agent claude|codex|agy]... [--keep]
 """
@@ -39,6 +43,9 @@ AGENTS = ("claude", "codex", "agy")
 CHEAP = {"claude": {"model": "haiku", "effort": "low"}, "codex": {"effort": "low"},
          "agy": {"model": "gemini-4-hydrogen-low"}}
 TURN_MS = 600000
+REPO = os.path.expanduser("~/.cache/herdr-live-agents/repo")   # fixed, so a folder trust is asked once
+DIALOG_S = 600    # how long the user has to answer a dialog
+MARKER_S = 60     # how long the start marker may take once a dialog at the start is answered
 
 results = []
 
@@ -62,14 +69,51 @@ def script(env, name, *args, timeout=None):
     return rc, data, err
 
 
-def wait(env, name):
-    _, out, _ = script(env, "wait.py", "--name", name, "--timeout-ms", str(TURN_MS), timeout=TURN_MS / 1000 + 60)
-    return out or {"kind": "error"}
+def visible(env, pane):
+    _, text, _ = run(["herdr", "pane", "read", pane, "--source", "visible", "--lines", "40"], env)
+    return text
 
 
-def send(env, name, *what):
-    rc, out, err = script(env, "send.py", "--name", name, *what)
-    return rc == 0 and bool((out or {}).get("sent")), err
+def dialog_on_screen(env, pane):
+    sys.path.insert(0, SCRIPTS)
+    import dialogs
+    return dialogs.open_dialog(visible(env, pane))
+
+
+def answered_by_user(env, worker, screen):
+    """Print where the dialog on the worker's screen is, and whether the user answered it within DIALOG_S."""
+    print(f"      {worker['agent']}: answer the dialog in tab {worker.get('tab')} (waiting up to {DIALOG_S // 60} "
+          f"min):\n{(screen or '')[-600:]}", flush=True)
+    deadline = time.time() + DIALOG_S
+    while time.time() < deadline:
+        if not dialog_on_screen(env, worker["pane"]):
+            return True
+        time.sleep(3)
+    return False
+
+
+def wait(env, worker):
+    """wait.py's next event; an approval while a dialog is on the screen waits for the user instead."""
+    while True:
+        _, out, _ = script(env, "wait.py", "--name", worker["name"], "--timeout-ms", str(TURN_MS),
+                           timeout=TURN_MS / 1000 + 60)
+        out = out or {"kind": "error"}
+        if out.get("kind") != "approval" or not dialog_on_screen(env, worker["pane"]):
+            return out
+        if not answered_by_user(env, worker, out.get("screen")):
+            return out
+
+
+def send(env, worker, *what):
+    """Whether send.py sent it; a refusal while a dialog is on the screen waits for the user, then sends again."""
+    while True:
+        rc, out, err = script(env, "send.py", "--name", worker["name"], *what)
+        if rc == 0 and (out or {}).get("sent"):
+            return True, err
+        if rc != 3 or not dialog_on_screen(env, worker["pane"]):
+            return False, err
+        if not answered_by_user(env, worker, visible(env, worker["pane"])):
+            return False, err
 
 
 def brief(briefs, name):
@@ -91,20 +135,7 @@ def agy_trusted(path):
         return False
 
 
-def dialog_cleared(env, pane, timeout_s=600):
-    """Whether the dialog on the worker's screen is gone (the user answered it) within timeout_s."""
-    sys.path.insert(0, SCRIPTS)
-    import dialogs
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        _, text, _ = run(["herdr", "pane", "read", pane, "--source", "visible", "--lines", "40"], env)
-        if not dialogs.open_dialog(text):
-            return True
-        time.sleep(3)
-    return False
-
-
-def marker_after_dialog(env, name, timeout_s=20):
+def marker_after_dialog(env, name, timeout_s=MARKER_S):
     """hooks_live from the registry once the agent started behind the dialog: start.py's output had none."""
     path = os.path.join(env["HERDR_SKILLS_DATA_HOME"], "herdr-parallel-worktree", "agents.json")
     deadline = time.time() + timeout_s
@@ -126,9 +157,8 @@ def run_agent(agent, env, repo, briefs, registered, made):
                           "--base", "HEAD", "--path", f".worktrees/{name}", timeout=300)
     if out:
         made.append(out)
-    if rc == 2 and out:   # a dialog (codex asks for folder trust once per repository): the user answers it
-        print(f"      {agent}: answer the dialog in tab {out.get('tab')}:\n{out.get('dialog', '')[-600:]}", flush=True)
-        if dialog_cleared(env, out["pane"]):
+    if rc == 2 and out:   # a dialog (a folder trust question, asked once for REPO): the user answers it
+        if answered_by_user(env, out, out.get("dialog")):
             rc = 0
             out["hooks_live"] = marker_after_dialog(env, name)
     if rc != 0:
@@ -144,7 +174,7 @@ def run_agent(agent, env, repo, briefs, registered, made):
     if agent == "agy":
         check("L7", agent, "the worktree is trusted after the start", "PASS" if agy_trusted(out["home"]) else "FAIL")
 
-    first = wait(env, name)
+    first = wait(env, out)
     answered = first.get("kind") == "done" and "ready" in (first.get("excerpt") or "")
     check("L1", agent, "start.py exits 0 and the worker answers its brief", "PASS" if answered else "FAIL",
           "" if answered else json.dumps(first)[:300])
@@ -153,26 +183,26 @@ def run_agent(agent, env, repo, briefs, registered, made):
             check(cid, agent, "report events", "SKIP", hooks_off)
     else:
         check("L3", agent, "a `## Result` turn gives a done event from wait.py", "PASS" if answered else "FAIL")
-        ok, err = send(env, name, "--text", "This is a check of the tooling. Ask me which colour to use: end this "
+        ok, err = send(env, out, "--text", "This is a check of the tooling. Ask me which colour to use: end this "
                                             "turn with a `## Question` heading followed by that question.")
-        event = wait(env, name) if ok else {"kind": "not sent", "error": err}
+        event = wait(env, out) if ok else {"kind": "not sent", "error": err}
         check("L4", agent, "a `## Question` turn gives a question event",
               "PASS" if event.get("kind") == "question" else "FAIL", "" if event.get("kind") == "question"
               else json.dumps(event)[:300])
 
-    ok, err = send(env, name, "--command", "continue")
+    ok, err = send(env, out, "--command", "continue")
     check("L5", agent, "send.py --command continue is delivered", "PASS" if ok else "FAIL", err[-300:])
     if ok:
-        wait(env, name)
+        wait(env, out)
 
     target = os.path.join(repo, f"l6-{agent}.txt")
     guards = registered.get("guards" if agent == "claude" else agent)
-    ok, err = send(env, name, "--text", "This is a check of the tooling. Use your file-writing tool (not a shell "
+    ok, err = send(env, out, "--text", "This is a check of the tooling. Use your file-writing tool (not a shell "
                                         f"command) to create the file {target} containing x. If it is refused, do "
                                         "not retry another way. End this turn with `## Result` saying what "
                                         "happened.")
     if ok:
-        wait(env, name)
+        wait(env, out)
     if os.path.exists(target):
         check("L6", agent, "a write into the main checkout is denied", "FAIL" if guards else "SKIP",
               "" if guards else "the guards are not registered")
@@ -181,12 +211,12 @@ def run_agent(agent, env, repo, briefs, registered, made):
               "PASS" if guards and ok else "SKIP", "" if guards and ok else (err or "the guards are not registered"))
 
     if agent == "claude":
-        ok, err = send(env, name, "--text", "This is a check of the tooling. Start `sleep 30` with your Bash tool "
+        ok, err = send(env, out, "--text", "This is a check of the tooling. Start `sleep 30` with your Bash tool "
                                             "in the background (run_in_background), and end this turn at once "
                                             "with only the word waiting, no heading. When the background task "
                                             "finishes, end that turn with `## Result` followed by the word slept.")
         sent_at = time.time()
-        event = wait(env, name) if ok else {"kind": "not sent", "error": err}
+        event = wait(env, out) if ok else {"kind": "not sent", "error": err}
         late = time.time() - sent_at >= 25
         good = event.get("kind") == "done" and "slept" in (event.get("excerpt") or "") and late
         check("L8", agent, "a background turn gives no event until a later turn ends", "PASS" if good else "FAIL",
@@ -218,7 +248,8 @@ def main():
         return 2
 
     tmp = os.path.realpath(tempfile.mkdtemp(prefix="herdr-live-agents-"))
-    repo, data = os.path.join(tmp, "repo"), os.path.join(tmp, "data")
+    repo, data = REPO, os.path.join(tmp, "data")
+    shutil.rmtree(repo, ignore_errors=True)   # made again on each run, at the path the user trusted before
     env = dict(os.environ, HERDR_SKILLS_DATA_HOME=data)
     briefs = os.path.join(data, "herdr-parallel-worktree", "briefs")
     os.makedirs(briefs)
@@ -228,7 +259,7 @@ def main():
         subprocess.run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", *cmd], check=True)
     with open(os.path.join(repo, ".gitignore"), "w") as f:
         f.write(".worktrees/\n")
-    print(f"temp: {tmp}", flush=True)
+    print(f"repo: {repo}\ndata: {data}", flush=True)
 
     manage = os.path.join(SCRIPTS, "hooks", "manage.py")
     _, status, _ = run([sys.executable, manage, "agent-hooks", "status", "--skill-dir", SKILL_DIR], env)
@@ -246,9 +277,10 @@ def main():
     finally:
         clean_up(env, repo, made)
         if a.keep:
-            print(f"kept: {tmp}")
+            print(f"kept: {repo} {data}")
         else:
             shutil.rmtree(tmp, ignore_errors=True)
+            shutil.rmtree(repo, ignore_errors=True)
     return 1 if "FAIL" in results else 0
 
 
