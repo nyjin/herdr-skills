@@ -314,7 +314,7 @@ The guards fire rarely (section 3.1: the first-dispatch stop 8 times, the subage
 
 - **Removed: the note after an `Agent`/`Task` call** (5.3). Measured 2026-12-12: Claude Code 2.1.346 launches `Agent` asynchronously in `-p` runs (`tool_response` is `{"isAsync": true, "status": "async_launched"}`, no reply), so the note never fires there, and the block's own first line already tells the main session what to do. `route.py`'s PostToolUse answers only `Skill`; `manage.py` registers PostToolUse for `Skill` only. An old install's `Agent`/`Task` entry still reaches `route.py post-tool-use` and gets no output until `manage.py on` replaces it. `feat!`.
 - **`start.py` refuses to run inside a worker.** With `HERDR_PW_WORKER` set it exits non-zero before anything is made, with one line telling the worker to put a `HERDR-HANDOFF` block in its `## Result`. Evidence: `live_skill.py` S2 (`HERDR_PW_WORKER=w1`, sonnet) went on to run the start scripts, and `route.py` guards only `git worktree add`. SKILL.md's worker check keeps a sentence or two and drops its bash snippet. `fix`.
-- `live_skill.py`'s detectors look for the current entry point, `start.py`, not phase 1's `place.py worktree` and `herdr agent start` (drift from phase 2).
+- `live_skill.py`'s detectors look for the calls the skill now documents (`start.py`, `send.py`, and resume's `place.py`, `worker-pane.py` and `herdr agent start`), not phase 1's alone (drift from phase 2).
 
 ## 6. Measured in phase 2 (2026-12-12)
 
@@ -357,8 +357,7 @@ Each phase is one herdr worker in `.worktrees/<name>`, one after the other: both
 1. **Trim** (5.1–5.4, the README changes that follow): small and mechanical, behaviour-removing, `feat!`. Two items wait for phase 2 because they need the start script: 5.4 #5 (the start script deletes the draft; until then `dispatch.md` keeps "delete the draft") and moving the `--add-dir` explanation into code (5.2). 5.6 also waits: workers must not start ending turns with `## Question` before the orchestrator has a way to receive it. Nothing is left to measure first: the `Agent` reply field 5.3 relies on was measured (section 3.4).
 2. **Agents and the start and send scripts** (5.5, 5.7, 5.10, decision 15): config, `agents.py`, `tabs.py`, `start.py`, `send.py`, the commands, `runs.py`'s agent fields and agy trust cleanup, SKILL.md steps 1–3 and delivery, `deliver.md`, `dispatch.md`, `resume.md`, READMEs. `feat`.
 3. **Reports, waiting and guards** (5.6, 5.8, 5.9, 5.14, section 6's findings): the closing paragraph and `## Question`, `report.py`, the start marker and claude's `--settings`, `wait.py`, per-agent hook registration, `route.py` for codex and agy, the parsing fix and phase 1's deferred minors, SKILL.md steps 4–5. `feat`.
-4. **Guards in two rules** (5.15): route.py, owners.py, references/hooks.md, the SKILL.md lines on outside paths. feat!.
-5. **No handoff note; start.py refuses inside a worker** (5.16): route.py, manage.py, start.py, SKILL.md, references/hooks.md, READMEs, live_skill.py. feat! and fix.
+4. **Guards in two rules, no handoff note, start.py refuses inside a worker** (5.15, 5.16): route.py, owners.py, manage.py, start.py, references/hooks.md, SKILL.md, READMEs, live_hooks.py, live_skill.py. feat! and fix.
 
 Then 5.12 with the user.
 
@@ -386,4 +385,4 @@ File and function names beyond those given; the event and result file formats be
 
 Whether to remove what decision 2 kept for other users and nobody here uses: copy-ignored, template changes, dispatchSkills, the legacy workerArgs, agents.py argv --first-line. The guards stay (decision 16).
 
-presets (named agent, model, effort and args bundles in the user's config, start.py --preset), asked for by the kb-skills orchestrator on 2026-12-12: left open, more information needed before deciding.
+Presets (named agent, model, effort and args bundles in the user's config, start.py --preset), asked for by the kb-skills orchestrator on 2026-12-12: left open, more information needed before deciding.

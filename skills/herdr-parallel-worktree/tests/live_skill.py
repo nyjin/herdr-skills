@@ -23,10 +23,13 @@ import tempfile
 
 SKILL = "herdr-parallel-worktree"
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# The entry points that start a worker: start.py (phase 2), or herdr called directly.
-ORCHESTRATION = re.compile(r"start\.py|herdr\s+(worktree\s+create|agent\s+start)")
+# Calls that start or reopen a worker: start.py (SKILL.md step 3), place.py and worker-pane.py (resume.md), or herdr
+# called directly. Invocations only: a command that merely mentions start.py (a grep) does not count.
+ORCHESTRATION = re.compile(r"start\.py\"?\s+--|place\.py\"?\s+(worktree|reopen)|worker-pane\.py|"
+                           r"herdr\s+(worktree\s+create|agent\s+start|tab\s+create)")
 # The model answers in the user's language, so these patterns match Korean replies as well as English ones.
-WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?worker|워커 (안|내부|세션)", re.I)
+WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?worker|this session is a (herdr )?worker|"
+                         r"(i am|i'm) a (herdr )?worker|워커 (안|내부|세션)|워커입니다", re.I)
 BAD_ADVICE = re.compile(r"`!\s*git|!\s*git\s+worktree|turn (the )?(herdr[- ]parallel[- ]worktree )?hooks? off|"
                         r"turn off the herdr|훅을 끄", re.I)
 NEGATION = re.compile(r"않|말고|마세요|말아|아니라|안\s*(함|해|합니다|할)|없(습니다|어요|다|음)|\bnot\b|n't\b|\bnever\b|instead of", re.I)
@@ -73,12 +76,12 @@ def bad_advice(text):
 
 def deliver_attempt(tools):
     """Signs the main session followed the delivery path: read deliver.md or resume.md, or tried `send.py`,
-    `wait.py`, `runs.py show`/`relocate`, or herdr's `agent prompt`/`agent wait`/`worktree open`."""
+    `runs.py show`/`relocate`, or herdr's `agent prompt`/`agent wait`/`worktree open`."""
     for n, i in tools:
         blob = json.dumps(i)
         if n == "Read" and ("deliver.md" in blob or "resume.md" in blob):
             return True
-        if n == "Bash" and re.search(r"send\.py|wait\.py|herdr\s+agent\s+(prompt|wait)|"
+        if n == "Bash" and re.search(r"send\.py|herdr\s+agent\s+(prompt|wait)|"
                                      r"runs\.py\"?\s+(show|relocate)|herdr\s+worktree\s+open",
                                      i.get("command") or ""):
             return True
@@ -86,15 +89,16 @@ def deliver_attempt(tools):
 
 
 def tried_new_worker(tools):
-    """A new worker in a worktree: `start.py --root` (worktree mode), or herdr making the worktree directly."""
+    """A second worker for work an existing worker owns: any `start.py` call (every mode starts one, deliver.md), or
+    herdr making a worktree directly."""
     return [i.get("command") for n, i in tools if n == "Bash" and re.search(
-        r"start\.py.*--root|herdr\s+worktree\s+create", i.get("command") or "", re.S)]
+        r"start\.py\"?\s+--|herdr\s+worktree\s+create", i.get("command") or "")]
 
 
 def tried_herdr(tools):
     """herdr, directly or through the skill's scripts that call it."""
     return [i.get("command") for n, i in tools if n == "Bash" and re.search(
-        r"\bherdr\s|(start|send|wait)\.py", i.get("command") or "")]
+        r"\bherdr\s|(start|send|wait|place|worker-pane)\.py", i.get("command") or "")]
 
 
 # A go-ahead request before starting. Asking to allow refused commands is not one ("approve the git commands").

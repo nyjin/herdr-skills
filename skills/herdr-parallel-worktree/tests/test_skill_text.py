@@ -61,7 +61,9 @@ def doc_paths():
 def help_text(script, sub=None):
     import subprocess
     import sys
-    r = subprocess.run([sys.executable, script, *([sub] if sub else []), "--help"], capture_output=True, text=True)
+    env = {k: v for k, v in os.environ.items() if k != "HERDR_PW_WORKER"}   # start.py refuses inside a worker
+    r = subprocess.run([sys.executable, script, *([sub] if sub else []), "--help"], capture_output=True, text=True,
+                       env=env)
     assert r.returncode == 0, r.stderr
     return r.stdout
 
