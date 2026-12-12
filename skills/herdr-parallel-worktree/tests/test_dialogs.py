@@ -52,6 +52,24 @@ class DialogsTest(unittest.TestCase):
         screen = " Saying yes trusts that whole repository.\n\n ❯ No, exit\n   Yes, I trust this folder\n"
         self.assertEqual(dialogs.open_dialog(screen), "❯ No, exit")
 
+    def test_dialog_shapes(self):
+        # a question that starts with a choice word, right above its options
+        self.assertEqual(dialogs.open_dialog("Allow calling this tool?\n> Yes, allow once\n  No\n"),
+                         "Allow calling this tool?")
+        self.assertEqual(dialogs.open_dialog("  Trust this folder? Codex can read files here.\n› 1. Trust and continue\n"
+                                             "  2. Back to Agent Command Center\n  enter continue · esc back\n"),
+                         "Trust this folder? Codex can read files here.")
+        # approval titles worded otherwise
+        self.assertEqual(dialogs.open_dialog("Would you like to make the following edits?\n› 1. Yes, proceed\n"
+                                             "  2. No, and tell Codex what to do differently\n"),
+                         "Would you like to make the following edits?")
+        self.assertEqual(dialogs.open_dialog("Run this command?\n> Yes\n  No\n"), "Run this command?")
+        # options too long for the screen go on in the next line
+        wrapped = (" Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for rm commands in\n"
+                   "      /tmp/probe/worktree\n   3. No, and tell Claude what to do\n      differently (esc)\n\n"
+                   " Esc to cancel\n")
+        self.assertEqual(dialogs.open_dialog(wrapped), "Do you want to proceed?")
+
     def test_not_dialogs(self):
         # a prompt's words in the brief or a diff, with no choices under them
         self.assertIsNone(dialogs.open_dialog("Commit your work. Do not push or open a pull request.\n$ "))
@@ -64,6 +82,9 @@ class DialogsTest(unittest.TestCase):
         # a dialog's text the worker printed, with the agent's input line and status under it
         self.assertIsNone(dialogs.open_dialog("  Trust this folder?\n  › 1. Trust and continue\n  2. Back\n"
                                               "› Ask Codex to do anything\n  GPT low · /tmp/w\n"))
+        # a dialog's text in claude's reply, right above its empty input line
+        self.assertIsNone(dialogs.open_dialog("⏺ Do you want to proceed?\n  ❯ 1. Yes\n    2. No\n❯ \n"
+                                              "  ⏵⏵ auto mode on\n"))
         # a footer line that reads like a choice does not hide the dialog above it
         self.assertEqual(dialogs.open_dialog("Do you want to proceed?\n❯ 1. Yes\n  2. No\nNo sandbox\n"),
                          "Do you want to proceed?")

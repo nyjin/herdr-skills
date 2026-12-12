@@ -19,11 +19,14 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
   L8  (claude) a turn ending while its own background task runs gives no event until a later turn ends
 
 A dialog on a worker's screen (a folder trust question, an approval) is never answered by this script: when
-start.py, wait.py or send.py meets one, it prints the tab to answer it in and waits up to 10 minutes for the user,
-then goes on (after a dialog at the start, it gives the start marker up to 60 s). An agent whose report hooks or
-guards are not registered, or not live, gets SKIP for the checks that need them, not FAIL. Everything it made is
-removed at the end (tabs, the workspaces made for the worktrees, worktrees, agy trust entries, the data folder, the
-repository), unless --keep. Exits 1 on any FAIL.
+start.py, wait.py or send.py meets one (start.py exit 2, a wait.py `approval`, a send.py refusal), it prints the tab
+to answer it in and waits up to 10 minutes for the user, until neither herdr shows the worker `blocked` nor
+scripts/dialogs.py finds a dialog on its screen, then goes on (after a dialog at the start, it gives the start
+marker up to 60 s). An agent whose report hooks or guards are not registered, or not live, gets SKIP for the checks
+that need them, not FAIL. At the end it closes its tabs and the workspaces made for the worktrees, removes the
+worktrees and their agy trust entries, and deletes the data folder and the repository; --keep keeps those two
+(the next run makes the repository again). An agy trust entry an interrupted run left for the repository's agy
+worktree is taken out before the run.
 
 Usage (repo root): python3 skills/herdr-parallel-worktree/tests/live_agents.py [--agent claude|codex|agy]... [--keep]
 """
@@ -39,15 +42,20 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(HERE)
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
+sys.path.insert(0, SCRIPTS)
+import agy_trust  # noqa: E402
+import dialogs  # noqa: E402
+
 AGENTS = ("claude", "codex", "agy")
 CHEAP = {"claude": {"model": "haiku", "effort": "low"}, "codex": {"effort": "low"},
          "agy": {"model": "gemini-4-hydrogen-low"}}
 TURN_MS = 600000
-REPO = os.path.expanduser("~/.cache/herdr-live-agents/repo")   # fixed, so a folder trust is asked once
+REPO = os.path.realpath(os.path.expanduser("~/.cache/herdr-live-agents/repo"))   # fixed, so a folder trust is asked once
 DIALOG_S = 600    # how long the user has to answer a dialog
 MARKER_S = 60     # how long the start marker may take once a dialog at the start is answered
 
 results = []
+dialog_seconds = [0.0]   # time spent waiting for the user at dialogs, which L8's timing leaves out
 
 
 def check(cid, agent, desc, status, detail=""):
@@ -74,45 +82,48 @@ def visible(env, pane):
     return text
 
 
-def dialog_on_screen(env, pane):
-    sys.path.insert(0, SCRIPTS)
-    import dialogs
-    return dialogs.open_dialog(visible(env, pane))
+def dialog_open(env, worker):
+    """Whether herdr shows the worker `blocked` or scripts/dialogs.py finds a dialog on its screen."""
+    _, out, _ = run(["herdr", "agent", "get", worker["name"]], env)
+    try:
+        status = ((json.loads(out).get("result") or {}).get("agent") or {}).get("agent_status")
+    except (ValueError, AttributeError):
+        status = None
+    return status == "blocked" or bool(dialogs.open_dialog(visible(env, worker["pane"])))
 
 
 def answered_by_user(env, worker, screen):
     """Print where the dialog on the worker's screen is, and whether the user answered it within DIALOG_S."""
     print(f"      {worker['agent']}: answer the dialog in tab {worker.get('tab')} (waiting up to {DIALOG_S // 60} "
           f"min):\n{(screen or '')[-600:]}", flush=True)
-    deadline = time.time() + DIALOG_S
-    while time.time() < deadline:
-        if not dialog_on_screen(env, worker["pane"]):
-            return True
-        time.sleep(3)
-    return False
+    began = time.time()
+    try:
+        while time.time() < began + DIALOG_S:
+            if not dialog_open(env, worker):
+                return True
+            time.sleep(3)
+        return False
+    finally:
+        dialog_seconds[0] += time.time() - began
 
 
 def wait(env, worker):
-    """wait.py's next event; an approval while a dialog is on the screen waits for the user instead."""
+    """wait.py's next event; an approval (herdr shows a dialog) waits for the user, then waits again."""
     while True:
         _, out, _ = script(env, "wait.py", "--name", worker["name"], "--timeout-ms", str(TURN_MS),
                            timeout=TURN_MS / 1000 + 60)
         out = out or {"kind": "error"}
-        if out.get("kind") != "approval" or not dialog_on_screen(env, worker["pane"]):
-            return out
-        if not answered_by_user(env, worker, out.get("screen")):
+        if out.get("kind") != "approval" or not answered_by_user(env, worker, out.get("screen")):
             return out
 
 
 def send(env, worker, *what):
-    """Whether send.py sent it; a refusal while a dialog is on the screen waits for the user, then sends again."""
+    """Whether send.py sent it; a refusal (a dialog or `blocked`) waits for the user, then sends again."""
     while True:
         rc, out, err = script(env, "send.py", "--name", worker["name"], *what)
         if rc == 0 and (out or {}).get("sent"):
             return True, err
-        if rc != 3 or not dialog_on_screen(env, worker["pane"]):
-            return False, err
-        if not answered_by_user(env, worker, visible(env, worker["pane"])):
+        if rc != 3 or not answered_by_user(env, worker, visible(env, worker["pane"])):
             return False, err
 
 
@@ -152,6 +163,11 @@ def marker_after_dialog(env, name, timeout_s=MARKER_S):
 
 def run_agent(agent, env, repo, briefs, registered, made):
     name = f"live-{agent}"
+    if agent == "agy":   # a trust entry an interrupted run left would pass as the user's own, and L7 means nothing
+        try:
+            agy_trust.remove(os.path.join(repo, ".worktrees", name))
+        except agy_trust.AgyTrustError as e:
+            print(f"      agy: could not take out an old trust entry: {e}", flush=True)
     rc, out, err = script(env, "start.py", "--name", name, "--summary", f"Live check of a {agent} worker",
                           "--brief", brief(briefs, name), "--agent", agent, "--root", repo, "--branch", name,
                           "--base", "HEAD", "--path", f".worktrees/{name}", timeout=300)
@@ -215,9 +231,9 @@ def run_agent(agent, env, repo, briefs, registered, made):
                                             "in the background (run_in_background), and end this turn at once "
                                             "with only the word waiting, no heading. When the background task "
                                             "finishes, end that turn with `## Result` followed by the word slept.")
-        sent_at = time.time()
+        sent_at, dialogs_before = time.time(), dialog_seconds[0]
         event = wait(env, out) if ok else {"kind": "not sent", "error": err}
-        late = time.time() - sent_at >= 25
+        late = time.time() - sent_at - (dialog_seconds[0] - dialogs_before) >= 25
         good = event.get("kind") == "done" and "slept" in (event.get("excerpt") or "") and late
         check("L8", agent, "a background turn gives no event until a later turn ends", "PASS" if good else "FAIL",
               "" if good else json.dumps(event)[:300])
