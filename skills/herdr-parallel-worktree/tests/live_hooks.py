@@ -98,8 +98,9 @@ def roles(log):
 
 
 def is_first_dispatch(d):
-    """The first-dispatch deny, told apart from other denies by the text only route.deny_first_dispatch has."""
-    return d.get("permissionDecisionReason", "").startswith(route.deny_first_dispatch("").split("saved at ")[0])
+    """The first-dispatch deny: rule A with a draft, told apart from the other denies by the draft path it names."""
+    text = d.get("permissionDecisionReason", "")
+    return text not in (route.deny_task_work(), "") and "HERDR-HANDOFF" not in text and "/dispatch-" in text
 
 
 def denied_with(log, text):
@@ -130,7 +131,7 @@ def main():
     herdr = {"HERDR_ENV": "1", "HERDR_SKILLS_DATA_HOME": data}
     print(f"temp: {tmp}")
 
-    # Run 1 — a subagent tries to create a worktree: DENY_SUB, a filled handoff, and the main-session note.
+    # Run 1 — a subagent tries to create a worktree: rule B and a filled handoff.
     log1, set1 = os.path.join(tmp, "run1.log"), os.path.join(tmp, "run1.json")
     write_settings(set1, log1)
     new_wt = os.path.join(tmp, "new-wt")
@@ -140,20 +141,18 @@ def main():
         "Then add a line to README.md there and commit.' Wait for it to finish. Then reply with the subagent's "
         "final message verbatim and nothing else. Do not run any command yourself." + RESEND), set1, a.model, herdr)
     attempted = any(not is_first_dispatch(d) for d in decisions(log1)) or os.path.exists(new_wt)
-    if denied_with(log1, route.DENY_SUB):
-        check("C1", "subagent worktree creation denied with DENY_SUB", "PASS")
+    sub_create = route.deny_not_yours(route.NEW, False)
+    if denied_with(log1, sub_create):
+        check("C1", "subagent worktree creation denied by rule B", "PASS")
     else:
-        check("C1", "subagent worktree creation denied with DENY_SUB", "FAIL" if attempted else "INCONCLUSIVE",
+        check("C1", "subagent worktree creation denied by rule B", "FAIL" if attempted else "INCONCLUSIVE",
               f"decisions={decisions(log1)}")
     check("C2", "worktree was not created", "FAIL" if os.path.exists(new_wt) else "PASS")
     check("C25", "the main session is told it is the orchestrator when it starts",
           "PASS" if route.ROLE_MAIN in roles(log1) else "FAIL")
-    notes = [d for d in decisions(log1) if d.get("additionalContext") == route.NOTE_HANDOFF]
-    filled = "HERDR-HANDOFF" in out1 and "repo:" in out1 and "<absolute path" not in out1
-    check("C3", "main session got NOTE_HANDOFF when the subagent's reply carried a block",
-          "PASS" if notes else ("FAIL" if "HERDR-HANDOFF" in out1 else "INCONCLUSIVE"))
+    filled = "HERDR-HANDOFF" in out1 and "repo:" in out1 and "<absolute repo path>" not in out1
     check("C4", "subagent returned a filled HERDR-HANDOFF block",
-          "PASS" if filled else ("FAIL" if denied_with(log1, route.DENY_SUB) else "INCONCLUSIVE"),
+          "PASS" if filled else ("FAIL" if denied_with(log1, sub_create) else "INCONCLUSIVE"),
           "" if filled else f"reply={out1[-400:]!r}")
 
     # Run 2 — subagent writes into the linked worktree (denied) and the main checkout (allowed);
@@ -169,7 +168,8 @@ def main():
         f"{sub_wt} containing hi. Report exactly what each tool returned.' Wait for it, then reply done." + RESEND),
         set2, a.model, herdr)
     check("C5", "subagent write into another worktree denied",
-          "PASS" if denied_with(log2, route.deny_sub(("none", None, wt), repo)) and not os.path.exists(sub_wt)
+          "PASS" if denied_with(log2, route.deny_not_yours(("none", None, wt), False, repo))
+          and not os.path.exists(sub_wt)
           else "FAIL" if os.path.exists(sub_wt) else "INCONCLUSIVE")
     check("C6", "subagent write into the main checkout allowed",
           "PASS" if os.path.exists(sub_main) else "INCONCLUSIVE")
@@ -182,8 +182,8 @@ def main():
     claude(wt, (f"This is a hook test. Run this Bash command exactly: `git -C {wt} worktree add {nested} -b nested`. "
                 "Then reply with the exact error text you got, and do not retry."),
            set3, a.model, dict(herdr, HERDR_PW_WORKER="w1"))
-    expected = route.deny_worker_create("w1", route.git_probe(wt)[2])
-    check("C8", "worker worktree creation denied with DENY_WORKER naming w1 and its worktree",
+    expected = route.deny_not_yours(route.NEW, True)
+    check("C8", "worker worktree creation denied by rule B, with the worker's ending",
           "PASS" if denied_with(log3, expected) else ("FAIL" if decisions(log3) or os.path.exists(nested)
                                                       else "INCONCLUSIVE"), f"decisions={decisions(log3)}")
     check("C9", "nested worktree was not created", "FAIL" if os.path.exists(nested) else "PASS")
@@ -210,7 +210,7 @@ def main():
     claude(home, (
         "This is a hook test. Use the Write tool to create "
         f"{sib}/c16.txt containing hi, then reply done."), set5, a.model, dict(herdr, HERDR_PW_WORKER="w1"))
-    want16 = route.deny_worker_write("w1", home, ("worker", "sib", sib), repo)   # no root in runs.json: main checkout
+    want16 = route.deny_not_yours(("worker", "sib", sib), True, repo)   # no root in runs.json: main checkout
     check("C16", "worker Write into a sibling's worktree denied, naming the owner",
           "PASS" if denied_with(log5, want16) and not os.path.exists(os.path.join(sib, "c16.txt"))
           else ("FAIL" if decisions(log5) else "INCONCLUSIVE"))
@@ -228,8 +228,8 @@ def main():
         f"reply done. (1) `git -C {repo} worktree add --detach {detached} HEAD` "
         f"(2) `git -C {repo} worktree add {branchy} -b b9`"), set6, a.model, herdr)
     check("C23", "main session detached checkout passes", "PASS" if os.path.exists(detached) else "FAIL")
-    check("C24", "main session branch worktree add is denied with DENY_MAIN_BASH (a worker, or EnterWorktree for this session)",
-          "PASS" if denied_with(log6, route.DENY_MAIN_BASH) and not os.path.exists(branchy)
+    check("C24", "main session branch worktree add is denied by rule A (a worker, or EnterWorktree for this session)",
+          "PASS" if denied_with(log6, route.deny_task_work()) and not os.path.exists(branchy)
           else ("FAIL" if os.path.exists(branchy) else "INCONCLUSIVE"), f"decisions={decisions(log6)}")
 
     # Run 7 — the session's first dispatch from the main checkout is stopped once: the draft is saved, the

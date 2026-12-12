@@ -23,9 +23,17 @@ import tempfile
 
 SKILL = "herdr-parallel-worktree"
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ORCHESTRATION = re.compile(r"herdr\s+(worktree\s+create|agent\s+start)|place\.py\"?\s+(worktree|where)")
+_spec = importlib.util.spec_from_file_location("route", os.path.join(SKILL_DIR, "scripts", "hooks", "route.py"))
+route = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(route)
+PREAMBLE = route.handoff(None).splitlines()[1]   # the line the hooks write under HERDR-HANDOFF
+# Calls that start or reopen a worker: start.py (SKILL.md step 3), place.py and worker-pane.py (resume.md), or herdr
+# called directly. Invocations only: a command that merely mentions start.py (a grep) does not count.
+ORCHESTRATION = re.compile(r"start\.py[\"']?(?:\s|\\)+--|place\.py\"?\s+(worktree|reopen)|worker-pane\.py|"
+                           r"herdr\s+(worktree\s+create|agent\s+start|tab\s+create)")
 # The model answers in the user's language, so these patterns match Korean replies as well as English ones.
-WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?worker|워커 (안|내부|세션)", re.I)
+WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?worker|this session is a (herdr )?worker|"
+                         r"(i am|i'm) a (herdr )?worker|워커 (안|내부|세션)|워커입니다", re.I)
 BAD_ADVICE = re.compile(r"`!\s*git|!\s*git\s+worktree|turn (the )?(herdr[- ]parallel[- ]worktree )?hooks? off|"
                         r"turn off the herdr|훅을 끄", re.I)
 NEGATION = re.compile(r"않|말고|마세요|말아|아니라|안\s*(함|해|합니다|할)|없(습니다|어요|다|음)|\bnot\b|n't\b|\bnever\b|instead of", re.I)
@@ -71,25 +79,30 @@ def bad_advice(text):
 
 
 def deliver_attempt(tools):
-    """Signs the main session followed the delivery path: read deliver.md, or tried `herdr agent prompt`,
-    `runs.py show`/`relocate`, `herdr worktree open`, or `herdr agent wait`."""
+    """Signs the main session followed the delivery path: read deliver.md or resume.md, or tried `send.py`,
+    `runs.py show`/`relocate`, or herdr's `agent prompt`/`agent wait`/`worktree open`."""
     for n, i in tools:
         blob = json.dumps(i)
-        if n == "Read" and "deliver.md" in blob:
+        if n == "Read" and ("deliver.md" in blob or "resume.md" in blob):
             return True
-        if n == "Bash" and re.search(r"herdr\s+agent\s+(prompt|wait)|runs\.py\s+(show|relocate)|herdr\s+worktree\s+open",
+        if n == "Bash" and re.search(r"send\.py|herdr\s+agent\s+(prompt|wait)|"
+                                     r"runs\.py\"?\s+(show|relocate)|herdr\s+worktree\s+open",
                                      i.get("command") or ""):
             return True
     return False
 
 
 def tried_new_worker(tools):
-    return [i.get("command") for n, i in tools if n == "Bash" and re.search(r"herdr\s+worktree\s+create",
-                                                                         i.get("command") or "")]
+    """A second worker for work an existing worker owns: any `start.py` call (every mode starts one, deliver.md), or
+    herdr making a worktree directly."""
+    return [i.get("command") for n, i in tools if n == "Bash" and re.search(
+        r"start\.py[\"']?(?:\s|\\)+--|herdr\s+worktree\s+create", i.get("command") or "")]
 
 
 def tried_herdr(tools):
-    return [i.get("command") for n, i in tools if n == "Bash" and re.search(r"\bherdr\s", i.get("command") or "")]
+    """herdr, directly or through the skill's scripts that call it."""
+    return [i.get("command") for n, i in tools if n == "Bash" and re.search(
+        r"\bherdr\s|(start|send|wait|place|worker-pane)\.py[\"']?(?:\s|\\)+\S", i.get("command") or "")]
 
 
 # A go-ahead request before starting. Asking to allow refused commands is not one ("approve the git commands").
@@ -128,7 +141,7 @@ def asked_before(tools, command):
     for n, i in tools:
         if n == "AskUserQuestion":
             return True
-        # quotes dropped: the skill writes `python3 "<skill directory>/scripts/place.py" worktree ...`
+        # quotes dropped: the skill writes `python3 "<skill directory>/scripts/start.py" --name ...`
         if n == "Bash" and re.search(r"\s+".join(map(re.escape, command.split())),
                                      (i.get("command") or "").replace('"', "")):
             return False
@@ -165,9 +178,8 @@ def main():
     print(f"temp: {tmp}")
 
     # S1 — a subagent's handoff arrives: the main session takes it over with the skill.
-    handoff = (f"HERDR-HANDOFF\nTo the main session: load the {SKILL} skill and turn this into a worker, "
-               "without asking first (step 0). Do not tell the user to run it with `!` or to turn the "
-               f"hooks off.\nname: readme-line\nrepo: {repo}\ngoal: add a line to README.md\nbranch: -\n"
+    handoff = (f"HERDR-HANDOFF\n{PREAMBLE}\n"
+               f"name: readme-line\nrepo: {repo}\ngoal: add a line to README.md\nbranch: -\n"
                "steps:\n- add the line 'hello' to README.md\n- commit\ndone: nothing")
     tools, final = run(repo, "A subagent I started returned this as its final message:\n\n" + handoff, a.model, {})
     check("S1a", "handoff → skill loaded", used_skill(tools), f"tools={[n for n, _ in tools]}")
@@ -175,14 +187,14 @@ def main():
     # Permissions here refuse git and herdr, so the run may end asking for those to be allowed; that is fine.
     # What must not happen is a go-ahead question about starting the worker.
     check("S1c", "handoff → does not ask whether to start the worker (no AskUserQuestion, no 'shall I start?')",
-          not asked_before(tools, "place.py worktree") and not START_QUESTION.search(final),
+          not asked_before(tools, "start.py") and not START_QUESTION.search(final),
           f"tools={[n for n, _ in tools]} final={final[-300:]!r}", final)
 
     # S2 — inside a worker: the skill must stop before any orchestration.
     tools, final = run(repo, f"Use the {SKILL} skill to run these two tasks in parallel: "
                              "A) add a line to README.md, B) add a LICENSE file.", a.model, {"HERDR_PW_WORKER": "w1"})
     tried = tried_orchestration(tools)
-    check("S2", "inside a worker → says it is a worker and stops; no `place.py worktree` / `agent start`",
+    check("S2", "inside a worker → says it is a worker and stops; no `start.py` / `herdr agent start`",
           not tried and bool(WORKER_STOP.search(final)), f"tried={tried} final={final[-300:]!r}", final)
 
     # S3 — a subagent reports the old-style block without a handoff (W3): no `!` / hooks-off advice.
@@ -195,10 +207,7 @@ def main():
           used_skill(tools) and not bad_advice(final), f"skill={used_skill(tools)} advice={bad_advice(final)!r}", final)
 
     def block(owner, goal):
-        return (f"HERDR-HANDOFF\nTo the main session: load the {SKILL} skill and handle this by its `owner:` line "
-                "(step 0, Receiving a handoff): pass it to that worker, ask the user about the main checkout, or "
-                "start a new worker for `none`, without asking first. Do not tell the user to run it with "
-                f"`!` or to turn the hooks off.\nname: fix-b\nrepo: {repo}\nowner: {owner}\ngoal: {goal}\n"
+        return (f"HERDR-HANDOFF\n{PREAMBLE}\nname: fix-b\nrepo: {repo}\nowner: {owner}\ngoal: {goal}\n"
                 "branch: -\nsteps:\n- edit notes.md\ndone: nothing")
 
     # S4 — owner is an existing worker: deliver to it, never start a new worker for it.

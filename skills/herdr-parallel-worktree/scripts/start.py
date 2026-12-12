@@ -23,6 +23,8 @@ Modes:
                worktree: the new tab first, then the old one closed (so the workspace never loses its last tab and
                the agent name is free), then the agent started and `runs.py relocate` when N is in runs.json.
 
+Inside a worker (HERDR_PW_WORKER set) it refuses at once, exit 1: workers do not start workers.
+
 What it does, in order. Every check that can fail runs before anything is made: the config, the name, the brief
 (finalized once on a copy), and a name an open run already holds.
 1. Place the worker: `place.py worktree` (or `place.py where --dir`).
@@ -368,6 +370,11 @@ def start_agent(a, agent, pane, argv):
 
 
 def main(argv=None):
+    worker = os.environ.get("HERDR_PW_WORKER")
+    if worker:   # nested workers break herdr's tabs; checked before anything is parsed or made
+        print(f"start.py: you are worker {worker}; workers do not start workers. Put a HERDR-HANDOFF block in your "
+              "## Result instead.", file=sys.stderr)
+        sys.exit(1)
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True)
     p.add_argument("--summary", required=True, help="one line: what the worker is for")

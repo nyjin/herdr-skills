@@ -45,7 +45,6 @@ class NoPauseTest(unittest.TestCase):
         self.assertIn("**Do not ask before starting.**", text)
         self.assertIn("- Ask the user anything before the workers start", text)
         self.assertIn("report in one message", text)
-        self.assertIn("Template: default (say \"change the brief template\" to customize)", text)
 
     def test_step_5_routes_handoffs_without_asking(self):
         step5 = section(read(SKILL_MD), "5. Collect results")

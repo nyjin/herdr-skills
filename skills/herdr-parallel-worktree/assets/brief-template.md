@@ -1,7 +1,7 @@
 <!--
 Default worker brief template for herdr-parallel-worktree.
 
-- Copy this file and change section titles, order and guidance as you like. For locations and precedence, see the skill's references/brief-filling.md.
+- How to fill it: the skill's references/brief-filling.md.
 - Guidance written as HTML comments is for filling only and is stripped from the final brief.
 - Reserved placeholders: {{name}} {{summary}}
 - The closing paragraph (commit, result report, no push) is always appended by the skill. Do not write it here.

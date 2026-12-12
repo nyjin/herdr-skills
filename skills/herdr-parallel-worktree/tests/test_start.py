@@ -243,6 +243,15 @@ class StartTest(unittest.TestCase):
         self.assertEqual(out["status"], "unknown")
         self.assertEqual(self.runs("u")[0]["state"], "open")
 
+    def test_refuses_inside_a_worker(self):
+        r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
+                            "--root", self.repo, "--branch", "x", "--base", "HEAD"],
+                           env=dict(self.env, HERDR_PW_WORKER="w1"), capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("w1", r.stderr)
+        self.assertEqual(self.runs("x"), [])
+        self.assertEqual(fake_herdr.calls(self.fake), [])   # nothing asked of herdr, so nothing made
+
     def test_usage_error_is_not_the_dialog_code(self):
         # exit 2 means "a dialog is open, the worker is recorded"; a mistyped call must not read that way
         r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),

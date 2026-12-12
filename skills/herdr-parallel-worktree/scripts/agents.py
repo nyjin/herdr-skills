@@ -4,7 +4,7 @@
 Usage:
   agents.py check-config     validate DATA_DIR/config.json; on the first run (no file) write the built-in defaults.
                              Prints {"config": path, "first_run": bool}; an invalid file exits 1 with the reason.
-  agents.py argv --agent A [--model M] [--effort E] [--arg=X]... [--first-line L] [--worker N --pane P]
+  agents.py argv --agent A [--model M] [--effort E] [--arg=X]... [--worker N --pane P]
                              the arguments that follow `--` in `herdr agent start ... --kind A`, as a JSON list.
                              --worker (resume.md: a worker started again in pane P) also arms its turn-end reports:
                              claude gets --settings with its report hooks (DATA_DIR/settings/N.json), and the
@@ -16,11 +16,10 @@ Usage:
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree. The config:
 
   {"agents": {"claude": {"args": [...], "model": "...", "effort": "..."}, "codex": {...}, "agy": {...}},
-   "defaultAgent": "claude", "hooks": "on" | "off", "dispatchSkills": [...], "workerArgs": [...]}
+   "defaultAgent": "claude", "hooks": "on" | "off"}
 
 Every key is optional. An agent without "args" gets the built-in default (DEFAULT_ARGS); without "model" or
-"effort" it starts on its own default. "workerArgs" is the key of earlier versions: claude's args when
-agents.claude.args is absent, so an existing config starts workers exactly as before. A value the orchestrator
+"effort" it starts on its own default. Any other key is an error naming it. A value the orchestrator
 passes (--model, --effort, --arg) replaces the configured one for that worker only.
 
 How each agent is started (the measurements are in the design doc, sections 5.5 and 6):
@@ -50,7 +49,7 @@ AGENTS = ("claude", "codex", "agy")
 DEFAULT_ARGS = {"claude": ["--permission-mode", "auto"], "codex": ["--approve-for-me"], "agy": []}
 DEFAULT_CONFIG = {"agents": {a: {"args": list(DEFAULT_ARGS[a])} for a in AGENTS}, "defaultAgent": "claude",
                   "hooks": "on"}
-TOP_KEYS = ("agents", "defaultAgent", "hooks", "dispatchSkills", "workerArgs")
+TOP_KEYS = ("agents", "defaultAgent", "hooks")
 AGENT_KEYS = ("args", "model", "effort")
 
 
@@ -105,16 +104,10 @@ def load_config(path):
         bad = sorted(set(entry) - set(AGENT_KEYS))
         if bad:
             raise ConfigError(f"agents.{name}: unknown key {', '.join(bad)} (known: {', '.join(AGENT_KEYS)})")
-    legacy = _strings(raw["workerArgs"], "workerArgs") if "workerArgs" in raw else None
     out = {"agents": {}}
     for name in AGENTS:
         entry = given.get(name, {})
-        if "args" in entry:
-            args = _strings(entry["args"], f"agents.{name}.args")
-        elif name == "claude" and legacy is not None:
-            args = legacy
-        else:
-            args = list(DEFAULT_ARGS[name])
+        args = _strings(entry["args"], f"agents.{name}.args") if "args" in entry else list(DEFAULT_ARGS[name])
         out["agents"][name] = {"args": args,
                                "model": _optional_string(entry.get("model"), f"agents.{name}.model"),
                                "effort": _optional_string(entry.get("effort"), f"agents.{name}.effort")}
@@ -124,7 +117,6 @@ def load_config(path):
     out["hooks"] = raw.get("hooks", "on")
     if out["hooks"] not in ("on", "off"):
         raise ConfigError('hooks must be "on" or "off"')
-    out["dispatchSkills"] = _strings(raw["dispatchSkills"], "dispatchSkills") if "dispatchSkills" in raw else None
     return out
 
 
@@ -201,7 +193,6 @@ def main(argv=None):
     s.add_argument("--model")
     s.add_argument("--effort")
     s.add_argument("--arg", action="append", help="replaces the configured args; write --arg=VALUE")
-    s.add_argument("--first-line")
     s.add_argument("--worker", metavar="N", help="a resumed worker: arm its turn-end reports (needs --pane)")
     s.add_argument("--pane", metavar="P", help="with --worker: the pane it starts in")
     a = p.parse_args(argv)
@@ -216,7 +207,7 @@ def main(argv=None):
         if a.worker:
             arm_worker(a.worker, agent, a.pane)
             settings = claude_settings(a.worker) if agent == "claude" else None
-        print(json.dumps(agent_argv(agent, cfg, a.first_line, model=a.model, effort=a.effort, args=a.arg,
+        print(json.dumps(agent_argv(agent, cfg, None, model=a.model, effort=a.effort, args=a.arg,
                                     settings=settings)))
     except ConfigError as e:
         print(f"{config_path()}: {e}", file=sys.stderr)
