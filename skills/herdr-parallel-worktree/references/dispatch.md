@@ -64,7 +64,7 @@ Shell variables do not survive between Bash calls: set `BRIEFS` again in each ca
 
 ## 4. The brief
 
-`<tab>` is the tab's name (`<plan>-impl`, `<plan>-rev`). Its first brief is `$BRIEFS/<tab>-$(date +%Y%m%d-%H%M%S).md`; later work for it is a follow-up, `$BRIEFS/<tab>-followup-$(date +%Y%m%d-%H%M%S).md` (`deliver.md` step 2). Keep these names: the hooks find a tab's outside paths by them.
+`<tab>` is the tab's name (`<plan>-impl`, `<plan>-rev`). Its first brief is `$BRIEFS/<tab>-$(date +%Y%m%d-%H%M%S).md`; later work for it is a follow-up, `$BRIEFS/<tab>-followup-$(date +%Y%m%d-%H%M%S).md` (`deliver.md` step 2).
 
 - **Instructions**: the dispatch's prompt, verbatim: the draft's `## Prompt` text, or the prompt the other skill gave you. Write it with the Write tool under the title `# [<tab>] <the dispatch's description>`. No template: the prompt already is the instructions. Change or add only report and verdict paths (section 3). The reviewer tab's first brief also gets the section in section 5.
 - **Environment**: `start.py` finalizes the first brief with the tab's worktree and branch, and with what you pass: `--role "<implementer or reviewer> of plan <plan>"` and `--outside "$BRIEFS/<plan>" "shared review folder"`. When the task writes in another repository, add `--outside <absolute path> "<why>"` for each such path, so the brief says where the tab may write. On failure it starts nothing and names the lines to fix. A follow-up is finalized with `finalize-brief.py` (`deliver.md` step 2).

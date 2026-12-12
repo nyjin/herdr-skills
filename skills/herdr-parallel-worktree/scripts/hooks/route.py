@@ -79,7 +79,7 @@ def handoff(owner, repo=None):
     return ("HERDR-HANDOFF\n"
             f"To the main session: load the {SKILL} skill and route this by owner: (step 0); do not ask the user "
             "to bypass the hooks.\n"
-            "name: <worker name>\n"
+            "name: <task name>\n"
             f"repo: {repo or '<absolute repo path>'}\n"
             f"owner: {owner_label(owner)}\n"
             "goal: <one line>\n"
@@ -97,10 +97,10 @@ def deny_task_work(draft=None):
     choice = "This is the user's choice: do not ask to bypass it."
     if draft:
         return (f"herdr: this dispatch is saved at {draft}. Start it as a herdr worker the user can watch, with the "
-                f"{SKILL} skill (references/dispatch.md), then continue. {choice} Only the first dispatch is "
+                f"{SKILL} skill (its references/dispatch.md), then continue. {choice} Only the first dispatch is "
                 "stopped; resend searches and questions unchanged.")
     return (f"herdr: task work runs as a herdr worker the user can watch; start it with the {SKILL} skill. "
-            f"{choice} A detached checkout (--detach) passes; EnterWorktree is for moving this session itself "
+            f"{choice} A detached checkout for reading (--detach) passes; EnterWorktree is for moving this session itself "
             "when the user asks.")
 
 
@@ -112,9 +112,14 @@ def deny_not_yours(owner, worker, repo=None):
     label = f"worker {name}" if kind == "worker" else kind
     text = f"herdr: {what} is not yours (owner: {label}). Do not retry another way."
     if not top:
-        text += " A detached checkout (--detach) passes."
-    text += (" Finish your own part, then put this block, filled in, in your ## Result:" if worker
-             else " Stop and end your reply with this block, filled in:")
+        text += " A detached checkout for reading (--detach) passes."
+    if worker and not top:
+        text += (" Work in your own worktree instead; only if the task needs a separate worker, put this block, "
+                 "filled in, in your ## Result:")
+    elif worker:
+        text += " Finish your own part, then put this block, filled in, in your ## Result:"
+    else:
+        text += " Stop and end your reply with this block, filled in:"
     return text + "\n\n" + handoff(owner, repo)
 
 

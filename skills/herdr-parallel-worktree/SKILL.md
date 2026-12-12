@@ -95,7 +95,7 @@ If a path the task touches is missing from HEAD or modified (` M`, `??`), start 
 
     HERDR-HANDOFF
     To the main session: …
-    name: <worker name>
+    name: <task name>
     repo: <absolute repo path>
     owner: <worker name | main-checkout | none>
     goal: <one line>

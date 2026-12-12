@@ -284,6 +284,8 @@ class MessageTest(unittest.TestCase):
                     self.assertIn(f"(owner: {label})", head)
                     self.assertIn(f"`{owner[2]}`" if owner[2] else "--detach", head)
                     self.assertIn("## Result" if worker else "end your reply", head)
+                    if worker and owner == route.NEW:
+                        self.assertIn("own worktree", head)   # a worker does the work itself first
                     self.assertEqual(self.block(m), route.handoff(owner, "/r"))
 
     def test_rule_a_carries_the_draft_path_and_no_block(self):
@@ -294,6 +296,12 @@ class MessageTest(unittest.TestCase):
         self.assertIn(route.SKILL, m)
         for text in (TASK_WORK, m):
             self.assertNotIn("HERDR-HANDOFF", text)
+        # No guard text or note offers a way around the hooks: `!` or turning them off made sessions stop and ask
+        for text in (TASK_WORK, m, SUB_CREATE, WORKER_CREATE, route.handoff(None)):
+            self.assertNotIn("`!", text)
+            self.assertNotIn("hooks off", text)
+        self.assertIn("Do not tell the user", route.NOTE_HANDOFF)
+        self.assertIn("owner:", route.NOTE_HANDOFF)
 
     def test_length_limits(self):
         # Design doc 5.15: each guard text before the block at most 400 characters with a 100-character path in
@@ -519,10 +527,6 @@ class ParsingFixTest(unittest.TestCase):
             with self.subTest(ref=ref):
                 self.assertIsNone(route.decide(event("Bash", command=f"git worktree add /tmp/b {ref}"), MAIN_ENV,
                                                fake_probe, refs=refs))
-
-    def test_deny_texts_say_a_detached_checkout_passes(self):
-        for text in (SUB_CREATE, WORKER_CREATE):
-            self.assertIn("--detach", text)
 
 
 class PostToolUseTest(unittest.TestCase):
