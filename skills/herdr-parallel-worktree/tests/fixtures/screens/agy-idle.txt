@@ -1,0 +1,6 @@
+  Result
+  ready
+────
+> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)
+────
+? for shortcuts                                       auto · Gemini 4 Hydrogen · low

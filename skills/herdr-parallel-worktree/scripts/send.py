@@ -21,7 +21,7 @@ Usage:
   ones included), or
   null when there is none.
 
-  A refusal adds "reason": "blocked" or "dialog" (then "dialog" holds the prompt line).
+  A refusal adds "reason": "blocked" or "dialog" (then "dialog" holds the dialog's question line).
 
 Exit codes: 0 sent; 3 refused because the worker is blocked or a dialog is open; 1 any other failure (reason on
 stderr).

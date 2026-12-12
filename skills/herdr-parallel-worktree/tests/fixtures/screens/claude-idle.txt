@@ -1,0 +1,10 @@
+❯ [live-claude] Live check of a claude worker. Read the brief at /tmp/probe/briefs/live-claude.md and follow it.
+  Read 1 file (ctrl+o to expand)
+⏺ Result
+  ready
+✻ Worked for 4s · done 1:35 PM
+────
+❯ 
+────
+   Model: Haiku 5.5  Thinking: low  Context: 50k/1.0M (5%)  cwd: /tmp/probe/worktree
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents
