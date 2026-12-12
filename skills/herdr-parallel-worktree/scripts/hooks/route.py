@@ -153,14 +153,6 @@ def note_dispatch_skill(skill):
             f"user can watch. Before the first dispatch, read {GUIDE}.")
 
 
-def dispatch_skills(cfg):
-    """The skills that dispatch tasks: `dispatchSkills` from the config when it is a list of strings, else the default."""
-    names = cfg.get("dispatchSkills") if isinstance(cfg, dict) else None
-    if isinstance(names, list) and all(isinstance(n, str) for n in names):
-        return tuple(names)
-    return DISPATCH_SKILLS
-
-
 # `git [global options] worktree add` in command position (start, or after ; & | ( or $( ), optionally
 # behind VAR=value assignments. Matched against code_only(command), so the phrase inside a commit message, a
 # grep pattern or a heredoc is not a command, and a quoted option value with spaces (`-C "/my repo"`) is one word.
@@ -420,7 +412,7 @@ def repo_of(own, runs, writer_main):
 
 
 def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_of, deps=None, refs=None,
-           store=None, save=None, cfg=None):
+           store=None, save=None):
     hook, tool = event.get("hook_event_name"), event.get("tool_name")
     args = event.get("tool_input") or {}
     who = actor(event, env)
@@ -428,7 +420,7 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
     if hook == "PostToolUse":
         if tool == "Skill" and who == "main":
             skill = args.get("skill")
-            if isinstance(skill, str) and skill in dispatch_skills(read_config(env) if cfg is None else cfg):
+            if isinstance(skill, str) and skill in DISPATCH_SKILLS:
                 return {"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                                "additionalContext": note_dispatch_skill(skill)}}
             return None

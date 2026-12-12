@@ -154,7 +154,7 @@ class SkillTextTest(unittest.TestCase):
                     self.assertIn("--placement", line)
 
     def test_runs_py_calls_in_docs_exist(self):
-        subs = {"root", "add", "scan", "mark-cleaned", "mark-open", "relocate", "show", "copy-ignored"}
+        subs = {"root", "add", "scan", "mark-cleaned", "mark-open", "relocate", "show"}
         offered = {s: set(OPTION.findall(help_text(RUNS, s))) for s in subs}
         used = set()
         for path in doc_paths():
@@ -280,10 +280,6 @@ class SkillTextTest(unittest.TestCase):
             self.assertIn('--root "$CHECKOUT"', rest)
         self.assertIn("- **Base**: defaults to `CHECKOUT`'s current `HEAD`", text)
         self.assertIn("relative conventions resolve against ROOT", section(text, "1. Decide each worker"))
-        # the repository template is read from the checkout the worker is based on, as before
-        filling = read(BRIEF_FILLING)
-        self.assertIn('"$CHECKOUT/.claude/herdr-brief-template.md"', filling)
-        self.assertNotIn("$ROOT/.claude/", filling)
 
     def test_cleanup_scans_the_repository_by_its_main_checkout(self):
         scan = section(read(CLEANUP), "1. Scan")

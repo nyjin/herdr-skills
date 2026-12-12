@@ -23,14 +23,11 @@ This skill assumes the official `herdr` skill for CLI basics (read sources, stat
 |----|----|------|
 | `agents` | claude `["--permission-mode", "auto"]`, codex `["--approve-for-me"]`, agy `[]` | Per agent (`claude`, `codex`, `agy`): `args` passed to it, and optional `model` and `effort`. Without `model` or `effort` the agent uses its own default |
 | `defaultAgent` | `"claude"` | The agent a worker runs when you name none |
-| `workerArgs` | absent | The claude arguments of earlier versions: read as `agents.claude.args` when that is absent |
 | `hooks` | `"on"` | `"on"` or `"off"`: whether the routing hooks act (see Hooks below) |
-
-`dispatchSkills`, the skills that count as dispatching per task, is described in `references/hooks.md`.
 
 Every key is optional. The skill runs on the defaults without asking anything, so it works the same however it was installed or driven; the user changes settings only when they want to. A model, effort or arguments you pass for one worker (step 3) replace the defaults for that worker only.
 
-The worker brief template is not in `config.json`; it is a file. Its lookup order, filling rules and how to change it are in `references/brief-filling.md`. When the user says "change the brief template", "show the template" or "reset the template", follow section 5 of that document.
+The worker brief template is the skill's `assets/brief-template.md`; how to fill it is in `references/brief-filling.md`. What a user wants in every brief goes into their request.
 
 Schema: `references/config.schema.json`.
 
@@ -43,7 +40,7 @@ Every started worker is also recorded in `DATA_DIR/runs.json` by `scripts/runs.p
    python3 "<skill directory>/scripts/agents.py" check-config
    ```
 
-3. **First run** (`first_run: true`): the check wrote the built-in defaults. Do not ask anything; carry on with the user's request, then tell them in a few lines of their language: the saved path, that workers start as claude with `--permission-mode auto` (codex with `--approve-for-me`, agy with no extra arguments) on each agent's own model, that they can set arguments, `model` and `effort` per agent in the file or by asking, the hooks' state from `manage.py status` (not registered until the user says "turn on the herdr hook") and the template line (`references/brief-filling.md` section 5). The file now exists, so this notice appears only once.
+3. **First run** (`first_run: true`): the check wrote the built-in defaults. Do not ask anything; carry on with the user's request, then tell them in a few lines of their language: the saved path, that workers start as claude with `--permission-mode auto` (codex with `--approve-for-me`, agy with no extra arguments) on each agent's own model, that they can set arguments, `model` and `effort` per agent in the file or by asking and the hooks' state from `manage.py status` (not registered until the user says "turn on the herdr hook"). The file now exists, so this notice appears only once.
 4. **Invalid file** (exit 1): say which path is invalid and why, and stop. Do not fall back to the defaults: the user wrote that file on purpose, and running workers with different permissions than they intended is worse than stopping.
 5. **Change**: when the user asks to change a setting ("run codex workers on gpt-6.2-sol", "run workers with …"), confirm the new value and overwrite that key with `jq`, leaving the other keys alone. Use `scripts/hooks/manage.py` for `hooks`. If they want different values **for this run only**, leave the file alone.
 
@@ -140,7 +137,7 @@ BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-paralle
 mkdir -p "$BRIEFS" && echo "$BRIEFS/<name>-$(date +%Y%m%d-%H%M%S).md"
 ```
 
-Read `references/brief-filling.md`, pick the template (repository template → user template → default template), and write the brief at that path with the Write tool, following the template's guidance comments and the filling rules. The Write tool bypasses the shell, so backticks, `$` and code blocks in markdown arrive intact. Save pasted text to a separate `-ref.md` file and put only its path in the brief. The worker must be able to finish from the brief alone. Keep briefs outside the worktree, or the worker may commit them.
+Read `references/brief-filling.md` and `assets/brief-template.md`, and write the brief at that path with the Write tool, following the template's guidance comments and the filling rules. The Write tool bypasses the shell, so backticks, `$` and code blocks in markdown arrive intact. Save pasted text to a separate `-ref.md` file and put only its path in the brief. The worker must be able to finish from the brief alone. Keep briefs outside the worktree, or the worker may commit them.
 
 The skill does not prescribe tools or procedures. If the user says to read an issue tracker, that becomes a step; if they say to run a particular review before committing, that becomes a step too.
 
@@ -150,7 +147,7 @@ The skill does not prescribe tools or procedures. If the user says to read an is
 python3 "<skill directory>/scripts/start.py" --name <name> --summary '<one-line task summary>' --brief "<brief path>" --root "$CHECKOUT" --branch <branch> --base HEAD --path "<path from the convention>" --agent <agent> --model <model> --effort <effort>
 ```
 
-Leave out `--path`, `--agent`, `--model` and `--effort` when step 1 left them to the defaults. Quote the summary with single quotes, so backticks and `$` in it stay text. When the task writes in another repository, add `--outside <absolute path> "<why>"` for each such path (`references/brief-filling.md` section 4), so the brief tells the worker where it may write. Add `--trust-repository` only when herdr asks for Git trust and the user has checked the repository; never as a retry to get past a failure.
+Leave out `--path`, `--agent`, `--model` and `--effort` when step 1 left them to the defaults. Quote the summary with single quotes, so backticks and `$` in it stay text. When the task writes in another repository, add `--outside <absolute path> "<why>"` for each such path (`references/brief-filling.md` section 3), so the brief tells the worker where it may write. Add `--trust-repository` only when herdr asks for Git trust and the user has checked the repository; never as a retry to get past a failure.
 
 `start.py` does the whole start in one call: it checks the config, the name and the brief before anything is made, places the worktree, finalizes the brief (its closing paragraph, catching leftover placeholders and empty sections), gives the worker a tab of its own with `HERDR_PW_WORKER=<name>` (which the hooks use to tell a worker from the orchestrator) after herdr's plugins have laid out the workspace, prints the brief there so the user sees the task, starts the agent with a one-line instruction pointing to the brief, names it, and records it in `runs.json` (cleanup and resume) and `agents.json`. Workers start working at once, so starting them one by one still runs them concurrently.
 
@@ -162,7 +159,6 @@ Leave out `--path`, `--agent`, `--model` and `--effort` when step 1 left them to
 
 Once all workers are started, report in one message, then wait for their reports. The report is where the user checks your decisions while the workers already run, so it must stand on its own:
 
-- First line, the template: `Template: default (say "change the brief template" to customize)` for the default, otherwise `Template: <path>`. This line is how the user learns the template can be changed.
 - The target repository (`ROOT`, and `CHECKOUT` when the workers start from a linked worktree of it) and, per task: where it landed in the sidebar (the `<name>` workspace and which space it is under, or a tab in this session's space because herdr shows no space for that repository, or only one bound to another repository: step 1's `why`), the `<name>` tab the worker runs in (name the plugins that laid out the workspace, if any, and one still running), branch, base, worktree path (with the convention it came from, or "herdr default"), agent, model and effort, the brief's path and its steps section, so the user can see that every step they asked for made it in.
 - Everything that would once have been a question: assumptions written into a brief, uncommitted changes a worker cannot see, a worktree directory missing from `.gitignore`, five or more workers, a `main-checkout` handoff.
 - How to change course: tell you, and you send it to the running worker (Sending work, below); or step into its tab directly.
@@ -214,7 +210,7 @@ Inline or a file is decided by cost, and what drives the cost is the receiver's 
 
 The default is to **leave everything in place**: the user decides on push, PR and merge after reviewing each worker's worktree.
 
-- **Cleaning up** workers — listed at the end of the report after new workers start (step 4), or when the user asks: follow `references/cleanup.md`. Nothing marks a worker as finished, so the skill never decides which may go: it lists the current repository's recorded workers that can be cleaned up now (every repository's when there is no current one or the user asks), with what each is for and where its work stands, names the ones left out (working, blocked, being viewed, uncommitted changes, another agent working in its worktree) with their reasons, says which ignored files would go with each and offers to copy them into the main checkout first, and removes only the ones the user picks. It keeps their branches and reports how to resume each one.
+- **Cleaning up** workers — listed at the end of the report after new workers start (step 4), or when the user asks: follow `references/cleanup.md`. Nothing marks a worker as finished, so the skill never decides which may go: it lists the current repository's recorded workers that can be cleaned up now (every repository's when there is no current one or the user asks), with what each is for and where its work stands, names the ones left out (working, blocked, being viewed, uncommitted changes, another agent working in its worktree) with their reasons, says which ignored files would go with each, and removes only the ones the user picks. It keeps their branches and reports how to resume each one.
 - **Resuming** a worker by name ("resume proj-101"): follow `references/resume.md`.
 
 Cleanup keeps branches. Delete a branch only when the user asks, after merging.

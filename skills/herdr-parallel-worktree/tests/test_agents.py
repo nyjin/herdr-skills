@@ -36,20 +36,19 @@ class AgentsTest(unittest.TestCase):
         # dialog as `idle` (live check C4, 2026-12-12); in auto mode it reads the brief without --add-dir anyway.
         # An --arg the orchestrator passes still goes through.
         self.assertNotIn("add_dir", agents.agent_argv.__code__.co_varnames)
-        for config in ({}, {"workerArgs": []}, {"workerArgs": ["--dangerously-skip-permissions"]}):
+        for config in ({}, {"agents": {"claude": {"args": ["--dangerously-skip-permissions"]}}}):
             cfg = agents.load_config(self.write(config))
             with self.subTest(config=config):
                 self.assertNotIn("--add-dir", agents.agent_argv("claude", cfg, "LINE"))
         cfg = agents.load_config(self.write({}))
         self.assertEqual(agents.agent_argv("claude", cfg, "L", args=["--add-dir=/x"]), ["--add-dir=/x", "--", "L"])
 
-    def test_bypass_and_legacy_worker_args_apply(self):
-        # Review focus 1: a legacy config keeps starting claude bypassing, without --add-dir, as before
-        cfg = agents.load_config(self.write({"workerArgs": ["--dangerously-skip-permissions"]}))
-        self.assertEqual(agents.agent_argv("claude", cfg, "LINE"), ["--dangerously-skip-permissions", "--", "LINE"])
-        # the first-run file of earlier versions: an empty list stays empty, it is not replaced by the default
-        cfg = agents.load_config(self.write({"workerArgs": []}))
-        self.assertEqual(agents.agent_argv("claude", cfg, "LINE"), ["--", "LINE"])
+    def test_removed_keys_are_errors_naming_the_key(self):
+        # workerArgs and dispatchSkills were removed in v2.0.0 (design doc decision 19): the user deletes the key
+        for key in ("workerArgs", "dispatchSkills"):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(agents.ConfigError, f"unknown key {key}"):
+                    agents.load_config(self.write({key: []}))
 
     def test_codex_and_agy_argv(self):
         cfg = agents.load_config(self.write({"agents": {

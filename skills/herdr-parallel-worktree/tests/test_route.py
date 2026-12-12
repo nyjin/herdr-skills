@@ -1043,16 +1043,6 @@ class SkillNoteTest(unittest.TestCase):
         e = event("Skill", sub=True, hook="PostToolUse", skill=self.SDD)
         self.assertIsNone(route.decide(e, MAIN_ENV, fake_probe))
 
-    def test_config_list_replaces_default(self):
-        self.assertEqual(route.dispatch_skills({"dispatchSkills": ["my:skill"]}), ("my:skill",))
-        for cfg in ({"dispatchSkills": "x"}, {"dispatchSkills": [1]}, {}):
-            with self.subTest(cfg=cfg):
-                self.assertEqual(route.dispatch_skills(cfg), route.DISPATCH_SKILLS)
-        cfg = {"dispatchSkills": ["my:skill"]}
-        self.assertIsNone(self.load(self.SDD, cfg=cfg))
-        out = self.load("my:skill", cfg=cfg)
-        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], route.note_dispatch_skill("my:skill"))
-
     def test_read_config_never_raises(self):
         self.assertEqual(route.read_config(MAIN_ENV), {})
         with tempfile.TemporaryDirectory() as d:

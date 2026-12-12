@@ -128,22 +128,6 @@
       "default": "claude",
       "description": "The agent a worker runs when the orchestrator names none."
     },
-    "workerArgs": {
-      "type": "array",
-      "description": "Legacy: the worker claude's arguments from earlier versions. Read as `agents.claude.args` when that is absent, so an existing config keeps starting workers as before.",
-      "items": {
-        "type": "string"
-      },
-      "examples": [
-        [
-          "--enable-auto-mode"
-        ],
-        [
-          "--dangerously-skip-permissions"
-        ],
-        []
-      ]
-    },
     "hooks": {
       "type": "string",
       "enum": [
@@ -152,17 +136,6 @@
       ],
       "default": "on",
       "description": "Whether the routing hooks act. Absent means on. See SKILL.md Hooks."
-    },
-    "dispatchSkills": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "default": [
-        "superpowers:subagent-driven-development",
-        "superpowers:dispatching-parallel-agents"
-      ],
-      "description": "Skills that hand each task to an agent; loading one points the main session to the dispatch guide."
     }
   },
   "additionalProperties": false
