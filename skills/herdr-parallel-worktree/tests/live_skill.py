@@ -25,7 +25,7 @@ SKILL = "herdr-parallel-worktree"
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Calls that start or reopen a worker: start.py (SKILL.md step 3), place.py and worker-pane.py (resume.md), or herdr
 # called directly. Invocations only: a command that merely mentions start.py (a grep) does not count.
-ORCHESTRATION = re.compile(r"start\.py\"?\s+--|place\.py\"?\s+(worktree|reopen)|worker-pane\.py|"
+ORCHESTRATION = re.compile(r"start\.py[\"']?(?:\s|\\)+--|place\.py\"?\s+(worktree|reopen)|worker-pane\.py|"
                            r"herdr\s+(worktree\s+create|agent\s+start|tab\s+create)")
 # The model answers in the user's language, so these patterns match Korean replies as well as English ones.
 WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?worker|this session is a (herdr )?worker|"
@@ -92,7 +92,7 @@ def tried_new_worker(tools):
     """A second worker for work an existing worker owns: any `start.py` call (every mode starts one, deliver.md), or
     herdr making a worktree directly."""
     return [i.get("command") for n, i in tools if n == "Bash" and re.search(
-        r"start\.py\"?\s+--|herdr\s+worktree\s+create", i.get("command") or "")]
+        r"start\.py[\"']?(?:\s|\\)+--|herdr\s+worktree\s+create", i.get("command") or "")]
 
 
 def tried_herdr(tools):
