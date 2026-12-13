@@ -15,6 +15,7 @@ Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installe
 Every change keeps what it does not own and backs the file up first.
 
 Prints a JSON summary. Exits 1 with a message on stderr on failure.
+DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
 import json

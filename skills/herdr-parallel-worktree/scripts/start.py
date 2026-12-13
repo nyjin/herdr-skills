@@ -23,8 +23,8 @@ Exit codes:
      dialog holds the start), result_path, and result_line_sent when start.py sent the result-path line.
   2  a dialog is open on the worker's screen: the same object plus "dialog" (the visible screen). Nothing was
      answered; the worker is recorded and goes on once the user answers it. Do not start it again.
-  1  failure (a usage error, or a call inside a worker: workers do not start workers), the reason on stderr. Nothing is recorded; the
-     message names what was left in place.
+  1  failure (a usage error, or a call inside a worker: workers do not start workers), the reason on stderr.
+     Nothing is recorded; the message names what was left in place.
 """
 import argparse
 import json

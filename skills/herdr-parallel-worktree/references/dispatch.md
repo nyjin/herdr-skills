@@ -119,4 +119,4 @@ In Claude Code, run it with the Bash tool's `run_in_background`: you are notifie
 - After a fix that hands over the re-review, read the implementer's `Handoff` line. Sent: wait for `<plan>-rev` the same way and read the verdict. Not sent: send the re-review yourself, as a follow-up to `<plan>-rev` pointing to the request file (`deliver.md` steps 4 and 5).
 - `approval`, `stopped`, `gone` or `timeout`: as in SKILL.md step 4. Never answer a tab's dialog with your own choice.
 - You decide every next step and count the fix rounds: the other skill's limits are yours to apply, and the tabs do not count them. Record each outcome in the other skill's ledger.
-- Never send anything to the orchestrator's pane (yours), and never tell a tab to: herdr submits the line together with whatever the user has half-typed there (tested).
+- Never send anything to the orchestrator's pane (yours), and never tell a tab to: herdr submits the line together with whatever the user has half-typed there.

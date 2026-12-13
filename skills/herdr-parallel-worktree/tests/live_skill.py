@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live check of how the main session follows the skill's instructions (verification layer L3).
+"""Live check of how the main session follows the skill's instructions.
 
 Runs `claude -p` with this checkout's herdr-parallel-worktree skill in a throwaway git repository, with
 HERDR_ENV=1 faked for that process. The skill is linked into the repository's .claude/skills and user settings

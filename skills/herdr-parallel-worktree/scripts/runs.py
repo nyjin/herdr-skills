@@ -9,7 +9,7 @@ Usage:
   runs.py scan (--root ROOT | --all) [--fetch]
                                           {workers, open_elsewhere, untracked_worktrees, unreadable}: each open
                                           run with its work state, ignored files and what blocks cleanup, by
-                                          status; unreadable: [{name, root, missing}], records lacking a field
+                                          status; unreadable: [{name, root, worktree, missing}], records lacking a field
   runs.py mark-cleaned --root ROOT --name N
                                           also untrusts the worktree in agy when start.py trusted it
   runs.py mark-open --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
@@ -23,6 +23,7 @@ and a repository without one (bare) exits 1. `placement`: "workspace" (the workt
 tab in `workspace`, judged and closed by its tab alone, with a plan's `<plan>-rev` tab).
 
 Output is JSON on stdout; errors go to stderr with exit code 1.
+DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
 import datetime
@@ -116,9 +117,15 @@ def norm_root(root):
         "(a --separate-git-dir repository seen from a linked worktree, for example)")
 
 
-def find(runs, root, name, state=None):
+def named(given):
+    """The recorded roots `--root given` names: its main checkout, and `given` itself, so a root `scan --all` lists
+    works when passed back."""
+    return {norm_root(given), given, os.path.realpath(given)}
+
+
+def find(runs, roots, name, state=None):
     hits = [r for r in runs
-            if r.get("name") == name and (state is None or r.get("state") == state) and r.get("root") == root]
+            if r.get("name") == name and (state is None or r.get("state") == state) and r.get("root") in roots]
     return hits[-1] if hits else None
 
 
@@ -130,14 +137,16 @@ def lacking(r, fields=SCANNED):
 
 
 def open_runs():
-    """(open records with every SCANNED field, [{name, root, missing}] for the others: reported, never guessed)."""
+    """(open records with every SCANNED field, [{name, root, worktree, missing}] for the others: reported, never
+    guessed)."""
     runs, unreadable = [], []
     for r in load():
         if r.get("state") != "open":
             continue
         missing = lacking(r)
         if missing:
-            unreadable.append({"name": r.get("name"), "root": r.get("root"), "missing": missing})
+            unreadable.append({"name": r.get("name"), "root": r.get("root"), "worktree": r.get("worktree"),
+                               "missing": missing})
         else:
             runs.append(r)
     return runs, unreadable
@@ -146,6 +155,11 @@ def open_runs():
 def in_scope(unreadable, roots, every):
     """The unreadable records a scan of `roots` (or of every repository) reports; one without a root always."""
     return [u for u in unreadable if every or u["root"] in roots or not u["root"]]
+
+
+def recorded_worktrees(unreadable):
+    """The resolved worktrees of unreadable records: recorded, so never listed as untracked."""
+    return {os.path.realpath(u["worktree"]) for u in unreadable if u["worktree"]}
 
 
 def placement_of(r, given):
@@ -158,7 +172,7 @@ def placement_of(r, given):
 def cmd_add(a):
     runs = load()
     root = norm_root(a.root)
-    if find(runs, root, a.name, "open"):
+    if find(runs, named(a.root), a.name, "open"):
         die(f"an open run named {a.name} already exists for {root}")
     runs.append({
         "name": a.name, "root": root, "branch": a.branch, "base": a.base, "from_branch": a.from_branch,
@@ -184,13 +198,13 @@ def companion_tabs(r):
     if not r["name"].endswith("-impl"):
         return [], None
     want = r["name"][:-len("-impl")] + "-rev"
-    tabs, err = herdr_cli.call("tab", "list", "--workspace", r["workspace"])
+    listed, err = herdr_cli.call("tab", "list", "--workspace", r["workspace"])
     if err:
         return None, err
     panes, err = herdr_cli.call("pane", "list", "--workspace", r["workspace"])
     if err:
         return None, err
-    ids = {t.get("tab_id") for t in (tabs or {}).get("tabs") or [] if t.get("label") == want}
+    ids = {t.get("tab_id") for t in (listed or {}).get("tabs") or [] if t.get("label") == want}
     wt = os.path.realpath(r["worktree"])
     return sorted({p["tab_id"] for p in (panes or {}).get("panes") or []
                    if p.get("tab_id") in ids and inside(os.path.realpath(p.get("cwd") or "/"), wt)}), None
@@ -486,7 +500,7 @@ def cmd_scan(a):
     for root in roots:
         if a.fetch and os.path.isdir(root):
             git(root, "fetch", "--quiet", "--all", "--prune")
-        tracked = set()
+        tracked = recorded_worktrees(unreadable)
         for r in runs:
             if r["root"] != root:
                 continue
@@ -509,9 +523,11 @@ def cmd_scan(a):
 
 def cmd_mark_cleaned(a):
     runs = load()
-    r = find(runs, norm_root(a.root), a.name, "open")
+    r = find(runs, named(a.root), a.name, "open")
     if not r:
         die(f"no open run named {a.name}")
+    if r.get("agy_trusted") and not r.get("worktree"):
+        die(f"the record of {a.name} has no worktree: its agy trust cannot be taken out")
     r["state"], r["cleaned_at"] = "cleaned", now()
     if r.get("agy_trusted"):   # start.py added the worktree to agy's trusted workspaces; take exactly that out
         try:
@@ -525,7 +541,7 @@ def cmd_mark_cleaned(a):
 
 def cmd_mark_open(a):
     runs = load()
-    r = find(runs, norm_root(a.root), a.name, "cleaned")
+    r = find(runs, named(a.root), a.name, "cleaned")
     if not r:
         die(f"no cleaned run named {a.name}")
     r.update(state="open", workspace=a.workspace, pane=a.pane, cleaned_at=None, placement=placement_of(r, a.placement))
@@ -535,7 +551,7 @@ def cmd_mark_open(a):
 
 def cmd_relocate(a):
     runs = load()
-    r = find(runs, norm_root(a.root), a.name, "open")
+    r = find(runs, named(a.root), a.name, "open")
     if not r:
         die(f"no open run named {a.name}")
     r.update(workspace=a.workspace, pane=a.pane, placement=placement_of(r, a.placement))
@@ -545,8 +561,8 @@ def cmd_relocate(a):
 
 
 def cmd_show(a):
-    root = norm_root(a.root)
-    runs = [r for r in load() if (a.name is None or r.get("name") == a.name) and r.get("root") == root]
+    roots = named(a.root)
+    runs = [r for r in load() if (a.name is None or r.get("name") == a.name) and r.get("root") in roots]
     print(json.dumps(runs, ensure_ascii=False, indent=2))
 
 

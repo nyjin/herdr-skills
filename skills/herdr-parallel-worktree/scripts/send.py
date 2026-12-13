@@ -14,6 +14,7 @@ Prints {"sent", "bytes", "arrives_as" ("pasted" for a newline or over 800 charac
 or "dialog") and "dialog" (the question line) on a refusal.
 
 Exit codes: 0 sent; 3 refused; 1 any other failure (reason on stderr).
+DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
 import glob
@@ -117,7 +118,7 @@ def main(argv=None):
                "status_before": status, "receiver_context_tokens": context_tokens(a.name)}
         if status == "blocked":
             return refuse(out, "blocked", a.name)
-        if status == "working":
+        if status == "working":   # a dialog ends the wait too: the screen is read next
             herdr_cli.call("agent", "wait", a.name, "--until", "idle", "--until", "done", "--until", "blocked",
                            "--timeout", str(a.wait_ms), timeout=a.wait_ms / 1000 + 30)
         prompt = dialogs.open_dialog(herdr_cli.pane_text(pane)) if pane else None

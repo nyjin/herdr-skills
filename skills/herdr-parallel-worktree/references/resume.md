@@ -80,7 +80,7 @@ herdr agent start <name> --kind <agent> --pane "$P" --timeout 20000 -- "${ARGV[@
 
 Handle the result as `start.py` does: `idle`, `done` or `working` is running. `timeout` means the turn is still going: read `herdr pane get "$P" | jq -r .result.pane.agent_status`, and for `working`, `idle`, `done`, `blocked` or `unknown` name it with `herdr agent rename "$P" <name>`. `agent_pane_busy`: wait a second and run the same `agent start` again, up to three times. `blocked` or `agent_not_ready`: a dialog is open; never answer it with your own choice (SKILL.md step 3, exit 2). herdr may also report a dialog as `idle` (a folder trust question): read `herdr pane read "$P" --source visible --lines 40` before sending it anything, and handle a question on it the same way.
 
-If there is a follow-up instruction ("resume proj-101 and fix the failing test", or a handoff for this worker), resume without it first, then send it with `references/deliver.md` steps 2, 4 and 5; a resumed worker follows it with its earlier conversation intact (tested).
+If there is a follow-up instruction ("resume proj-101 and fix the failing test", or a handoff for this worker), resume without it first, then send it with `references/deliver.md` steps 2, 4 and 5; a resumed worker follows it with its earlier conversation intact.
 
 ## 4. Verify, record and report
 

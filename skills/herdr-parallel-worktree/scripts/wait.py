@@ -5,7 +5,8 @@ Usage:
   wait.py --name N [--name M]... [--timeout-ms 1800000] [--grace-ms 120000] [--poll-ms 2000]
 
 What ends the wait, checked every --poll-ms:
-- The oldest unseen turn-end event of a named worker (DATA_DIR/events/, report.py's shape), moved to events/seen/.
+- The oldest unseen turn-end event of a named worker (DATA_DIR/events/): {name, agent, kind: done | question |
+  stopped, time, result, excerpt, session, context_tokens, reason}, moved to events/seen/.
   An event from before the tab started, or a `stopped` one while the user views the pane, is moved without waking.
 - For a worker whose report hooks are not live, its result_path when written since it started or was last
   returned: an event of the same shape.
@@ -16,6 +17,7 @@ What ends the wait, checked every --poll-ms:
 - {"kind": "timeout"} after --timeout-ms.
 
 A name without an agents.json entry is watched for events only. Always exits 0.
+DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
 import glob

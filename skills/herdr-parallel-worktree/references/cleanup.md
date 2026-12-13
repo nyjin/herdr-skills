@@ -33,7 +33,7 @@ Add `--fetch` when the user wants merge and push status checked against the remo
 
 It only looks at runs recorded in `runs.json` (SKILL.md step 3 records each worker). herdr cannot tell which worktrees this skill created, and removing a worktree the user made by hand could destroy their work.
 
-`workers` holds every open run of the scanned repositories, sorted by `agent_status`: `done`, then `working`, then `idle`, then any other (`blocked`, unknown, no agent running), in registry order within one status. The ones this run just started are included; the list after starting workers leaves those out (section 2). `open_elsewhere` is the number of open runs in other repositories (`0` with `--all`). `unreadable` lists the open records that lack a field the scan needs, as `{name, root, missing}`: the scan does not guess the field, so it neither judges nor lists them as workers; tell the user each one with its missing fields. Each `workers` entry has:
+`workers` holds every open run of the scanned repositories, sorted by `agent_status`: `done`, then `working`, then `idle`, then any other (`blocked`, unknown, no agent running), in registry order within one status. The ones this run just started are included; the list after starting workers leaves those out (section 2). `open_elsewhere` is the number of open runs in other repositories (`0` with `--all`). `unreadable` lists the open records that lack a field the scan needs, as `{name, root, worktree, missing}`: the scan does not guess the field, so it neither judges nor lists them as workers; tell the user each one with its missing fields. Each `workers` entry has:
 
 | Field | Meaning |
 |---|---|
@@ -45,7 +45,7 @@ It only looks at runs recorded in `runs.json` (SKILL.md step 3 records each work
 | `cleanable`, `blockers` | whether it can be cleaned up now, and if not, what blocks it |
 | `worktree_exists` | `false` when the worktree is already gone and only the record is left |
 | `ignored` | what git ignores in the worktree, which cleaning up deletes with it: `files` and `bytes` counted, `paths` (git's entries, a directory once, ending in `/`), `caches` (entries under a cache name, not counted) and `text`, the wording for the list (`null` when there are no files); `null` when the worktree is gone or git cannot tell |
-| `root`, `remove_command`, `agent` | for steps 3 and 4; not shown in the table. `root` is the worker's repository, by its main checkout |
+| `root`, `remove_command`, `agent` | for steps 3 and 4; not shown in the table. `root` is the root the worker is recorded under (its repository's main checkout); pass it back as `--root` |
 
 `work.state` is the first of these that holds, checked against `from_branch` and then `origin/<from_branch>` (the matching one is `work.into`):
 
@@ -75,7 +75,7 @@ Ignored files never block: the user decides knowing they go. Caches a tool makes
 
 A run whose worktree is already gone (`worktree_exists: false`) has nothing left to delete: its `remove_command` is `null`, and cleaning it up only marks the record. The herdr blockers apply to it all the same.
 
-`untracked_worktrees` lists linked worktrees of the scanned repositories that are not in the registry (made by hand, by `EnterWorktree`, or before this skill kept records). Only show them; never remove them.
+`untracked_worktrees` lists linked worktrees of the scanned repositories that are not in the registry (made by hand or by `EnterWorktree`). Only show them; never remove them.
 
 ## 2. Show and ask
 
@@ -99,6 +99,7 @@ Under the table, only when there are any:
 - One line naming the workers left out (not `cleanable`), in the same order, each with its blockers: `Left out: cli-run-impl (working), proj-7 (3 uncommitted changes)`. They stay visible this way: a worker with uncommitted changes cannot be cleaned up until they are committed, and hiding it would let it pile up unnoticed again.
 - With `--root`, one line with `open_elsewhere`: "N open workers in other repositories; ask to clean up all workers to see them."
 - The untracked worktrees, one line each, as not this skill's to remove.
+- Each `unreadable` record, one line with its name and missing fields: its record lacks what the scan needs, so it is neither judged nor offered.
 - When any listed worker has ignored files, a last line: those files are deleted with the worktree.
 
 When nothing is cleanable, say so in one line instead of the table, add the lines above, and ask nothing.

@@ -27,7 +27,8 @@ NO_BRANCH_TAIL = (
     "test results and open issues. You have no branch of your own: do not commit, and change no file git tracks. "
     + QUESTION + LAST
 )
-TAILS = (TAIL, NO_BRANCH_TAIL, TAIL.replace(QUESTION, ""), NO_BRANCH_TAIL.replace(QUESTION, ""))   # + without QUESTION
+# every closing paragraph a rerun replaces, those without QUESTION included
+TAILS = (TAIL, NO_BRANCH_TAIL, TAIL.replace(QUESTION, ""), NO_BRANCH_TAIL.replace(QUESTION, ""))
 RESULT_LINE = "Also write your `## Result` or `## Question` section, as it stands, to "
 ROLE = "## Worker role"
 TITLE = re.compile(r"^# \[([^\]]+)\]")

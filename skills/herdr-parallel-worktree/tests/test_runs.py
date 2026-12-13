@@ -263,6 +263,15 @@ class RunsTest(unittest.TestCase):
         self.assertEqual([(w["name"], w["root"]) for w in out["workers"]], [("a1", self.repo)])
         self.assertEqual(out["open_elsewhere"], 1)
 
+    def test_a_record_is_found_by_the_root_it_names(self):
+        # a root that is not a main checkout is not mapped to one: the root scan --all lists works when passed back
+        orch = self.linked()
+        self.worker("old")
+        self.save_registry([dict(r, root=orch) for r in self.registry()])
+        self.assertEqual([(w["name"], w["root"]) for w in self.scan("--all")["workers"]], [("old", orch)])
+        self.assertEqual([r["name"] for r in self.runs("show", "--root", orch)], ["old"])
+        self.assertEqual(self.runs("mark-cleaned", "--root", orch, "--name", "old")["state"], "cleaned")
+
     def test_a_root_that_is_gone_is_not_its_parent_repository(self):
         # a missing path inside a checkout is not that checkout
         gone = os.path.join(self.repo, ".worktrees", "gone")
@@ -627,14 +636,16 @@ class RunsTest(unittest.TestCase):
                          f"git -C {self.repo} worktree remove {wt} && herdr tab close w1:t5 && herdr tab close w1:t7")
 
     def test_record_without_placement_is_reported_not_guessed(self):
-        self.tab_worker()
+        wt = self.tab_worker()
         self.worker("w2")
         runs = self.registry()
         del runs[0]["placement"]
         self.save_registry(runs)
-        out = self.scan()
+        out = self.scan(WORKTREES=json.dumps([{"path": wt, "branch": "t1"}]))
         self.assertEqual([w["name"] for w in out["workers"]], ["w2"])
-        self.assertEqual(out["unreadable"], [{"name": "t1", "root": self.repo, "missing": ["placement"]}])
+        self.assertEqual(out["unreadable"], [{"name": "t1", "root": self.repo, "worktree": wt,
+                                              "missing": ["placement"]}])
+        self.assertEqual(out["untracked_worktrees"], [])
         r = self.runs("relocate", "--root", self.repo, "--name", "t1", "--workspace", "w2", "--pane", "w2:p1", ok=False)
         self.assertIn("the record of t1 has no placement: pass --placement", r)
         self.assertEqual(self.runs("relocate", "--root", self.repo, "--name", "t1", "--workspace", "w2", "--pane",

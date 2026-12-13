@@ -202,7 +202,7 @@ python3 "<skill directory>/scripts/send.py" --name <name> --command wrap-up --pa
 
 Inline or a file is decided by cost, and what drives the cost is the receiver's context at that moment, not the text's size. The content enters the worker's context either way; a pointer to a file adds a turn that re-reads the whole context. For a worker mid-task (median context about 280k tokens) that turn costs about 28k input-token equivalents, 20 to 30 times a median follow-up (about 2.7 KB). So:
 
-- Instructions a working worker must act on now go inline (`--text`). Several lines or more than about 800 characters arrive as pasted content; opus, codex and agy all followed a 3.7 KB pasted follow-up.
+- Instructions a working worker must act on now go inline (`--text`). Several lines or more than about 800 characters arrive as pasted content, which the agents follow like a typed message.
 - A file (`--file`) fits when the receiver's context is still small (the first brief, which is also kept on record), when it may need only part of the material (references), or when the text must survive for later (resume, audit).
 - `--command <name>` sends a predefined instruction inline, `{{key}}` filled from `--param key=value`: `wrap-up` (finish the task in progress, start nothing new, commit, and end with a `## Result` that says where to resume; `reason`) and `continue` (check the state of the run and carry on). A file `<name>.md` in `$CHECKOUT/.claude/herdr-commands/` (`--checkout`; without it, the worker's own checkout) or in `DATA_DIR/commands/` adds a command or replaces one of these.
 

@@ -7,7 +7,7 @@ Usage:
 
 Prints a JSON list, one entry per agent judged. A working or blocked agent is {name, agent, status, dir}.
 Otherwise the entry adds session (null | {id, source: "herdr" | "store", updated_at}) and resume (the command that
-resumes it, or null). Stores, newest session for the directory first:
+resumes it, or null). The session is herdr's when it reports one, else the newest for the directory in the store:
   claude  $CLAUDE_CONFIG_DIR (else ~/.claude)/projects/<dir, every character outside [A-Za-z0-9] as "-">/<id>.jsonl
   codex   $CODEX_HOME (else ~/.codex)/sessions/**/rollout-*.jsonl whose session_meta cwd is the dir
   agy     ~/.gemini/antigravity-cli/conversations/<id>.db whose trajectory_metadata_blob holds the dir
@@ -60,7 +60,8 @@ def read_json(path, default):
 
 def record(name):
     """(dir, agent) from this skill's records: agents.json's entry, else the latest runs.json entry of that name."""
-    tab = tabs.get(name)
+    entries = read_json(tabs.registry_path(), {})   # read_json, not tabs.get: an unreadable file is no record
+    tab = entries.get(name) if isinstance(entries, dict) else None
     tab = tab if isinstance(tab, dict) else {}
     runs = read_json(os.path.join(tabs.data_dir(), "runs.json"), [])
     runs = [r for r in runs if isinstance(r, dict) and r.get("name") == name] if isinstance(runs, list) else []

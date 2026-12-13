@@ -12,6 +12,8 @@ Usage:
 No agent gets --add-dir, although the brief lives outside the worktree. claude asks whether to trust an added
 folder (bypassing does not skip it) and herdr reports that dialog as `idle`; in auto mode claude reads the brief
 anyway. codex --approve-for-me reads it too. For agy the added folder becomes its first workspace, not the worktree.
+
+DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
 import json
