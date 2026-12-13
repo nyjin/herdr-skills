@@ -233,19 +233,27 @@ def tab_facts(r):
             tab = {}
     facts = {"tab": info.get("tab_id") if tab else None, "tab_open": bool(tab),
              "agent_status": tab.get("agent_status"), "focused": tab.get("focused", False)}
+    facts["companions"], err = companions(r)
+    if err:
+        return None, err
+    return facts, None
+
+
+def companions(r):
+    """([{tab, label, agent_status, focused}] of the open companion tabs, error)."""
     ids, err = companion_tabs(r)
     if err:
         return None, err
-    facts["companions"] = []
+    found = []
     for tid in ids:
         t, err = herdr_cli.call("tab", "get", tid)
         if err and err != "tab_not_found":
             return None, err
         t = (t or {}).get("tab") or {}
         if t:
-            facts["companions"].append({"tab": tid, "label": t.get("label"), "agent_status": t.get("agent_status"),
-                                        "focused": t.get("focused", False)})
-    return facts, None
+            found.append({"tab": tid, "label": t.get("label"), "agent_status": t.get("agent_status"),
+                          "focused": t.get("focused", False)})
+    return found, None
 
 
 def workspace_facts(r):
@@ -292,27 +300,35 @@ def work_state(r):
     w["commits"] = count(root, f"{targets[0]}..{branch}") if targets else own
     if own == 0:
         return {**w, "state": "no_commits", "commits": 0, "text": "no commits"}
-    for t in targets:
-        if git(root, "merge-base", "--is-ancestor", branch, t)[0] == 0:
-            return {**w, "state": "merged", "into": t, "text": f"merged into {t}"}
-    for t in targets:
-        # "-" marks a commit whose patch t has; no line at all compares nothing
-        out = lines(root, "cherry", t, branch)
-        if out and all(line.startswith("-") for line in out):
-            return {**w, "state": "same_patches", "into": t, "text": f"in {t} by patch (cherry-pick or rebase)"}
-    # A squash merge: the files changed since the recorded base (not the merge-base, which t may have moved) match t.
-    changed = set(lines(root, "diff", "--no-renames", "--name-only", base, branch) or []) \
-        if own is not None else set()
-    if changed:
-        for t in targets:
-            differ = lines(root, "diff", "--no-renames", "--name-only", t, branch)
-            if differ is not None and not changed & set(differ):
-                return {**w, "state": "same_content", "into": t, "text": f"in {t} by content (squash merge)"}
+    found = landed(r, own is not None, targets)
+    if found:
+        state, into, text = found
+        return {**w, "state": state, "into": into, "text": text}
     if w["pushed"]:
         return {**w, "state": "pushed", "text": "pushed, not merged"}
     if w["commits"] is None:
         return {**w, "text": "unknown: commits could not be counted"}
     return {**w, "state": "not_merged", "text": f"not merged ({plural(w['commits'], 'commit')})"}
+
+
+def landed(r, has_base, targets):
+    """(state, target, text) when one of the targets already holds the branch's work, else None."""
+    root, branch = r["root"], r["branch"]
+    for t in targets:
+        if git(root, "merge-base", "--is-ancestor", branch, t)[0] == 0:
+            return "merged", t, f"merged into {t}"
+    for t in targets:
+        # "-" marks a commit whose patch t has; no line at all compares nothing
+        out = lines(root, "cherry", t, branch)
+        if out and all(line.startswith("-") for line in out):
+            return "same_patches", t, f"in {t} by patch (cherry-pick or rebase)"
+    # A squash merge: the files changed since the recorded base (not the merge-base, which t may have moved) match t.
+    changed = set(lines(root, "diff", "--no-renames", "--name-only", r["base"], branch) or []) if has_base else set()
+    for t in targets if changed else ():
+        differ = lines(root, "diff", "--no-renames", "--name-only", t, branch)
+        if differ is not None and not changed & set(differ):
+            return "same_content", t, f"in {t} by content (squash merge)"
+    return None
 
 
 WORK_STATES = ("no_commits", "merged", "same_patches", "same_content", "pushed", "not_merged", "unknown")
@@ -431,96 +447,118 @@ def all_agents():
     return AGENTS["list"]
 
 
-def classify(r):
-    """(facts, blockers): what would lose work or cut off a live agent; an unknown herdr status blocks too."""
-    blockers, facts = [], {"placement": r["placement"], "agent_status": None, "focused": False}
+LIVE = ("working", "blocked")
+
+
+def herdr_blockers(facts, tab):
+    """Blockers in herdr's view of the worker and its companion tabs."""
+    blockers = [facts["agent_status"]] if facts["agent_status"] in LIVE else []
+    if facts["focused"]:
+        blockers.append(f"user is viewing its {'tab' if tab else 'workspace'}")
+    for c in facts.get("companions") or []:
+        if c["agent_status"] in LIVE:
+            blockers.append(f"{c['label']} is {c['agent_status']}")
+        if c["focused"]:
+            blockers.append(f"user is viewing {c['label']}")
+    return blockers
+
+
+def judged(r, facts):
+    """The tab or pane ids whose agents the worker's own checks already judged."""
+    if facts["placement"] == "tab":
+        return {c["tab"] for c in facts["companions"]} | ({facts["tab"]} if facts["tab_open"] else set())
+    return {r["pane"]} if facts["workspace_open"] else set()
+
+
+def herdr_view(r, facts):
+    """(blockers, error) from herdr: the worker, its companions and any other agent in its worktree.
+    Adds the worker's herdr facts to facts."""
     tab = facts["placement"] == "tab"
     found, err = tab_facts(r) if tab else workspace_facts(r)
     if err:
-        blockers.append(f"herdr could not be queried ({err})")
-    else:
-        facts.update(found)
-        if facts["agent_status"] in ("working", "blocked"):
-            blockers.append(facts["agent_status"])
-        if facts["focused"]:
-            blockers.append(f"user is viewing its {'tab' if tab else 'workspace'}")
-        for c in facts.get("companions") or []:
-            if c["agent_status"] in ("working", "blocked"):
-                blockers.append(f"{c['label']} is {c['agent_status']}")
-            if c["focused"]:
-                blockers.append(f"user is viewing {c['label']}")
+        return [f"herdr could not be queried ({err})"], err
+    facts.update(found)
+    blockers = herdr_blockers(facts, tab)
+    agents, err = all_agents()
+    if err:
+        return blockers + [f"herdr could not be queried ({err})"], err
+    # any agent in the worktree that the checks above did not judge blocks too
+    return blockers + agents_in(r["worktree"], judged(r, facts), agents), None
 
+
+def git_blockers(wt):
+    """(blockers, ignored files or None) from the worktree's git state."""
+    rc, dirty = git(wt, "status", "--porcelain", "--untracked-files=all")
+    if rc != 0:
+        return ["git status failed"], None
+    blockers = [plural(len(dirty.splitlines()), "uncommitted change")] if dirty else []
+    n = count(wt, "HEAD", "--not", "--branches", "--tags", "--remotes")
+    if n is None:
+        blockers.append("could not read the worktree's HEAD")
+    elif n:
+        blockers.append(f"{plural(n, 'commit')} on no branch (detached HEAD)")
+    return blockers, ignored_files(wt)
+
+
+def remove_command(r, facts):
+    # git removes a worktree herdr has no open workspace for; a tab worker's own tabs close after it
     wt, root = r["worktree"], r["root"]
-    facts["worktree_exists"] = os.path.isdir(wt)
-    facts["remove_command"] = None
-    facts["ignored"] = None
-    if not err:
-        # any agent in the worktree that the checks above did not judge blocks too
-        if tab:
-            judged = {c["tab"] for c in facts["companions"]} | ({facts["tab"]} if facts["tab_open"] else set())
-        else:
-            judged = {r["pane"]} if facts["workspace_open"] else set()
-        agents, aerr = all_agents()
-        if aerr:
-            err = aerr
-            blockers.append(f"herdr could not be queried ({aerr})")
-        else:
-            blockers += agents_in(wt, judged, agents)
+    if facts["placement"] == "tab":
+        closing = ([facts["tab"]] if facts["tab_open"] else []) + [c["tab"] for c in facts["companions"]]
+        return f'git -C {root} worktree remove {wt}' + "".join(f" && herdr tab close {t}" for t in closing)
+    if facts["workspace_open"]:
+        return f'herdr worktree remove --workspace {r["workspace"]}'
+    return f'git -C {root} worktree remove {wt}'
+
+
+def classify(r):
+    """(facts, blockers): what would lose work or cut off a live agent; an unknown herdr status blocks too."""
+    facts = {"placement": r["placement"], "agent_status": None, "focused": False}
+    blockers, err = herdr_view(r, facts)
+    facts.update(worktree_exists=os.path.isdir(r["worktree"]), remove_command=None, ignored=None)
     if not facts["worktree_exists"]:
         # removed outside this skill: only the record is left to mark
         return facts, blockers
-    rc, dirty = git(wt, "status", "--porcelain", "--untracked-files=all")
-    if rc != 0:
-        blockers.append("git status failed")
-    else:
-        if dirty:
-            blockers.append(plural(len(dirty.splitlines()), "uncommitted change"))
-        n = count(wt, "HEAD", "--not", "--branches", "--tags", "--remotes")
-        if n is None:
-            blockers.append("could not read the worktree's HEAD")
-        elif n:
-            blockers.append(f"{plural(n, 'commit')} on no branch (detached HEAD)")
-        facts["ignored"] = ignored_files(wt)
-    if err:
-        return facts, blockers
-    # git removes a worktree herdr has no open workspace for; a tab worker's own tabs close after it
-    if tab:
-        closing = ([facts["tab"]] if facts["tab_open"] else []) + [c["tab"] for c in facts["companions"]]
-        facts["remove_command"] = f'git -C {root} worktree remove {wt}' + "".join(
-            f" && herdr tab close {t}" for t in closing)
-    else:
-        facts["remove_command"] = (f'herdr worktree remove --workspace {r["workspace"]}' if facts["workspace_open"]
-                                   else f'git -C {root} worktree remove {wt}')
+    found, facts["ignored"] = git_blockers(r["worktree"])
+    blockers += found
+    if not err:
+        facts["remove_command"] = remove_command(r, facts)
     return facts, blockers
+
+
+def worker(r):
+    """The scan's entry for one open run."""
+    facts, blockers = classify(r)
+    work = work_state(r)
+    return {"name": r["name"], "branch": r["branch"], "root": r["root"], "summary": r.get("summary"),
+            "worktree": r["worktree"], "workspace": r["workspace"], **facts,
+            "created_at": r.get("created_at"), "last_activity": last_activity(r, work), "work": work,
+            "cleanable": not blockers, "blockers": blockers, "agent": r.get("agent")}
+
+
+def scan_root(root, runs, tracked, fetch):
+    """(workers, untracked worktrees) of one repository root."""
+    if fetch and os.path.isdir(root):
+        git(root, "fetch", "--quiet", "--all", "--prune")
+    workers = [worker(r) for r in runs if r["root"] == root]
+    wl = (herdr_cli.call("worktree", "list", "--cwd", root)[0] if os.path.isdir(root) else None) or {}
+    untracked = [{"root": root, "path": w.get("path"), "branch": w.get("branch"),
+                  "workspace": w.get("open_workspace_id")}
+                 for w in wl.get("worktrees", [])
+                 if w.get("is_linked_worktree") and os.path.realpath(w.get("path") or "/") not in tracked]
+    return workers, untracked
 
 
 def cmd_scan(a):
     runs, unreadable = open_runs()
-    if a.all:
-        roots = list(dict.fromkeys(r["root"] for r in runs))
-    else:
-        roots = [norm_root(a.root)]
+    roots = list(dict.fromkeys(r["root"] for r in runs)) if a.all else [norm_root(a.root)]
     out = {"workers": [], "open_elsewhere": sum(r["root"] not in roots for r in runs), "untracked_worktrees": [],
            "unreadable": in_scope(unreadable, roots, a.all)}
     tracked = recorded_worktrees(runs, unreadable)
     for root in roots:
-        if a.fetch and os.path.isdir(root):
-            git(root, "fetch", "--quiet", "--all", "--prune")
-        for r in runs:
-            if r["root"] != root:
-                continue
-            facts, blockers = classify(r)
-            work = work_state(r)
-            out["workers"].append({
-                "name": r["name"], "branch": r["branch"], "root": root, "summary": r.get("summary"),
-                "worktree": r["worktree"], "workspace": r["workspace"], **facts,
-                "created_at": r.get("created_at"), "last_activity": last_activity(r, work), "work": work,
-                "cleanable": not blockers, "blockers": blockers, "agent": r.get("agent")})
-        wl = (herdr_cli.call("worktree", "list", "--cwd", root)[0] if os.path.isdir(root) else None) or {}
-        for w in wl.get("worktrees", []):
-            if w.get("is_linked_worktree") and os.path.realpath(w.get("path") or "/") not in tracked:
-                out["untracked_worktrees"].append({"root": root, "path": w.get("path"), "branch": w.get("branch"),
-                                                   "workspace": w.get("open_workspace_id")})
+        workers, untracked = scan_root(root, runs, tracked, a.fetch)
+        out["workers"] += workers
+        out["untracked_worktrees"] += untracked
     out["workers"].sort(key=status_rank)
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
