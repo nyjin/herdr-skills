@@ -30,7 +30,7 @@ def _load(path):
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as e:
-        raise AgyTrustError(f"cannot read {path}: {e}")
+        raise AgyTrustError(f"cannot read {path}: {e}") from e
     if not isinstance(data, dict):
         raise AgyTrustError(f"{path} is not a JSON object")
     trusted = data.get("trustedWorkspaces", [])

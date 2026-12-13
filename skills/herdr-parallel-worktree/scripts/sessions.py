@@ -141,7 +141,7 @@ def main():
     try:
         a = p.parse_args()
     except SystemExit as e:   # argparse exits 2 on bad arguments; this script's contract is 1
-        raise SystemExit(1 if e.code else 0)
+        raise SystemExit(1 if e.code else 0) from e
     if a.dir is not None:
         a.dir = os.path.abspath(a.dir)
     if a.name is not None:

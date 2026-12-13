@@ -35,12 +35,12 @@ def herdr(*args):
     try:
         p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise RuntimeError(f"herdr {' '.join(args[:2])}: {e}")
+        raise RuntimeError(f"herdr {' '.join(args[:2])}: {e}") from e
     out = p.stdout.strip() or p.stderr.strip()
     try:
         data = json.loads(out) if out else {}
-    except json.JSONDecodeError:
-        raise RuntimeError(f"herdr {' '.join(args[:2])}: {out[:200]}")
+    except json.JSONDecodeError as e:
+        raise RuntimeError(f"herdr {' '.join(args[:2])}: {out[:200]}") from e
     if p.returncode != 0 or "result" not in data:
         code = (data.get("error") or {}).get("code") or out[:200]
         raise RuntimeError(f"herdr {' '.join(args[:2])}: {code}")

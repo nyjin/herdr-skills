@@ -167,8 +167,7 @@ def poll(names, state, grace_ms):
         s.setdefault("since", now_ms())
         if (now_ms() - s["since"] >= grace_ms and not tab.get("background") and not tab.get("quiet")
                 and (s["worked"] or not tab.get("reported")) and not focused(tab)):
-            if tab:
-                tabs.update(name, quiet=True)
+            tabs.update(name, quiet=True)
             return {"name": name, "kind": "stopped", "reason": "no report"}
     return None
 

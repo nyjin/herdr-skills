@@ -247,9 +247,7 @@ def main_bash_makes_branch(command, cwd, refs):
     adds = worktree_adds(command)
     if not adds:
         return True                                    # matched as a command but not understood: a branch
-    def unknown(repo, name):
-        return True                                    # after a cd the hook does not know the repository
-
+    unknown = lambda *_: True   # noqa: E731  (after a cd the hook does not know the repository)
     return any(makes_branch(args, os.path.normpath(os.path.join(cwd, os.path.expanduser(cdir))) if cdir else cwd,
                             unknown if moved and not (cdir and os.path.isabs(os.path.expanduser(cdir))) else refs)
                for cdir, args, moved in adds)
@@ -390,7 +388,7 @@ def repo_of(own, runs, writer_main):
     return writer_main
 
 
-def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_of, deps=None, refs=None,
+def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_of, refs=None,
            store=None, save=None):
     hook, tool = event.get("hook_event_name"), event.get("tool_name")
     args = event.get("tool_input") or {}

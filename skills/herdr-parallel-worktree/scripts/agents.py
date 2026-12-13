@@ -65,7 +65,7 @@ def load_config(path):
     except FileNotFoundError:
         raw = {}
     except (OSError, ValueError) as e:
-        raise ConfigError(f"cannot read {path}: {e}")
+        raise ConfigError(f"cannot read {path}: {e}") from e
     if not isinstance(raw, dict):
         raise ConfigError("the config must be a JSON object")
     unknown = sorted(set(raw) - set(TOP_KEYS))

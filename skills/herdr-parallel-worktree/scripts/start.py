@@ -204,7 +204,7 @@ def precheck(a, cfg):
         try:
             agy_trust.readable()
         except agy_trust.AgyTrustError as e:
-            raise Failed(f"cannot trust an agy worktree: {e}")
+            raise Failed(f"cannot trust an agy worktree: {e}") from e
     rc, out, err = run([sys.executable, script("runs.py"), "root", "--path", a.root])
     if rc != 0:
         raise Failed(err)
@@ -382,7 +382,7 @@ def main(argv=None):
         try:
             cfg = agents.load_config(agents.config_path())
         except agents.ConfigError as e:
-            raise Failed(f"{agents.config_path()}: {e}")
+            raise Failed(f"{agents.config_path()}: {e}") from e
         agent = a.agent or cfg["defaultAgent"]
         model = a.model or cfg["agents"][agent]["model"]
         effort = a.effort or cfg["agents"][agent]["effort"]
@@ -407,7 +407,7 @@ def main(argv=None):
             try:
                 trusted = agy_trust.add(home)
             except (agy_trust.AgyTrustError, OSError) as e:
-                raise Failed(f"cannot add {home} to agy's trusted workspaces: {e}")
+                raise Failed(f"cannot add {home} to agy's trusted workspaces: {e}") from e
             if trusted:
                 made.append(f"agy trust for {home} in {agy_trust.settings_path()}")
         pane = open_tab(a, placed, home, reuse_root=bool(a.root))
