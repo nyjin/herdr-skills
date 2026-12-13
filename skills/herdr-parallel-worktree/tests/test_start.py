@@ -350,6 +350,19 @@ class StartTest(unittest.TestCase):
         rev, _ = self.start("p-rev", "--tab-of", "p-impl", worktree=False)
         self.assertEqual(rev["workspace"], "wNEW")
 
+    def test_a_run_without_placement_is_reported_not_guessed(self):
+        self.start("p-impl")
+        path = os.path.join(self.data, "herdr-parallel-worktree", "runs.json")
+        with open(path) as f:
+            runs = json.load(f)
+        del runs[0]["placement"]
+        with open(path, "w") as f:
+            json.dump(runs, f)
+        r = subprocess.run([sys.executable, START, "--name", "p-rev", "--summary", "s", "--brief", self.brief("p-rev"),
+                            "--tab-of", "p-impl"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("the runs.json record of p-impl has no placement", r.stderr)
+
     def test_replace_opens_new_then_closes_old(self):
         old, _ = self.start("p-impl")
         new, _ = self.start("p-impl", "--replace", "--model", "fable", worktree=False)

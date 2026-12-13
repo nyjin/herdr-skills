@@ -7,8 +7,9 @@ Usage:
               --placement workspace|tab [--brief PATH] [--summary TEXT] [--agent A] [--model M] [--effort E]
               [--agy-trusted]             record a worker (start.py)
   runs.py scan (--root ROOT | --all) [--fetch]
-                                          {workers, open_elsewhere, untracked_worktrees}: each open run with its
-                                          work state, ignored files, and what blocks cleanup; by status
+                                          {workers, open_elsewhere, untracked_worktrees, unreadable}: each open
+                                          run with its work state, ignored files and what blocks cleanup, by
+                                          status; unreadable: [{name, root, missing}], records lacking a field
   runs.py mark-cleaned --root ROOT --name N
                                           also untrusts the worktree in agy when start.py trusted it
   runs.py mark-open --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
@@ -18,9 +19,8 @@ Usage:
   runs.py show --root ROOT [--name N]     the records (JSON)
 
 --root may be any checkout of the repository; runs are kept under its main checkout (owners.main_checkout_of),
-and a repository without one (bare) exits 1. A record whose root names a linked worktree counts under that
-worktree's main checkout. `placement`: "workspace" (the worktree's own workspace) or "tab" (a tab in `workspace`,
-judged and closed by its tab alone, with a plan's `<plan>-rev` tab); a record without it is a workspace run.
+and a repository without one (bare) exits 1. `placement`: "workspace" (the worktree's own workspace) or "tab" (a
+tab in `workspace`, judged and closed by its tab alone, with a plan's `<plan>-rev` tab).
 
 Output is JSON on stdout; errors go to stderr with exit code 1.
 """
@@ -116,20 +116,43 @@ def norm_root(root):
         "(a --separate-git-dir repository seen from a linked worktree, for example)")
 
 
-REPOS = {}
-
-
-def repo_of(root):
-    """The main checkout a recorded root counts under while git names one, else the root as recorded."""
-    if root not in REPOS:
-        REPOS[root] = main_checkout(root) or root
-    return REPOS[root]
-
-
 def find(runs, root, name, state=None):
     hits = [r for r in runs
-            if r["name"] == name and (state is None or r["state"] == state) and repo_of(r["root"]) == root]
+            if r.get("name") == name and (state is None or r.get("state") == state) and r.get("root") == root]
     return hits[-1] if hits else None
+
+
+SCANNED = ("name", "root", "branch", "base", "worktree", "workspace", "pane", "placement")
+
+
+def lacking(r, fields=SCANNED):
+    return [k for k in fields if not r.get(k)]
+
+
+def open_runs():
+    """(open records with every SCANNED field, [{name, root, missing}] for the others: reported, never guessed)."""
+    runs, unreadable = [], []
+    for r in load():
+        if r.get("state") != "open":
+            continue
+        missing = lacking(r)
+        if missing:
+            unreadable.append({"name": r.get("name"), "root": r.get("root"), "missing": missing})
+        else:
+            runs.append(r)
+    return runs, unreadable
+
+
+def in_scope(unreadable, roots, every):
+    """The unreadable records a scan of `roots` (or of every repository) reports; one without a root always."""
+    return [u for u in unreadable if every or u["root"] in roots or not u["root"]]
+
+
+def placement_of(r, given):
+    """--placement, else the record's; exits 1 naming the record when neither is there."""
+    if not (given or r.get("placement")):
+        die(f"the record of {r['name']} has no placement: pass --placement")
+    return given or r["placement"]
 
 
 def cmd_add(a):
@@ -150,10 +173,6 @@ def cmd_add(a):
 
 
 PLACEMENTS = ("workspace", "tab")
-
-
-def placement(r):
-    return r.get("placement") or "workspace"
 
 
 def inside(path, top):
@@ -296,22 +315,6 @@ def last_activity(r, work):
     return r.get("created_at")
 
 
-def summary(r):
-    """The run's one-line task summary: recorded by `add --summary`, else the title of its brief,
-    `# [<name>] <summary>`. None when neither is there."""
-    if r.get("summary"):
-        return r["summary"]
-    try:
-        with open(r.get("brief") or "", encoding="utf-8") as f:
-            first = f.readline().strip()
-    except (OSError, UnicodeDecodeError):
-        return None
-    head = f"# [{r['name']}] "
-    if not first.startswith(head):
-        return None
-    return first[len(head):].strip() or None
-
-
 # What a tool makes again (dependencies, bytecode, caches), counted apart from what only the worker made. Build
 # outputs are not here: their names are generic and their content may be costly to make again.
 CACHES = {".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
@@ -411,7 +414,7 @@ def all_agents():
 
 def classify(r):
     """(facts, blockers): what would lose work or cut off a live agent; an unknown herdr status blocks too."""
-    blockers, facts = [], {"placement": placement(r), "agent_status": None, "focused": False}
+    blockers, facts = [], {"placement": r["placement"], "agent_status": None, "focused": False}
     tab = facts["placement"] == "tab"
     found, err = tab_facts(r) if tab else workspace_facts(r)
     if err:
@@ -473,25 +476,25 @@ def classify(r):
 
 
 def cmd_scan(a):
-    open_runs = [dict(r, root=repo_of(r["root"])) for r in load() if r["state"] == "open"]
+    runs, unreadable = open_runs()
     if a.all:
-        roots = list(dict.fromkeys(r["root"] for r in open_runs))
+        roots = list(dict.fromkeys(r["root"] for r in runs))
     else:
         roots = [norm_root(a.root)]
-    out = {"workers": [], "open_elsewhere": sum(r["root"] not in roots for r in open_runs),
-           "untracked_worktrees": []}
+    out = {"workers": [], "open_elsewhere": sum(r["root"] not in roots for r in runs), "untracked_worktrees": [],
+           "unreadable": in_scope(unreadable, roots, a.all)}
     for root in roots:
         if a.fetch and os.path.isdir(root):
             git(root, "fetch", "--quiet", "--all", "--prune")
         tracked = set()
-        for r in open_runs:
+        for r in runs:
             if r["root"] != root:
                 continue
             tracked.add(os.path.realpath(r["worktree"]))
             facts, blockers = classify(r)
             work = work_state(r)
             out["workers"].append({
-                "name": r["name"], "branch": r["branch"], "root": root, "summary": summary(r),
+                "name": r["name"], "branch": r["branch"], "root": root, "summary": r.get("summary"),
                 "worktree": r["worktree"], "workspace": r["workspace"], **facts,
                 "created_at": r.get("created_at"), "last_activity": last_activity(r, work), "work": work,
                 "cleanable": not blockers, "blockers": blockers, "agent": r.get("agent")})
@@ -525,7 +528,7 @@ def cmd_mark_open(a):
     r = find(runs, norm_root(a.root), a.name, "cleaned")
     if not r:
         die(f"no cleaned run named {a.name}")
-    r.update(state="open", workspace=a.workspace, pane=a.pane, cleaned_at=None, placement=a.placement or placement(r))
+    r.update(state="open", workspace=a.workspace, pane=a.pane, cleaned_at=None, placement=placement_of(r, a.placement))
     save(runs)
     print(json.dumps(r, ensure_ascii=False))
 
@@ -535,7 +538,7 @@ def cmd_relocate(a):
     r = find(runs, norm_root(a.root), a.name, "open")
     if not r:
         die(f"no open run named {a.name}")
-    r.update(workspace=a.workspace, pane=a.pane, placement=a.placement or placement(r))
+    r.update(workspace=a.workspace, pane=a.pane, placement=placement_of(r, a.placement))
     r.update({k: getattr(a, k) for k in ("agent", "model", "effort") if getattr(a, k, None)})
     save(runs)
     print(json.dumps(r, ensure_ascii=False))
@@ -543,7 +546,7 @@ def cmd_relocate(a):
 
 def cmd_show(a):
     root = norm_root(a.root)
-    runs = [r for r in load() if (a.name is None or r["name"] == a.name) and repo_of(r["root"]) == root]
+    runs = [r for r in load() if (a.name is None or r.get("name") == a.name) and r.get("root") == root]
     print(json.dumps(runs, ensure_ascii=False, indent=2))
 
 

@@ -33,19 +33,19 @@ Add `--fetch` when the user wants merge and push status checked against the remo
 
 It only looks at runs recorded in `runs.json` (SKILL.md step 3 records each worker). herdr cannot tell which worktrees this skill created, and removing a worktree the user made by hand could destroy their work.
 
-`workers` holds every open run of the scanned repositories, sorted by `agent_status`: `done`, then `working`, then `idle`, then any other (`blocked`, unknown, no agent running), in registry order within one status. The ones this run just started are included; the list after starting workers leaves those out (section 2). `open_elsewhere` is the number of open runs in other repositories (`0` with `--all`). Each entry has:
+`workers` holds every open run of the scanned repositories, sorted by `agent_status`: `done`, then `working`, then `idle`, then any other (`blocked`, unknown, no agent running), in registry order within one status. The ones this run just started are included; the list after starting workers leaves those out (section 2). `open_elsewhere` is the number of open runs in other repositories (`0` with `--all`). `unreadable` lists the open records that lack a field the scan needs, as `{name, root, missing}`: the scan does not guess the field, so it neither judges nor lists them as workers; tell the user each one with its missing fields. Each `workers` entry has:
 
 | Field | Meaning |
 |---|---|
 | `name`, `branch` | the worker and its branch |
-| `summary` | what it was started to do: the one-line task summary given to `start.py --summary` (SKILL.md step 3), or for an older run its brief's title; `null` when neither exists |
+| `summary` | what it was started to do: the one-line task summary given to `start.py --summary` (SKILL.md step 3); `null` when the record has none |
 | `agent_status` | herdr's status for the worker (`idle`, `done`, `working`, `blocked`); `null` when no agent is there or its place is closed |
 | `last_activity` | the branch's last commit, or when the run started if the branch has no commits |
 | `work` | where its work stands against the branch it came from (below); `work.text` is the wording for the table |
 | `cleanable`, `blockers` | whether it can be cleaned up now, and if not, what blocks it |
 | `worktree_exists` | `false` when the worktree is already gone and only the record is left |
 | `ignored` | what git ignores in the worktree, which cleaning up deletes with it: `files` and `bytes` counted, `paths` (git's entries, a directory once, ending in `/`), `caches` (entries under a cache name, not counted) and `text`, the wording for the list (`null` when there are no files); `null` when the worktree is gone or git cannot tell |
-| `root`, `remove_command`, `agent` | for steps 3 and 4; not shown in the table. `root` is the worker's repository by its main checkout, or the root it was recorded with when that directory is gone |
+| `root`, `remove_command`, `agent` | for steps 3 and 4; not shown in the table. `root` is the worker's repository, by its main checkout |
 
 `work.state` is the first of these that holds, checked against `from_branch` and then `origin/<from_branch>` (the matching one is `work.into`):
 
@@ -114,7 +114,7 @@ Then let the user pick:
 
 Map the numbers or options to the entries of the table that was shown, by `root` and `name` (a name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `name`); for one that no longer is, report its blockers and leave it.
 
-First find its session for the report (section 4), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a dispatch plan's `<plan>-rev` works in its `<plan>-impl`'s worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` instead. With several entries, take the one whose `agent` is the scan entry's `agent`; when the scan has none (an older record), list them with their `updated_at` in the report:
+First find its session for the report (section 4), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a dispatch plan's `<plan>-rev` works in its `<plan>-impl`'s worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` instead. With several entries, take the one whose `agent` is the scan entry's `agent`; when the scan has none, list them with their `updated_at` in the report:
 
 ```bash
 python3 "<skill directory>/scripts/sessions.py" --name <name>

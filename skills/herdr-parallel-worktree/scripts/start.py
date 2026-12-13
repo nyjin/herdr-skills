@@ -120,6 +120,20 @@ def wait_for_marker(name):
         time.sleep(0.2)
 
 
+def run_place(name, root):
+    """The place of `name`'s open run in runs.json, as agents.json fields, or None; Failed names a field it lacks."""
+    rc, out, _ = run([sys.executable, script("runs.py"), "show", "--root", root, "--name", name])
+    runs = [r for r in json.loads(out or "[]") if r.get("state") == "open"] if rc == 0 else []
+    if not runs:
+        return None
+    r = runs[-1]
+    lacks = [k for k in ("pane", "placement", "worktree", "workspace") if not r.get(k)]
+    if lacks:
+        raise Failed(f"the runs.json record of {name} has no {', '.join(lacks)}")
+    return {"pane": r["pane"], "placement": r["placement"], "home": r["worktree"], "tab": None,
+            "workspace": r["workspace"] if r["placement"] != "tab" else None}
+
+
 def recorded_tab(name):
     """The agents.json entry for `name`, its place from runs.json when it is an open run there (relocate and
     mark-open move a run without touching agents.json)."""
@@ -128,12 +142,7 @@ def recorded_tab(name):
         raise Failed(f"no tab named {name} is recorded in {tabs.registry_path()}")
     entry = dict(entry)
     if entry.get("mode") == "worktree" and entry.get("root"):
-        rc, out, _ = run([sys.executable, script("runs.py"), "show", "--root", entry["root"], "--name", name])
-        open_runs = [r for r in json.loads(out or "[]") if r.get("state") == "open"] if rc == 0 else []
-        if open_runs:
-            r = open_runs[-1]
-            entry.update(pane=r["pane"], placement=r.get("placement") or entry.get("placement"), home=r["worktree"],
-                         workspace=r["workspace"] if r.get("placement") != "tab" else None, tab=None)
+        entry.update(run_place(name, entry["root"]) or {})
     info, _ = herdr("pane", "get", entry.get("pane") or "")
     pane = (info or {}).get("pane") or {}
     entry["tab"] = pane.get("tab_id") or entry.get("tab")

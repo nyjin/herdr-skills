@@ -29,17 +29,17 @@ The record holds facts, not instructions:
 
 | Field | What it tells you |
 |---|---|
-| `agent` | the agent `start.py` started (`claude`, `codex`, `agy`) — also the `--kind` for `herdr agent start`; for an older record without it, the `sessions.py` entry's `agent` |
+| `agent` | the agent `start.py` started (`claude`, `codex`, `agy`) — also the `--kind` for `herdr agent start`; for a record without it, the `sessions.py` entry's `agent` |
 | `worktree` | the exact path the agent ran in. The agents store their sessions per working directory, so recreate this path exactly |
 | `branch` | what to check out there |
 
-The skill records no session (an older record's `session_id` is stale: ignore it). Find it with:
+The skill records no session (a `session_id` in a record is stale: ignore it). Find it with:
 
 ```bash
 python3 "<skill directory>/scripts/sessions.py" --name <name>
 ```
 
-It asks herdr first: an agent herdr reports `working` or `blocked` is still running, so there is nothing to resume. Otherwise its entry has `session` (`id`, and `source`: `herdr` when herdr reported it, `store` when it is the newest session for the worktree in the agent's own store) and `resume`, the agent's command that resumes it. The store's newest session is someone else's when another session ran later in the same worktree (a tab sharing it, or one the user opened); say so if the user may have done that. If the entry's `dir` is not the record's `worktree`, it is a worker of the same name in another repository: run `sessions.py --dir <worktree>` instead. Several entries come when the agent is unknown (an older record without `agent`) and more than one store has a session for the worktree: take the one whose `agent` is the record's; when the record has none, show them with their `updated_at` and ask the user. `[]` or `session: null`: no session was found for the worktree; say the conversation cannot come back and ask whether to start a fresh session there instead.
+It asks herdr first: an agent herdr reports `working` or `blocked` is still running, so there is nothing to resume. Otherwise its entry has `session` (`id`, and `source`: `herdr` when herdr reported it, `store` when it is the newest session for the worktree in the agent's own store) and `resume`, the agent's command that resumes it. The store's newest session is someone else's when another session ran later in the same worktree (a tab sharing it, or one the user opened); say so if the user may have done that. If the entry's `dir` is not the record's `worktree`, it is a worker of the same name in another repository: run `sessions.py --dir <worktree>` instead. Several entries come when the agent is unknown (a record without `agent`) and more than one store has a session for the worktree: take the one whose `agent` is the record's; when the record has none, show them with their `updated_at` and ask the user. `[]` or `session: null`: no session was found for the worktree; say the conversation cannot come back and ask whether to start a fresh session there instead.
 
 ## 2. Recreate the worktree at the same path
 
@@ -76,7 +76,7 @@ ARGV=(); while IFS= read -r a; do ARGV+=("$a"); done < <(python3 "<skill directo
 herdr agent start <name> --kind <agent> --pane "$P" --timeout 20000 -- "${ARGV[@]}" <resume arguments you found>
 ```
 
-`agents.py argv` builds the agent's configured arguments, model and effort, the same way `start.py` does: pass the record's `model` and `effort` (leave them out for an older record without them), so it resumes as it ran. It adds no `--add-dir` for any agent (the reason is in its docstring): a resumed worker reads follow-up files in the briefs folder without it. `--worker` and `--pane` arm the resumed worker's turn-end reports: a claude worker gets its report hooks through `--settings`, and its `agents.json` entry gets the new pane and a fresh start marker window, so `wait.py` (SKILL.md step 4) hears from it as from a new worker. The tab's `HERDR_PW_WORKER` marks the resumed agent as worker `<name>`, exactly as for a new worker.
+`agents.py argv` builds the agent's configured arguments, model and effort, the same way `start.py` does: pass the record's `model` and `effort` (leave out what the record lacks), so it resumes as it ran. It adds no `--add-dir` for any agent (the reason is in its docstring): a resumed worker reads follow-up files in the briefs folder without it. `--worker` and `--pane` arm the resumed worker's turn-end reports: a claude worker gets its report hooks through `--settings`, and its `agents.json` entry gets the new pane and a fresh start marker window, so `wait.py` (SKILL.md step 4) hears from it as from a new worker. The tab's `HERDR_PW_WORKER` marks the resumed agent as worker `<name>`, exactly as for a new worker.
 
 Handle the result as `start.py` does: `idle`, `done` or `working` is running. `timeout` means the turn is still going: read `herdr pane get "$P" | jq -r .result.pane.agent_status`, and for `working`, `idle`, `done`, `blocked` or `unknown` name it with `herdr agent rename "$P" <name>`. `agent_pane_busy`: wait a second and run the same `agent start` again, up to three times. `blocked` or `agent_not_ready`: a dialog is open; never answer it with your own choice (SKILL.md step 3, exit 2). herdr may also report a dialog as `idle` (a folder trust question): read `herdr pane read "$P" --source visible --lines 40` before sending it anything, and handle a question on it the same way.
 
