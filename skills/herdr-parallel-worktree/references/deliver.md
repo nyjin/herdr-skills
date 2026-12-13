@@ -30,9 +30,9 @@ Check the record against herdr, in this order:
 | What you find | What to do |
 |---|---|
 | `state: open`, `herdr agent get <name>` shows the agent | Running. Go to step 4. |
-| `state: open`, its place exists (its workspace, or for `placement: tab` its pane: `references/resume.md` step 1), but no agent in the pane | The session ended. Resume it in that pane: `references/resume.md` step 3, with the recorded `pane`. |
-| `state: open`, its place is gone (`workspace_not_found`, or `pane_not_found` for a tab), and the worktree directory still exists | It was closed and the worktree kept. Give it a place again, resume, and record where it is now (below). |
-| `state: cleaned`, or the worktree directory is gone | Follow `references/resume.md` from step 1; it recreates the worktree and records the run as open again. |
+| `state: open`, its place exists (its workspace, or for `placement: tab` its pane: `references/reopen.md` step 1), but no agent in the pane | The session ended. Reopen it in that pane: `references/reopen.md` step 3, with the recorded `pane`. |
+| `state: open`, its place is gone (`workspace_not_found`, or `pane_not_found` for a tab), and the worktree directory still exists | It was closed and the worktree kept. Give it a place again, reopen it, and record where it is now (below). |
+| `state: cleaned`, or the worktree directory is gone | Follow `references/reopen.md` from step 1; it recreates the worktree and records the run as open again. |
 
 Giving a closed worker whose worktree is still there its place again, by SKILL.md step 1's rule:
 
@@ -45,13 +45,13 @@ ROOT_TAB="$(printf '%s' "$OUT" | jq -r '.root_tab // empty')"
 ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"
 ```
 
-Then resume with `references/resume.md` step 3, which gives the worker a tab of its own (`P`), and record the new place:
+Then reopen it with `references/reopen.md` step 3, which gives the worker a tab of its own (`P`), and record the new place:
 
 ```bash
 python3 "<skill directory>/scripts/runs.py" relocate --root "$ROOT" --name <name> --workspace "$W" --pane "$P" --placement "$PLACEMENT"
 ```
 
-A resumed worker keeps its conversation: in testing it remembered what it had done before and followed the follow-up.
+A reopened worker keeps its conversation: in testing it remembered what it had done before and followed the follow-up.
 
 ## 4. Send it
 

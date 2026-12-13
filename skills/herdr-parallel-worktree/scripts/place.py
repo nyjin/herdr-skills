@@ -132,7 +132,7 @@ def cmd_worktree(a):
     # herdr would check an existing branch out: a new worker must not start on its commits
     exists = git("-C", root, "rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}")[0] == 0
     if a.base and exists:
-        die(f"branch {a.branch} already exists: nothing was created (resume it, or pick another branch)")
+        die(f"branch {a.branch} already exists: nothing was created (reopen its worker, or pick another branch)")
     if a.existing and not exists:
         die(f"branch {a.branch} does not exist: nothing was created")
     placement, space, why = decide(root, cur)
@@ -194,7 +194,7 @@ def main():
     s.add_argument("--branch", required=True)
     how = s.add_mutually_exclusive_group(required=True)
     how.add_argument("--base", help="create the branch from this commit")
-    how.add_argument("--existing", action="store_true", help="check out an existing branch (resume)")
+    how.add_argument("--existing", action="store_true", help="check out an existing branch (reopen)")
     s.add_argument("--path", help="the worktree path from the repository's convention (relative: to ROOT)")
     s.add_argument("--trust-repository", action="store_true", help="passed to herdr; only after the user checked")
     s = sub.add_parser("reopen", help="give an existing worktree back its place")

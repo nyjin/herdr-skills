@@ -1,4 +1,4 @@
-"""Tests for scripts/agents.py: the config's per-agent defaults and the command each agent is started with.
+"""Tests for scripts/agents.py: the command each agent is started with, from the merged config.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
 import json
@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
 sys.path.insert(0, SCRIPTS)
 import agents  # noqa: E402
+import config  # noqa: E402
 
 
 class AgentsTest(unittest.TestCase):
@@ -20,14 +21,22 @@ class AgentsTest(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
 
-    def write(self, obj):
-        path = os.path.join(self.tmp, "config.json")
-        with open(path, "w") as f:
-            json.dump(obj, f)
-        return path
+    def cfg(self, user):
+        """The merged config with `user` as the user layer."""
+        data = os.path.join(self.tmp, "herdr-parallel-worktree")
+        os.makedirs(data, exist_ok=True)
+        with open(os.path.join(data, "config.json"), "w") as f:
+            json.dump(user, f)
+        old = os.environ.get("HERDR_SKILLS_DATA_HOME")
+        os.environ["HERDR_SKILLS_DATA_HOME"] = self.tmp
+        try:
+            return config.load(None)
+        finally:
+            os.environ.pop("HERDR_SKILLS_DATA_HOME") if old is None else os.environ.__setitem__(
+                "HERDR_SKILLS_DATA_HOME", old)
 
     def test_claude_argv(self):
-        cfg = agents.load_config(self.write({"agents": {"claude": {"model": "opus", "effort": "medium"}}}))
+        cfg = self.cfg({"agents": {"claude": {"model": "opus", "effort": "medium"}}})
         self.assertEqual(agents.agent_argv("claude", cfg, "LINE"),
                          ["--permission-mode", "auto", "--model", "opus", "--effort", "medium", "--", "LINE"])
 
@@ -37,36 +46,29 @@ class AgentsTest(unittest.TestCase):
         # An --arg the orchestrator passes still goes through.
         self.assertNotIn("add_dir", agents.agent_argv.__code__.co_varnames)
         for config in ({}, {"agents": {"claude": {"args": ["--dangerously-skip-permissions"]}}}):
-            cfg = agents.load_config(self.write(config))
+            cfg = self.cfg(config)
             with self.subTest(config=config):
                 self.assertNotIn("--add-dir", agents.agent_argv("claude", cfg, "LINE"))
-        cfg = agents.load_config(self.write({}))
+        cfg = self.cfg({})
         self.assertEqual(agents.agent_argv("claude", cfg, "L", args=["--add-dir=/x"]), ["--add-dir=/x", "--", "L"])
 
-    def test_removed_keys_are_errors_naming_the_key(self):
-        # keys the config does not have, such as these, are errors that name the key for the user to delete
-        for key in ("workerArgs", "dispatchSkills"):
-            with self.subTest(key=key):
-                with self.assertRaisesRegex(agents.ConfigError, f"unknown key {key}"):
-                    agents.load_config(self.write({key: []}))
-
     def test_codex_and_agy_argv(self):
-        cfg = agents.load_config(self.write({"agents": {
+        cfg = self.cfg({"agents": {
             "codex": {"args": ["--yolo"], "model": "gpt-6.2-sol", "effort": "high"},
-            "agy": {"model": "gemini-4-neon", "effort": "medium"}}}))
+            "agy": {"model": "gemini-4-neon", "effort": "medium"}}})
         self.assertEqual(agents.agent_argv("codex", cfg, "LINE"),
                          ["--yolo", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=high", "LINE"])
         self.assertEqual(agents.agent_argv("agy", cfg, "LINE"),
                          ["--model", "gemini-4-neon", "--effort", "medium", "-i", "LINE"])
 
     def test_orchestrator_values_replace_defaults(self):
-        cfg = agents.load_config(self.write({"agents": {"claude": {"model": "opus", "effort": "medium"}}}))
+        cfg = self.cfg({"agents": {"claude": {"model": "opus", "effort": "medium"}}})
         self.assertEqual(agents.agent_argv("claude", cfg, "L", model="fable", effort="xhigh",
                                            args=["--dangerously-skip-permissions"]),
                          ["--dangerously-skip-permissions", "--model", "fable", "--effort", "xhigh", "--", "L"])
 
-    def test_resumed_worker_gets_report_hooks_and_a_fresh_marker(self):
-        # resume.md builds the command with `agents.py argv --worker N --pane P`
+    def test_reopened_worker_gets_report_hooks_and_a_fresh_marker(self):
+        # reopen.md builds the command with `agents.py argv --worker N --pane P`
         env = dict(os.environ, HERDR_SKILLS_DATA_HOME=self.tmp)
         data = os.path.join(self.tmp, "herdr-parallel-worktree")
         os.makedirs(data)
@@ -92,31 +94,6 @@ class AgentsTest(unittest.TestCase):
         self.assertNotIn("--settings", json.loads(r.stdout))
         with open(os.path.join(data, "agents.json")) as f:
             self.assertEqual(json.load(f)["x"]["agent"], "codex")
-
-    def test_invalid_config_names_the_key(self):
-        with self.assertRaisesRegex(agents.ConfigError, "nope"):
-            agents.load_config(self.write({"nope": 1}))
-        for bad, key in (({"agents": {"gemini": {}}}, "gemini"), ({"agents": {"claude": {"args": "x"}}}, "args"),
-                         ({"defaultAgent": "x"}, "defaultAgent"), ({"hooks": "maybe"}, "hooks")):
-            with self.subTest(config=bad):
-                with self.assertRaisesRegex(agents.ConfigError, key):
-                    agents.load_config(self.write(bad))
-
-    def test_check_config_writes_the_defaults_on_first_run(self):
-        env = dict(os.environ, HERDR_SKILLS_DATA_HOME=self.tmp)
-        cmd = [sys.executable, os.path.join(SCRIPTS, "agents.py"), "check-config"]
-        r = subprocess.run(cmd, env=env, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue(json.loads(r.stdout)["first_run"])
-        with open(agents.config_path(env)) as f:
-            self.assertEqual(json.load(f), agents.DEFAULT_CONFIG)
-        r = subprocess.run(cmd, env=env, capture_output=True, text=True)
-        self.assertFalse(json.loads(r.stdout)["first_run"])
-        with open(agents.config_path(env), "w") as f:
-            f.write('{"agents": 1}')
-        r = subprocess.run(cmd, env=env, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("agents", r.stderr)
 
 
 if __name__ == "__main__":

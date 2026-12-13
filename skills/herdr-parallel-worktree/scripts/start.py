@@ -20,9 +20,12 @@ Exit codes:
   0  started. One JSON object on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab,
      pane, home, branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status,
      agy_trusted, recorded, hooks_live (true: reports live; false: the worker writes result_path itself; null: a
-     dialog holds the start), result_path, and result_line_sent when start.py sent the result-path line.
+     dialog holds the start), result_path, steps ({pre-start, post-start}: name, kind, result, error), task_sent
+     and, when false, task_line, result_line_sent when start.py sent the result-path line, and notice_config (the
+     repository's config file) when this is the repository's first worker.
   2  a dialog is open on the worker's screen: the same object plus "dialog" (the visible screen). Nothing was
      answered; the worker is recorded and goes on once the user answers it. Do not start it again.
+  4  started and recorded, but a post-start step failed or the task line was refused (failed_step).
   1  failure (a usage error, or a call inside a worker: workers do not start workers), the reason on stderr.
      Nothing is recorded; the message names what was left in place.
 """
@@ -43,8 +46,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import agents  # noqa: E402
 import agy_trust  # noqa: E402
+import config  # noqa: E402
 import dialogs  # noqa: E402
 import herdr_cli  # noqa: E402
+import steps  # noqa: E402
 import tabs  # noqa: E402
 
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -53,6 +58,7 @@ RUNNING = ("working", "idle", "done")
 MARKER_MS = 15000          # how long start.py waits for the start marker
 MARKER_WINDOW_MS = 20000   # how long after the start a SessionStart counts as the worker's own
 DIALOG_WINDOW_MS = 600000  # the same, when a dialog holds the start until the user answers it
+STEP_WAIT_MS = 600000   # how long a post-start prompt step's turn may take
 ROOT_ONLY = ("branch", "base", "existing", "path", "from_branch", "trust_repository", "label")
 
 
@@ -216,12 +222,19 @@ def parse(argv):
     return a
 
 
+def config_root(a):
+    """A path in the repository whose config layer applies: the checkout, the directory or the recorded worktree."""
+    return a.root or a.dir or (tabs.get(a.tab_of or a.name) or {}).get("home")
+
+
 def set_up_agent(a, s):
     """Load the config; settle the agent, its model and effort, the result path, and whether its hooks report."""
     try:
-        s.cfg = agents.load_config(agents.config_path())
-    except agents.ConfigError as e:
-        raise Failed(f"{agents.config_path()}: {e}") from e
+        s.cfg = config.load(config_root(a))
+        for event in ("pre-start", "post-start"):   # a left-over {{...}} fails before anything is made
+            steps.prepare(event, s.cfg["events"][event], {})
+    except (config.ConfigError, steps.StepFailed) as e:
+        raise Failed(str(e)) from e
     s.agent = a.kind = a.agent or s.cfg["defaultAgent"]
     s.model = a.model or s.cfg["agents"][s.agent]["model"]
     s.effort = a.effort or s.cfg["agents"][s.agent]["effort"]
@@ -389,9 +402,20 @@ def show_brief(pane, brief):
             raise Failed(f"the brief did not show in the worker's tab; it shows:\n{text}")
 
 
+def first_line(a, s):
+    """The agent's first prompt: the task line, or with post-start steps the first one when it is a prompt."""
+    s.task_line = line_of(f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it.")
+    post = steps.prepare("post-start", s.cfg["events"]["post-start"], {})
+    if not post:
+        return s.task_line
+    if post[0][1] == "prompt":
+        return post[0][2]
+    return f"[{a.name}] Your task comes in a later message: wait for it."
+
+
 def agent_command(a, s):
-    """The agent's argv, its first prompt pointing at the brief."""
-    line = line_of(f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it.")
+    """The agent's argv, its first prompt from first_line."""
+    line = first_line(a, s)
     settings = agents.claude_settings(a.name) if s.agent == "claude" else None
     return agents.agent_argv(s.agent, s.cfg, line, model=s.model, effort=s.effort, args=a.arg, settings=settings)
 
@@ -517,23 +541,73 @@ def add_run(a, s):
     return ["runs.json"]
 
 
+def worker(a, s):
+    return steps.Worker(a.name, s.home, a.branch or "", config.main_checkout(s.home) or "", s.agent)
+
+
+def pre_start(a, s):
+    """Run the pre-start steps in the new home; Failed on the first failing one, before the agent starts."""
+    s.steps["pre-start"], failed = steps.run_event(worker(a, s), "pre-start", s.cfg["events"]["pre-start"],
+                                                   steps.Options(0))
+    if failed:
+        raise Failed(f"pre-start step {failed['name']} failed: {failed['error']}. The agent was not started.")
+
+
+def not_run(post):
+    """The post-start steps as a dialog leaves them: the first, a prompt, went out with the agent's start."""
+    prepared = steps.prepare("post-start", post, {})
+    return [{"name": steps.label("post-start", st, prepared[:i]), "kind": kind,
+             "result": "sent with the start" if i == 0 and kind == "prompt" else "not run"}
+            for i, (st, kind, _) in enumerate(prepared)]
+
+
+def send_task(a, s):
+    try:
+        _, refusal, _ = steps.deliver(a.name, s.task_line, STEP_WAIT_MS)
+    except steps.StepFailed as e:
+        refusal = str(e)
+    s.task_sent = not refusal
+    if refusal:
+        s.failed_step = {"name": "task", "kind": "prompt", "result": "failed", "error": refusal}
+
+
+def post_start(a, s):
+    """Run the post-start steps, then send the task line; without steps the first prompt was the task."""
+    post = s.cfg["events"]["post-start"]
+    if not post:
+        return
+    s.task_sent = False
+    if s.dialog is not None:   # the agent waits for the user: the steps and the task are not sent
+        s.steps["post-start"] = not_run(post)
+        return
+    first_sent = s.sent_at if "run" not in post[0] else None
+    opts = steps.Options(STEP_WAIT_MS, wait_last=True, first_sent_at=first_sent)
+    s.steps["post-start"], s.failed_step = steps.run_event(worker(a, s), "post-start", post, opts)
+    if not s.failed_step:
+        send_task(a, s)
+
+
 def start(a, s):
     """Make the worker, step by step; s keeps what each step made, for report and roll_back."""
     set_up_agent(a, s)
     precheck(a, s.cfg)
     s.base, s.from_branch = resolve_source(a) if a.root else (None, None)
     prepare_home(a, s)
+    pre_start(a, s)
     s.pane = open_tab(a, s.placed, s.home, reuse_root=bool(a.root))
     s.made.append(f"tab {s.pane['tab']}")
     close_replaced(a, s.pane)
     show_brief(s.pane["pane"], a.brief)
     argv = agent_command(a, s)
     record_tab(a, s)
+    s.sent_at = now_ms()
     s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
     if s.dialog is None:
         s.dialog = visible_dialog(s.pane["pane"])
     s.line_sent = await_reports(a, s)
     s.recorded = relocate(a, s) + add_run(a, s) + ["agents.json"]
+    post_start(a, s)
+    s.notice = config.mark_initialized(s.home)
 
 
 def take_back_trust(s):
@@ -558,20 +632,26 @@ def roll_back(a, s, error):
 
 
 def report(a, s):
-    """Print the start's JSON object; the exit code: 2 while a dialog holds the start, else 0."""
+    """Print the start's JSON object; the exit code: 2 while a dialog holds the start, 4 when the task was not sent
+    after the post-start steps, else 0."""
     out = {"name": a.name, "agent": s.agent, "model": s.model, "effort": s.effort, "mode": s.mode,
            "placement": s.placed["placement"], "space": s.placed.get("space"), "workspace": s.placed["workspace"],
            "why": s.placed.get("why"), "tab": s.pane["tab"], "pane": s.pane["pane"], "home": s.home,
            "branch": a.branch, "base": s.base, "brief": a.brief,
            **{k: s.pane.get(k) for k in ("reused_root_tab", "reuse_skipped", "handlers", "still_running", "settled")},
            "status": s.status, "agy_trusted": s.trusted, "recorded": s.recorded,
-           "hooks_live": (tabs.get(a.name) or {}).get("hooks_live"), "result_path": a.result_path}
+           "hooks_live": (tabs.get(a.name) or {}).get("hooks_live"), "result_path": a.result_path,
+           "steps": s.steps, "task_sent": s.task_sent}
+    for key, value in (("failed_step", s.failed_step), ("task_line", None if s.task_sent else s.task_line),
+                       ("notice_config", s.notice)):
+        if value:
+            out[key] = value
     if s.line_sent is not None:
         out["result_line_sent"] = s.line_sent
     if s.dialog is not None:
         out["dialog"] = s.dialog
     print(json.dumps(out, ensure_ascii=False))
-    return 2 if s.dialog is not None else 0
+    return 2 if s.dialog is not None else 4 if s.failed_step else 0
 
 
 def interrupted(signum, frame):   # a killed start still takes back the agy trust it added
@@ -588,7 +668,8 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     # made: what exists once a later step fails
-    s = SimpleNamespace(made=[], trusted=False, recorded_run=False, tab_recorded=False, home=None, old_entry=None)
+    s = SimpleNamespace(made=[], trusted=False, recorded_run=False, tab_recorded=False, home=None, old_entry=None,
+                        steps={"pre-start": [], "post-start": []}, task_sent=True, failed_step=None, notice=None)
     try:
         start(a, s)
     except Failed as e:

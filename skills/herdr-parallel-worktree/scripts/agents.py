@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""The config's per-agent worker defaults, and the command line each agent is started with.
+"""The command line each agent is started with, from the merged config (config.py).
 
 Usage:
-  agents.py check-config     validate DATA_DIR/config.json (references/config.schema.json); write the defaults when
-                             it is missing. Prints {"config": path, "first_run": bool}; an invalid file exits 1.
-  agents.py argv --agent A [--model M] [--effort E] [--arg=X]... [--worker N --pane P]
-                             the arguments after `--` in `herdr agent start ... --kind A`, as a JSON list. --worker
-                             (a worker resumed in pane P) also arms its reports: claude's --settings, and a fresh
-                             start marker window in its agents.json entry. --arg replaces the configured args.
+  agents.py argv [--agent A] [--model M] [--effort E] [--arg=X]... [--root CHECKOUT] [--worker N --pane P]
+                             the arguments after `--` in `herdr agent start ... --kind A`, as a JSON list, from the
+                             config of CHECKOUT's repository. --worker (a worker reopened in pane P) also arms its
+                             reports: claude's --settings, and a fresh start marker window in its agents.json entry.
+                             --arg replaces the configured args. An invalid config exits 1.
 
 No agent gets --add-dir, although the brief lives outside the worktree. claude asks whether to trust an added
 folder (bypassing does not skip it) and herdr reports that dialog as `idle`; in auto mode claude reads the brief
@@ -22,83 +21,18 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config  # noqa: E402
 import tabs  # noqa: E402
 
 MARKER_WINDOW_MS = 40000   # herdr agent start waits up to 20 s; the SessionStart hook comes within that
 
-AGENTS = ("claude", "codex", "agy")
-DEFAULT_ARGS = {"claude": ["--permission-mode", "auto"], "codex": ["--approve-for-me"], "agy": []}
-DEFAULT_CONFIG = {"agents": {a: {"args": list(DEFAULT_ARGS[a])} for a in AGENTS}, "defaultAgent": "claude",
-                  "hooks": "on"}
-TOP_KEYS = ("agents", "defaultAgent", "hooks")
-AGENT_KEYS = ("args", "model", "effort")
-
-
-class ConfigError(ValueError):
-    pass
-
-
-def config_path(env=None):
-    return os.path.join(tabs.data_dir(env), "config.json")
-
-
-def _strings(value, key):
-    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-        raise ConfigError(f"{key} must be an array of strings")
-    return list(value)
-
-
-def _optional_string(value, key):
-    if value is not None and not isinstance(value, str):
-        raise ConfigError(f"{key} must be a string")
-    return value
-
-
-def load_config(path):
-    """The config with every default filled in; ConfigError names an invalid key."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            raw = json.load(f)
-    except FileNotFoundError:
-        raw = {}
-    except (OSError, ValueError) as e:
-        raise ConfigError(f"cannot read {path}: {e}") from e
-    if not isinstance(raw, dict):
-        raise ConfigError("the config must be a JSON object")
-    unknown = sorted(set(raw) - set(TOP_KEYS))
-    if unknown:
-        raise ConfigError(f"unknown key {', '.join(unknown)} (known: {', '.join(TOP_KEYS)})")
-    given = raw.get("agents", {})
-    if not isinstance(given, dict):
-        raise ConfigError("agents must be an object")
-    for name, entry in given.items():
-        if name not in AGENTS:
-            raise ConfigError(f"agents.{name}: unknown agent (known: {', '.join(AGENTS)})")
-        if not isinstance(entry, dict):
-            raise ConfigError(f"agents.{name} must be an object")
-        bad = sorted(set(entry) - set(AGENT_KEYS))
-        if bad:
-            raise ConfigError(f"agents.{name}: unknown key {', '.join(bad)} (known: {', '.join(AGENT_KEYS)})")
-    out = {"agents": {}}
-    for name in AGENTS:
-        entry = given.get(name, {})
-        args = _strings(entry["args"], f"agents.{name}.args") if "args" in entry else list(DEFAULT_ARGS[name])
-        out["agents"][name] = {"args": args,
-                               "model": _optional_string(entry.get("model"), f"agents.{name}.model"),
-                               "effort": _optional_string(entry.get("effort"), f"agents.{name}.effort")}
-    out["defaultAgent"] = raw.get("defaultAgent", "claude")
-    if out["defaultAgent"] not in AGENTS:
-        raise ConfigError(f"defaultAgent must be one of {', '.join(AGENTS)}")
-    out["hooks"] = raw.get("hooks", "on")
-    if out["hooks"] not in ("on", "off"):
-        raise ConfigError('hooks must be "on" or "off"')
-    return out
+AGENTS = config.AGENTS
 
 
 def agent_argv(agent, cfg, first_line, model=None, effort=None, args=None, settings=None):
-    """What follows `--` in `herdr agent start`; without first_line, no instruction (resume adds its own)."""
+    """What follows `--` in `herdr agent start`; without first_line, no instruction (a reopened worker gets its own)."""
     if agent not in AGENTS:
-        raise ConfigError(f"unknown agent {agent} (known: {', '.join(AGENTS)})")
+        raise config.ConfigError(f"unknown agent {agent} (known: {', '.join(AGENTS)})")
     conf = cfg["agents"][agent]
     args = list(conf["args"] if args is None else args)
     model = model or conf["model"]
@@ -139,41 +73,22 @@ def arm_worker(name, agent, pane):
     tabs.record(entry)
 
 
-def cmd_check_config(env=None):
-    path = config_path(env)
-    first = not os.path.exists(path)
-    try:
-        if first:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(DEFAULT_CONFIG, f, indent=2)
-                f.write("\n")
-        load_config(path)
-    except (ConfigError, OSError) as e:
-        print(f"{path}: {e}", file=sys.stderr)
-        return 1
-    print(json.dumps({"config": path, "first_run": first}))
-    return 0
-
-
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("check-config")
     s = sub.add_parser("argv")
     s.add_argument("--agent", choices=AGENTS, help="default: the config's defaultAgent")
     s.add_argument("--model")
     s.add_argument("--effort")
     s.add_argument("--arg", action="append", help="replaces the configured args; write --arg=VALUE")
-    s.add_argument("--worker", metavar="N", help="a resumed worker: arm its turn-end reports (needs --pane)")
+    s.add_argument("--root", metavar="CHECKOUT", help="a checkout of the repository whose config layer applies")
+    s.add_argument("--worker", metavar="N", help="a reopened worker: arm its turn-end reports (needs --pane)")
     s.add_argument("--pane", metavar="P", help="with --worker: the pane it starts in")
     a = p.parse_args(argv)
     if a.cmd == "argv" and bool(a.worker) != bool(a.pane):
         p.error("--worker and --pane go together")
-    if a.cmd == "check-config":
-        return cmd_check_config()
     try:
-        cfg = load_config(config_path())
+        cfg = config.load(os.path.abspath(a.root) if a.root else None)
         agent = a.agent or cfg["defaultAgent"]
         settings = None
         if a.worker:
@@ -181,8 +96,8 @@ def main(argv=None):
             settings = claude_settings(a.worker) if agent == "claude" else None
         print(json.dumps(agent_argv(agent, cfg, None, model=a.model, effort=a.effort, args=a.arg,
                                     settings=settings)))
-    except ConfigError as e:
-        print(f"{config_path()}: {e}", file=sys.stderr)
+    except config.ConfigError as e:
+        print(str(e), file=sys.stderr)
         return 1
     return 0
 

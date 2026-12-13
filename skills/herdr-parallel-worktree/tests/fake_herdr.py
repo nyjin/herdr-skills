@@ -26,6 +26,8 @@ and fails, which is enough to see that it was attempted.
                        them and `agent get` finds one by name (agent_not_found otherwise)
   FAKE_HERDR_SESSION_START  a session id: `agent start` runs the skill's report.py session-start hook for the
                        agent, as the agent's own SessionStart hook would (HERDR_PW_WORKER = the agent's name)
+  FAKE_HERDR_TURN_END  a reply: `agent prompt` (and `agent start`) runs the skill's report.py stop hook with it as the
+                       turn's last message, in that session, as the agent's Stop hook would at its turn's end
 
 Install it as `herdr` on PATH with fake_herdr.install(bin_dir).
 """
@@ -51,6 +53,29 @@ def calls(fake_dir):
         return []
     with open(path) as f:
         return [json.loads(line) for line in f if line.strip()]
+
+
+def report_hook(agent, name, arg, event):
+    """Run the skill's report.py hook as the worker's agent would."""
+    report = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "hooks", "report.py")
+    subprocess.run([sys.executable, "-S", report, "--agent", agent, arg], input=json.dumps(event), text=True,
+                   env=dict(os.environ, HERDR_PW_WORKER=name))
+
+
+def recorded_agent(name):
+    """The worker's agent as the skill recorded it in agents.json (claude when it is not there)."""
+    path = os.path.join(os.environ.get("HERDR_SKILLS_DATA_HOME", ""), "herdr-parallel-worktree", "agents.json")
+    try:
+        with open(path) as f:
+            return json.load(f)[name]["agent"]
+    except (OSError, ValueError, KeyError):
+        return "claude"
+
+
+def turn_end(agent, name):
+    if os.environ.get("FAKE_HERDR_TURN_END") is not None:
+        report_hook(agent, name, "stop", {"session_id": os.environ.get("FAKE_HERDR_SESSION_START"),
+                                          "last_assistant_message": os.environ["FAKE_HERDR_TURN_END"]})
 
 
 def main():
@@ -154,11 +179,8 @@ def main():
             import time
             time.sleep(float(os.environ["FAKE_HERDR_AGENT_START_SLEEP"]))
         if os.environ.get("FAKE_HERDR_SESSION_START"):
-            report = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "hooks",
-                                  "report.py")
-            subprocess.run([sys.executable, "-S", report, "--agent", opt("--kind"), "session-start"],
-                           input=json.dumps({"session_id": os.environ["FAKE_HERDR_SESSION_START"]}), text=True,
-                           env=dict(os.environ, HERDR_PW_WORKER=args[2]))
+            report_hook(opt("--kind"), args[2], "session-start", {"session_id": os.environ["FAKE_HERDR_SESSION_START"]})
+        turn_end(opt("--kind"), args[2])
         how = os.environ.get("FAKE_HERDR_AGENT_START", "working")
         if how in ("timeout", "agent_not_ready", "agent_pane_busy"):
             reply({"error": {"code": how, "message": f"fake herdr: {how}"}}, 1)
@@ -179,6 +201,7 @@ def main():
     if args[:2] == ["agent", "prompt"]:
         if os.environ.get("FAKE_HERDR_PROMPT"):
             reply({"error": {"code": os.environ["FAKE_HERDR_PROMPT"], "message": "fake herdr"}}, 1)
+        turn_end(recorded_agent(args[2]), args[2])
         reply({"result": {"type": "ok"}})
     if args[:2] == ["agent", "wait"]:
         reply({"result": {"status": "done"}})

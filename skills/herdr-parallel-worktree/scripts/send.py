@@ -1,41 +1,36 @@
 #!/usr/bin/env python3
-"""Send work or a predefined command to a running worker.
+"""Send work to a running worker, or run one of its events' steps (config.py).
 
 Usage:
-  send.py --name N (--text T | --file PATH | --command C [--param K=V]...) [--wait-ms 600000] [--checkout DIR]
+  send.py --name N (--text T | --file PATH) [--wait-ms 600000]
+  send.py --name N --event E [--param K=V]... [--dir DIR] [--wait-ms 600000]
 
---text sends T; --file sends "[N] Follow-up: read PATH and follow it."; --command sends C.md, the first found in
-DIR/.claude/herdr-commands/ (DIR: --checkout, else N's home in agents.json), DATA_DIR/commands/ and the skill's
-assets/commands/, with each {{key}} replaced by --param. A blocked worker or a dialog on its screen is refused; a
-working one is waited for up to --wait-ms, then sent to either way.
+--text sends T; --file sends "[N] Follow-up: read PATH and follow it.". A blocked worker or a dialog on its screen is
+refused; a working one is waited for up to --wait-ms, then sent to either way. Prints {"sent", "bytes", "arrives_as"
+("pasted" for a newline or over 800 characters, else "plain"), "status_before", "receiver_context_tokens" (from its
+newest turn-end event, or null)}, plus "reason" ("blocked" or "dialog") and "dialog" on a refusal.
 
-Prints {"sent", "bytes", "arrives_as" ("pasted" for a newline or over 800 characters, else "plain"),
-"status_before", "receiver_context_tokens" (from its newest turn-end event, or null)}, plus "reason" ("blocked"
-or "dialog") and "dialog" (the question line) on a refusal.
+--event runs event E (pre-start, post-start, pause, resume, pre-cleanup) of the config of the worker's repository, in
+DIR (default: N's home in agents.json), each {{key}} in a prompt filled from --param. A prompt step's turn is waited for
+(up to --wait-ms) before the next step, and for pre-cleanup also after the last; pre-cleanup skips prompt steps while
+N's agent is not running there. Prints {"event", "steps": [{name, kind, result: ok | skipped | failed, error}],
+"failed": the failed step's name or null}; the first failure ends the event.
 
-Exit codes: 0 sent; 3 refused; 1 any other failure (reason on stderr).
+Exit codes: 0 sent, or every step ran; 3 refused; 1 a step failed or any other failure (reason on stderr).
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
-import glob
 import json
 import os
-import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import dialogs  # noqa: E402
-import herdr_cli  # noqa: E402
+import config  # noqa: E402
+import steps  # noqa: E402
 import tabs  # noqa: E402
 
 PLAIN_LIMIT = 800
-COMMAND = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-PLACEHOLDER = re.compile(r"\{\{[^{}]*\}\}")
-
-
-class Failed(Exception):
-    pass
 
 
 def refuse(out, reason, name, prompt=None):
@@ -46,42 +41,78 @@ def refuse(out, reason, name, prompt=None):
     return 3
 
 
-def command_text(a):
-    if not COMMAND.match(a.command) or ".." in a.command:
-        raise Failed(f"command not found: {a.command!r} is not a command name")
-    checkout = a.checkout or (tabs.get(a.name) or {}).get("home")
-    dirs = ([os.path.join(checkout, ".claude", "herdr-commands")] if checkout else []) + [
-        os.path.join(tabs.data_dir(), "commands"), os.path.join(os.path.dirname(HERE), "assets", "commands")]
-    path = next((p for p in (os.path.join(d, a.command + ".md") for d in dirs) if os.path.isfile(p)), None)
-    if not path:
-        raise Failed(f"command not found: {a.command}.md is in none of {', '.join(dirs)}")
-    with open(path, encoding="utf-8") as f:
-        text = f.read().strip()
-    for param in a.param or []:
+def params_of(given):
+    params = {}
+    for param in given or []:
         key, sep, value = param.partition("=")
         if not sep or not key:
-            raise Failed(f"--param must be KEY=VALUE: {param}")
-        text = text.replace("{{" + key + "}}", value)
-    left = sorted(set(PLACEHOLDER.findall(text)))
-    if left:
-        raise Failed(f"{path}: no --param for {', '.join(left)}")
-    return text
+            raise steps.StepFailed(f"--param must be KEY=VALUE: {param}")
+        params[key] = value
+    return params
+
+
+def agent_runs_in(name, directory):
+    """Whether herdr runs the worker's agent, in the directory the event is for."""
+    home = (tabs.get(name) or {}).get("home")
+    if home and os.path.realpath(home) != os.path.realpath(directory):
+        return False
+    try:
+        status, _ = steps.status_of(name)
+    except steps.StepFailed:
+        return False
+    return status in steps.RUNNING
+
+
+def event_steps(worker, event):
+    try:
+        return config.load(worker.dir)["events"][event]
+    except config.ConfigError as e:
+        raise steps.StepFailed(str(e)) from e
+
+
+def event_options(a, worker):
+    """pre-cleanup waits for its last prompt's turn (the worktree goes next) and skips prompts without an agent."""
+    if a.event != "pre-cleanup":
+        return steps.Options(a.wait_ms, params_of(a.param))
+    return steps.Options(a.wait_ms, params_of(a.param), wait_last=True, agent_runs=agent_runs_in(a.name, worker.dir))
+
+
+def run_event(a):
+    worker = steps.worker_of(a.name, a.dir and os.path.abspath(a.dir))
+    results, failed = steps.run_event(worker, a.event, event_steps(worker, a.event), event_options(a, worker))
+    print(json.dumps({"event": a.event, "steps": results, "failed": failed and failed["name"]}, ensure_ascii=False))
+    if failed:
+        print(f"{a.event}: step {failed['name']} failed: {failed['error']}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def text_of(a):
+    if a.text is not None:
+        return a.text
+    if not os.path.isfile(a.file):
+        raise steps.StepFailed(f"file not found: {a.file}")
+    return f"[{a.name}] Follow-up: read {os.path.abspath(a.file)} and follow it."
+
+
+def send_text(a):
+    text = text_of(a)
+    if not text.strip():
+        raise steps.StepFailed("nothing to send: the text is empty")
+    out = {"sent": False, "bytes": len(text.encode("utf-8")),
+           "arrives_as": "pasted" if "\n" in text or len(text) > PLAIN_LIMIT else "plain",
+           "status_before": None, "receiver_context_tokens": context_tokens(a.name)}
+    out["status_before"], refusal, prompt = steps.deliver(a.name, text, a.wait_ms)
+    if refusal:
+        return refuse(out, refusal, a.name, prompt)
+    out["sent"] = True
+    print(json.dumps(out))
+    return 0
 
 
 def context_tokens(name):
-    newest = None
-    events = os.path.join(tabs.data_dir(), "events")
-    for path in (glob.glob(os.path.join(events, f"{glob.escape(name)}-*.json"))
-                 + glob.glob(os.path.join(events, "seen", f"{glob.escape(name)}-*.json"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                event = json.load(f)
-            mtime = os.path.getmtime(path)
-        except (OSError, ValueError):
-            continue
-        if isinstance(event, dict) and event.get("name") == name and (newest is None or mtime >= newest[0]):
-            newest = (mtime, event.get("context_tokens"))
-    return newest[1] if newest else None
+    """The worker's context size from its newest turn-end event, read or not; None when it has none."""
+    found = steps.event_files(name)
+    return max(found, key=lambda f: f[0])[2].get("context_tokens") if found else None
 
 
 def main(argv=None):
@@ -90,51 +121,19 @@ def main(argv=None):
     what = p.add_mutually_exclusive_group(required=True)
     what.add_argument("--text")
     what.add_argument("--file", metavar="PATH")
-    what.add_argument("--command")
+    what.add_argument("--event", choices=list(config.EVENTS))
     p.add_argument("--param", action="append", metavar="KEY=VALUE")
+    p.add_argument("--dir", metavar="DIR", help="with --event: the directory its steps run in")
     p.add_argument("--wait-ms", type=int, default=600000)
-    p.add_argument("--checkout", metavar="DIR", help="the checkout whose .claude/herdr-commands/ comes first")
     a = p.parse_args(argv)
-    if a.param and not a.command:
-        p.error("--param goes with --command")
+    event_only = a.param or a.dir
+    if event_only and not a.event:
+        p.error("--param and --dir go with --event")
     try:
-        if a.text is not None:
-            text = a.text
-        elif a.file:
-            if not os.path.isfile(a.file):
-                raise Failed(f"file not found: {a.file}")
-            text = f"[{a.name}] Follow-up: read {os.path.abspath(a.file)} and follow it."
-        else:
-            text = command_text(a)
-        if not text.strip():
-            raise Failed("nothing to send: the text is empty")
-        info, err = herdr_cli.call("agent", "get", a.name)
-        if err:
-            raise Failed(f"herdr agent get {a.name} failed: {err}")
-        status = (info.get("agent") or {}).get("agent_status")
-        pane = (info.get("agent") or {}).get("pane_id")
-        out = {"sent": False, "bytes": len(text.encode("utf-8")),
-               "arrives_as": "pasted" if "\n" in text or len(text) > PLAIN_LIMIT else "plain",
-               "status_before": status, "receiver_context_tokens": context_tokens(a.name)}
-        if status == "blocked":
-            return refuse(out, "blocked", a.name)
-        if status == "working":   # a dialog ends the wait too: the screen is read next
-            herdr_cli.call("agent", "wait", a.name, "--until", "idle", "--until", "done", "--until", "blocked",
-                           "--timeout", str(a.wait_ms), timeout=a.wait_ms / 1000 + 30)
-        prompt = dialogs.open_dialog(herdr_cli.pane_text(pane)) if pane else None
-        if prompt:
-            return refuse(out, "dialog", a.name, prompt)
-        _, err = herdr_cli.call("agent", "prompt", a.name, text)
-        if err == "agent_blocked":
-            return refuse(out, "blocked", a.name)
-        if err:
-            raise Failed(f"herdr agent prompt {a.name} failed: {err}")
-    except Failed as e:
+        return run_event(a) if a.event else send_text(a)
+    except steps.StepFailed as e:
         print(str(e), file=sys.stderr)
         return 1
-    out["sent"] = True
-    print(json.dumps(out))
-    return 0
 
 
 if __name__ == "__main__":

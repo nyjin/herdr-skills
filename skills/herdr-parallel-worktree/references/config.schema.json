@@ -1,12 +1,12 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "herdr-parallel-worktree config",
-  "description": "Lives at DATA_DIR/config.json as defined in SKILL.md's Configuration section (the same place in the user's home regardless of install method). Values differ per person, so it is never kept in the repository. Every key is optional and falls back to its default; the first run writes a file with the defaults.",
+  "description": "One schema for the three layers, merged in this order: built-in (the skill's assets/config.json), user (DATA_DIR/config.json) and repository (DATA_DIR/repos/<key>/config.json), as SKILL.md's Configuration section defines them. Every key is optional. `hooks` is read from the user layer only and `initialized` belongs to the repository layer only; scripts/config.py rejects them in any other layer, and start.py's --agent, --model, --effort and --arg win over every layer.",
   "type": "object",
   "properties": {
     "agents": {
       "type": "object",
-      "description": "Worker defaults per agent (scripts/agents.py). The built-in args are claude `[\"--permission-mode\", \"auto\"]`, codex `[\"--approve-for-me\"]` and agy `[]`, none of which bypasses permissions; no model or effort is built in.",
+      "description": "Worker defaults per agent, merged key by key across the layers: a later layer's model or effort wins, and its args replace the earlier list as a whole. The built-in args are claude `[\"--permission-mode\", \"auto\"]`, codex `[\"--approve-for-me\"]` and agy `[]`, none of which bypasses permissions; no model or effort is built in.",
       "properties": {
         "claude": {
           "type": "object",
@@ -16,7 +16,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Absent: the built-in default."
+              "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Replaces the earlier layers' list as a whole."
             },
             "model": {
               "type": "string",
@@ -38,7 +38,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Absent: the built-in default."
+              "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Replaces the earlier layers' list as a whole."
             },
             "model": {
               "type": "string",
@@ -60,7 +60,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Absent: the built-in default."
+              "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Replaces the earlier layers' list as a whole."
             },
             "model": {
               "type": "string",
@@ -76,22 +76,6 @@
         }
       },
       "additionalProperties": false,
-      "default": {
-        "claude": {
-          "args": [
-            "--permission-mode",
-            "auto"
-          ]
-        },
-        "codex": {
-          "args": [
-            "--approve-for-me"
-          ]
-        },
-        "agy": {
-          "args": []
-        }
-      },
       "examples": [
         {
           "claude": {
@@ -126,7 +110,7 @@
         "agy"
       ],
       "default": "claude",
-      "description": "The agent a worker runs when the orchestrator names none."
+      "description": "The agent a worker runs when the orchestrator names none. The later layer wins."
     },
     "hooks": {
       "type": "string",
@@ -135,8 +119,145 @@
         "off"
       ],
       "default": "on",
-      "description": "Whether the routing hooks act. Absent means on. See SKILL.md Hooks."
+      "description": "Whether the routing hooks act. User layer only (the hooks run on every edit and look up no repository). See SKILL.md Hooks."
+    },
+    "events": {
+      "type": "object",
+      "description": "Steps run at a worker's moments. Each event's steps are appended in layer order; a step with the name of an earlier layer's step replaces it in place, and {\"name\": ..., \"skip\": true} removes it. Built in: pause runs wrap-up (assets/wrap-up.md), resume runs check-progress (assets/continue.md).",
+      "properties": {
+        "pre-start": {
+          "type": "array",
+          "description": "start.py: the worktree exists, the agent is not started. run steps only; a failing step leaves the agent unstarted.",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/definitions/step"
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "prompt"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "prompt_file"
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "post-start": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/step"
+          },
+          "description": "start.py: the agent runs, before its task. A failing step holds the task back."
+        },
+        "pause": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/step"
+          },
+          "description": "send.py --event pause, on demand."
+        },
+        "resume": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/step"
+          },
+          "description": "send.py --event resume, on demand."
+        },
+        "pre-cleanup": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/step"
+          },
+          "description": "send.py --event pre-cleanup, before the worktree is removed. A prompt step is skipped while the worker's agent does not run; a failing step keeps the worktree."
+        }
+      },
+      "additionalProperties": false
+    },
+    "initialized": {
+      "type": "boolean",
+      "default": false,
+      "description": "Repository layer only: start.py sets it once it has told the user, the first time a worker starts in the repository, that this file can hold steps."
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "definitions": {
+    "step": {
+      "type": "object",
+      "description": "A command (run: sh -c in the worker's worktree or directory, with HERDR_PW_WORKER, HERDR_PW_BRANCH, HERDR_PW_ROOT and HERDR_PW_AGENT set) or something sent to the worker (prompt, or prompt_file read from the layer's folder; {{key}} filled from send.py --param). With skip: true and a name, it removes the earlier step of that name.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "run": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prompt_file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "skip": {
+          "const": true
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "run"
+          ]
+        },
+        {
+          "required": [
+            "prompt"
+          ]
+        },
+        {
+          "required": [
+            "prompt_file"
+          ]
+        },
+        {
+          "required": [
+            "name",
+            "skip"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "run"
+                ]
+              },
+              {
+                "required": [
+                  "prompt"
+                ]
+              },
+              {
+                "required": [
+                  "prompt_file"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
 }

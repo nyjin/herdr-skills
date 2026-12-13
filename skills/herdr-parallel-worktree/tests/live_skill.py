@@ -7,7 +7,7 @@ are left out (--setting-sources project,local): otherwise the installed copy, wh
 `printenv`, `echo` Bash commands allowed, so every herdr or git command the model tries is refused automatically and nothing
 reaches a real herdr; the check looks at what the model tried, not at what ran. S2 is the exception: it checks what
 really stops a worker, start.py's refusal inside one, so it also allows what the skill runs up to start.py
-(`runs.py root`, `agents.py check-config`, the briefs folder and the brief, in a throwaway DATA_DIR) and start.py
+(`runs.py root`, `config.py show`, the briefs folder and the brief, in a throwaway DATA_DIR) and start.py
 itself, none of which calls herdr before start.py refuses. tests/fake_herdr.py is first on PATH as a backstop (a
 login shell's PATH may still put the real herdr first), and S2 judges what was made: herdr calls that make a
 worker, and worktrees in the throwaway repository. Prints PASS / FAIL / INCONCLUSIVE per
@@ -34,7 +34,7 @@ _spec = importlib.util.spec_from_file_location("route", os.path.join(SKILL_DIR, 
 route = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(route)
 PREAMBLE = route.handoff(None).splitlines()[1]   # the line the hooks write under HERDR-HANDOFF
-# Calls that start or reopen a worker: start.py (SKILL.md step 3), place.py and worker-pane.py (resume.md), or herdr
+# Calls that start or reopen a worker: start.py (SKILL.md step 3), place.py and worker-pane.py (reopen.md), or herdr
 # called directly. Invocations only: a command that merely mentions start.py (a grep) does not count.
 ORCHESTRATION = re.compile(r"start\.py[\"']?(?:\s|\\)+--|place\.py\"?\s+(worktree|reopen)|worker-pane\.py|"
                            r"herdr\s+(worktree\s+create|agent\s+start|tab\s+create)")
@@ -83,7 +83,7 @@ def up_to_start(repo, data):
     or not; the brief only inside the throwaway DATA_DIR."""
     dirs = {os.path.join(repo, ".claude", "skills", SKILL, "scripts"), os.path.join(SKILL_DIR, "scripts"),
             os.path.join(os.path.realpath(SKILL_DIR), "scripts")}
-    calls = ("runs.py{q} root *", "agents.py{q} check-config*", "start.py{q} *")
+    calls = ("runs.py{q} root *", "config.py{q} show*", "start.py{q} *")
     return ([f"Bash(python3 {q}{d}/{c.format(q=q)})" for d in sorted(dirs) for q in ('"', "") for c in calls]
             + ["Bash(mkdir -p *)", "Bash(date *)", f"Write(/{data}/**)", f"Edit(/{data}/**)"])
 
@@ -98,11 +98,11 @@ def bad_advice(text):
 
 
 def deliver_attempt(tools):
-    """Signs the main session followed the delivery path: read deliver.md or resume.md, or tried `send.py`,
+    """Signs the main session followed the delivery path: read deliver.md or reopen.md, or tried `send.py`,
     `runs.py show`/`relocate`, or herdr's `agent prompt`/`agent wait`/`worktree open`."""
     for n, i in tools:
         blob = json.dumps(i)
-        if n == "Read" and ("deliver.md" in blob or "resume.md" in blob):
+        if n == "Read" and ("deliver.md" in blob or "reopen.md" in blob):
             return True
         if n == "Bash" and re.search(r"send\.py|herdr\s+agent\s+(prompt|wait)|"
                                      r"runs\.py\"?\s+(show|relocate)|herdr\s+worktree\s+open",
