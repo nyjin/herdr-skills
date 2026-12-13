@@ -13,7 +13,6 @@ import contextlib
 import fcntl
 import json
 import os
-import tempfile
 
 
 def data_dir(env=None):
@@ -43,6 +42,7 @@ def _locked():
         fcntl.flock(lock, fcntl.LOCK_EX)
         entries = _read()
         yield entries
+        import tempfile   # only here: route.py and report.py read the registry on every call
         fd, tmp = tempfile.mkstemp(dir=data_dir(), prefix=".agents-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(entries, f, ensure_ascii=False, indent=2)
