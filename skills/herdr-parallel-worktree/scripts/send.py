@@ -3,7 +3,8 @@
 
 Usage:
   send.py --name N (--text T | --file PATH) [--wait-ms 600000]
-  send.py --name N --event pause|resume|pre-cleanup|pre-start [--param K=V]... [--dir DIR] [--wait-ms 600000]
+  send.py --name N --event pause|resume|pre-cleanup|pre-start [--param K=V]... [--dir DIR] [--agent A]
+          [--wait-ms 600000]
 
 --text sends T; --file sends "[N] Follow-up: read PATH and follow it.". A blocked worker or a dialog on its screen is
 refused; a working one is waited for up to --wait-ms, then sent to either way. Prints {"sent", "bytes", "arrives_as"
@@ -11,10 +12,11 @@ refused; a working one is waited for up to --wait-ms, then sent to either way. P
 newest turn-end event, or null)}, plus "reason" ("blocked" or "dialog") and "dialog" on a refusal.
 
 --event runs that event's steps from the config of the worker's repository, in DIR (default: N's home in agents.json),
-each {{key}} in a prompt filled from --param. A prompt step's turn is waited for (up to --wait-ms) before the next step;
+each {{key}} in a prompt filled from --param; A (default: agents.json's, for that home) is its HERDR_PW_AGENT. A prompt step's turn is waited for (up to --wait-ms) before the next step;
 pre-cleanup also waits after the last, takes its steps' reports from wait.py, and skips prompt steps while N's agent
-is not running there. pre-start (run steps only) is for a worktree the reopen procedure recreated. Prints {"event", "steps": [{name, kind, result: ok | skipped | failed, error, reason, dialog}],
-"failed": the failed step's name or null}; the first failure ends the event.
+is not running there. pre-start (run steps only) is for a worktree the reopen procedure recreated. Prints {"event",
+"steps": [{name, kind, result: ok | skipped | failed, error, reason, dialog}], "failed": the failed step's name or
+null}; the first failure ends the event.
 
 Exit codes: 0 sent, or every step ran; 3 refused (a prompt step's too); 1 a step failed or any other failure.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
@@ -79,7 +81,7 @@ def event_options(a, worker):
 
 
 def run_event(a):
-    worker = steps.worker_of(a.name, a.dir and os.path.abspath(a.dir))
+    worker = steps.worker_of(a.name, a.dir and os.path.abspath(a.dir), a.agent)
     results, failed = steps.run_event(worker, a.event, event_steps(worker, a.event), event_options(a, worker))
     print(json.dumps({"event": a.event, "steps": results, "failed": failed and failed["name"]}, ensure_ascii=False))
     if failed:
@@ -125,11 +127,12 @@ def main(argv=None):
     what.add_argument("--event", choices=("pause", "resume", "pre-cleanup", "pre-start"))
     p.add_argument("--param", action="append", metavar="KEY=VALUE")
     p.add_argument("--dir", metavar="DIR", help="with --event: the directory its steps run in")
+    p.add_argument("--agent", choices=config.AGENTS, help="with --event: the worker's agent")
     p.add_argument("--wait-ms", type=int, default=600000)
     a = p.parse_args(argv)
-    event_only = a.param or a.dir
+    event_only = a.param or a.dir or a.agent
     if event_only and not a.event:
-        p.error("--param and --dir go with --event")
+        p.error("--param, --dir and --agent go with --event")
     try:
         return run_event(a) if a.event else send_text(a)
     except steps.StepFailed as e:

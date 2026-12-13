@@ -45,8 +45,14 @@ def now_ms():
     return int(time.time() * 1000)
 
 
-def worker_of(name, directory=None):
-    """The worker `name` as recorded in agents.json; `directory` replaces its recorded home."""
+def recorded_agent(entry, directory):
+    """The agent agents.json records for the worker in that directory: a name may be another repository's worker."""
+    same = entry.get("home") and os.path.realpath(entry["home"]) == os.path.realpath(directory)
+    return entry.get("agent") or "" if same else ""
+
+
+def worker_of(name, directory=None, agent=None):
+    """The worker `name` as recorded in agents.json; `directory` and `agent` replace what is recorded."""
     entry = tabs.get(name) or {}
     directory = directory or entry.get("home")
     if not directory:
@@ -54,7 +60,7 @@ def worker_of(name, directory=None):
     p = subprocess.run(["git", "-C", directory, "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True,
                        text=True)
     return Worker(name, directory, p.stdout.strip() if p.returncode == 0 else "",
-                  config.main_checkout(directory) or "", entry.get("agent") or "")
+                  config.main_checkout(directory) or "", agent or recorded_agent(entry, directory))
 
 
 def fill(text, params):

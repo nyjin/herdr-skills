@@ -147,7 +147,7 @@ Report every cleaned worker with the clues needed to bring it back, in a table. 
 |---|---|---|---|---|---|---|
 | `proj-101` | Implement PROJ-101 | `feature/PROJ-101` | not merged (3 commits) | `claude` | `40e7b47d-…` | ask "reopen proj-101" |
 
-Below the table, say that the branches stay, and how to reopen by hand as well: recreate the worktree at the recorded path, open a tab there, then start the agent with its native resume option. Asking "reopen <name>" does the same and also puts the worker back under its repository's space.
+Below the table, say that the branches stay, and how to reopen by hand as well: recreate the worktree at the recorded path, open a tab there, then start the agent with its native resume option. Asking "reopen <name>" does the same, also runs the repository's `pre-start` steps in the recreated worktree, and puts the worker back under its repository's space.
 
 ```bash
 git -C <root> worktree add <worktree> <branch>

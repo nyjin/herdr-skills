@@ -149,9 +149,9 @@ def check_event(event, steps, folder):
 def unique_names(event, steps):
     """A name names one step of a layer's event: a second one would silently replace the first."""
     names = [s["name"] for s in steps if s["name"]]
-    twice = sorted({n for n in names if names.count(n) > 1})
+    twice = [n for n in names if names.count(n) > 1]
     if twice:
-        raise ConfigError(f"events.{event}: step name {', '.join(twice)} appears twice")
+        raise ConfigError(f"events.{event}: step name {twice[0]} appears twice")
 
 
 def check_events(events, folder):

@@ -43,7 +43,7 @@ It asks herdr first: an agent herdr reports `working` or `blocked` is still runn
 
 ## 2. Recreate the worktree at the same path
 
-Check first: the branch still exists (`git -C "$ROOT" rev-parse --verify --quiet <branch>`), and nothing occupies the recorded path. If the branch is gone, the worktree cannot come back; report and stop. Never overwrite an occupied path.
+Check first: the branch still exists (`git -C "$ROOT" rev-parse --verify --quiet <branch>`), and nothing occupies the recorded path. If the branch is gone, the worktree cannot come back; report and stop. Never overwrite an occupied path. One exception: when an earlier reopen stopped at `pre-start` (below), the path holds this branch's worktree (`git -C <worktree> symbolic-ref --short HEAD` prints `<branch>`). Then it is already recreated: give it its place with `place.py reopen` as in step 1, and go on to `pre-start` below.
 
 It goes back by SKILL.md step 1's rule, which may place it differently from before: under a space herdr now shows for the repository, or as a tab in this session's space when it shows none.
 
@@ -61,10 +61,10 @@ ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"
 The worktree is new again, so run the repository's `pre-start` steps in it (SKILL.md, Configuration), as a start does, before the agent comes back:
 
 ```bash
-python3 "<skill directory>/scripts/send.py" --name <name> --event pre-start --dir <worktree>
+python3 "<skill directory>/scripts/send.py" --name <name> --event pre-start --dir <worktree> --agent <agent>
 ```
 
-Exit 1 means a step failed (`failed` and its `error`): stop the reopen here and report the step and its error, with the recreated worktree left in place. Only a recreated worktree runs `pre-start`; a worker that was only closed (its worktree still there) does not, and a reopen never fires `post-start`: the session comes back with its context.
+A command such as `npm ci` may take minutes: give the Bash call a timeout that covers it. Any non-zero exit stops the reopen here: report the failed step and its `error` (or, with no JSON on stdout, what stderr says, such as an invalid config), and that the recreated worktree and its place are left in place; asking to reopen again once it is fixed picks up from here. Only a recreated worktree runs `pre-start`; a worker that was only closed (its worktree still there) does not, and a reopen never fires `post-start`: the session comes back with its context.
 
 ## 3. Start the agent on its session
 

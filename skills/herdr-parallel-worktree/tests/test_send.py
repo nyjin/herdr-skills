@@ -3,6 +3,7 @@ Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-wo
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -122,14 +123,20 @@ class SendTest(unittest.TestCase):
 
     def test_pre_start_runs_in_a_recreated_worktree(self):
         # reopen.md recreates a cleaned worker's worktree and runs pre-start there, with no agent running yet
+        # in another repository than the recorded worker of that name: its layer and its own facts apply
         home = self.worker()
-        wt = os.path.join(self.tmp, "recreated")
-        os.makedirs(wt)
-        self.events({"pre-start": [{"run": "pwd > deps.txt"}]})
-        self.send("--event", "pre-start", "--dir", wt, FAKE_HERDR_AGENT_GET="agent_not_found")
-        with open(os.path.join(wt, "deps.txt")) as f:
-            self.assertEqual(f.read().strip(), wt)
-        self.assertFalse(os.path.exists(os.path.join(home, "deps.txt")))
+        other, wt = os.path.join(self.tmp, "other"), os.path.join(self.tmp, "recreated")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", other]
+        subprocess.run(["git", "init", "-q", "-b", "main", other], check=True)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "i"], check=True)
+        subprocess.run(git + ["worktree", "add", "-q", "-b", "b2", wt], check=True)
+        layer = os.path.join(self.data, "repos", re.sub(r"[^A-Za-z0-9]", "-", other), "config.json")
+        self.put(layer, json.dumps({"events": {"pre-start": [{"run": "env > env.txt"}]}}))
+        self.send("--event", "pre-start", "--dir", wt, "--agent", "codex", FAKE_HERDR_AGENT_GET="agent_not_found")
+        with open(os.path.join(wt, "env.txt")) as f:
+            env = dict(line.split("=", 1) for line in f.read().splitlines() if line.startswith("HERDR_PW_"))
+        self.assertEqual((env["HERDR_PW_BRANCH"], env["HERDR_PW_ROOT"], env["HERDR_PW_AGENT"]), ("b2", other, "codex"))
+        self.assertFalse(os.path.exists(os.path.join(home, "env.txt")))
 
     def test_a_failing_step_ends_the_event(self):
         home = self.worker()
