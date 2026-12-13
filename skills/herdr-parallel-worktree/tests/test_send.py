@@ -102,16 +102,14 @@ class SendTest(unittest.TestCase):
     def test_steps_run_in_order_in_the_workers_directory(self):
         home = self.worker()
         self.events({"resume": [{"name": "check-progress", "skip": True}, {"run": "env > env.txt"},
-                                {"prompt": "first"}, {"run": "ls ../data/herdr-parallel-worktree/events > listed"}]})
+                                {"prompt": "first"}, {"run": "touch last"}]})
         out = self.send("--event", "resume", FAKE_HERDR_TURN_END="ok", FAKE_HERDR_SESSION_START="s1")
         self.assertEqual([st["result"] for st in out["steps"]], ["ok", "ok", "ok"])
         with open(os.path.join(home, "env.txt")) as f:
             env = dict(line.split("=", 1) for line in f.read().splitlines() if line.startswith("HERDR_PW_"))
         self.assertEqual((env["HERDR_PW_WORKER"], env["HERDR_PW_BRANCH"], env["HERDR_PW_ROOT"], env["HERDR_PW_AGENT"]),
                          ("w", "feat", home, "claude"))
-        # the last run step came after the prompt's turn ended: its report was already there
-        with open(os.path.join(home, "listed")) as f:
-            self.assertTrue(f.read().strip())
+        self.assertTrue(os.path.exists(os.path.join(home, "last")))
 
     def test_a_question_ends_a_prompt_step_as_failed(self):
         self.worker()

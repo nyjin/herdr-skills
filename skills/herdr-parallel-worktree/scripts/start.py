@@ -228,7 +228,7 @@ def set_up_agent(a, s):
     try:
         s.cfg = config.load(config_root(a))
         for event in ("pre-start", "post-start"):   # a left-over {{...}} fails before anything is made
-            steps.prepare(event, s.cfg["events"][event], {})
+            steps.prepare(event, events_of(a, s, event), {})
     except (config.ConfigError, steps.StepFailed) as e:
         raise Failed(str(e)) from e
     s.agent = a.kind = a.agent or s.cfg["defaultAgent"]
@@ -400,7 +400,7 @@ def show_brief(pane, brief):
 
 def events_of(a, s, event):
     """The event's steps; a tab beside a running worker (--tab-of, --replace) fires none."""
-    return s.cfg["events"][event] if a.root or a.dir else []
+    return [] if a.tab_of or a.replace else s.cfg["events"][event]
 
 
 def first_line(a, s):
@@ -409,7 +409,8 @@ def first_line(a, s):
     post = steps.prepare("post-start", events_of(a, s, "post-start"), {})
     if not post:
         return s.task_line
-    if post[0][1] == "prompt":
+    s.first_in_argv = post[0][1] == "prompt" and line_of(post[0][2]) == post[0][2]   # one line: herdr types it
+    if s.first_in_argv:
         return post[0][2]
     return f"[{a.name}] Your task comes in a later message: wait for it."
 
@@ -543,7 +544,8 @@ def add_run(a, s):
 
 
 def worker(a, s):
-    return steps.Worker(a.name, s.home, a.branch or "", config.main_checkout(s.home) or "", s.agent)
+    return steps.Worker(a.name, s.home, a.branch or home_branch(s.home) or "", config.main_checkout(s.home) or "",
+                        s.agent)
 
 
 def pre_start(a, s):
@@ -554,19 +556,20 @@ def pre_start(a, s):
         raise Failed(f"pre-start step {failed['name']} failed: {failed['error']}. The agent was not started.")
 
 
-def not_run(post):
-    """The post-start steps as a dialog leaves them: the first, a prompt, went out with the agent's start."""
+def not_run(post, first_in_argv):
+    """The post-start steps as a dialog leaves them: none ran, but a first prompt that went out with the start."""
     prepared = steps.prepare("post-start", post, {})
     return [{"name": steps.label("post-start", st, prepared[:i]), "kind": kind,
-             "result": "sent with the start" if i == 0 and kind == "prompt" else "not run"}
+             "result": "sent with the start" if i == 0 and first_in_argv else "not run"}
             for i, (st, kind, _) in enumerate(prepared)]
 
 
 def send_task(a, s):
     try:
-        _, refusal, _, _ = steps.deliver(a.name, s.task_line, STEP_WAIT_MS)
+        _, refusal, prompt, _ = steps.deliver(a.name, s.task_line, STEP_WAIT_MS)
     except steps.StepFailed as e:
-        refusal = str(e)
+        refusal, prompt = str(e), None
+    refusal = f"{refusal}: {prompt}" if refusal and prompt else refusal
     s.task_sent = not refusal
     if refusal:
         s.failed_step = {"name": "task", "kind": "prompt", "result": "failed", "error": refusal}
@@ -587,13 +590,14 @@ def post_start(a, s):
         return
     s.task_sent = False
     if s.dialog is not None:   # the agent waits for the user: the steps and the task are not sent
-        s.steps["post-start"] = not_run(post)
+        s.steps["post-start"] = not_run(post, s.first_in_argv)
         return
-    if "run" in post[0] and not first_line_answered(a, s):
+    if not s.first_in_argv and not first_line_answered(a, s):
         return
-    first_sent = s.sent_at if "run" not in post[0] else None
-    opts = steps.Options(STEP_WAIT_MS, wait_last=True, first_sent_at=first_sent, take_reports=True)
-    s.steps["post-start"], s.failed_step = steps.run_event(worker(a, s), "post-start", post, opts)
+    first_sent = s.sent_at if s.first_in_argv else None
+    opts = steps.Options(STEP_WAIT_MS, wait_last=True, first_sent_at=first_sent, take_reports=True,
+                         results=s.steps["post-start"])   # filled as steps run: an interrupt still reports them
+    _, s.failed_step = steps.run_event(worker(a, s), "post-start", post, opts)
     if not s.failed_step:
         send_task(a, s)
 
@@ -668,6 +672,12 @@ def report(a, s):
     return 2 if s.dialog is not None else 4 if s.failed_step else 0
 
 
+def report_stop(a, s, error):
+    """The report of a recorded worker whose start stopped; a failed step unless its task already went out."""
+    s.failed_step = None if s.task_sent else {"name": "start.py", "result": "failed", "error": str(error)}
+    return report(a, s)
+
+
 def interrupted(signum, frame):   # a killed start still takes back the agy trust it added
     raise Failed(f"start.py was interrupted (signal {signum})")
 
@@ -684,13 +694,12 @@ def main(argv=None):
     # made: what exists once a later step fails
     s = SimpleNamespace(made=[], trusted=False, recorded_run=False, tab_recorded=False, home=None, old_entry=None,
                         steps={"pre-start": [], "post-start": []}, task_sent=True, failed_step=None, notice=None,
-                        recorded=None)
+                        recorded=None, first_in_argv=False)
     try:
         start(a, s)
     except Failed as e:
         if s.recorded:   # the worker runs and is recorded: what stopped start.py is reported, nothing undone
-            s.task_sent, s.failed_step = False, {"name": "start.py", "result": "failed", "error": str(e)}
-            return report(a, s)
+            return report_stop(a, s, e)
         roll_back(a, s, e)
         return 1
     return report(a, s)

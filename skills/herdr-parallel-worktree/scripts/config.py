@@ -5,8 +5,8 @@ built-in (the skill's assets/config.json), user (DATA_DIR/config.json) and repos
 [A-Za-z0-9] replaced by -). A missing user or repository file is an empty layer.
 
 Usage:
-  config.py show [--root CHECKOUT]   print the merged config as JSON (without --root: no repository layer).
-                                     An invalid layer exits 1, naming its file and the key.
+  config.py show [--root CHECKOUT]   print the merged config as JSON (without --root: no repository layer), with
+                                     `files`: each layer's path. An invalid layer exits 1, naming its file and key.
 
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
@@ -194,11 +194,17 @@ def layers(root):
             ("repository", repo_config_path(main) if main else None)]
 
 
+def require_built_in():
+    if not os.path.isfile(BUILT_IN):
+        raise ConfigError(f"{BUILT_IN}: the skill's built-in config is missing: reinstall the skill")
+
+
 def load(root=None):
     """The merged config for the repository holding `root` (None: no repository layer), with `files` naming each
     layer's file. ConfigError names the invalid file."""
     cfg = {"agents": {a: {"args": [], "model": None, "effort": None} for a in AGENTS}, "defaultAgent": None,
            "hooks": None, "events": {e: [] for e in EVENTS}, "initialized": False, "files": {}}
+    require_built_in()
     for layer, path in layers(root):
         cfg["files"][layer] = path
         if path:
@@ -226,9 +232,10 @@ def mark_initialized(root):
         return None
     raw["initialized"] = True
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(raw, f, indent=2, ensure_ascii=False)
         f.write("\n")
+    os.replace(path + ".tmp", path)   # the user may be editing it: never leave half a file
     return path
 
 

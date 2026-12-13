@@ -1,10 +1,11 @@
-"""The skill's own text stays in step with its code: the config layers (config.py) and SKILL.md's tables name exactly
-the keys and events of references/config.schema.json, SKILL.md points to the dispatch guide and names both ways a dispatching skill is
-loaded (the `Skill` tool and a `/name` prompt), brief-filling.md documents the finalize-brief.py options that
-write a brief's Environment and On completion sections, every `runs.py`, `start.py`, `send.py`, `agents.py` and `config.py` call in
-the docs uses real subcommands and options, cleanup.md explains every `work.state` that `runs.py scan` can report, an
-agent started by hand takes its arguments from `agents.py argv`, and SKILL.md and cleanup.md name the repository by
-its main checkout while a new worker starts from the checkout the session works in.
+"""The skill's own text stays in step with its code: the config layers (config.py) and SKILL.md's tables name
+exactly the keys and events of references/config.schema.json, SKILL.md points to the dispatch guide and names both
+ways a dispatching skill is loaded (the `Skill` tool and a `/name` prompt), brief-filling.md documents the
+finalize-brief.py options that write a brief's Environment and On completion sections, every `runs.py`, `start.py`,
+`send.py`, `agents.py` and `config.py` call in the docs uses real subcommands and options, cleanup.md explains every
+`work.state` that `runs.py scan` can report and runs pre-cleanup before removing, an agent started by hand takes its
+arguments from `agents.py argv`, and SKILL.md and cleanup.md name the repository by its main checkout while a new
+worker starts from the checkout the session works in.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
 import glob
@@ -259,6 +260,11 @@ class SkillTextTest(unittest.TestCase):
                 for line in (l for l in text.splitlines() if l.lstrip().startswith("herdr agent start ")):
                     self.assertIn('"${ARGV[@]}"', line)
                     self.assertIn('agents.py" argv', text)
+
+    def test_cleanup_runs_pre_cleanup_before_removing(self):
+        # a failing pre-cleanup step keeps the worktree: the event comes before remove_command
+        text = read(CLEANUP)
+        self.assertLess(text.index("--event pre-cleanup"), text.index("<remove_command from scan>"))
 
     def test_cleanup_scans_the_current_repository_or_all(self):
         scans = [rest for sub, rest in RUNS_CALL.findall(read(CLEANUP)) if sub == "scan"]

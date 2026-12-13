@@ -16,8 +16,9 @@ sys.path.insert(0, SCRIPTS)
 import config  # noqa: E402
 
 # a user config holding every built-in agent value: it works as the user layer as it is
-OLD_USER_CONFIG = {"agents": {"claude": {"args": ["--permission-mode", "auto"]}, "codex": {"args": ["--approve-for-me"]},
-                              "agy": {"args": []}}, "defaultAgent": "claude", "hooks": "on"}
+DEFAULTS_AS_USER_CONFIG = {"agents": {"claude": {"args": ["--permission-mode", "auto"]},
+                                      "codex": {"args": ["--approve-for-me"]}, "agy": {"args": []}},
+                           "defaultAgent": "claude", "hooks": "on"}
 
 
 class ConfigTest(unittest.TestCase):
@@ -61,8 +62,8 @@ class ConfigTest(unittest.TestCase):
         subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", wt], check=True)
         self.assertEqual(config.load(wt)["files"]["repository"], config.repo_config_path(self.repo))
 
-    def test_todays_user_config_works_unchanged(self):
-        self.user(OLD_USER_CONFIG)
+    def test_a_user_config_of_agents_default_agent_and_hooks_works_as_it_is(self):
+        self.user(DEFAULTS_AS_USER_CONFIG)
         cfg = config.load(self.repo)
         self.assertEqual(cfg["agents"]["claude"], {"args": ["--permission-mode", "auto"], "model": None,
                                                    "effort": None})

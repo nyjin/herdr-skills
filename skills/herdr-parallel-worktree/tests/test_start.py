@@ -145,6 +145,23 @@ class StartTest(unittest.TestCase):
         self.assertEqual(out["task_line"], f"[h] Task h. Read the brief at {brief} and follow it.")
         self.assertEqual(len(self.runs("h")), 1)
 
+    def test_a_tab_beside_a_worker_fires_no_start_events(self):
+        # a dir worker inside the repository, on its branch: its steps see that branch
+        work = os.path.join(self.repo, "work")
+        os.makedirs(work)
+        self.config({"events": {"pre-start": [{"run": "echo \"$HERDR_PW_BRANCH\" >> fired"}]}})
+        self.start("d", "--dir", work, worktree=False)
+        self.start("d", "--replace", worktree=False)
+        with open(os.path.join(work, "fired")) as f:
+            self.assertEqual(f.read().splitlines(), ["main"])
+
+    def test_a_dialog_at_start_holds_the_post_start_steps(self):
+        self.config({"events": {"post-start": [{"prompt": "/tdd"}, {"run": "touch ran"}]}})
+        out, _ = self.start("g", expect=2, env={"FAKE_HERDR_AGENT_START": "blocked"})
+        self.assertEqual([st["result"] for st in out["steps"]["post-start"]], ["sent with the start", "not run"])
+        self.assertEqual((out["task_sent"], self.calls("agent", "prompt")), (False, []))
+        self.assertFalse(os.path.exists(os.path.join(out["home"], "ran")))
+
     def test_first_worker_in_a_repository_gets_the_notice_once(self):
         first, _ = self.start("n1")
         repo_config = first["notice_config"]

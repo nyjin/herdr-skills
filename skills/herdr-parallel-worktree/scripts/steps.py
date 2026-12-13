@@ -22,13 +22,13 @@ import wait
 RUNNING = ("working", "idle", "done", "blocked")
 PLACEHOLDER = re.compile(r"\{\{[^{}]*\}\}")
 POLL_S = 0.5
-GONE_AFTER = 3        # polls in a row on which herdr no longer knows the agent
+GONE_AFTER = wait.GONE_AFTER
 HOOKLESS_QUIET_MS = 120000   # a worker without live reports that never turned working: its turn counts as ended
 NORMAL_ENDS = ("NO_TOOL_CALL",)   # agy reports how every turn ended; this one is a turn that simply finished
 
 Worker = collections.namedtuple("Worker", "name dir branch root agent")
-Options = collections.namedtuple("Options", "wait_ms params wait_last agent_runs first_sent_at take_reports",
-                                 defaults=((), False, True, None, False))
+Options = collections.namedtuple("Options", "wait_ms params wait_last agent_runs first_sent_at take_reports results",
+                                 defaults=((), False, True, None, False, None))
 
 
 class StepFailed(Exception):
@@ -232,7 +232,11 @@ def step_env(worker):
 
 
 def run_command(worker, command):
-    p = subprocess.run(["sh", "-c", command], cwd=worker.dir, env=step_env(worker), capture_output=True, text=True)
+    try:
+        p = subprocess.run(["sh", "-c", command], cwd=worker.dir, env=step_env(worker), capture_output=True,
+                           text=True)
+    except OSError as e:   # the worker's directory is gone
+        return str(e)
     if p.returncode != 0:
         tail = (p.stderr.strip() or p.stdout.strip())[-500:]
         return f"exit {p.returncode}" + (f": {tail}" if tail else "")
@@ -268,7 +272,7 @@ def run_step(worker, i, prepared, opts):
 def run_event(worker, event, steps, opts):
     """[{name, kind, result: ok | skipped | failed, error?}] up to the first failure, and the failed entry or None."""
     prepared = prepare(event, steps, dict(opts.params))
-    results = []
+    results = [] if opts.results is None else opts.results   # a caller's list sees each step as it ends
     for i, (step, kind, _) in enumerate(prepared):
         entry = {"name": label(event, step, results), "kind": kind}
         results.append(entry)

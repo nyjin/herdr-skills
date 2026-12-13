@@ -257,7 +257,12 @@
             ]
           }
         }
-      ]
+      ],
+      "dependencies": {
+        "skip": [
+          "name"
+        ]
+      }
     }
   }
 }
