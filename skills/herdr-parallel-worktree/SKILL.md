@@ -34,14 +34,14 @@ One schema (`references/config.schema.json`), read from three layers and merged 
 | `agents` | claude `["--permission-mode", "auto"]`, codex `["--approve-for-me"]`, agy `[]` | Per agent (`claude`, `codex`, `agy`): `args` passed to it, and optional `model` and `effort`. Without `model` or `effort` the agent uses its own default. Merged key by key; a later layer's `model` or `effort` wins, and its `args` replace the earlier list as a whole |
 | `defaultAgent` | `"claude"` | The agent a worker runs when you name none; the later layer wins |
 | `hooks` | `"on"` | `"on"` or `"off"`: whether the routing hooks act (see Hooks below). User layer only |
-| `events` | `pause`: `wrap-up`; `resume`: `check-progress` | Steps run at a worker's moments (below). Appended in layer order; a step with the `name` of an earlier layer's step replaces it in place, and `{"name": …, "skip": true}` removes it |
+| `events` | `pause`: `wrap-up`; `resume`: `check-progress` | Steps run at a worker's moments (below). Appended in layer order; a step with the `name` of an earlier layer's step replaces it in place, and `{"name": …, "skip": true}` removes it. Within one layer's event a name is used once |
 | `initialized` | `false` | Repository layer only: the one-time notice about that repository's file was shown (step 4) |
 
 Events, each an ordered list of steps: a command (`{"run": "npm ci"}`, `sh -c` in the worker's worktree or directory, with `HERDR_PW_WORKER`, `HERDR_PW_BRANCH`, `HERDR_PW_ROOT` (the main checkout) and `HERDR_PW_AGENT` set; a non-zero exit fails it) or something sent to the worker (`{"prompt": "…"}`, or `{"prompt_file": "finish.md"}`, read from that layer's folder). A skill is invoked by writing its call, e.g. `/superpowers:test-driven-development` (claude, agy) or `$name` (codex). `{{key}}` in a `pause`, `resume` or `pre-cleanup` prompt is filled from `send.py --param key=value`; one left over fails before anything is sent (`start.py` takes no params, so a `post-start` prompt holds none). Steps run one at a time, in order; a prompt's turn is waited for before the next step. Only a new worker (`start.py --root` or `--dir`) fires `pre-start` and `post-start`, not a tab beside a running one (`--tab-of`, `--replace`).
 
 | Event | Fired by | When | Steps | A failing step |
 |---|---|---|---|---|
-| `pre-start` | `start.py` | the worktree exists, the agent is not started | `run` | the agent is not started (exit 1) |
+| `pre-start` | `start.py`; reopening a cleaned worker, once its worktree is recreated (`send.py --event pre-start`, `references/reopen.md`) | the worktree exists, the agent is not started | `run` | the agent is not started (exit 1); the reopen stops |
 | `post-start` | `start.py` | the agent runs, before its task | `run`, `prompt` | the task is not sent (exit 4) |
 | `pause` | `send.py --event pause --param reason=…` | on demand | `run`, `prompt` | reported (exit 1) |
 | `resume` | `send.py --event resume` | on demand | `run`, `prompt` | reported (exit 1) |

@@ -266,6 +266,15 @@ class SkillTextTest(unittest.TestCase):
         text = read(CLEANUP)
         self.assertLess(text.index("--event pre-cleanup"), text.index("<remove_command from scan>"))
 
+    def test_reopen_runs_pre_start_in_a_recreated_worktree_only(self):
+        # pre-start runs once the worktree is back and before the agent starts; never post-start
+        text = read(REOPEN)
+        recreate = section(text, "2. Recreate")
+        self.assertIn("--event pre-start", recreate)
+        self.assertEqual(text.count("--event pre-start"), recreate.count("--event pre-start"))
+        self.assertLess(text.index("--event pre-start"), text.index('agents.py" argv'))
+        self.assertNotIn("post-start", text.replace("never fires `post-start`", ""))
+
     def test_cleanup_scans_the_current_repository_or_all(self):
         scans = [rest for sub, rest in RUNS_CALL.findall(read(CLEANUP)) if sub == "scan"]
         self.assertTrue(any("--root" in r for r in scans), scans)

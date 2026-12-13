@@ -120,6 +120,17 @@ class SendTest(unittest.TestCase):
         self.assertIn("Which one?", out["steps"][0]["error"])
         self.assertEqual(len(self.calls("agent", "prompt")), 1)
 
+    def test_pre_start_runs_in_a_recreated_worktree(self):
+        # reopen.md recreates a cleaned worker's worktree and runs pre-start there, with no agent running yet
+        home = self.worker()
+        wt = os.path.join(self.tmp, "recreated")
+        os.makedirs(wt)
+        self.events({"pre-start": [{"run": "pwd > deps.txt"}]})
+        self.send("--event", "pre-start", "--dir", wt, FAKE_HERDR_AGENT_GET="agent_not_found")
+        with open(os.path.join(wt, "deps.txt")) as f:
+            self.assertEqual(f.read().strip(), wt)
+        self.assertFalse(os.path.exists(os.path.join(home, "deps.txt")))
+
     def test_a_failing_step_ends_the_event(self):
         home = self.worker()
         self.events({"pause": [{"name": "wrap-up", "skip": True}, {"name": "check", "run": "echo no >&2; exit 3"},

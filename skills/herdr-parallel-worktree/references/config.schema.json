@@ -123,11 +123,11 @@
     },
     "events": {
       "type": "object",
-      "description": "Steps run at a worker's moments. Each event's steps are appended in layer order; a step with the name of an earlier layer's step replaces it in place, and {\"name\": ..., \"skip\": true} removes it. Built in: pause runs wrap-up (assets/wrap-up.md), resume runs check-progress (assets/continue.md).",
+      "description": "Steps run at a worker's moments. Each event's steps are appended in layer order; a step with the name of an earlier layer's step replaces it in place, and {\"name\": ..., \"skip\": true} removes it. Built in: pause runs wrap-up (assets/wrap-up.md), resume runs check-progress (assets/continue.md). Within one layer's event, a step name is used once.",
       "properties": {
         "pre-start": {
           "type": "array",
-          "description": "start.py: the worktree exists, the agent is not started. run steps only; a failing step leaves the agent unstarted.",
+          "description": "start.py, and the reopen procedure once it recreated a cleaned worker's worktree (send.py --event pre-start): the worktree exists, the agent is not started. run steps only; a failing step leaves the agent unstarted.",
           "items": {
             "allOf": [
               {

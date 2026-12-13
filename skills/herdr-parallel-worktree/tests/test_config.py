@@ -143,6 +143,12 @@ class ConfigTest(unittest.TestCase):
                 with self.assertRaisesRegex(config.ConfigError, words):
                     config.load(self.repo)
 
+    def test_a_step_name_twice_in_one_layers_event_is_an_error(self):
+        path = self.repository({"events": {"pause": [{"name": "x", "run": "a"}, {"name": "x", "skip": True}]}})
+        with self.assertRaisesRegex(config.ConfigError, r"events\.pause: step name x appears twice") as e:
+            config.load(self.repo)
+        self.assertIn(path, str(e.exception))
+
     def test_mark_initialized_once(self):
         self.repository({"defaultAgent": "codex"})
         self.assertEqual(config.mark_initialized(self.repo), config.repo_config_path(self.repo))

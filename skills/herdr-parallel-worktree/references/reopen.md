@@ -58,6 +58,14 @@ ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"
 
 `--existing` checks out the branch instead of creating it. `ROOT_TAB` and `ROOT_PANE` are the first tab and pane of a workspace herdr just made; `place.py` leaves them out for a tab placement and for a workspace that was already open, whose first tab may be the user's.
 
+The worktree is new again, so run the repository's `pre-start` steps in it (SKILL.md, Configuration), as a start does, before the agent comes back:
+
+```bash
+python3 "<skill directory>/scripts/send.py" --name <name> --event pre-start --dir <worktree>
+```
+
+Exit 1 means a step failed (`failed` and its `error`): stop the reopen here and report the step and its error, with the recreated worktree left in place. Only a recreated worktree runs `pre-start`; a worker that was only closed (its worktree still there) does not, and a reopen never fires `post-start`: the session comes back with its context.
+
 ## 3. Start the agent on its session
 
 The resume arguments are `sessions.py`'s `resume` without the agent's name (`--resume <id>` for claude, `resume <id>` for codex, `--conversation <id>` for agy). Confirm the option exists on the installed version (`<agent> --help`, and subcommand help) before relying on it; if it does not, herdr's session-state documentation (https://herdr.dev/docs/session-state/, or `herdr --skill`) and the agent's own documentation say how this version resumes a session.

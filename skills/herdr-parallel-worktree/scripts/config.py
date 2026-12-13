@@ -141,7 +141,17 @@ def check_event(event, steps, folder):
         raise ConfigError(f"unknown event {event} (known: {', '.join(EVENTS)})")
     if not isinstance(steps, list):
         raise ConfigError(f"events.{event} must be an array of steps")
-    return [check_step(event, i, s, folder) for i, s in enumerate(steps)]
+    checked = [check_step(event, i, s, folder) for i, s in enumerate(steps)]
+    unique_names(event, checked)
+    return checked
+
+
+def unique_names(event, steps):
+    """A name names one step of a layer's event: a second one would silently replace the first."""
+    names = [s["name"] for s in steps if s["name"]]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise ConfigError(f"events.{event}: step name {', '.join(twice)} appears twice")
 
 
 def check_events(events, folder):
