@@ -216,6 +216,23 @@ def companion_tabs(r):
                    if p.get("tab_id") in ids and inside(os.path.realpath(p.get("cwd") or "/"), wt)}), None
 
 
+def companions(r):
+    """([{tab, label, agent_status, focused}] of the open companion tabs, error)."""
+    ids, err = companion_tabs(r)
+    if err:
+        return None, err
+    found = []
+    for tid in ids:
+        t, err = herdr_cli.call("tab", "get", tid)
+        if err and err != "tab_not_found":
+            return None, err
+        t = (t or {}).get("tab") or {}
+        if t:
+            found.append({"tab": tid, "label": t.get("label"), "agent_status": t.get("agent_status"),
+                          "focused": t.get("focused", False)})
+    return found, None
+
+
 def tab_facts(r):
     """(facts, error) for a tab worker, from its pane and tab only: the space it runs in is someone else's."""
     pane, err = herdr_cli.call("pane", "get", r["pane"])
@@ -237,23 +254,6 @@ def tab_facts(r):
     if err:
         return None, err
     return facts, None
-
-
-def companions(r):
-    """([{tab, label, agent_status, focused}] of the open companion tabs, error)."""
-    ids, err = companion_tabs(r)
-    if err:
-        return None, err
-    found = []
-    for tid in ids:
-        t, err = herdr_cli.call("tab", "get", tid)
-        if err and err != "tab_not_found":
-            return None, err
-        t = (t or {}).get("tab") or {}
-        if t:
-            found.append({"tab": tid, "label": t.get("label"), "agent_status": t.get("agent_status"),
-                          "focused": t.get("focused", False)})
-    return found, None
 
 
 def workspace_facts(r):
@@ -284,6 +284,26 @@ def lines(root, *args):
     return out.splitlines() if rc == 0 and out else ([] if rc == 0 else None)
 
 
+def landed(r, has_base, targets):
+    """(state, target, text) when one of the targets already holds the branch's work, else None."""
+    root, branch = r["root"], r["branch"]
+    for t in targets:
+        if git(root, "merge-base", "--is-ancestor", branch, t)[0] == 0:
+            return "merged", t, f"merged into {t}"
+    for t in targets:
+        # "-" marks a commit whose patch t has; no line at all compares nothing
+        out = lines(root, "cherry", t, branch)
+        if out and all(line.startswith("-") for line in out):
+            return "same_patches", t, f"in {t} by patch (cherry-pick or rebase)"
+    # A squash merge: the files changed since the recorded base (not the merge-base, which t may have moved) match t.
+    changed = set(lines(root, "diff", "--no-renames", "--name-only", r["base"], branch) or []) if has_base else set()
+    for t in targets if changed else ():
+        differ = lines(root, "diff", "--no-renames", "--name-only", t, branch)
+        if differ is not None and not changed & set(differ):
+            return "same_content", t, f"in {t} by content (squash merge)"
+    return None
+
+
 def work_state(r):
     """Where the run's work stands against the branch it came from; never a blocker (the branch stays)."""
     root, branch, base = r["root"], r["branch"], r["base"]
@@ -309,26 +329,6 @@ def work_state(r):
     if w["commits"] is None:
         return {**w, "text": "unknown: commits could not be counted"}
     return {**w, "state": "not_merged", "text": f"not merged ({plural(w['commits'], 'commit')})"}
-
-
-def landed(r, has_base, targets):
-    """(state, target, text) when one of the targets already holds the branch's work, else None."""
-    root, branch = r["root"], r["branch"]
-    for t in targets:
-        if git(root, "merge-base", "--is-ancestor", branch, t)[0] == 0:
-            return "merged", t, f"merged into {t}"
-    for t in targets:
-        # "-" marks a commit whose patch t has; no line at all compares nothing
-        out = lines(root, "cherry", t, branch)
-        if out and all(line.startswith("-") for line in out):
-            return "same_patches", t, f"in {t} by patch (cherry-pick or rebase)"
-    # A squash merge: the files changed since the recorded base (not the merge-base, which t may have moved) match t.
-    changed = set(lines(root, "diff", "--no-renames", "--name-only", r["base"], branch) or []) if has_base else set()
-    for t in targets if changed else ():
-        differ = lines(root, "diff", "--no-renames", "--name-only", t, branch)
-        if differ is not None and not changed & set(differ):
-            return "same_content", t, f"in {t} by content (squash merge)"
-    return None
 
 
 WORK_STATES = ("no_commits", "merged", "same_patches", "same_content", "pushed", "not_merged", "unknown")
@@ -418,12 +418,15 @@ def ignored_files(wt):
     return {"files": len(files), "bytes": size, "paths": paths, "caches": caches, "text": text}
 
 
+LIVE = ("working", "blocked")
+
+
 def agents_in(wt, judged, agents):
     """Blockers for agents working in the worktree that the run's own checks did not judge."""
     top = os.path.realpath(wt)
     blockers = []
     for a in agents:
-        if a.get("agent_status") not in ("working", "blocked") or a.get("pane_id") in judged \
+        if a.get("agent_status") not in LIVE or a.get("pane_id") in judged \
                 or a.get("tab_id") in judged or a.get("workspace_id") in judged:
             continue
         if not any(inside(os.path.realpath(a.get(k) or "/"), top) for k in ("cwd", "foreground_cwd")):
@@ -445,9 +448,6 @@ def all_agents():
         res, err = herdr_cli.call("agent", "list")
         AGENTS["list"] = ((res or {}).get("agents") or [], err)
     return AGENTS["list"]
-
-
-LIVE = ("working", "blocked")
 
 
 def herdr_blockers(facts, tab):

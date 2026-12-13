@@ -122,7 +122,7 @@ def wait_for_marker(name):
         time.sleep(0.2)
 
 
-def open_runs(root, name):
+def open_runs_named(root, name):
     """(the open runs.json records named `name` under root, None), or ([], runs.py's error) when it failed."""
     rc, out, err = run([sys.executable, script("runs.py"), "show", "--root", root, "--name", name])
     if rc != 0:
@@ -132,7 +132,7 @@ def open_runs(root, name):
 
 def run_place(name, root):
     """The place of `name`'s open run in runs.json, as agents.json fields, or None; Failed names a field it lacks."""
-    runs, _ = open_runs(root, name)
+    runs, _ = open_runs_named(root, name)
     if not runs:
         return None
     r = runs[-1]
@@ -173,7 +173,64 @@ def home_branch(home):
     return branch if rc == 0 and branch else None
 
 
-def check_brief(a):
+def parse(argv):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--name", required=True)
+    p.add_argument("--summary", required=True, help="one line: what the worker is for")
+    p.add_argument("--brief", required=True, help="the filled brief; finalized in place")
+    p.add_argument("--agent", choices=agents.AGENTS, help="default: the config's defaultAgent")
+    p.add_argument("--model")
+    p.add_argument("--effort")
+    p.add_argument("--arg", action="append", help="replaces the agent's configured args; write --arg=VALUE")
+    p.add_argument("--role")
+    p.add_argument("--outside", nargs=2, action="append", metavar=("PATH", "REASON"))
+    p.add_argument("--then", metavar="FILE")
+    p.add_argument("--draft", metavar="FILE", help="a draft to delete once the brief is finalized")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--root", help="worktree mode: the checkout the worker starts from")
+    mode.add_argument("--dir", help="a worker without a worktree, working in DIR")
+    mode.add_argument("--tab-of", metavar="WORKER", help="another tab in that recorded worker's worktree")
+    mode.add_argument("--replace", action="store_true", help="a fresh tab in place of the recorded tab --name")
+    p.add_argument("--branch")
+    base = p.add_mutually_exclusive_group()
+    base.add_argument("--base", help="the commit the new branch starts from (HEAD: ROOT's HEAD)")
+    base.add_argument("--existing", action="store_true", help="check out an existing branch")
+    p.add_argument("--path", help="the worktree path from the repository's convention")
+    p.add_argument("--from-branch")
+    p.add_argument("--trust-repository", action="store_true", help="passed to herdr; only after the user checked")
+    p.add_argument("--label", help="the label of a workspace herdr makes for the worktree (default: --name)")
+    def usage_error(message):   # exit 2 means a dialog is open; a mistyped call is a plain failure
+        p.print_usage(sys.stderr)
+        print(f"start.py: error: {message}", file=sys.stderr)
+        sys.exit(1)
+    p.error = usage_error
+    a = p.parse_args(argv)
+    if a.root and not (a.branch and (a.base or a.existing)):
+        p.error("--root needs --branch and --base or --existing")
+    if not a.root and any(getattr(a, k) for k in ROOT_ONLY):
+        p.error("--branch, --base, --existing, --path, --from-branch, --trust-repository and --label go with --root "
+                "only")
+    if a.dir:
+        a.dir = os.path.abspath(a.dir)
+    a.brief = os.path.abspath(a.brief)
+    return a
+
+
+def set_up_agent(a, s):
+    """Load the config; settle the agent, its model and effort, the result path, and whether its hooks report."""
+    try:
+        s.cfg = agents.load_config(agents.config_path())
+    except agents.ConfigError as e:
+        raise Failed(f"{agents.config_path()}: {e}") from e
+    s.agent = a.kind = a.agent or s.cfg["defaultAgent"]
+    s.model = a.model or s.cfg["agents"][s.agent]["model"]
+    s.effort = a.effort or s.cfg["agents"][s.agent]["effort"]
+    a.result_path = os.path.join(tabs.data_dir(), "results", f"{a.name}.md")
+    s.hooks = hooks_registered(s.agent)
+    a.ask_result_file = not s.hooks   # the brief asks for the result file before the worker reads it
+
+
+def check_name_and_brief(a):
     if not NAME.match(a.name):
         raise Failed(f"invalid name {a.name!r}: it must match [a-z][a-z0-9_-]{{0,31}}")
     if not os.path.isfile(a.brief):
@@ -197,7 +254,7 @@ def check_worktree_mode(a, cfg):
         raise Failed(err)
     if a.path and not os.path.isabs(os.path.expanduser(a.path)):   # a convention resolves against the repository
         a.path = os.path.normpath(os.path.join(json.loads(out)["root"], a.path))
-    runs, err = open_runs(a.root, a.name)
+    runs, err = open_runs_named(a.root, a.name)
     if err is not None:
         raise Failed(err)
     if runs:
@@ -207,7 +264,7 @@ def check_worktree_mode(a, cfg):
 
 def precheck(a, cfg):
     """Everything that can fail before anything is made."""
-    check_brief(a)
+    check_name_and_brief(a)
     if a.tab_of or a.replace:
         return
     if a.dir:
@@ -274,6 +331,31 @@ def place(a, base):
     return placed
 
 
+def trust_home(s):
+    try:
+        s.trusted = agy_trust.add(s.home)
+    except (agy_trust.AgyTrustError, OSError) as e:
+        raise Failed(f"cannot add {s.home} to agy's trusted workspaces: {e}") from e
+    if s.trusted:
+        s.made.append(f"agy trust for {s.home} in {agy_trust.settings_path()}")
+
+
+def prepare_home(a, s):
+    """Place the worker, finalize its brief there, delete the draft, and trust a new agy worktree."""
+    s.placed = place(a, s.base)
+    s.mode = "tab-of" if a.tab_of else s.placed["mode"] if a.replace else "dir" if a.dir else "worktree"
+    s.home = a.dir if a.dir else s.placed["worktree"]
+    if a.root:
+        s.made.append(f"worktree {s.home} (branch {a.branch})")
+    rc, _, err = finalize(a.brief, a, s.home, a.branch, workdir=bool(a.dir))
+    if rc != 0:
+        raise Failed(err)
+    if a.draft and os.path.exists(a.draft):
+        os.remove(a.draft)
+    if s.agent == "agy" and a.root:   # a worktree this call has just made (place.py never reuses one)
+        trust_home(s)
+
+
 def open_tab(a, placed, home, reuse_root):
     args = [sys.executable, script("worker-pane.py"), "--workspace", placed["workspace"], "--worktree", home,
             "--name", a.name, "--since", str(placed["since"])]
@@ -291,6 +373,12 @@ def open_tab(a, placed, home, reuse_root):
     return pane
 
 
+def close_replaced(a, pane):
+    old = a.old_tab.get("tab") if a.replace else None
+    if old and old != pane["tab"]:
+        close_if_labelled(old, a.name)   # only once the new tab exists
+
+
 def show_brief(pane, brief):
     herdr("pane", "run", pane, f"cat {shlex.quote(brief)}")
     _, err = herdr("pane", "wait-output", pane, "--match", LAST_LINE, "--source", "recent-unwrapped",
@@ -301,7 +389,27 @@ def show_brief(pane, brief):
             raise Failed(f"the brief did not show in the worker's tab; it shows:\n{text}")
 
 
-def agent_start(name, agent, pane, argv):
+def agent_command(a, s):
+    """The agent's argv, its first prompt pointing at the brief."""
+    line = line_of(f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it.")
+    settings = agents.claude_settings(a.name) if s.agent == "claude" else None
+    return agents.agent_argv(s.agent, s.cfg, line, model=s.model, effort=s.effort, args=a.arg, settings=settings)
+
+
+def record_tab(a, s):
+    # recorded before the agent starts, so its SessionStart hook can take the start marker (tabs.take_marker)
+    s.old_entry = tabs.get(a.name)
+    started = now_ms()
+    tabs.record({"name": a.name, "agent": s.agent, "model": s.model, "effort": s.effort, "mode": s.mode,
+                 "pane": s.pane["pane"], "tab": s.pane["tab"], "workspace": s.placed["workspace"],
+                 "placement": s.placed.get("placement"), "root": a.root or s.placed.get("root"), "home": s.home,
+                 "result_path": a.result_path, "started_at": started,
+                 "marker_until": started + MARKER_WINDOW_MS if s.hooks else None, "session": None,
+                 "hooks_live": None if s.hooks else False})
+    s.tab_recorded = True
+
+
+def herdr_agent_start(name, agent, pane, argv):
     """(herdr's result, error) of `herdr agent start`, asked again while herdr finds the pane busy."""
     for attempt in range(4):
         result, err = herdr("agent", "start", name, "--kind", agent, "--pane", pane, "--timeout", "20000",
@@ -332,7 +440,7 @@ def name_running_agent(name, pane):
 
 def start_agent(a, agent, pane, argv):
     """Returns (status, dialog screen or None)."""
-    result, err = agent_start(a.name, agent, pane, argv)
+    result, err = herdr_agent_start(a.name, agent, pane, argv)
     if err == "timeout":
         return name_running_agent(a.name, pane)
     if err == "agent_not_ready":
@@ -348,113 +456,6 @@ def visible_dialog(pane):
     question)."""
     visible = herdr_cli.pane_text(pane)
     return visible if dialogs.open_dialog(visible) else None
-
-
-def parse(argv):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--name", required=True)
-    p.add_argument("--summary", required=True, help="one line: what the worker is for")
-    p.add_argument("--brief", required=True, help="the filled brief; finalized in place")
-    p.add_argument("--agent", choices=agents.AGENTS, help="default: the config's defaultAgent")
-    p.add_argument("--model")
-    p.add_argument("--effort")
-    p.add_argument("--arg", action="append", help="replaces the agent's configured args; write --arg=VALUE")
-    p.add_argument("--role")
-    p.add_argument("--outside", nargs=2, action="append", metavar=("PATH", "REASON"))
-    p.add_argument("--then", metavar="FILE")
-    p.add_argument("--draft", metavar="FILE", help="a draft to delete once the brief is finalized")
-    mode = p.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--root", help="worktree mode: the checkout the worker starts from")
-    mode.add_argument("--dir", help="a worker without a worktree, working in DIR")
-    mode.add_argument("--tab-of", metavar="WORKER", help="another tab in that recorded worker's worktree")
-    mode.add_argument("--replace", action="store_true", help="a fresh tab in place of the recorded tab --name")
-    p.add_argument("--branch")
-    base = p.add_mutually_exclusive_group()
-    base.add_argument("--base", help="the commit the new branch starts from (HEAD: ROOT's HEAD)")
-    base.add_argument("--existing", action="store_true", help="check out an existing branch")
-    p.add_argument("--path", help="the worktree path from the repository's convention")
-    p.add_argument("--from-branch")
-    p.add_argument("--trust-repository", action="store_true", help="passed to herdr; only after the user checked")
-    p.add_argument("--label", help="the label of a workspace herdr makes for the worktree (default: --name)")
-    def usage_error(message):   # exit 2 means a dialog is open; a mistyped call is a plain failure
-        p.print_usage(sys.stderr)
-        print(f"start.py: error: {message}", file=sys.stderr)
-        sys.exit(1)
-    p.error = usage_error
-    a = p.parse_args(argv)
-    if a.root and not (a.branch and (a.base or a.existing)):
-        p.error("--root needs --branch and --base or --existing")
-    if not a.root and any(getattr(a, k) for k in ROOT_ONLY):
-        p.error("--branch, --base, --existing, --path, --from-branch, --trust-repository and --label go with --root "
-                "only")
-    if a.dir:
-        a.dir = os.path.abspath(a.dir)
-    a.brief = os.path.abspath(a.brief)
-    return a
-
-
-def choose_agent(a, s):
-    try:
-        s.cfg = agents.load_config(agents.config_path())
-    except agents.ConfigError as e:
-        raise Failed(f"{agents.config_path()}: {e}") from e
-    s.agent = a.kind = a.agent or s.cfg["defaultAgent"]
-    s.model = a.model or s.cfg["agents"][s.agent]["model"]
-    s.effort = a.effort or s.cfg["agents"][s.agent]["effort"]
-    a.result_path = os.path.join(tabs.data_dir(), "results", f"{a.name}.md")
-    s.hooks = hooks_registered(s.agent)
-    a.ask_result_file = not s.hooks   # the brief asks for the result file before the worker reads it
-
-
-def trust_home(s):
-    try:
-        s.trusted = agy_trust.add(s.home)
-    except (agy_trust.AgyTrustError, OSError) as e:
-        raise Failed(f"cannot add {s.home} to agy's trusted workspaces: {e}") from e
-    if s.trusted:
-        s.made.append(f"agy trust for {s.home} in {agy_trust.settings_path()}")
-
-
-def prepare_home(a, s):
-    """Place the worker and finalize its brief there."""
-    s.placed = place(a, s.base)
-    s.mode = "tab-of" if a.tab_of else s.placed["mode"] if a.replace else "dir" if a.dir else "worktree"
-    s.home = a.dir if a.dir else s.placed["worktree"]
-    if a.root:
-        s.made.append(f"worktree {s.home} (branch {a.branch})")
-    rc, _, err = finalize(a.brief, a, s.home, a.branch, workdir=bool(a.dir))
-    if rc != 0:
-        raise Failed(err)
-    if a.draft and os.path.exists(a.draft):
-        os.remove(a.draft)
-    if s.agent == "agy" and a.root:   # a worktree this call has just made (place.py never reuses one)
-        trust_home(s)
-
-
-def close_replaced(a, pane):
-    old = a.old_tab.get("tab") if a.replace else None
-    if old and old != pane["tab"]:
-        close_if_labelled(old, a.name)   # only once the new tab exists
-
-
-def agent_command(a, s):
-    """The agent's argv, its first prompt pointing at the brief."""
-    line = line_of(f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it.")
-    settings = agents.claude_settings(a.name) if s.agent == "claude" else None
-    return agents.agent_argv(s.agent, s.cfg, line, model=s.model, effort=s.effort, args=a.arg, settings=settings)
-
-
-def record_tab(a, s):
-    # recorded before the agent starts, so its SessionStart hook can take the start marker (tabs.take_marker)
-    s.old_entry = tabs.get(a.name)
-    started = now_ms()
-    tabs.record({"name": a.name, "agent": s.agent, "model": s.model, "effort": s.effort, "mode": s.mode,
-                 "pane": s.pane["pane"], "tab": s.pane["tab"], "workspace": s.placed["workspace"],
-                 "placement": s.placed.get("placement"), "root": a.root or s.placed.get("root"), "home": s.home,
-                 "result_path": a.result_path, "started_at": started,
-                 "marker_until": started + MARKER_WINDOW_MS if s.hooks else None, "session": None,
-                 "hooks_live": None if s.hooks else False})
-    s.tab_recorded = True
 
 
 def ask_for_result_file(a, s):
@@ -490,7 +491,7 @@ def relocate(a, s):
     if not (a.replace and s.mode == "worktree"):
         return []
     root = s.placed.get("root") or s.home
-    runs, _ = open_runs(root, a.name)
+    runs, _ = open_runs_named(root, a.name)
     if not runs:
         return []
     rc, _, err = run([sys.executable, script("runs.py"), "relocate", "--root", root, "--name", a.name,
@@ -518,7 +519,7 @@ def add_run(a, s):
 
 def start(a, s):
     """Make the worker, step by step; s keeps what each step made, for report and roll_back."""
-    choose_agent(a, s)
+    set_up_agent(a, s)
     precheck(a, s.cfg)
     s.base, s.from_branch = resolve_source(a) if a.root else (None, None)
     prepare_home(a, s)
