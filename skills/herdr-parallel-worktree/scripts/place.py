@@ -6,27 +6,18 @@ Usage:
   place.py worktree --root ROOT --name N --branch B (--base SHA | --existing) [--path P] [--trust-repository]
   place.py reopen --root ROOT --name N --worktree WT
 
-The rule (scripts/hooks/spaces.py): the worker goes under this session's space when that
-space is bound to the repository, else under the space herdr knows for the repository unless that space is bound
-to another repository (herdr would make the worktree in that one), else it runs as a tab in this session's space
-($HERDR_WORKSPACE_ID). It never lets herdr make a new top-level space.
+The space comes from scripts/hooks/spaces.py; with none, the worker is a tab in $HERDR_WORKSPACE_ID. herdr never
+makes a new top-level space.
+- where: only decide, for a worker without a worktree in DIR.
+- worktree: decide and create the worktree: `herdr worktree create` for placement "workspace", else `git worktree
+  add` at --path or herdr's default path. A registered worktree whose directory is gone is pruned first.
+- reopen: give the existing worktree WT its workspace back (placement "workspace"); a tab has nothing to open.
 
-- where: only decide; for a worker without a worktree working in DIR, which must exist (outside git: a tab here).
-- worktree: decide and create the worktree. Placement "workspace": `herdr worktree create --workspace <space>`,
-  which opens the worktree as a workspace under that space. Placement "tab": `git worktree add`, at --path or
-  herdr's default path (~/.herdr/worktrees/<repo>/<branch, "/" as "-">); nothing is opened in herdr.
-  --existing checks out an existing branch (resume) instead of creating one from --base. A worktree whose
-  directory was deleted outside git but is still registered is pruned from git's list first, so it can come back.
-- reopen: the worktree WT still exists but its workspace or tab is gone. Placement "workspace":
-  `herdr worktree open --workspace <space>`; "tab": nothing to open.
-
-Prints JSON: {"placement": "workspace"|"tab", "space": the space it belongs under, "why", "root_tab",
-"root_pane"} for where, plus "workspace" (where the worker's tab goes: the worktree's workspace, or this session's
-space for a tab), "worktree" and "since" (milliseconds, taken just before herdr or git acted; worker-pane.py
---since) for worktree and reopen. "root_tab" and "root_pane" are the first tab and pane of a workspace herdr just
-made for the worktree (worker-pane.py --root-tab/--root-pane may reuse them); null for where, a tab placement,
-a workspace that was already open (its first tab may be the user's) or a herdr that did not say. Nothing is overwritten: an existing branch with --base (or a missing one with --existing), an
-occupied path, a failed git or herdr call, or herdr being unreachable prints the reason on stderr and exits 1.
+Prints JSON: {"placement": "workspace"|"tab", "space", "why", "root_tab", "root_pane"}, plus "workspace" (where the
+worker's tab goes), "worktree" and "since" (ms, just before herdr or git acted) for worktree and reopen.
+"root_tab"/"root_pane" name a workspace herdr just made, else null. Exits 1 with the reason on stderr, and nothing
+overwritten, on an existing branch with --base (a missing one with --existing), an occupied path, or a failed git
+or herdr call.
 """
 import argparse
 import json
@@ -45,7 +36,7 @@ def die(msg):
 
 
 def herdr(args):
-    """herdr's parsed JSON (a result or an error object), or None when herdr could not be run or answered no JSON."""
+    """herdr's parsed JSON (result or error), or None when herdr could not be run or answered no JSON."""
     try:
         p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
@@ -111,8 +102,7 @@ def default_path(root, branch):
 
 
 def prune_if_stale(root, path):
-    """A worktree whose directory was deleted outside git stays registered, and git then refuses to add it again
-    (and to check its branch out elsewhere). Let git forget missing worktrees before bringing this one back."""
+    """git refuses to add a worktree whose deleted directory it still lists: forget missing worktrees first."""
     if os.path.exists(path):
         return
 
@@ -125,7 +115,6 @@ def prune_if_stale(root, path):
 
 
 def roots(result, fresh):
-    """(root_tab, root_pane) from herdr's worktree create/open result, both or neither; only for a new workspace."""
     tab = (result.get("tab") or {}).get("tab_id") if fresh else None
     pane = (result.get("root_pane") or {}).get("pane_id") if fresh else None
     return (tab, pane) if tab and pane else (None, None)
@@ -148,8 +137,7 @@ def cmd_worktree(a):
     cur = current()
     root = toplevel(a.root) or die(f"not a git repository: {a.root}")
     path = os.path.normpath(os.path.join(root, os.path.expanduser(a.path))) if a.path else None
-    # Checked here, not left to herdr or git: herdr checks an existing branch out, so a new worker would
-    # silently start on an old branch's commits.
+    # herdr would check an existing branch out: a new worker must not start on its commits
     exists = git("-C", root, "rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}")[0] == 0
     if a.base and exists:
         die(f"branch {a.branch} already exists: nothing was created (resume it, or pick another branch)")

@@ -1,32 +1,21 @@
 #!/usr/bin/env python3
-"""Wait for the next report of any of a run's workers. Run it in the background (Claude Code's Bash
-run_in_background): it ends with one JSON object on stdout, and the orchestrator stays free meanwhile.
+"""Wait for the next report of any of a run's workers. Run it in the background: it ends with one JSON object.
 
 Usage:
   wait.py --name N [--name M]... [--timeout-ms 1800000] [--grace-ms 120000] [--poll-ms 2000]
 
 What ends the wait, checked every --poll-ms:
-- The oldest unseen turn-end event of a named worker (DATA_DIR/events/, written by scripts/hooks/report.py): the
-  event as report.py wrote it ({name, agent, kind: done | question | stopped, time, result, excerpt, session,
-  context_tokens, reason}). It is moved to events/seen/, so no later wait returns it. An event written before the
-  tab started (another worker under the same name) is moved there without waking. A `stopped` event of a worker
-  whose pane the user is viewing (herdr `focused`) is moved to seen without waking: the user's own conversation
-  there ends turns without a heading.
-- For a worker whose report hooks are not live (`hooks_live: false` in DATA_DIR/agents.json, or no start marker
-  by the end of its marker window), its result_path
-  written since it started or since a wait last returned it: an event of the same shape, classified as report.py
-  classifies a reply.
-- {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked` (an approval or a dialog). Told once
-  per blocked spell. Never answer it: tell the user.
-- {"name", "kind": "gone"} when herdr no longer knows the worker's agent, three polls in a row; told once. A name
-  with no entry in DATA_DIR/agents.json (a tab not started yet) is watched for events only.
-- {"name", "kind": "stopped", "reason": "no report"} when the worker has been `idle` or `done` for --grace-ms with
-  no report: a turn that ended without its hook (an API error or usage limit, or hooks that did not run). Only for a
-  worker that has not reported yet or was seen working during this wait, not while its own background task runs
-  (report.py marks the tab) or while the user views its pane, and once per quiet spell.
+- The oldest unseen turn-end event of a named worker (DATA_DIR/events/, report.py's shape), moved to events/seen/.
+  An event from before the tab started, or a `stopped` one while the user views the pane, is moved without waking.
+- For a worker whose report hooks are not live, its result_path when written since it started or was last
+  returned: an event of the same shape.
+- {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.
+- {"name", "kind": "gone"} when herdr does not know the worker's agent three polls in a row; told once.
+- {"name", "kind": "stopped", "reason": "no report"} when the worker has been idle or done for --grace-ms without
+  a report, once per quiet spell: not while its own background task runs or the user views its pane.
 - {"kind": "timeout"} after --timeout-ms.
 
-DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree. Always exits 0.
+A name without an agents.json entry is watched for events only. Always exits 0.
 """
 import argparse
 import glob
@@ -110,7 +99,6 @@ def mark_seen(path):
 
 
 def result_file_event(name, tab):
-    """The result file of a worker without live hooks, when written since it started or was last returned."""
     path = tab.get("result_path")
     try:
         mtime = int(os.path.getmtime(path) * 1000)

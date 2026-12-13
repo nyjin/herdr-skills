@@ -1,13 +1,9 @@
-"""Who owns a path, for herdr-parallel-worktree's hooks.
-
-A path belongs to one of:
+"""Who owns a path, for herdr-parallel-worktree's hooks:
   ("worker", name, worktree)    a worktree of an open run in DATA_DIR/runs.json (any repository)
   ("main-checkout", None, top)  the main checkout of the writer's own repository
   ("none", None, worktree)      a linked worktree of the writer's repository that no worker owns
   None                          anything else (outside git, other repositories): out of scope
-
-Nothing here raises: an unreadable runs.json is an empty list, a failed git call is "unknown". The hooks
-fail open on unknown.
+Nothing here raises: an unreadable runs.json is [], a failed git call is unknown, and the hooks fail open on it.
 """
 import json
 import os
@@ -45,9 +41,8 @@ def inside(path, top):
 
 
 def nested_root(path, home):
-    """The root of another worktree nested inside `home` that holds `path` (a directory with a `.git` file, as every
-    linked worktree has), or None. Plain stat calls, no git: `.worktrees/<name>` inside a main checkout is a
-    supported layout, and a path there is not the main checkout's own."""
+    """The root of a linked worktree (a directory with a `.git` file) nested inside `home` that holds `path`, or
+    None; stat calls only, no git."""
     d = path if os.path.isdir(path) else os.path.dirname(path)
     while d != home and inside(d, home):
         if os.path.isfile(os.path.join(d, ".git")):
@@ -110,11 +105,8 @@ def worktree_list(path, git=git, realpath=os.path.realpath):
 
 
 def main_checkout_of(path, git=git, realpath=os.path.realpath):
-    """The main checkout of the repository holding `path`; None for a bare repository or when unknown.
-
-    From inside the main checkout, that checkout's toplevel. From a linked worktree, the first entry of
-    `git worktree list`, but only after checking it really is a main checkout: for a --separate-git-dir
-    repository git lists the git directory there instead."""
+    """The main checkout of the repository holding `path`; None for a bare repository or when unknown. git's first
+    worktree is checked: for a --separate-git-dir repository it lists the git directory."""
     d = nearest_dir(path)
     here = git(["-C", d, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir",
                 "--show-toplevel"]) if d else None
@@ -142,9 +134,8 @@ def run_owning(path, runs):
 
 
 def owner_of(path, runs, probe, writer_common, writer_main, realpath=os.path.realpath):
-    """Owner of `path` (see module doc). runs.json is consulted before git, so a submodule inside a worker's
-    worktree still belongs to that worker. `writer_common` / `writer_main` are the writer's repository
-    (resolved git common dir, main checkout) and decide which unrecorded worktrees are in scope."""
+    """Owner of `path` (module doc). runs.json comes before git, so a submodule in a worker's worktree is the
+    worker's. writer_common/writer_main (resolved) bound the scope to the writer's repository."""
     path = realpath(os.path.normpath(path))
     r = run_owning(path, runs)
     if r:

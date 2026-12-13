@@ -3,46 +3,28 @@
 
 Usage (from a hooks config):
   route.py pre-tool-use           PreToolUse Bash(worktree add) / EnterWorktree / Agent / Task: worktree creation,
-                                  and the main session's first task dispatch (Agent / Task) from a main
-                                  checkout, saved as a draft and stopped once per session. A detached checkout (for
-                                  reading) goes through for every caller, and so does the main session's
-                                  EnterWorktree.
+                                  and the main session's first task dispatch from a main checkout (saved as a
+                                  draft, stopped once per session). A detached checkout passes.
   route.py pre-tool-use-write     PreToolUse Write/Edit/MultiEdit/NotebookEdit: a subagent's or worker's write
-                                  outside its own worktree, by the target's owner. Another repository and
-                                  paths outside git are not checked.
-  route.py post-tool-use          PostToolUse Skill in the main session: a skill that dispatches per task gets a
-                                  pointer to the dispatch guide. Anything else
-                                  gets nothing: a HERDR-HANDOFF block's own first line tells the main session what
-                                  to do.
-  route.py session-start          SessionStart: tell the session its role, orchestrator or worker <name>.
+                                  outside its own worktree, by the target's owner, in the writer's repository.
+  route.py post-tool-use          PostToolUse Skill in the main session: a dispatching skill gets a pointer to
+                                  the dispatch guide.
+  route.py session-start          SessionStart: the session's role, orchestrator or worker <name>.
   route.py --agent codex|agy <pre-tool-use|session-start>
-                                  The same worker rules for a codex or agy worker, registered
-                                  by `manage.py agent-hooks`: its hook input is turned into the events above
-                                  (normalize), and a denial is written in that agent's format (codex: Claude
-                                  Code's; agy: {"decision": "deny", "reason"}). Only for the worker's own agent and
-                                  session (DATA_DIR/agents.json), so a codex or agy run started inside another
-                                  worker is not judged as that worker. An agy worker's home comes from its record,
-                                  never from its cwd (agy's first workspace). codex's session-start gives the
-                                  worker role; agy's SessionStart adds no context, so its brief carries the role.
+                                  The worker rules for a codex or agy worker's own session (DATA_DIR/agents.json),
+                                  the denial in that agent's format. An agy worker's home comes from its record.
 
-The guards are two rules, one message each: A, the main session hands task work to a worker (deny_task_work);
-B, a worker or subagent stays in its own worktree and hands the rest back as a HERDR-HANDOFF block
-(deny_not_yours).
+Rule A: the main session hands task work to a worker (deny_task_work). Rule B: a worker or subagent stays in its
+own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours). HERDR_PW_WORKER marks a worker,
+`agent_id` in the hook input a subagent; owners come from DATA_DIR/runs.json (owners.py).
 
-Who called: HERDR_PW_WORKER (put into each worker's tab environment by the skill) marks a herdr worker; `agent_id`
-in the hook input marks a subagent. Owners come from DATA_DIR/runs.json (owners.py).
-
-It does nothing — no output, no tokens — outside herdr (HERDR_ENV != 1) or when the user turned the hooks off
-("hooks": "off" in DATA_DIR/config.json). Any unexpected error also results in no output, so a broken hook
-never blocks the user's work.
+Prints the hook's JSON answer or nothing, and always exits 0. Silent outside herdr (HERDR_ENV != 1), with "hooks":
+"off" in DATA_DIR/config.json, and on any unexpected error, so a broken hook never blocks the user's work.
 """
 import os
 import sys
 
-# Arguments whose hooks never concern the plain main session (Write/Edit). For them, a run with neither
-# `"agent_id"` in the raw input nor HERDR_PW_WORKER set ends here, before json or git are even imported: these
-# hooks fire on every edit inside herdr. Any argument outside ALL_ARGS (a registration of a hook this script does
-# not have) returns in main() without output.
+# The write hook fires on every edit: the main session's own returns here, before any import (tests/hook_cost.py).
 NON_MAIN_ARGS = ("pre-tool-use-write",)
 ALL_ARGS = ("pre-tool-use", "post-tool-use", "session-start") + NON_MAIN_ARGS
 EVENT_OF_ARG = {"pre-tool-use": "PreToolUse", "pre-tool-use-write": "PreToolUse", "post-tool-use": "PostToolUse",
@@ -106,8 +88,7 @@ def deny_task_work(draft=None):
 
 
 def deny_not_yours(owner, worker, repo=None):
-    """Rule B: a worker or subagent stays in its own worktree. `owner` is what was stopped (NEW: creating a
-    worktree); `worker` picks the ending: a worker reports in its `## Result`, a subagent ends its reply."""
+    """Rule B. `owner` is what was stopped (NEW: creating a worktree); `worker`: the block goes in `## Result`."""
     kind, name, top = owner
     what = f"writing in `{top}`" if top else "creating a worktree"
     label = f"worker {name}" if kind == "worker" else kind
@@ -153,9 +134,7 @@ def note_dispatch_skill(skill):
             f"user can watch. Before the first dispatch, read {GUIDE}.")
 
 
-# `git [global options] worktree add` in command position (start, or after ; & | ( or $( ), optionally
-# behind VAR=value assignments. Matched against code_only(command), so the phrase inside a commit message, a
-# grep pattern or a heredoc is not a command, and a quoted option value with spaces (`-C "/my repo"`) is one word.
+# `git [global options] worktree add` in command position, optionally behind VAR=value; matched on code_only().
 WORKTREE_ADD = re.compile(r"(?:^|[;&|(\n]|\$\()\s*(?:\w+=\S*\s+)*(?:command\s+)?git\b(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+worktree\s+add\b")
 
 WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
@@ -165,8 +144,7 @@ HEREDOC = re.compile(r"""<<-?[ \t]*(['"]?)(\w+)\1[^\n]*\n(?:.*?\n)?[ \t]*\2[ \t]
 
 
 def code_only(command):
-    """`command` with heredoc bodies dropped and quoted spans replaced by a placeholder word, so text that is only
-    data — a commit message, an echo, a heredoc — is never read as a command."""
+    """`command` without heredoc bodies and quoted spans, so data (a commit message, an echo) is never a command."""
     return QUOTED.sub("Q", HEREDOC.sub("<<HEREDOC", command))
 
 
@@ -175,9 +153,8 @@ GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--conf
 
 
 def worktree_adds(command):
-    """(the -C directory or None, the arguments after `worktree add`, whether a `cd`/`pushd` came before it) for
-    each `git … worktree add` in command position, or None when the command cannot be split (unbalanced quotes).
-    Heredoc bodies are dropped and redirections skipped, so `2>&1` is not read as an argument."""
+    """[(the -C directory or None, the arguments after `worktree add`, whether a cd/pushd came first)] for each
+    `git … worktree add` in command position; None when the quotes do not balance."""
     found, moved = [], False
     toks, chunk = [], ""
     for line in HEREDOC.sub("<<HEREDOC", command).replace("\\\n", " ").split("\n"):
@@ -258,8 +235,8 @@ def makes_branch(args, repo, refs):
 
 
 def branch_ref(repo, name):
-    """Whether `name` makes `git worktree add` check out a branch in `repo`: a local branch, or a branch in exactly
-    one remote (git then creates the local branch). Unknown (git failed) counts as a branch."""
+    """Whether `name` is a branch to `git worktree add` in `repo`: a local branch, or one in exactly one remote
+    (git then creates it). Unknown counts as a branch."""
     if owners.git(["-C", repo, "rev-parse", "--verify", "-q", f"refs/heads/{name}"]) is not None:
         return True
     remote = owners.git(["-C", repo, "for-each-ref", "--format=%(refname)", f"refs/remotes/*/{name}"])
@@ -369,8 +346,7 @@ def creates_worktree(tool, args):
 
 
 def write_target(event, env, probe, runs, main_of):
-    """Deny a subagent's or worker's Write/Edit outside its own worktree, by the owner of the target (rule B).
-    Another repository and paths outside git are not checked."""
+    """Rule B for a subagent's or worker's write, by the target's owner (owners.owner_of)."""
     who = actor(event, env)
     args = event.get("tool_input") or {}
     target = args.get(WRITE_TOOLS[event.get("tool_name")]) or ""
@@ -463,9 +439,8 @@ PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): 
 
 
 def normalize(event, agent):
-    """A codex or agy PreToolUse input as the claude events decide() judges: a shell command as `Bash`, each path
-    a write touches as `Write`; anything else as nothing. Only the tool's own arguments are read, never the prompt
-    (agy's `lastUserInput`)."""
+    """A codex or agy PreToolUse input as claude events: a shell command as `Bash`, each path written as `Write`.
+    Only the tool's own arguments are read, never the prompt."""
     cwd = event.get("cwd") or os.getcwd()
     base = {"hook_event_name": "PreToolUse", "cwd": cwd, "session_id": event.get("session_id")}
     bash = lambda c: [dict(base, tool_name="Bash", tool_input={"command": c})] if isinstance(c, str) else []  # noqa
@@ -488,8 +463,7 @@ def normalize(event, agent):
 
 
 def decide_agent(event, agent, env, tab, probe=git_probe, runs=None, main_of=owners.main_checkout_of, refs=None):
-    """The worker rules for a codex or agy worker; the answer in that agent's format, or None. `tab` is the
-    worker's DATA_DIR/agents.json entry."""
+    """The worker rules for a codex or agy worker (`tab`: its agents.json entry), in that agent's format, or None."""
     name = env.get(WORKER_VAR)
     if not name or not isinstance(event, dict) or not tab or tab.get("agent") != agent:
         return None

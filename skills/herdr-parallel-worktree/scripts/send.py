@@ -4,28 +4,16 @@
 Usage:
   send.py --name N (--text T | --file PATH | --command C [--param K=V]...) [--wait-ms 600000] [--checkout DIR]
 
-- --text sends T as given. --file sends one line: "[N] Follow-up: read PATH and follow it." (PATH must exist, as
-  an absolute path). --command loads
-  C.md from DIR/.claude/herdr-commands/ (DIR: --checkout, else the worktree or directory recorded for N in
-  agents.json), then DATA_DIR/commands/, then the skill's assets/commands/; replaces each {{key}} with --param
-  key=value, fails while any {{...}} is left, and sends the result inline.
-- The worker's state decides first (`herdr agent get N`): `blocked` is refused before anything is sent (exit 3),
-  as herdr itself refuses a prompt to a blocked agent with agent_blocked. `working` waits for the turn to end
-  (`herdr agent wait N --until idle --until done --until blocked --timeout <wait-ms>`) and sends either way: a line sent to a
-  working tab joins its running turn. Right before sending, the visible screen is read: a dialog on it
-  (scripts/dialogs.py; herdr may report one as `idle`) is refused too, since typed text would answer it.
-- Prints {"sent", "bytes" (UTF-8), "arrives_as", "status_before", "receiver_context_tokens"}. "arrives_as" is
-  "pasted" when the text has a newline or is over 800 characters: herdr then delivers it wrapped as pasted
-  content, else as a plain user message.
-  "receiver_context_tokens" is the context_tokens of the worker's newest turn-end event (DATA_DIR/events/, seen
-  ones included), or
-  null when there is none.
+--text sends T; --file sends "[N] Follow-up: read PATH and follow it."; --command sends C.md, the first found in
+DIR/.claude/herdr-commands/ (DIR: --checkout, else N's home in agents.json), DATA_DIR/commands/ and the skill's
+assets/commands/, with each {{key}} replaced by --param. A blocked worker or a dialog on its screen is refused; a
+working one is waited for up to --wait-ms, then sent to either way.
 
-  A refusal adds "reason": "blocked" or "dialog" (then "dialog" holds the dialog's question line).
+Prints {"sent", "bytes", "arrives_as" ("pasted" for a newline or over 800 characters, else "plain"),
+"status_before", "receiver_context_tokens" (from its newest turn-end event, or null)}, plus "reason" ("blocked"
+or "dialog") and "dialog" (the question line) on a refusal.
 
-Exit codes: 0 sent; 3 refused because the worker is blocked or a dialog is open; 1 any other failure (reason on
-stderr).
-DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
+Exit codes: 0 sent; 3 refused; 1 any other failure (reason on stderr).
 """
 import argparse
 import glob
@@ -158,7 +146,7 @@ def main(argv=None):
             return refuse(out, "blocked", a.name)
         if status == "working":
             herdr("agent", "wait", a.name, "--until", "idle", "--until", "done", "--until", "blocked",
-                  "--timeout", str(a.wait_ms))   # a dialog during the wait ends it: herdr then refuses the prompt
+                  "--timeout", str(a.wait_ms))
         prompt = dialogs.open_dialog(screen(pane)) if pane else None
         if prompt:
             return refuse(out, "dialog", a.name, prompt)

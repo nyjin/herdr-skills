@@ -1,19 +1,10 @@
-"""The dialogs an agent opens on its screen before or during a turn, which herdr may report as `idle`.
+"""The dialogs an agent opens on its screen, which herdr may report as `idle` (tests/fixtures/screens/), so
+start.py and send.py read the screen themselves: typing into a dialog answers it.
 
-The dialogs in tests/fixtures/screens/: claude's trust questions for a folder added with --add-dir, for a project
-and for a repository, its "Do you want to proceed?" approval, codex's folder trust and agy's project trust. herdr
-may report claude's --add-dir question as `idle`, so start.py and send.py read the screen themselves: typing into a
-dialog answers it.
-
-The rule does not depend on a question's exact wording or on how far its options sit under it (claude's repository
-trust puts two paragraphs between them). Near the bottom of the screen there must be a block of option lines:
-adjacent lines whose text is a choice (Yes, No, Trust, Continue, Back, Allow, Deny, exit... or a numbered choice;
-a line asking a question is not one), one of them marked selected (`❯`, `›` or `>`), at least two of them, with
-at most a few footer lines under the block and no input line (a line starting with a marker, empty after it or
-not) among those. An option too long for the screen may go on in a line indented past the option's text. Above
-the block there must be a trust or confirmation question (trust, proceed, permission, allow, "Do you", "Is this",
-"Would you", "Run this"). So an agent's input line with its status lines under it is not a dialog, nor are a
-prompt's words quoted in a brief or a diff.
+A dialog is a block of at least two option lines near the bottom (a choice such as Yes, No, Trust, Allow or a
+numbered one; one marked selected with ❯, › or >; wrapped lines indented past the option's text), at most a few
+footer lines and no input line under it, and a trust or confirmation question above it. So an agent's input line
+with its status lines, or a prompt's words quoted in a brief, is not a dialog.
 """
 import re
 

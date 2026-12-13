@@ -1,45 +1,24 @@
 #!/usr/bin/env python3
-"""Give a worker its own shell in a worktree workspace, after herdr's plugins have laid out that workspace.
+"""Give a worker its own shell in workspace W, after herdr's plugins have laid out that workspace.
 
 Usage:
   worker-pane.py --workspace W --worktree WT --name N --since MS [--root-tab T --root-pane P]
                  [--timeout-ms 15000] [--quiet-ms 2000] [--poll-ms 200]
 
-herdr runs plugins on `worktree.created` / `worktree.opened`, and a plugin may fill the new workspace with its
-own tabs and start programs in them, including the root pane (herdr-plus, for example, starts claude there).
-Whether a pane is free cannot be told from a moment's look: a plugin's command can still sit in the shell's input
-queue. So the worker never types into the root pane, and takes over the root tab only when the plugin log shows
-that no plugin reacted to this worktree at all:
+A plugin may fill a new workspace with tabs and start programs in them, the root pane included, so:
+1. Wait until every plugin handler of worktree.created/opened since --since has finished and none started for
+   --quiet-ms.
+2. Reuse the root tab (--root-tab/--root-pane, from place.py) only when the plugin log shows no handler at all and
+   the tab holds that one idle shell in WT: split it, check again, close the root pane, rename the tab N.
+3. Otherwise create a tab labelled N in W, cwd WT, with HERDR_PW_WORKER=N (and HERDR_SKILLS_DATA_HOME when set).
+4. Wait until the worker's shell is idle at its prompt.
 
-1. Wait until every plugin handler for those events that started at or after --since (milliseconds, taken just
-   before `herdr worktree create` or `worktree open`) has finished, as `herdr plugin log list` reports, and no
-   new one has appeared for --quiet-ms after that (plugins' handlers need not show up at the same moment). With
-   no such handler within --quiet-ms, no plugin reacted. A tab created before a plugin runs can make it skip its
-   layout, so this comes first. A herdr without plugin logs has nothing to wait for, but then nobody knows
-   whether a plugin reacted; any other failure of the log query is not read as "no plugins": the wait goes on
-   and, if it never succeeds, is reported.
-2. With --root-tab and --root-pane (the first tab and pane of a workspace herdr just made for this worktree,
-   from place.py), reuse that tab when all of these hold: the log was read and showed no handler of any event
-   since --since; the tab is still in W with that one pane; the pane's cwd is WT, no agent runs in it and its
-   shell is idle at its prompt. Then split the root pane with a new pane (cwd WT, HERDR_PW_WORKER=N), wait for
-   its shell, check again that the root pane is idle and the tab's only other pane and that the log still shows
-   no handler (besides pane and tab events from the split), close the root pane and rename the tab N. The
-   worker never types into the root pane; it only closes it. A failure before the close closes the new pane and
-   falls back to step 3, as long as the root pane still keeps the tab; a pane this made is never closed as its
-   tab's last one, so when the root pane went away by itself the new pane stays as the worker's.
-3. Otherwise create a tab labelled N in workspace W, cwd WT, with HERDR_PW_WORKER=N in its environment (and
-   HERDR_SKILLS_DATA_HOME when it is set here, so the worker's hooks read the same registry).
-4. Wait until the worker's shell is idle at its prompt: the shell is the only foreground process, twice in a row.
-   Owning the foreground is not enough: prompt hooks (mise, direnv, ...) run in the shell's own process group,
-   and herdr refuses `agent start` with `agent_pane_busy` while one runs.
-
-Prints JSON: {"tab", "pane", "settled", "handlers": [{"plugin", "event", "status"}], "still_running": [...],
-"log_error", "shell_ready", "reused_root_tab", "reuse_skipped"}. "reused_root_tab" says whether step 2 gave the
-worker the root tab; "reuse_skipped" is then null, or rename-failed when the tab kept its label. Otherwise it is
-a short reason: not-offered, no-plugin-log, log-error, not-settled, plugins-reacted, tab-changed, pane-changed,
-agent-running, shell-busy, split-failed, new-shell-not-ready, root-changed or close-failed. A plugin still running at --timeout-ms or a
-shell not ready in time is reported, not fatal: the caller decides. Exits 1 with herdr's error on stderr only
-when the tab cannot be created.
+Prints JSON: {"tab", "pane", "settled", "handlers": [{"plugin", "event", "status"}], "still_running", "log_error",
+"shell_ready", "reused_root_tab", "reuse_skipped"}. "reuse_skipped" is null, or why the root tab was not reused:
+not-offered, no-plugin-log, log-error, not-settled, plugins-reacted, tab-changed, pane-changed, agent-running,
+shell-busy, split-failed, new-shell-not-ready, root-changed, close-failed, or rename-failed when it was reused but
+kept its label. A late plugin or shell is reported, not fatal. Exits 1, herdr's error on stderr, only when the tab
+cannot be created.
 """
 import argparse
 import json
@@ -72,9 +51,8 @@ UNSUPPORTED = ("unrecognized subcommand", "unsupported", "not_supported", "unkno
 
 
 def handlers(since, events=EVENTS):
-    """Return (handlers, error, logged) for handlers of `events` (None: any event) started at or after `since`.
-    A herdr without plugin logs gives ([], None, False): nothing to wait for, but also no evidence that no
-    plugin reacted."""
+    """(handlers, error, logged) for handlers of `events` (None: any) since `since`. A herdr without plugin logs
+    gives ([], None, False): nothing to wait for, and no evidence that no plugin reacted."""
     try:
         logs = herdr("plugin", "log", "list", "--limit", "100").get("logs") or []
     except RuntimeError as e:
@@ -86,9 +64,8 @@ def handlers(since, events=EVENTS):
 
 
 def other_reaction(since, split_ms=None):
-    """True unless the plugin log shows no handler of any event since `since`: a plugin may lay out a new workspace
-    on `workspace.created` or `tab.created` too. Pane and tab events from the worker's own split (at `split_ms`)
-    are its own doing, not a reaction to the worktree."""
+    """True unless the plugin log shows no handler of any event since `since`, besides pane and tab events of the
+    worker's own split (at `split_ms`)."""
     seen, error, logged = handlers(since, None)
     if error or not logged:
         return True
@@ -101,7 +78,7 @@ def public(seen):
 
 
 def settle(since, timeout_ms, quiet_ms, poll_ms):
-    """Return (settled, handlers, still_running, log_error, logged); logged: the last answer came from a plugin log."""
+    """(settled, handlers, still_running, log_error, logged); logged: the last answer came from a plugin log."""
     start, done_at, done_n = time.monotonic(), None, 0
     while True:
         seen, error, logged = handlers(since)
@@ -124,6 +101,8 @@ def settle(since, timeout_ms, quiet_ms, poll_ms):
 
 
 def idle_shell(info):
+    # owning the foreground is not enough: prompt hooks (mise, direnv) run in the shell's group, and herdr refuses
+    # `agent start` while one runs
     shell = info.get("shell_pid")
     procs = [p.get("pid") for p in info.get("foreground_processes") or []]
     return bool(shell) and info.get("foreground_process_group_id") == shell and set(procs) <= {shell}
@@ -144,7 +123,6 @@ def shell_ready(pane, timeout_ms, poll_ms):
 
 
 def idle_now(pane):
-    """True when the pane's shell is idle at this look (the wait before the split already saw it twice)."""
     try:
         return idle_shell(herdr("pane", "process-info", "--pane", pane).get("process_info") or {})
     except RuntimeError:
@@ -156,7 +134,7 @@ def same_dir(a, b):
 
 
 def root_tab_unfit(a, settled, seen, log_error, logged):
-    """Why the root tab may not be reused, or None when it may. Cheap checks first, the idle wait last."""
+    """Why the root tab may not be reused, or None when it may."""
     if not (a.root_tab and a.root_pane):
         return "not-offered"
     if log_error:
@@ -184,8 +162,6 @@ def root_tab_unfit(a, settled, seen, log_error, logged):
 
 
 def worker_env(name):
-    """The worker's environment: HERDR_PW_WORKER, and HERDR_SKILLS_DATA_HOME when set here, so the worker's hooks
-    read the registry start.py wrote."""
     env = ["--env", f"HERDR_PW_WORKER={name}"]
     if os.environ.get("HERDR_SKILLS_DATA_HOME"):
         env += ["--env", f"HERDR_SKILLS_DATA_HOME={os.environ['HERDR_SKILLS_DATA_HOME']}"]
@@ -193,8 +169,8 @@ def worker_env(name):
 
 
 def reuse_root_tab(a):
-    """Put the worker's pane in the root tab in place of the root pane. Return (pane, None, ready),
-    (pane, "rename-failed", ready) when the tab kept its label, or (None, reason, False)."""
+    """The worker's pane in place of the root pane, never typing into it: (pane, None or "rename-failed", ready),
+    or (None, reason, False)."""
     split_ms = int(time.time() * 1000)
     try:
         made = herdr("pane", "split", a.root_pane, "--direction", "right", "--cwd", a.worktree,
@@ -230,9 +206,7 @@ def reuse_root_tab(a):
         return pane, "rename-failed", ready
 
     def undo(reason):
-        """Close the new pane while the root pane still keeps the tab; else the new pane is the tab's last one
-        (the root pane went away by itself) and it stays, as the worker's. A new pane that is gone itself leaves
-        nothing to undo or keep."""
+        """Close the new pane, unless it became the tab's last one: then it stays as the worker's."""
         if not exists(pane):
             return None, reason, False
         if not root_still_there():
@@ -245,7 +219,7 @@ def reuse_root_tab(a):
     ready = shell_ready(pane, a.timeout_ms, a.poll_ms)
     if not ready:
         return undo("new-shell-not-ready")
-    # The new shell took a while: look again, since closing is the one step that cannot be undone.
+    # look again: closing the root pane is the one step that cannot be undone
     try:
         tab = herdr("tab", "get", a.root_tab).get("tab") or {}
     except RuntimeError:
