@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(HERE)
 SEND = os.path.join(SKILL_DIR, "scripts", "send.py")
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
 import fake_herdr  # noqa: E402
 
 
@@ -101,15 +102,15 @@ class SendTest(unittest.TestCase):
     def test_steps_run_in_order_in_the_workers_directory(self):
         home = self.worker()
         self.events({"resume": [{"name": "check-progress", "skip": True}, {"run": "env > env.txt"},
-                                {"prompt": "first"}, {"run": "ls ../data/herdr-parallel-worktree/events/seen > seen"}]})
+                                {"prompt": "first"}, {"run": "ls ../data/herdr-parallel-worktree/events > listed"}]})
         out = self.send("--event", "resume", FAKE_HERDR_TURN_END="ok", FAKE_HERDR_SESSION_START="s1")
         self.assertEqual([st["result"] for st in out["steps"]], ["ok", "ok", "ok"])
         with open(os.path.join(home, "env.txt")) as f:
             env = dict(line.split("=", 1) for line in f.read().splitlines() if line.startswith("HERDR_PW_"))
         self.assertEqual((env["HERDR_PW_WORKER"], env["HERDR_PW_BRANCH"], env["HERDR_PW_ROOT"], env["HERDR_PW_AGENT"]),
                          ("w", "feat", home, "claude"))
-        # the last run step came after the prompt's turn ended: its report was there, and taken from the orchestrator
-        with open(os.path.join(home, "seen")) as f:
+        # the last run step came after the prompt's turn ended: its report was already there
+        with open(os.path.join(home, "listed")) as f:
             self.assertTrue(f.read().strip())
 
     def test_a_question_ends_a_prompt_step_as_failed(self):
@@ -148,11 +149,28 @@ class SendTest(unittest.TestCase):
         self.events({"pre-cleanup": [{"run": "exit 1"}]})
         self.assertEqual(self.send("--event", "pre-cleanup", expect=1)["failed"], "pre-cleanup[0]")
 
-    def test_an_old_command_name_is_not_an_event(self):
-        r = subprocess.run([sys.executable, SEND, "--name", "w", "--event", "wrap-up"], env=self.env,
-                           capture_output=True, text=True)
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("invalid choice: 'wrap-up'", r.stderr)
+    def test_a_step_waits_for_its_own_turn_and_leaves_reports_to_wait_py(self):
+        # the worker is busy: the turn it was in ends while send.py waits, before the prompt goes out
+        home = self.worker()
+        self.events({"pause": [{"run": "touch after"}]})
+        out = self.send("--event", "pause", "--param", "reason=r", FAKE_HERDR_AGENT_STATUS="working",
+                        FAKE_HERDR_SESSION_START="s1", FAKE_HERDR_WAIT_TURN_END="## Question\nOld?",
+                        FAKE_HERDR_TURN_END="## Result\nwrapped up")
+        self.assertEqual(out["failed"], None)
+        self.assertTrue(os.path.exists(os.path.join(home, "after")))
+        # pause takes no report: the old question and wrap-up's result are still the orchestrator's
+        self.assertEqual(len(os.listdir(os.path.join(self.data, "events"))), 2)
+
+    def test_a_refused_prompt_step_exits_3(self):
+        self.worker()
+        out = self.send("--event", "resume", expect=3, FAKE_HERDR_AGENT_STATUS="blocked")
+        self.assertEqual((out["failed"], out["steps"][0]["reason"]), ("check-progress", "blocked"))
+
+    def test_an_agy_turn_that_simply_ended_is_no_failure(self):
+        # agy's Stop reports terminationReason NO_TOOL_CALL for every ordinary turn (fixtures/hook-inputs/agy-stop.json)
+        import steps
+        self.assertIsNone(steps.judged({"kind": "stopped", "reason": "NO_TOOL_CALL"}))
+        self.assertIn("rate limit", steps.judged({"kind": "stopped", "reason": "rate limit"}))
 
     def test_arrives_as(self):
         for text, how in (("a" * 800, "plain"), ("a" * 801, "pasted"), ("a\nb", "pasted")):

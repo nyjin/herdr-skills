@@ -136,9 +136,11 @@ class StartTest(unittest.TestCase):
 
     def test_failing_post_start_keeps_the_worker_and_holds_the_task(self):
         self.config({"events": {"post-start": [{"name": "check", "run": "exit 2"}]}})
-        out, brief = self.start("h", expect=4, env={"FAKE_HERDR_SESSION_START": "s1"})
+        out, brief = self.start("h", expect=4, env={"FAKE_HERDR_SESSION_START": "s1", "FAKE_HERDR_TURN_END": "Ok."})
         self.assertEqual((out["failed_step"]["name"], out["task_sent"]), ("check", False))
         self.assertIn("[h] Your task comes in a later message", self.calls("agent", "start")[0][-1])
+        # the answer to that line was waited for and kept from the orchestrator
+        self.assertEqual(os.listdir(os.path.join(self.data, "herdr-parallel-worktree", "events")), ["seen"])
         self.assertEqual(self.calls("agent", "prompt"), [])
         self.assertEqual(out["task_line"], f"[h] Task h. Read the brief at {brief} and follow it.")
         self.assertEqual(len(self.runs("h")), 1)

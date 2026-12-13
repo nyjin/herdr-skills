@@ -24,17 +24,21 @@ PLACEHOLDER = re.compile(r"\{\{[^{}]*\}\}")
 POLL_S = 0.5
 GONE_AFTER = 3        # polls in a row on which herdr no longer knows the agent
 HOOKLESS_QUIET_MS = 120000   # a worker without live reports that never turned working: its turn counts as ended
+NORMAL_ENDS = ("NO_TOOL_CALL",)   # agy reports how every turn ended; this one is a turn that simply finished
 
 Worker = collections.namedtuple("Worker", "name dir branch root agent")
-# wait_ms: how long a prompt waits for a working worker, and for its own turn; params: the {{key}} values;
-# wait_last: wait for the last prompt's turn too; agent_runs False: skip prompt steps; first_sent_at: the first step,
-# a prompt, went out then (ms)
-Options = collections.namedtuple("Options", "wait_ms params wait_last agent_runs first_sent_at",
-                                 defaults=((), False, True, None))
+Options = collections.namedtuple("Options", "wait_ms params wait_last agent_runs first_sent_at take_reports",
+                                 defaults=((), False, True, None, False))
 
 
 class StepFailed(Exception):
     pass
+
+
+class Refused(StepFailed):
+    def __init__(self, reason, prompt):
+        super().__init__(f"refused: a dialog is open ({prompt})" if prompt else "refused: the worker is blocked")
+        self.reason, self.prompt = reason, prompt
 
 
 def now_ms():
@@ -98,23 +102,24 @@ def status_of(name):
 
 
 def deliver(name, text, wait_ms):
-    """Send text to the worker. Returns (status before, refusal or None, dialog line or None); a refusal ("blocked"
-    or "dialog") sends nothing. A working worker is waited for up to wait_ms, then sent to either way."""
+    """Send text to the worker. Returns (status before, refusal or None, dialog line or None, when it was sent in ms);
+    a refusal ("blocked" or "dialog") sends nothing. A working worker is waited for up to wait_ms, then sent to."""
     status, pane = status_of(name)
     if status == "blocked":
-        return status, "blocked", None
+        return status, "blocked", None, None
     if status == "working":   # a dialog ends the wait too: the screen is read next
         herdr_cli.call("agent", "wait", name, "--until", "idle", "--until", "done", "--until", "blocked",
                        "--timeout", str(wait_ms), timeout=wait_ms / 1000 + 30)
     prompt = dialogs.open_dialog(herdr_cli.pane_text(pane)) if pane else None
     if prompt:
-        return status, "dialog", prompt
+        return status, "dialog", prompt, None
+    sent_at = now_ms()   # after the wait: the turn that was running reports before this
     _, err = herdr_cli.call("agent", "prompt", name, text)
     if err == "agent_blocked":
-        return status, "blocked", None
+        return status, "blocked", None, None
     if err:
         raise StepFailed(f"herdr agent prompt {name} failed: {err}")
-    return status, None, None
+    return status, None, None, sent_at
 
 
 def read_event(path):
@@ -149,13 +154,11 @@ def turn_event(name, since_ms):
     return min(found, key=lambda f: f[0])[1:] if found else None
 
 
-def judged(path, event):
-    """None when the turn ended normally; else why the step failed. The step's own report is not the user's."""
-    if os.path.basename(os.path.dirname(path)) != "seen":
-        wait.mark_seen(path)
+def judged(event):
+    """None when the turn ended normally; else why the step failed."""
     if event.get("kind") == "question":
         return f"the worker asked a question: {event.get('excerpt')}"
-    if event.get("kind") == "stopped" and event.get("reason"):
+    if event.get("kind") == "stopped" and event.get("reason") not in (None, *NORMAL_ENDS):
         return f"its turn stopped: {event['reason']}"
     return None
 
@@ -163,8 +166,8 @@ def judged(path, event):
 class Turn:
     """herdr's view of a turn for a worker whose reports are not live."""
 
-    def __init__(self, since_ms):
-        self.since, self.worked, self.errors = since_ms, False, 0
+    def __init__(self, since_ms, take_report):
+        self.since, self.take, self.worked, self.errors = since_ms, take_report, False, 0
 
     def ended(self, status, err):
         """True when the turn ended; a string when the step failed; None while it runs."""
@@ -179,22 +182,41 @@ class Turn:
         return True if quiet and (self.worked or now_ms() - self.since > HOOKLESS_QUIET_MS) else None
 
 
+def take(path):
+    """Keep a step's own report from wait.py: it is not the worker's report to the orchestrator."""
+    if os.path.basename(os.path.dirname(path)) != "seen":
+        wait.mark_seen(path)
+
+
+def reported(found, take_report):
+    """The outcome of a turn whose report came: True, or why the step failed."""
+    if take_report:
+        take(found[0])
+    return judged(found[1]) or True
+
+
+def reports_come(name):
+    """Whether the turn's end will come as a report: live hooks, and no background task holding the report back."""
+    tab = tabs.get(name) or {}
+    return not wait.hooks_dead(tab) and not tab.get("background")
+
+
 def turn_outcome(name, turn):
     """What one poll tells of the turn: None while it runs, True when it ended normally, or why the step failed."""
     found = turn_event(name, turn.since)
     if found:
-        return judged(*found) or True
+        return reported(found, turn.take)
     info, err = herdr_cli.call("agent", "get", name)
     ended = turn.ended(((info or {}).get("agent") or {}).get("agent_status"), err)
-    reports_live = not wait.hooks_dead(tabs.get(name) or {})
-    if ended is True and reports_live:
+    if ended is True and reports_come(name):
         return None   # the turn ends with its report, not with herdr's status
     return ended
 
 
-def wait_turn(name, since_ms, timeout_ms):
-    """None once the turn begun at since_ms ends normally, else why the step failed."""
-    deadline, turn = now_ms() + timeout_ms, Turn(since_ms)
+def wait_turn(name, since_ms, timeout_ms, take_report=True):
+    """None once the turn begun at since_ms ends normally, else why the step failed. take_report: move the turn's
+    report out of wait.py's way."""
+    deadline, turn = now_ms() + timeout_ms, Turn(since_ms, take_report)
     while True:
         outcome = turn_outcome(name, turn)
         if outcome is not None:
@@ -218,25 +240,29 @@ def run_command(worker, command):
 
 
 def send_prompt(worker, text, wait_ms):
-    """When the prompt went out (ms); StepFailed when the worker refused it."""
-    since = now_ms()
-    _, refusal, prompt = deliver(worker.name, text, wait_ms)
+    """When the prompt went out (ms); Refused when the worker refused it."""
+    _, refusal, prompt, sent_at = deliver(worker.name, text, wait_ms)
     if refusal:
-        raise StepFailed(f"refused: a dialog is open ({prompt})" if prompt else "refused: the worker is blocked")
-    return since
+        raise Refused(refusal, prompt)
+    return sent_at
+
+
+def prompt_step(worker, i, prepared, opts):
+    since = (opts.first_sent_at if i == 0 else None) or send_prompt(worker, prepared[i][2], opts.wait_ms)
+    waits = opts.wait_last or i < len(prepared) - 1
+    return wait_turn(worker.name, since, opts.wait_ms, opts.take_reports) if waits else None
 
 
 def run_step(worker, i, prepared, opts):
-    """None, or why step i failed."""
-    _, kind, text = prepared[i]
+    """None, or {error, and reason and dialog for a refusal}: why step i failed."""
     try:
-        if kind == "run":
-            return run_command(worker, text)
-        since = (opts.first_sent_at if i == 0 else None) or send_prompt(worker, text, opts.wait_ms)
-        waits = opts.wait_last or i < len(prepared) - 1
-        return wait_turn(worker.name, since, opts.wait_ms) if waits else None
+        run = prepared[i][1] == "run"
+        error = run_command(worker, prepared[i][2]) if run else prompt_step(worker, i, prepared, opts)
+    except Refused as e:
+        return {"error": str(e), "reason": e.reason, **({"dialog": e.prompt} if e.prompt else {})}
     except StepFailed as e:
-        return str(e)
+        error = str(e)
+    return {"error": error} if error else None
 
 
 def run_event(worker, event, steps, opts):
@@ -249,9 +275,9 @@ def run_event(worker, event, steps, opts):
         if kind == "prompt" and not opts.agent_runs:
             entry.update(result="skipped", error="the worker's agent is not running")
             continue
-        error = run_step(worker, i, prepared, opts)
-        entry["result"] = "failed" if error else "ok"
-        if error:
-            entry["error"] = error
+        failure = run_step(worker, i, prepared, opts)
+        entry["result"] = "failed" if failure else "ok"
+        if failure:
+            entry.update(failure)
             return results, entry
     return results, None

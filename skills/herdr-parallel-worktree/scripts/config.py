@@ -227,7 +227,7 @@ def mark_initialized(root):
     raw["initialized"] = True
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(raw, f, indent=2)
+        json.dump(raw, f, indent=2, ensure_ascii=False)
         f.write("\n")
     return path
 

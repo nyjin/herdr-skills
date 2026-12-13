@@ -3,20 +3,20 @@
 
 Usage:
   send.py --name N (--text T | --file PATH) [--wait-ms 600000]
-  send.py --name N --event E [--param K=V]... [--dir DIR] [--wait-ms 600000]
+  send.py --name N --event pause|resume|pre-cleanup [--param K=V]... [--dir DIR] [--wait-ms 600000]
 
 --text sends T; --file sends "[N] Follow-up: read PATH and follow it.". A blocked worker or a dialog on its screen is
 refused; a working one is waited for up to --wait-ms, then sent to either way. Prints {"sent", "bytes", "arrives_as"
 ("pasted" for a newline or over 800 characters, else "plain"), "status_before", "receiver_context_tokens" (from its
 newest turn-end event, or null)}, plus "reason" ("blocked" or "dialog") and "dialog" on a refusal.
 
---event runs event E (pre-start, post-start, pause, resume, pre-cleanup) of the config of the worker's repository, in
-DIR (default: N's home in agents.json), each {{key}} in a prompt filled from --param. A prompt step's turn is waited for
-(up to --wait-ms) before the next step, and for pre-cleanup also after the last; pre-cleanup skips prompt steps while
-N's agent is not running there. Prints {"event", "steps": [{name, kind, result: ok | skipped | failed, error}],
+--event runs that event's steps from the config of the worker's repository, in DIR (default: N's home in agents.json),
+each {{key}} in a prompt filled from --param. A prompt step's turn is waited for (up to --wait-ms) before the next step;
+pre-cleanup also waits after the last, takes its steps' reports from wait.py, and skips prompt steps while N's agent
+is not running there. Prints {"event", "steps": [{name, kind, result: ok | skipped | failed, error, reason, dialog}],
 "failed": the failed step's name or null}; the first failure ends the event.
 
-Exit codes: 0 sent, or every step ran; 3 refused; 1 a step failed or any other failure (reason on stderr).
+Exit codes: 0 sent, or every step ran; 3 refused (a prompt step's too); 1 a step failed or any other failure.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
@@ -74,7 +74,8 @@ def event_options(a, worker):
     """pre-cleanup waits for its last prompt's turn (the worktree goes next) and skips prompts without an agent."""
     if a.event != "pre-cleanup":
         return steps.Options(a.wait_ms, params_of(a.param))
-    return steps.Options(a.wait_ms, params_of(a.param), wait_last=True, agent_runs=agent_runs_in(a.name, worker.dir))
+    return steps.Options(a.wait_ms, params_of(a.param), wait_last=True, take_reports=True,
+                         agent_runs=agent_runs_in(a.name, worker.dir))
 
 
 def run_event(a):
@@ -83,7 +84,7 @@ def run_event(a):
     print(json.dumps({"event": a.event, "steps": results, "failed": failed and failed["name"]}, ensure_ascii=False))
     if failed:
         print(f"{a.event}: step {failed['name']} failed: {failed['error']}", file=sys.stderr)
-    return 1 if failed else 0
+    return 3 if failed and failed.get("reason") else 1 if failed else 0
 
 
 def text_of(a):
@@ -101,7 +102,7 @@ def send_text(a):
     out = {"sent": False, "bytes": len(text.encode("utf-8")),
            "arrives_as": "pasted" if "\n" in text or len(text) > PLAIN_LIMIT else "plain",
            "status_before": None, "receiver_context_tokens": context_tokens(a.name)}
-    out["status_before"], refusal, prompt = steps.deliver(a.name, text, a.wait_ms)
+    out["status_before"], refusal, prompt, _ = steps.deliver(a.name, text, a.wait_ms)
     if refusal:
         return refuse(out, refusal, a.name, prompt)
     out["sent"] = True
@@ -121,7 +122,7 @@ def main(argv=None):
     what = p.add_mutually_exclusive_group(required=True)
     what.add_argument("--text")
     what.add_argument("--file", metavar="PATH")
-    what.add_argument("--event", choices=list(config.EVENTS))
+    what.add_argument("--event", choices=("pause", "resume", "pre-cleanup"))
     p.add_argument("--param", action="append", metavar="KEY=VALUE")
     p.add_argument("--dir", metavar="DIR", help="with --event: the directory its steps run in")
     p.add_argument("--wait-ms", type=int, default=600000)

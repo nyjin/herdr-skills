@@ -15,7 +15,7 @@ SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 sys.path.insert(0, SCRIPTS)
 import config  # noqa: E402
 
-# the file the first run wrote before the built-in layer existed: it must keep working as the user layer
+# a user config holding every built-in agent value: it works as the user layer as it is
 OLD_USER_CONFIG = {"agents": {"claude": {"args": ["--permission-mode", "auto"]}, "codex": {"args": ["--approve-for-me"]},
                               "agy": {"args": []}}, "defaultAgent": "claude", "hooks": "on"}
 

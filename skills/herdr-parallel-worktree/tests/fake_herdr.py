@@ -28,6 +28,7 @@ and fails, which is enough to see that it was attempted.
                        agent, as the agent's own SessionStart hook would (HERDR_PW_WORKER = the agent's name)
   FAKE_HERDR_TURN_END  a reply: `agent prompt` (and `agent start`) runs the skill's report.py stop hook with it as the
                        turn's last message, in that session, as the agent's Stop hook would at its turn's end
+  FAKE_HERDR_WAIT_TURN_END  a reply: `agent wait` reports it the same way, as the end of the turn it waited for
 
 Install it as `herdr` on PATH with fake_herdr.install(bin_dir).
 """
@@ -72,10 +73,13 @@ def recorded_agent(name):
         return "claude"
 
 
-def turn_end(agent, name):
-    if os.environ.get("FAKE_HERDR_TURN_END") is not None:
+TURN_ENDS = {"prompt": "FAKE_HERDR_TURN_END", "wait": "FAKE_HERDR_WAIT_TURN_END"}
+
+
+def turn_end(agent, name, var="FAKE_HERDR_TURN_END"):
+    if os.environ.get(var) is not None:
         report_hook(agent, name, "stop", {"session_id": os.environ.get("FAKE_HERDR_SESSION_START"),
-                                          "last_assistant_message": os.environ["FAKE_HERDR_TURN_END"]})
+                                          "last_assistant_message": os.environ[var]})
 
 
 def main():
@@ -198,13 +202,11 @@ def main():
             reply({"error": {"code": os.environ["FAKE_HERDR_AGENT_GET"], "message": "fake herdr"}}, 1)
         reply({"result": {"agent": {"name": args[2], "agent_status": os.environ.get("FAKE_HERDR_AGENT_STATUS", "idle"),
                                     "tab_id": "wf1:t1", "pane_id": "wf1:p1"}}})
-    if args[:2] == ["agent", "prompt"]:
-        if os.environ.get("FAKE_HERDR_PROMPT"):
-            reply({"error": {"code": os.environ["FAKE_HERDR_PROMPT"], "message": "fake herdr"}}, 1)
-        turn_end(recorded_agent(args[2]), args[2])
-        reply({"result": {"type": "ok"}})
-    if args[:2] == ["agent", "wait"]:
-        reply({"result": {"status": "done"}})
+    if args[:2] == ["agent", "prompt"] and os.environ.get("FAKE_HERDR_PROMPT"):
+        reply({"error": {"code": os.environ["FAKE_HERDR_PROMPT"], "message": "fake herdr"}}, 1)
+    if args[:2] in (["agent", "prompt"], ["agent", "wait"]):   # the turn sent, or the one waited for, ends
+        turn_end(recorded_agent(args[2]), args[2], TURN_ENDS[args[1]])
+        reply({"result": {"type": "ok"} if args[1] == "prompt" else {"status": "done"}})
     if args[:2] == ["agent", "read"]:
         reply({"result": {"text": "## Result\nFake worker for a test run: nothing was changed."}})
     reply({"error": {"code": "not_supported", "message": "fake herdr: this command is not simulated"}}, 1)

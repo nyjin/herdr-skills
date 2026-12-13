@@ -127,7 +127,7 @@ Then run the `pre-cleanup` event's steps, if the worktree still exists (`remove_
 python3 "<skill directory>/scripts/send.py" --name <name> --event pre-cleanup --dir "<worktree from scan>"
 ```
 
-Its `run` steps run in the worktree; a `prompt` step goes to the worker only while its agent runs there, and is otherwise `skipped` (say so in the report). Exit 1 means a step failed (`failed`, and its `error`): keep the worktree, do not mark the run, and report the step and its error with the worker in section 4's last line. Exit 0: run the entry's `remove_command`, and mark it with the entry's own `root`:
+Its `run` steps run in the worktree; a `prompt` step goes to the worker only while its agent runs there, and is otherwise `skipped` (say so in the report). Exit 1 means a step failed (`failed`, and its `error`), exit 3 that the worker refused a prompt step (a dialog or `blocked`; never answer it yourself): either way keep the worktree, do not mark the run, and report the step and why with the worker in section 4's last line. Exit 0: run the entry's `remove_command`, and mark it with the entry's own `root`:
 
 ```bash
 <remove_command from scan>
