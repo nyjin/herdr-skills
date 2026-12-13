@@ -16,7 +16,7 @@ Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [
    SessionStart hook cannot add context, as claude's and codex's do. Another --agent removes that section.
 6. With --result-path, write (or replace) the line "Also write your `## Result` or `## Question` section, as it
    stands, to PATH." just before the closing paragraph: for a worker whose report hooks are not live.
-Without an option, a rerun keeps what an earlier run wrote for it.
+Without an option, a rerun keeps what a previous run wrote for it.
 
 On success, rewrite the file and print its path. On failure, leave the file untouched, print the reasons to stderr, and exit 1.
 """
@@ -39,7 +39,7 @@ NO_BRANCH_TAIL = (
     "test results and open issues. You have no branch of your own: do not commit, and change no file git tracks. "
     + QUESTION + LAST
 )
-TAILS = (TAIL, NO_BRANCH_TAIL, TAIL.replace(QUESTION, ""), NO_BRANCH_TAIL.replace(QUESTION, ""))   # + earlier ones
+TAILS = (TAIL, NO_BRANCH_TAIL, TAIL.replace(QUESTION, ""), NO_BRANCH_TAIL.replace(QUESTION, ""))   # + without QUESTION
 RESULT_LINE = "Also write your `## Result` or `## Question` section, as it stands, to "
 ROLE = "## Worker role"
 TITLE = re.compile(r"^# \[([^\]]+)\]")

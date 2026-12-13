@@ -41,7 +41,7 @@ python3 "<skill directory>/scripts/hooks/manage.py" agent-hooks status --skill-d
 
 - codex: `~/.codex/hooks.json` (created when missing): `SessionStart` (the role and the start marker), `Stop` (the report), `PreToolUse` on `Bash|apply_patch` (the guards). codex runs them only once trusted: open `/hooks` in a codex session once and trust them. Trust follows each entry's hash, so the commands name the installed skill directory with fixed arguments and stay the same across skill updates; a session already running does not pick up trust given later.
 - agy: the group `herdr-parallel-worktree` in `~/.gemini/config/hooks.json`: `SessionStart` (the start marker), `Stop` (the report), `PreToolUse` on every tool (the guards).
-- agy's folder trust is separate (decision 15): agy asks "Do you trust the contents of this project?" for every new path. `start.py` adds a worktree it has just made for an agy worker to `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`, and `runs.py mark-cleaned` takes exactly that entry out; paths the user trusted are never touched.
+- agy's folder trust is separate: agy asks "Do you trust the contents of this project?" for every new path. `start.py` adds a worktree it has just made for an agy worker to `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`, and `runs.py mark-cleaned` takes exactly that entry out; paths the user trusted are never touched.
 
 Every command first checks `HERDR_PW_WORKER`, so these entries cost nothing outside a worker. Each change is atomic, keeps every entry the skill does not own, and backs the file up once. `agent-hooks off --agent <agent>` takes the entries out; `remove` (below) takes them out of both files too.
 

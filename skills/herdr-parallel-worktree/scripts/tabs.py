@@ -53,7 +53,7 @@ def _locked():
 
 
 def record(entry):
-    """Add the entry, replacing any earlier one under the same name."""
+    """Add the entry; it replaces the one recorded under the same name."""
     with _locked() as entries:
         entries[entry["name"]] = entry
 

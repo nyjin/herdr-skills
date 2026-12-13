@@ -1,9 +1,9 @@
 """The dialogs an agent opens on its screen before or during a turn, which herdr may report as `idle`.
 
-Seen on 2026-12-07..12 (tests/fixtures/screens/): claude's trust questions for a folder added with --add-dir, for a
-project and for a repository, its "Do you want to proceed?" approval, codex's folder trust and agy's project trust.
-On 2026-12-12 herdr reported claude's --add-dir question as `idle`, so start.py and send.py read the screen
-themselves: typing into a dialog answers it.
+The dialogs in tests/fixtures/screens/: claude's trust questions for a folder added with --add-dir, for a project
+and for a repository, its "Do you want to proceed?" approval, codex's folder trust and agy's project trust. herdr
+may report claude's --add-dir question as `idle`, so start.py and send.py read the screen themselves: typing into a
+dialog answers it.
 
 The rule does not depend on a question's exact wording or on how far its options sit under it (claude's repository
 trust puts two paragraphs between them). Near the bottom of the screen there must be a block of option lines:

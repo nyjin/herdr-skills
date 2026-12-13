@@ -12,7 +12,7 @@ Usage (from a hook; one hook input on stdin):
 It acts only for a worker's own agent: HERDR_PW_WORKER names a tab in DATA_DIR/agents.json (tabs.py) whose `agent`
 is --agent and, once the start marker recorded the worker's session, whose `session` is the input's (`session_id`,
 or agy's `conversationId`). A codex or agy run started inside a worker inherits HERDR_PW_WORKER but is another
-agent, or another session: it reports nothing (design doc, sections 5.8 and 6).
+agent, or another session: it reports nothing.
 
 The reply is claude's and codex's `last_assistant_message`, or the `content` of the last PLANNER_RESPONSE line of
 agy's `transcriptPath`. A claude turn that ends without a heading while one of its own background tasks runs

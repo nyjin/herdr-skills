@@ -8,8 +8,8 @@ Usage:
 What ends the wait, checked every --poll-ms:
 - The oldest unseen turn-end event of a named worker (DATA_DIR/events/, written by scripts/hooks/report.py): the
   event as report.py wrote it ({name, agent, kind: done | question | stopped, time, result, excerpt, session,
-  context_tokens, reason}). It is moved to events/seen/, so no later wait returns it. An event older than the tab
-  (an earlier worker under the same name) is moved there without waking. A `stopped` event of a worker
+  context_tokens, reason}). It is moved to events/seen/, so no later wait returns it. An event written before the
+  tab started (another worker under the same name) is moved there without waking. A `stopped` event of a worker
   whose pane the user is viewing (herdr `focused`) is moved to seen without waking: the user's own conversation
   there ends turns without a heading.
 - For a worker whose report hooks are not live (`hooks_live: false` in DATA_DIR/agents.json, or no start marker
@@ -134,7 +134,7 @@ def poll(names, state, grace_ms):
             stale = os.path.getmtime(path) * 1000 < (tab.get("started_at") or 0)
         except OSError:
             continue
-        if not mark_seen(path) or stale:   # taken by another wait, or an earlier tab's under the same name
+        if not mark_seen(path) or stale:   # taken by another wait, or another tab's under the same name
             continue
         tabs.update(event["name"], reported=True, quiet=False)
         if event.get("kind") == "stopped" and focused(tab):

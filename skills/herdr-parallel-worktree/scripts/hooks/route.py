@@ -2,21 +2,21 @@
 """Claude Code hooks that route worktree work to herdr-parallel-worktree inside herdr.
 
 Usage (from a hooks config):
-  route.py pre-tool-use           PreToolUse Bash(worktree add) / EnterWorktree / Agent / Task: worktree creation
-                                  (R1-R3), and the main session's first task dispatch (Agent / Task) from a main
+  route.py pre-tool-use           PreToolUse Bash(worktree add) / EnterWorktree / Agent / Task: worktree creation,
+                                  and the main session's first task dispatch (Agent / Task) from a main
                                   checkout, saved as a draft and stopped once per session. A detached checkout (for
                                   reading) goes through for every caller, and so does the main session's
                                   EnterWorktree.
   route.py pre-tool-use-write     PreToolUse Write/Edit/MultiEdit/NotebookEdit: a subagent's or worker's write
-                                  outside its own worktree, by the target's owner (R4). Another repository and
+                                  outside its own worktree, by the target's owner. Another repository and
                                   paths outside git are not checked.
   route.py post-tool-use          PostToolUse Skill in the main session: a skill that dispatches per task gets a
-                                  pointer to the dispatch guide. Anything else (an old install's Agent/Task entry)
+                                  pointer to the dispatch guide. Anything else
                                   gets nothing: a HERDR-HANDOFF block's own first line tells the main session what
                                   to do.
-  route.py session-start          SessionStart: tell the session its role, orchestrator or worker <name> (R9).
+  route.py session-start          SessionStart: tell the session its role, orchestrator or worker <name>.
   route.py --agent codex|agy <pre-tool-use|session-start>
-                                  The same worker rules for a codex or agy worker (design doc, 5.14), registered
+                                  The same worker rules for a codex or agy worker, registered
                                   by `manage.py agent-hooks`: its hook input is turned into the events above
                                   (normalize), and a denial is written in that agent's format (codex: Claude
                                   Code's; agy: {"decision": "deny", "reason"}). Only for the worker's own agent and
@@ -27,7 +27,7 @@ Usage (from a hooks config):
 
 The guards are two rules, one message each: A, the main session hands task work to a worker (deny_task_work);
 B, a worker or subagent stays in its own worktree and hands the rest back as a HERDR-HANDOFF block
-(deny_not_yours). Design doc 2026-12-06, 5.15.
+(deny_not_yours).
 
 Who called: HERDR_PW_WORKER (put into each worker's tab environment by the skill) marks a herdr worker; `agent_id`
 in the hook input marks a subagent. Owners come from DATA_DIR/runs.json (owners.py).
@@ -41,8 +41,8 @@ import sys
 
 # Arguments whose hooks never concern the plain main session (Write/Edit). For them, a run with neither
 # `"agent_id"` in the raw input nor HERDR_PW_WORKER set ends here, before json or git are even imported: these
-# hooks fire on every edit inside herdr. Any argument outside ALL_ARGS (an old install's registration of a removed
-# hook) returns in main() without output.
+# hooks fire on every edit inside herdr. Any argument outside ALL_ARGS (a registration of a hook this script does
+# not have) returns in main() without output.
 NON_MAIN_ARGS = ("pre-tool-use-write",)
 ALL_ARGS = ("pre-tool-use", "post-tool-use", "session-start") + NON_MAIN_ARGS
 EVENT_OF_ARG = {"pre-tool-use": "PreToolUse", "pre-tool-use-write": "PreToolUse", "post-tool-use": "PostToolUse",
@@ -269,7 +269,7 @@ def branch_ref(repo, name):
 def main_bash_makes_branch(command, cwd, refs):
     adds = worktree_adds(command)
     if not adds:
-        return True                                    # matched as a command but not understood: as before
+        return True                                    # matched as a command but not understood: a branch
     def unknown(repo, name):
         return True                                    # after a cd the hook does not know the repository
 
@@ -365,11 +365,11 @@ def save_draft(env, session_id, tool_input, now=time.time):
 def creates_worktree(tool, args):
     return bool((tool == "Bash" and WORKTREE_ADD.search(code_only(args.get("command") or "")))
                 or (tool == "EnterWorktree" and not args.get("path"))
-                or (tool in ("Agent", "Task") and args.get("isolation") == "worktree"))   # Task: Agent's older name
+                or (tool in ("Agent", "Task") and args.get("isolation") == "worktree"))   # Task: another name for Agent
 
 
 def write_target(event, env, probe, runs, main_of):
-    """R4: deny a subagent's or worker's Write/Edit outside its own worktree, by the owner of the target (rule B).
+    """Deny a subagent's or worker's Write/Edit outside its own worktree, by the owner of the target (rule B).
     Another repository and paths outside git are not checked."""
     who = actor(event, env)
     args = event.get("tool_input") or {}

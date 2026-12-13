@@ -22,11 +22,11 @@ Every key is optional. An agent without "args" gets the built-in default (DEFAUL
 "effort" it starts on its own default. Any other key is an error naming it. A value the orchestrator
 passes (--model, --effort, --arg) replaces the configured one for that worker only.
 
-How each agent is started (the measurements are in the design doc, sections 5.5 and 6):
+How each agent is started:
 
 - claude: ARGS [--model M] [--effort E] [--settings FILE] -- LINE. No --add-dir, although the brief lives outside
   the worktree: Claude Code asks whether to trust a folder added with --add-dir that it has never trusted (default
-  answer "No, exit"; bypassing does not skip it), and herdr reports that dialog as `idle` (live check, 2026-12-12).
+  answer "No, exit"; bypassing does not skip it), and herdr reports that dialog as `idle`.
   In auto mode claude reads the brief and writes reports outside its workspace without asking, and bypassing
   arguments reach them anyway. An --arg the orchestrator passes still goes through as given.
 - codex: ARGS [-m M] [-c model_reasoning_effort=E] LINE. Never --add-dir: --approve-for-me already reads a brief

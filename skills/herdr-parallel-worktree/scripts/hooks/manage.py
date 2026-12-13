@@ -5,7 +5,7 @@ Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installe
        manage.py agent-hooks <on|off> --agent codex|agy --skill-dir <skill directory as installed>
        manage.py agent-hooks status --skill-dir <skill directory as installed>
 
-- on: registers the hooks in ~/.claude/settings.json, replacing an earlier registration (so it also picks up hook
+- on: registers the hooks in ~/.claude/settings.json in place of the skill's current entries (so it picks up hook
   events an update added), and sets "hooks": "on" in DATA_DIR/config.json.
 - off: sets "hooks": "off". The hooks stay registered; the hook scripts read the switch and stay silent.
 - remove: sets "off" and unregisters the hooks from ~/.claude/settings.json, and the agent hooks from codex's and
@@ -13,7 +13,7 @@ Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installe
 A backup of settings.json is written before any change to it.
 
 - agent-hooks on: registers a codex or agy worker's report hooks (report.py) and guards (route.py) in that agent's
-  user-level file, replacing an earlier registration: codex ~/.codex/hooks.json ($HERDR_PW_CODEX_HOOKS; Claude
+  user-level file, in place of its current entries: codex ~/.codex/hooks.json ($HERDR_PW_CODEX_HOOKS; Claude
   Code's shape; created when missing), agy ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS) as the named group
   "herdr-parallel-worktree". Every command starts with a check of HERDR_PW_WORKER, so they cost nothing outside a
   worker, and is fixed for a given --skill-dir: codex trusts a hook by its definition's hash, given once in

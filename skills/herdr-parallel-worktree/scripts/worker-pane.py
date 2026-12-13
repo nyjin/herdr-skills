@@ -73,7 +73,7 @@ UNSUPPORTED = ("unrecognized subcommand", "unsupported", "not_supported", "unkno
 
 def handlers(since, events=EVENTS):
     """Return (handlers, error, logged) for handlers of `events` (None: any event) started at or after `since`.
-    An older herdr without plugin logs gives ([], None, False): nothing to wait for, but also no evidence that no
+    A herdr without plugin logs gives ([], None, False): nothing to wait for, but also no evidence that no
     plugin reacted."""
     try:
         logs = herdr("plugin", "log", "list", "--limit", "100").get("logs") or []

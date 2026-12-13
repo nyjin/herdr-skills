@@ -16,7 +16,7 @@ Usage:
   (scripts/dialogs.py; herdr may report one as `idle`) is refused too, since typed text would answer it.
 - Prints {"sent", "bytes" (UTF-8), "arrives_as", "status_before", "receiver_context_tokens"}. "arrives_as" is
   "pasted" when the text has a newline or is over 800 characters: herdr then delivers it wrapped as pasted
-  content, else as a plain user message (measured: 800 characters plain, 1,600 pasted).
+  content, else as a plain user message.
   "receiver_context_tokens" is the context_tokens of the worker's newest turn-end event (DATA_DIR/events/, seen
   ones included), or
   null when there is none.

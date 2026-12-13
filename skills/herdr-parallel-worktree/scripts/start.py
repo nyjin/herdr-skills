@@ -258,8 +258,8 @@ def precheck(a, cfg):
     if rc != 0:
         raise Failed(err)
     if any(r.get("state") == "open" for r in json.loads(out or "[]")):
-        raise Failed(f"an open run named {a.name} already exists: pick another name (cleaning up the earlier "
-                     "worker is the user's pick)")
+        raise Failed(f"an open run named {a.name} already exists: pick another name (cleaning up the worker "
+                     "that holds it is the user's pick)")
 
 
 def resolve_source(a):
@@ -475,7 +475,7 @@ def main(argv=None):
                      "hooks_live": None if hooks else False})
         tab_recorded = True
         status, dialog = start_agent(a, agent, pane["pane"], argv_)
-        if dialog is None:   # herdr may report a dialog as idle (claude's --add-dir trust question, 2026-12-12)
+        if dialog is None:   # herdr may report a dialog as idle (claude's --add-dir trust question)
             visible = screen(pane["pane"])
             dialog = visible if dialogs.open_dialog(visible) else None
         line_sent = None

@@ -10,9 +10,9 @@ and which ignored files would go with the worktree; it never decides that a work
 A repository is named by its main checkout (scripts/hooks/owners.py main_checkout_of, which the hooks use too):
 every `--root` may be any checkout of it, the main checkout or a linked worktree, and is normalized to the main
 checkout, so the runs of one repository are found from wherever the orchestrator works. A bare repository, or one
-whose main checkout git does not name, has none: `--root` there exits 1. A record written before roots were main
-checkouts may name a linked worktree: while that worktree exists, the record counts as its main checkout's run
-(read that way, never rewritten); a recorded root that no longer exists stays as it is.
+whose main checkout git does not name, has none: `--root` there exits 1. A record whose root names a linked
+worktree counts as its main checkout's run while that worktree exists (read that way, never rewritten); a recorded
+root that does not exist stays as it is.
 
 Usage:
   runs.py root --path P                   the repository P belongs to: {"root": its main checkout, "checkout": the
@@ -36,12 +36,12 @@ Usage:
 
 `placement` is what scripts/place.py decided: "workspace" (the worktree has a workspace of its own, recorded as
 `workspace`) or "tab" (the worker is a tab in `workspace`, the space it runs in; herdr did not open the worktree).
-A record without it was written before 0.9.0 and is a "workspace" run. A tab worker is judged and cleaned up by
+A record without it is a "workspace" run. A tab worker is judged and cleaned up by
 its tab, never by the space it runs in, which is not this skill's to close; a dispatch plan's `<plan>-impl` tab
 brings its unrecorded `<plan>-rev` tab in the same worktree along (references/dispatch.md).
 
 It records no session: scripts/sessions.py finds a worker's session when it is needed. A record keeps the agent
-start.py started, the worktree path and the branch; session fields an older record holds are ignored.
+start.py started, the worktree path and the branch; a record's session fields are ignored.
 
 All output is JSON on stdout; errors go to stderr with exit code 1.
 """
@@ -169,7 +169,7 @@ REPOS = {}
 
 def repo_of(root):
     """The repository a recorded root counts under: its main checkout while the directory exists and git names one
-    (a record written before roots were main checkouts may name a linked worktree), else the root as recorded.
+    (a record's root may name a linked worktree), else the root as recorded.
     Resolved once per root and process."""
     if root not in REPOS:
         REPOS[root] = main_checkout(root) or root
@@ -355,7 +355,7 @@ def last_activity(r, work):
 
 
 def summary(r):
-    """The run's one-line task summary: recorded by `add --summary`, or for an older run the title of its brief,
+    """The run's one-line task summary: recorded by `add --summary`, else the title of its brief,
     `# [<name>] <summary>`. None when neither is there."""
     if r.get("summary"):
         return r["summary"]

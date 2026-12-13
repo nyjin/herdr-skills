@@ -1,7 +1,7 @@
 """agy's folder trust for worktrees the skill makes: `trustedWorkspaces` in agy's settings file.
 
 agy asks "Do you trust the contents of this project?" for every new path, also under a trusted repository and
-with --dangerously-skip-permissions (design doc, section 6; decision 15). start.py adds a worktree it has just
+with --dangerously-skip-permissions. start.py adds a worktree it has just
 made before starting an agy worker there, and records that it did; runs.py mark-cleaned takes exactly that entry
 out again. A path that was already trusted is the user's: it is never added or removed.
 
