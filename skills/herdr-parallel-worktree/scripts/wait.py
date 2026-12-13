@@ -91,7 +91,8 @@ def result_file_event(name, tab):
             "excerpt": excerpt, "session": tab.get("session"), "context_tokens": None, "reason": None}
 
 
-def poll(names, state, grace_ms):
+def take_event(names):
+    """The oldest unseen event that wakes the caller, moved to events/seen/; None when there is none."""
     for _, path, event in unseen_events(names):
         tab = tabs.get(event["name"]) or {}
         try:
@@ -104,48 +105,85 @@ def poll(names, state, grace_ms):
         if event.get("kind") == "stopped" and focused(tab):
             continue
         return event
-    for name in names:
-        tab = tabs.get(name) or {}
-        if tab.get("hooks_live") is False or (tab and tab.get("hooks_live") is None
-                                              and now_ms() > (tab.get("marker_until") or 0)):
-            event = result_file_event(name, tab)
-            if event:
-                return event
-        if not tab:
-            continue   # never started (yet): only its events count
-        info, err = herdr_cli.call("agent", "get", name)
-        s = state.setdefault(name, {"worked": False})
-        if err:   # gone only when herdr keeps saying so: a passing error must not drop a worker
-            s["errors"] = s.get("errors", 0) + (err != "herdr_unavailable")
-            if s["errors"] >= GONE_AFTER and not tab.get("gone_told"):
-                tabs.update(name, gone_told=True)
-                return {"name": name, "kind": "gone"}
-            continue
-        s["errors"] = 0
-        if tab.get("gone_told"):
-            tabs.update(name, gone_told=False)
-        status = ((info or {}).get("agent") or {}).get("agent_status")
-        if status != "blocked" and tab.get("approval_told"):
-            tabs.update(name, approval_told=False)
-        if status == "blocked" and not tab.get("approval_told"):
-            tabs.update(name, approval_told=True)
-            pane = ((info or {}).get("agent") or {}).get("pane_id") or tab.get("pane") or ""
-            return {"name": name, "kind": "approval", "screen": herdr_cli.pane_text(pane)}
-        if status == "working":
-            s["worked"] = True
-            s.pop("since", None)
-            if tab.get("quiet"):
-                tabs.update(name, quiet=False)
-            continue
-        if status not in ("idle", "done"):
-            s.pop("since", None)
-            continue
-        s.setdefault("since", now_ms())
-        if (now_ms() - s["since"] >= grace_ms and not tab.get("background") and not tab.get("quiet")
-                and (s["worked"] or not tab.get("reported")) and not focused(tab)):
-            tabs.update(name, quiet=True)
-            return {"name": name, "kind": "stopped", "reason": "no report"}
     return None
+
+
+def hooks_dead(tab):
+    """True when the report hooks are known dead, or still unconfirmed after their marker's deadline."""
+    if tab.get("hooks_live") is False:
+        return True
+    return bool(tab) and tab.get("hooks_live") is None and now_ms() > (tab.get("marker_until") or 0)
+
+
+def gone(name, tab, s, err):
+    """The gone event once herdr has not known the agent GONE_AFTER polls in a row, told once; else None."""
+    s["errors"] = s.get("errors", 0) + (err != "herdr_unavailable")
+    if s["errors"] < GONE_AFTER or tab.get("gone_told"):
+        return None
+    tabs.update(name, gone_told=True)
+    return {"name": name, "kind": "gone"}
+
+
+def approval(name, tab, info, status):
+    """The approval event when the worker turns blocked, once per spell; else None."""
+    if status != "blocked":
+        if tab.get("approval_told"):
+            tabs.update(name, approval_told=False)
+        return None
+    if tab.get("approval_told"):
+        return None
+    tabs.update(name, approval_told=True)
+    pane = ((info or {}).get("agent") or {}).get("pane_id") or tab.get("pane") or ""
+    return {"name": name, "kind": "approval", "screen": herdr_cli.pane_text(pane)}
+
+
+def owes_report(tab, s):
+    """True when a quiet worker is worth telling about: no background task, not told yet, and work unreported."""
+    return not tab.get("background") and not tab.get("quiet") and (s["worked"] or not tab.get("reported"))
+
+
+def quiet_stop(name, tab, s, status, grace_ms):
+    """Track the worker's quiet spell; the stopped event once it lasts grace_ms without a report, else None."""
+    if status == "working":
+        s["worked"] = True
+        s.pop("since", None)
+        if tab.get("quiet"):
+            tabs.update(name, quiet=False)
+        return None
+    if status not in ("idle", "done"):
+        s.pop("since", None)
+        return None
+    s.setdefault("since", now_ms())
+    if now_ms() - s["since"] < grace_ms or not owes_report(tab, s) or focused(tab):
+        return None
+    tabs.update(name, quiet=True)
+    return {"name": name, "kind": "stopped", "reason": "no report"}
+
+
+def check_worker(name, tab, state, grace_ms):
+    """The event herdr's view of a started worker gives, else None."""
+    info, err = herdr_cli.call("agent", "get", name)
+    s = state.setdefault(name, {"worked": False})
+    if err:   # gone only when herdr keeps saying so: a passing error must not drop a worker
+        return gone(name, tab, s, err)
+    s["errors"] = 0
+    if tab.get("gone_told"):
+        tabs.update(name, gone_told=False)
+    status = ((info or {}).get("agent") or {}).get("agent_status")
+    return approval(name, tab, info, status) or quiet_stop(name, tab, s, status, grace_ms)
+
+
+def worker_event(name, state, grace_ms):
+    tab = tabs.get(name) or {}
+    event = result_file_event(name, tab) if hooks_dead(tab) else None
+    if event or not tab:   # a worker never started (yet): only its events count
+        return event
+    return check_worker(name, tab, state, grace_ms)
+
+
+def poll(names, state, grace_ms):
+    workers = (worker_event(name, state, grace_ms) for name in names)
+    return take_event(names) or next((event for event in workers if event), None)
 
 
 def main(argv=None):
