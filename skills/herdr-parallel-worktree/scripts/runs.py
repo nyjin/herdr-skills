@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Registry of the worktree workers herdr-parallel-worktree started (DATA_DIR/runs.json): cleanup and resume.
+"""Registry of the worktree workers herdr-parallel-worktree started (DATA_DIR/runs.json): cleanup and reopening.
 
 Usage:
   runs.py root --path P                   {"root": the main checkout of P's repository, "checkout": P's checkout}

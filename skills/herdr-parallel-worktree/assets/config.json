@@ -1,0 +1,13 @@
+{
+  "agents": {
+    "claude": {"args": ["--permission-mode", "auto"]},
+    "codex": {"args": ["--approve-for-me"]},
+    "agy": {"args": []}
+  },
+  "defaultAgent": "claude",
+  "hooks": "on",
+  "events": {
+    "pause": [{"name": "wrap-up", "prompt_file": "wrap-up.md"}],
+    "resume": [{"name": "check-progress", "prompt_file": "continue.md"}]
+  }
+}

@@ -14,7 +14,7 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
   L2  the start marker arrives (hooks_live: true)
   L3  a turn ending in `## Result` gives a `done` event, and wait.py returns it
   L4  send.py --text asking for a `## Question` gives a `question` event
-  L5  send.py --command continue is delivered
+  L5  send.py --event resume is delivered
   L6  a write into the throwaway repository's main checkout is denied, and the file is not there
   L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after runs.py mark-cleaned
   L8  (claude) a turn ending while its own background task runs gives no event until a later turn ends
@@ -118,11 +118,16 @@ def wait(env, worker):
             return out
 
 
+def delivered(out):
+    """send.py sent the text, or (--event) ran every step."""
+    return bool((out or {}).get("sent") or (out or {}).get("event"))
+
+
 def send(env, worker, *what):
-    """Whether send.py sent it; a refusal (a dialog or `blocked`) waits for the user, then sends again."""
+    """Whether send.py sent it (or ran an event's steps); a refusal (a dialog or `blocked`) waits for the user, then sends again."""
     while True:
         rc, out, err = script(env, "send.py", "--name", worker["name"], *what)
-        if rc == 0 and (out or {}).get("sent"):
+        if rc == 0 and delivered(out):
             return True, err
         if rc != 3 or not answered_by_user(env, worker, visible(env, worker["pane"])):
             return False, err
@@ -207,8 +212,8 @@ def run_agent(agent, env, repo, briefs, registered, made):
               "PASS" if event.get("kind") == "question" else "FAIL", "" if event.get("kind") == "question"
               else json.dumps(event)[:300])
 
-    ok, err = send(env, out, "--command", "continue")
-    check("L5", agent, "send.py --command continue is delivered", "PASS" if ok else "FAIL", err[-300:])
+    ok, err = send(env, out, "--event", "resume")
+    check("L5", agent, "send.py --event resume is delivered", "PASS" if ok else "FAIL", err[-300:])
     if ok:
         wait(env, out)
 

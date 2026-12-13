@@ -89,7 +89,7 @@ class StartTest(unittest.TestCase):
         out, brief = self.start("a")
         wt = os.path.join(self.repo, ".worktrees", "a")
         self.assertEqual((out["mode"], out["home"], out["branch"], out["status"]), ("worktree", wt, "b-a", "working"))
-        cfg = agents.load_config(os.path.join(self.data, "herdr-parallel-worktree", "config.json"))
+        cfg = {"agents": {"claude": {"args": ["--permission-mode", "auto"], "model": "opus", "effort": "medium"}}}
         line = f"[a] Task a. Read the brief at {brief} and follow it."
         start = self.calls("agent", "start")
         self.assertEqual(len(start), 1)
@@ -108,6 +108,67 @@ class StartTest(unittest.TestCase):
                          ("claude", "opus", "medium", "worktree", wt, out["pane"]))
         with open(brief) as f:
             self.assertIn(f"- Worktree: `{wt}` (branch `b-a`)", f.read())
+
+    def test_pre_start_runs_in_the_new_worktree_before_the_agent(self):
+        self.config({"events": {"pre-start": [{"name": "deps", "run": "grep -q agent ../../../fake/calls.jsonl "
+                                                                     "|| pwd > deps.txt"}]}})
+        out, _ = self.start("p")
+        with open(os.path.join(out["home"], "deps.txt")) as f:
+            self.assertEqual(f.read().strip(), out["home"])
+        self.assertEqual(out["steps"]["pre-start"], [{"name": "deps", "kind": "run", "result": "ok"}])
+
+    def test_failing_pre_start_starts_no_agent(self):
+        self.config({"events": {"pre-start": [{"name": "deps", "run": "exit 4"}]}})
+        _, _ = self.start("f", expect=1)
+        self.assertEqual(self.calls("agent", "start"), [])
+        self.assertEqual(self.runs("f"), [])
+        self.assertTrue(os.path.isdir(os.path.join(self.repo, ".worktrees", "f")))
+
+    def test_post_start_steps_run_before_the_task(self):
+        self.config({"events": {"post-start": [{"prompt": "/superpowers:test-driven-development"},
+                                               {"run": "touch ran"}]}})
+        out, brief = self.start("t", env={"FAKE_HERDR_SESSION_START": "s1", "FAKE_HERDR_TURN_END": "ok"})
+        self.assertEqual(self.calls("agent", "start")[0][-1], "/superpowers:test-driven-development")
+        self.assertTrue(os.path.exists(os.path.join(out["home"], "ran")))
+        self.assertEqual(self.calls("agent", "prompt"),
+                         [["agent", "prompt", "t", f"[t] Task t. Read the brief at {brief} and follow it."]])
+        self.assertEqual(([st["result"] for st in out["steps"]["post-start"]], out["task_sent"]), (["ok", "ok"], True))
+
+    def test_failing_post_start_keeps_the_worker_and_holds_the_task(self):
+        self.config({"events": {"post-start": [{"name": "check", "run": "exit 2"}]}})
+        out, brief = self.start("h", expect=4, env={"FAKE_HERDR_SESSION_START": "s1", "FAKE_HERDR_TURN_END": "Ok."})
+        self.assertEqual((out["failed_step"]["name"], out["task_sent"]), ("check", False))
+        self.assertIn("[h] Your task comes in a later message", self.calls("agent", "start")[0][-1])
+        # the answer to that line was waited for and kept from the orchestrator
+        self.assertEqual(os.listdir(os.path.join(self.data, "herdr-parallel-worktree", "events")), ["seen"])
+        self.assertEqual(self.calls("agent", "prompt"), [])
+        self.assertEqual(out["task_line"], f"[h] Task h. Read the brief at {brief} and follow it.")
+        self.assertEqual(len(self.runs("h")), 1)
+
+    def test_a_tab_beside_a_worker_fires_no_start_events(self):
+        # a dir worker inside the repository, on its branch: its steps see that branch
+        work = os.path.join(self.repo, "work")
+        os.makedirs(work)
+        self.config({"events": {"pre-start": [{"run": "echo \"$HERDR_PW_BRANCH\" >> fired"}]}})
+        self.start("d", "--dir", work, worktree=False)
+        self.start("d", "--replace", worktree=False)
+        with open(os.path.join(work, "fired")) as f:
+            self.assertEqual(f.read().splitlines(), ["main"])
+
+    def test_a_dialog_at_start_holds_the_post_start_steps(self):
+        self.config({"events": {"post-start": [{"prompt": "/tdd"}, {"run": "touch ran"}]}})
+        out, _ = self.start("g", expect=2, env={"FAKE_HERDR_AGENT_START": "blocked"})
+        self.assertEqual([st["result"] for st in out["steps"]["post-start"]], ["sent with the start", "not run"])
+        self.assertEqual((out["task_sent"], self.calls("agent", "prompt")), (False, []))
+        self.assertFalse(os.path.exists(os.path.join(out["home"], "ran")))
+
+    def test_first_worker_in_a_repository_gets_the_notice_once(self):
+        first, _ = self.start("n1")
+        repo_config = first["notice_config"]
+        with open(repo_config) as f:
+            self.assertEqual(json.load(f), {"initialized": True})
+        second, _ = self.start("n2")
+        self.assertNotIn("notice_config", second)
 
     def test_claude_gets_settings_with_report_hooks(self):
         out, _ = self.start("s", env={"FAKE_HERDR_SESSION_START": "sess-1"})
@@ -338,7 +399,7 @@ class StartTest(unittest.TestCase):
             self.assertIn(f"- Worktree: `{impl['home']}` (branch `b-p-impl`)", f.read())
 
     def test_tab_modes_follow_the_runs_record(self):
-        # a run moved by runs.py relocate (deliver.md, resume.md): the new tab goes where the worker now is, and a
+        # a run moved by runs.py relocate (deliver.md, reopen.md): the new tab goes where the worker now is, and a
         # tab id that no longer carries the worker's label is never closed
         old, _ = self.start("p-impl")
         subprocess.run([sys.executable, RUNS, "relocate", "--root", self.repo, "--name", "p-impl", "--workspace",

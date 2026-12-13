@@ -1,10 +1,11 @@
-"""The skill's own text stays in step with its code: the config check (agents.py) and SKILL.md's table name exactly
-the keys of references/config.schema.json, SKILL.md points to the dispatch guide and names both ways a dispatching skill is
-loaded (the `Skill` tool and a `/name` prompt), brief-filling.md documents the finalize-brief.py options that
-write a brief's Environment and On completion sections, every `runs.py`, `start.py`, `send.py` and `agents.py` call in
-the docs uses real subcommands and options, cleanup.md explains every `work.state` that `runs.py scan` can report, an
-agent started by hand takes its arguments from `agents.py argv`, and SKILL.md and cleanup.md name the repository by
-its main checkout while a new worker starts from the checkout the session works in.
+"""The skill's own text stays in step with its code: the config layers (config.py) and SKILL.md's tables name
+exactly the keys and events of references/config.schema.json, SKILL.md points to the dispatch guide and names both
+ways a dispatching skill is loaded (the `Skill` tool and a `/name` prompt), brief-filling.md documents the
+finalize-brief.py options that write a brief's Environment and On completion sections, every `runs.py`, `start.py`,
+`send.py`, `agents.py` and `config.py` call in the docs uses real subcommands and options, cleanup.md explains every
+`work.state` that `runs.py scan` can report and runs pre-cleanup before removing, an agent started by hand takes its
+arguments from `agents.py argv`, and SKILL.md and cleanup.md name the repository by its main checkout while a new
+worker starts from the checkout the session works in.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
 import glob
@@ -19,13 +20,14 @@ SKILL_MD = os.path.join(SKILL_DIR, "SKILL.md")
 SCHEMA = os.path.join(SKILL_DIR, "references", "config.schema.json")
 BRIEF_FILLING = os.path.join(SKILL_DIR, "references", "brief-filling.md")
 REFS = os.path.join(SKILL_DIR, "references")
-RESUME = os.path.join(REFS, "resume.md")
+REOPEN = os.path.join(REFS, "reopen.md")
 DELIVER = os.path.join(REFS, "deliver.md")
 PLACE = os.path.join(SKILL_DIR, "scripts", "place.py")
 RUNS = os.path.join(SKILL_DIR, "scripts", "runs.py")
 START_PY = os.path.join(SKILL_DIR, "scripts", "start.py")
 SEND_PY = os.path.join(SKILL_DIR, "scripts", "send.py")
 AGENTS_PY = os.path.join(SKILL_DIR, "scripts", "agents.py")
+CONFIG_PY = os.path.join(SKILL_DIR, "scripts", "config.py")
 WAIT_PY = os.path.join(SKILL_DIR, "scripts", "wait.py")
 MANAGE_PY = os.path.join(SKILL_DIR, "scripts", "hooks", "manage.py")
 DISPATCH = os.path.join(REFS, "dispatch.md")
@@ -42,7 +44,7 @@ START_CALL = re.compile(r'start\.py"?([^\n`)|;&]*)')
 SEND_CALL = re.compile(r'send\.py"?([^\n`)|;&]*)')
 WAIT_CALL = re.compile(r'wait\.py"?([^\n`)|;&]*)')
 AGENT_HOOKS_CALL = re.compile(r'manage\.py"? agent-hooks\b([^\n`)|;&]*)')
-AGENTS_CALL = re.compile(r'agents\.py"?\s+([a-z][a-z-]*)\b([^\n`)|;&]*)')
+AGENTS_CALL = re.compile(r'(agents\.py|config\.py)"?\s+([a-z][a-z-]*)\b([^\n`)|;&]*)')
 ARG_VALUE = re.compile(r"--arg=\S+")   # --arg=--yolo: the value is the agent's option, not the script's
 
 
@@ -88,17 +90,20 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("herdr pane send-keys", never)
 
     def test_config_keys_match_the_schema(self):
-        # SKILL.md's config check is agents.py check-config: the keys it accepts are the schema's
+        # SKILL.md's config check is config.py show: the keys its layers accept are the schema's
         sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-        import agents
-        self.assertIn('agents.py" check-config', section(read(SKILL_MD), "Configuration"))
-        self.assertEqual(set(agents.TOP_KEYS), schema_keys())
-        self.assertEqual(set(agents.AGENTS), set(json.loads(read(SCHEMA))["properties"]["agents"]["properties"]))
+        import config
+        self.assertIn('config.py" show', section(read(SKILL_MD), "Configuration"))
+        self.assertEqual({k for keys in config.LAYER_KEYS.values() for k in keys}, schema_keys())
+        props = json.loads(read(SCHEMA))["properties"]
+        self.assertEqual(set(config.AGENTS), set(props["agents"]["properties"]))
+        self.assertEqual(set(config.EVENTS), set(props["events"]["properties"]))
 
-    def test_config_table_lists_every_key(self):
-        rows = set(re.findall(r"^\| `(\w+)` \|", section(read(SKILL_MD), "Configuration"), re.M))
-        hooks_md = read(HOOKS_MD)
-        self.assertEqual(rows | {k for k in schema_keys() if f"`{k}`" in hooks_md}, schema_keys())
+    def test_config_tables_list_every_key_and_event(self):
+        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
+        import config
+        rows = set(re.findall(r"^\| `([\w-]+)` \|", section(read(SKILL_MD), "Configuration"), re.M))
+        self.assertEqual(rows, schema_keys() | set(config.EVENTS))
 
     def test_skill_points_to_the_guide(self):
         self.assertTrue("references/dispatch.md" in read(SKILL_MD), "SKILL.md does not point to references/dispatch.md")
@@ -119,7 +124,7 @@ class SkillTextTest(unittest.TestCase):
                         self.assertNotIn(name, text, path)
 
     def test_docs_place_workers_with_place_py(self):
-        for path in (SKILL_MD, *(os.path.join(REFS, f) for f in ("resume.md", "deliver.md", "dispatch.md"))):
+        for path in (SKILL_MD, *(os.path.join(REFS, f) for f in ("reopen.md", "deliver.md", "dispatch.md"))):
             with self.subTest(doc=os.path.basename(path)):
                 self.assertIn("scripts/place.py", read(path))
 
@@ -145,7 +150,7 @@ class SkillTextTest(unittest.TestCase):
 
     def test_runs_py_records_placement(self):
         # start.py records a new worker with its placement (StartTest)
-        for path, cmd in ((RESUME, "mark-open"), (RESUME, "relocate"), (DELIVER, "relocate")):
+        for path, cmd in ((REOPEN, "mark-open"), (REOPEN, "relocate"), (DELIVER, "relocate")):
             # lines that run the command (they pass --name), not prose that mentions it
             lines = [l for l in read(path).splitlines() if re.search(r'runs\.py"? ' + cmd + r"\b.*--name", l)]
             with self.subTest(doc=os.path.basename(path), cmd=cmd):
@@ -169,7 +174,8 @@ class SkillTextTest(unittest.TestCase):
         # every call of the scripts in SKILL.md and references/ uses options the script's parser accepts
         offered = {"start.py": set(OPTION.findall(help_text(START_PY))) | {"--arg"},
                    "send.py": set(OPTION.findall(help_text(SEND_PY)))}
-        agent_subs = {s: set(OPTION.findall(help_text(AGENTS_PY, s))) for s in ("check-config", "argv")}
+        agent_subs = {"agents.py argv": set(OPTION.findall(help_text(AGENTS_PY, "argv"))),
+                      "config.py show": set(OPTION.findall(help_text(CONFIG_PY, "show")))}
         used = {}
         for path in doc_paths():
             doc, text = os.path.basename(path), read(path)
@@ -180,16 +186,17 @@ class SkillTextTest(unittest.TestCase):
                         used.setdefault(script, set()).add(doc)
                     with self.subTest(doc=doc, call=f"{script}{rest}"):
                         self.assertEqual(opts - offered[script], set())
-            for sub, rest in AGENTS_CALL.findall(text):
-                used.setdefault(f"agents.py {sub}", set()).add(doc)
-                with self.subTest(doc=doc, call=f"agents.py {sub}{rest}"):
-                    self.assertIn(sub, agent_subs)
-                    self.assertEqual(set(OPTION.findall(rest)) - agent_subs[sub], set())
+            for script, sub, rest in AGENTS_CALL.findall(text):
+                call = f"{script} {sub}"
+                used.setdefault(call, set()).add(doc)
+                with self.subTest(doc=doc, call=f"{call}{rest}"):
+                    self.assertIn(call, agent_subs)
+                    self.assertEqual(set(OPTION.findall(rest)) - agent_subs[call], set())
         self.assertIn("SKILL.md", used.get("start.py", ()))
         self.assertIn("SKILL.md", used.get("send.py", ()))
         self.assertIn("deliver.md", used.get("send.py", ()))
-        self.assertIn("SKILL.md", used.get("agents.py check-config", ()))
-        self.assertIn("resume.md", used.get("agents.py argv", ()))
+        self.assertIn("SKILL.md", used.get("config.py show", ()))
+        self.assertIn("reopen.md", used.get("agents.py argv", ()))
 
     def test_wait_and_agent_hooks_calls_in_docs_exist(self):
         offered = {"wait.py": set(OPTION.findall(help_text(WAIT_PY))),
@@ -253,6 +260,20 @@ class SkillTextTest(unittest.TestCase):
                 for line in (l for l in text.splitlines() if l.lstrip().startswith("herdr agent start ")):
                     self.assertIn('"${ARGV[@]}"', line)
                     self.assertIn('agents.py" argv', text)
+
+    def test_cleanup_runs_pre_cleanup_before_removing(self):
+        # a failing pre-cleanup step keeps the worktree: the event comes before remove_command
+        text = read(CLEANUP)
+        self.assertLess(text.index("--event pre-cleanup"), text.index("<remove_command from scan>"))
+
+    def test_reopen_runs_pre_start_in_a_recreated_worktree_only(self):
+        # pre-start runs once the worktree is back and before the agent starts; never post-start
+        text = read(REOPEN)
+        recreate = section(text, "2. Recreate")
+        self.assertIn("--event pre-start", recreate)
+        self.assertEqual(text.count("--event pre-start"), recreate.count("--event pre-start"))
+        self.assertLess(text.index("--event pre-start"), text.index('agents.py" argv'))
+        self.assertNotIn("post-start", text.replace("never fires `post-start`", ""))
 
     def test_cleanup_scans_the_current_repository_or_all(self):
         scans = [rest for sub, rest in RUNS_CALL.findall(read(CLEANUP)) if sub == "scan"]
