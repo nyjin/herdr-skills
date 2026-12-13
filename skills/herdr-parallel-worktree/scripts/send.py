@@ -37,11 +37,11 @@ class Failed(Exception):
     pass
 
 
-def herdr(*args):
-    """(result, error_code)."""
+def herdr(*args, timeout=60):
+    """(result, error_code); a herdr that does not answer within `timeout` seconds is herdr_unavailable."""
     try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True)
-    except OSError:
+        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
         return None, "herdr_unavailable"
     out = p.stdout.strip() or p.stderr.strip()
     try:
@@ -146,7 +146,7 @@ def main(argv=None):
             return refuse(out, "blocked", a.name)
         if status == "working":
             herdr("agent", "wait", a.name, "--until", "idle", "--until", "done", "--until", "blocked",
-                  "--timeout", str(a.wait_ms))
+                  "--timeout", str(a.wait_ms), timeout=a.wait_ms / 1000 + 30)
         prompt = dialogs.open_dialog(screen(pane)) if pane else None
         if prompt:
             return refuse(out, "dialog", a.name, prompt)
