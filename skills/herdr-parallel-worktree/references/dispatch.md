@@ -72,7 +72,7 @@ Shell variables do not survive between Bash calls: set `BRIEFS` again in each ca
 
 ## 5. The one direct hop
 
-Fix → re-review is the only step a tab hands to another tab itself. Every other step comes back to you (section 6). A hop sent to a tab that is working joins its current turn (measured): the tab takes the request into the turn it is in, with one reply covering both, not as a turn of its own. So a reviewer that is still working on an earlier review reads the request file only at that turn's end, and its verdict for the request comes with that turn's reply.
+Fix → re-review is the only step a tab hands to another tab itself. Every other step comes back to you (section 6). A hop sent to a tab that is working joins its current turn: the tab takes the request into the turn it is in, with one reply covering both, not as a turn of its own. So a reviewer that is still working on an earlier review reads the request file only at that turn's end, and its verdict for the request comes with that turn's reply.
 
 When a review finds issues, send the fix to `<plan>-impl` as a follow-up (`deliver.md` steps 2, 4 and 5): the other skill's fix prompt, or the verdict file to fix, with the spec path and the test command. Write the text below to `$BRIEFS/<plan>/then-<n>.md` with the Write tool, and finalize the follow-up with it. The file must not contain `#` or `##` heading lines: `finalize-brief.py` replaces sections by heading, so a heading inside `--then` duplicates on a rerun.
 
