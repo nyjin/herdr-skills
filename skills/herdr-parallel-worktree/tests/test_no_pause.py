@@ -1,7 +1,7 @@
 """Once this skill is in use, workers start without a question; what the user should know comes in the report after
-they start (user decision 2026-10-13). Live runs showed the old wording ("get the user's confirmation once", a
-step-0 confirmation question) made the main session stop with "shall I start the workers?". These checks pin the
-skill text so the pause does not creep back in.
+they start (the user's decision). Wording that asks for confirmation ("get the user's confirmation once", a step-0
+confirmation question) makes the main session stop with "shall I start the workers?". These checks pin the skill
+text so the pause does not creep back in.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
 import os

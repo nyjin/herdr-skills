@@ -33,7 +33,7 @@ def pop(key):
     return v
 if args[:3] == ["plugin", "log", "list"]:
     logs = plan["late_logs"] if plan.get("split") and "late_logs" in plan else pop("logs")
-    if logs == "unsupported":   # an older herdr without plugin logs: clap rejects the subcommand
+    if logs == "unsupported":   # a herdr without plugin logs: clap rejects the subcommand
         print("error: unrecognized subcommand 'plugin'", file=sys.stderr); sys.exit(2)
     if logs == "error":
         print(json.dumps({"error": {"code": "server_unavailable"}}), file=sys.stderr); sys.exit(1)
@@ -209,7 +209,7 @@ class WorkerPaneTest(unittest.TestCase):
         self.assertEqual(sum(c[:2] == ["pane", "process-info"] for c in self.calls()), 5)
 
     def test_a_prompt_hook_in_the_shells_group_is_not_idle(self):
-        # measured: `mise` from the prompt hook shares the shell's group, and herdr then answers agent_pane_busy
+        # `mise` from the prompt hook shares the shell's group, and herdr then answers agent_pane_busy
         rc, out, err = self.run_script([[]], ("hook", "hook", True, True))
         self.assertEqual(rc, 0, err)
         self.assertTrue(out["shell_ready"])

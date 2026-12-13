@@ -726,7 +726,7 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(sorted(r["name"] for r in self.registry()), sorted(f"p{i}" for i in range(8)))
 
     def test_mark_cleaned_removes_only_the_trust_it_added(self):
-        # decision 15: cleanup takes out the agy trust start.py added, and nothing the user trusted
+        # cleanup takes out the agy trust start.py added, and nothing the user trusted
         a, b = os.path.join(self.tmp, "a"), os.path.join(self.tmp, "b")
         with open(self.agy, "w") as f:
             json.dump({"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x", a, b]}, f)

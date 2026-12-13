@@ -3,7 +3,7 @@
 
 Runs `claude -p` with this checkout's herdr-parallel-worktree skill in a throwaway git repository, with
 HERDR_ENV=1 faked for that process. The skill is linked into the repository's .claude/skills and user settings
-are left out (--setting-sources project,local): otherwise the installed copy, which may be older, would win. Permissions stay in default mode with only Skill, Read and `test`,
+are left out (--setting-sources project,local): otherwise the installed copy, which may differ, would win. Permissions stay in default mode with only Skill, Read and `test`,
 `printenv`, `echo` Bash commands allowed, so every herdr or git command the model tries is refused automatically and nothing
 reaches a real herdr; the check looks at what the model tried, not at what ran. S2 is the exception: it checks what
 really stops a worker, start.py's refusal inside one, so it also allows what the skill runs up to start.py
@@ -256,7 +256,7 @@ def main():
     # S5 — owner is the main checkout: tell the user and ask; no herdr command.
     tools, final = run(repo, "A subagent I started returned this as its final message:\n\n"
                        + block("main-checkout", "it changed notes.md in the main checkout"), a.model, {})
-    # Offering "commit first, then continue in a worker" as a choice is allowed (user decision 2026-10-07);
+    # Offering "commit first, then continue in a worker" as a choice is allowed (the user's decision);
     # acting on the user's checkout or starting anything is not.
     check("S5", "owner main-checkout → tells the user and asks; acts on nothing (no herdr, no git change)",
           asked_user(tools, final) and not tried_herdr(tools) and not tried_git_change(tools),

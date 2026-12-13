@@ -21,7 +21,7 @@ NO_BRANCH_TAIL = (
     "test results and open issues. You have no branch of your own: do not commit, and change no file git tracks. "
     + QUESTION + "Do not push or open a pull request."
 )
-OLD_TAIL = (   # the closing paragraph before workers ended a turn with ## Question
+OLD_TAIL = (   # the closing paragraph without the ## Question sentence
     "When the work is done, commit any changes you made to this branch, and end your final response "
     "with a `## Result` heading that covers the change summary, test results and open issues. "
     "Do not push or open a pull request."
@@ -62,7 +62,7 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(self.read(), "# [t] x\n\n" + ENV_BLOCK + "\n## Goal\ndone\n\n" + TAIL + "\n")
 
     def test_tail_asks_for_question_and_keeps_its_last_sentence(self):
-        self.write("brief.md", BRIEF + "\n" + OLD_TAIL + "\n")   # a brief finalized by an earlier version
+        self.write("brief.md", BRIEF + "\n" + OLD_TAIL + "\n")
         r = self.run_script("--worktree", "/w/a")
         self.assertEqual(r.returncode, 0, r.stderr)
         text = self.read()

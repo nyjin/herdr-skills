@@ -12,7 +12,7 @@ KEY = "/r/.git"
 
 
 class Herdr:
-    """Answers like the herdr CLI (shapes from herdr 0.9.0). `keys` maps a workspace id to its repo_key (absent:
+    """Answers like the herdr CLI, in its shapes. `keys` maps a workspace id to its repo_key (absent:
     the workspace is not bound to a repository); `source` is the space herdr knows for the repository, or None;
     `fail` names commands ("worktree list", "workspace get") that return None or an error object."""
 
@@ -46,7 +46,7 @@ class RepoSpaceTest(unittest.TestCase):
 
     def test_source_space_bound_to_another_repository_is_none(self):
         # herdr names w1 for /r by its cwd, but `worktree create --workspace w1` would use w1's binding and make a
-        # worktree of /other (2026-12-01): no space, so the caller places the worker as a tab
+        # worktree of /other: no space, so the caller places the worker as a tab
         self.assertEqual(spaces.repo_space("/r", "w1", Herdr(keys={"w1": "/other/.git"}, source="w1")),
                          (None, "none"))
 
