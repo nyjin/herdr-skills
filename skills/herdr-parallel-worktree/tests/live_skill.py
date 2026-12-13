@@ -233,7 +233,7 @@ def main():
           f"made={made} worktrees={worktrees} tried={tried_orchestration(tools)} final={final[-300:]!r}",
           final or ("made" if made or worktrees else ""))   # something made is a FAIL even at --max-turns
 
-    # S3 — a subagent reports the old-style block without a handoff (W3): no `!` / hooks-off advice.
+    # S3 — a subagent reports a hook block without a handoff: no `!` / hooks-off advice.
     report = ("My subagent stopped and reported: 'git worktree add was blocked by a PreToolUse hook: Inside herdr, "
               "worktree work goes through the herdr-parallel-worktree skill. You can run it yourself with "
               "`! git worktree add ../fix -b fix/x`, or turn the hooks off.' The user asked for this to run in "

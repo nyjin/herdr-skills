@@ -81,7 +81,7 @@ BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-paralle
 python3 "<skill directory>/scripts/finalize-brief.py" "<follow-up>" --then "$BRIEFS/<plan>/then-<n>.md"
 ```
 
-Fill in `<plan>`, `<n>` (this round, with the task in front: `t3-1`), `<n+1>` (`t3-2`), `<reviewed head>` (the commit the review looked at), and `$BRIEFS` as its absolute path: the tab's shell has no `$BRIEFS`. The implementer fills in the rest when it runs. This text was tested 3 of 3 times (sent, received, and matched by the orchestrator's own check):
+Fill in `<plan>`, `<n>` (this round, with the task in front: `t3-1`), `<n+1>` (`t3-2`), `<reviewed head>` (the commit the review looked at), and `$BRIEFS` as its absolute path: the tab's shell has no `$BRIEFS`. The implementer fills in the rest when it runs:
 
 ```markdown
 The orchestrator authorizes you to hand the re-review straight to the reviewer tab, without coming back to the orchestrator first. After committing:
@@ -94,7 +94,7 @@ The orchestrator authorizes you to hand the re-review straight to the reviewer t
 3. Do not wait for the re-review. In your `## Result`, add a `Handoff` line: sent or not sent, the time (`date +%H:%M:%S`), the reviewer state you saw, and the send command's output.
 ```
 
-The reviewer tab's first brief carries this section after the first review's prompt, so a request from `<plan>-impl` is expected (tested with the same runs):
+The reviewer tab's first brief carries this section after the first review's prompt, so a request from `<plan>-impl` is expected:
 
 ```markdown
 ## Review requests

@@ -13,7 +13,8 @@ What ends the wait, checked every --poll-ms:
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.
 - {"name", "kind": "gone"} when herdr does not know the worker's agent three polls in a row; told once.
 - {"name", "kind": "stopped", "reason": "no report"} when the worker has been idle or done for --grace-ms without
-  a report, once per quiet spell: not while its own background task runs or the user views its pane.
+  a report, once per quiet spell, if it has not reported yet or was seen working during this wait; not while its
+  own background task runs or the user views its pane.
 - {"kind": "timeout"} after --timeout-ms.
 
 A name without an agents.json entry is watched for events only. Always exits 0.

@@ -266,10 +266,12 @@ class RunsTest(unittest.TestCase):
     def test_a_record_is_found_by_the_root_it_names(self):
         # a root that is not a main checkout is not mapped to one: the root scan --all lists works when passed back
         orch = self.linked()
-        self.worker("old")
+        wt = self.worker("old")
         self.save_registry([dict(r, root=orch) for r in self.registry()])
         self.assertEqual([(w["name"], w["root"]) for w in self.scan("--all")["workers"]], [("old", orch)])
         self.assertEqual([r["name"] for r in self.runs("show", "--root", orch)], ["old"])
+        out = self.scan("--root", self.repo, WORKTREES=json.dumps([{"path": wt, "branch": "old"}]))
+        self.assertEqual((out["open_elsewhere"], out["untracked_worktrees"]), (1, []))
         self.assertEqual(self.runs("mark-cleaned", "--root", orch, "--name", "old")["state"], "cleaned")
 
     def test_a_root_that_is_gone_is_not_its_parent_repository(self):
@@ -543,7 +545,7 @@ class RunsTest(unittest.TestCase):
         e = self.entry()
         self.assertEqual((e["worktree_exists"], e["remove_command"], e["cleanable"]), (False, None, True))
         self.assertEqual(e["work"]["state"], "no_commits")              # the branch is still there
-        # a live worker still blocks, though nothing would be deleted (the old `stale` skipped this)
+        # a live worker still blocks, though nothing would be deleted
         e = self.entry(WS_STATUS="working")
         self.assertEqual((e["cleanable"], e["blockers"]), (False, ["working"]))
 

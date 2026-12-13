@@ -33,7 +33,7 @@ class AgentsTest(unittest.TestCase):
 
     def test_claude_never_gets_add_dir(self):
         # claude asks whether to trust a folder named by --add-dir that it has never trusted, and herdr shows that
-        # dialog as `idle` ; in auto mode it reads the brief without --add-dir anyway.
+        # dialog as `idle`; in auto mode it reads the brief without --add-dir anyway.
         # An --arg the orchestrator passes still goes through.
         self.assertNotIn("add_dir", agents.agent_argv.__code__.co_varnames)
         for config in ({}, {"agents": {"claude": {"args": ["--dangerously-skip-permissions"]}}}):

@@ -96,8 +96,7 @@ def settle(since, timeout_ms, quiet_ms, poll_ms):
 
 
 def idle_shell(info):
-    # owning the foreground is not enough: prompt hooks (mise, direnv) run in the shell's group, and herdr refuses
-    # `agent start` while one runs
+    # prompt hooks (mise, direnv) run in the shell's group, and herdr refuses `agent start` while one runs
     shell = info.get("shell_pid")
     procs = [p.get("pid") for p in info.get("foreground_processes") or []]
     return bool(shell) and info.get("foreground_process_group_id") == shell and set(procs) <= {shell}

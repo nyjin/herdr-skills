@@ -163,8 +163,8 @@ class CreationTest(unittest.TestCase):
 
 
 class DetachedCheckoutTest(unittest.TestCase):
-    """The main session's `git worktree add` that makes no branch is a checkout for reading (the saju session
-    counted tests at an old commit this way) and passes. Anything that checks out or creates a branch is work
+    """The main session's `git worktree add` that makes no branch is a checkout for reading (counting tests at
+    another commit, for example) and passes. Anything that checks out or creates a branch is work
     in a worktree, and is denied. Subagents and workers get the same split."""
 
     def decide(self, command, sub=False, env=MAIN_ENV):
@@ -586,8 +586,8 @@ class EntryPointTest(unittest.TestCase):
         payload = _json.dumps(event("EnterWorktree", name="beta"))
         self.assertEqual(self.run_route("pre-tool-use", payload, {"HERDR_ENV": "1"}, self.data), "")
 
-    def test_old_agent_registration_gets_nothing(self):
-        # an install registered before the handoff note was removed still sends Agent/Task to post-tool-use
+    def test_agent_registration_gets_nothing(self):
+        # a registration for Agent/Task sends them to post-tool-use; they get no note
         e = event("Agent", hook="PostToolUse", prompt="x")
         e["tool_response"] = {"status": "completed", "handbackReport": {"text": "HERDR-HANDOFF\nowner: none"}}
         self.assertEqual(self.run_route("post-tool-use", _json.dumps(e), {"HERDR_ENV": "1"}, self.data), "")

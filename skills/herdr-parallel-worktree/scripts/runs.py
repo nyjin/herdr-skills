@@ -13,6 +13,8 @@ Usage:
   runs.py mark-cleaned --root ROOT --name N
                                           also untrusts the worktree in agy when start.py trusted it
   runs.py mark-open --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
+                                          (mark-open, relocate: exit 1 when neither --placement nor the
+                                          record gives a placement)
   runs.py relocate --root ROOT --name N --workspace W --pane P [--placement workspace|tab] [--agent A]
                    [--model M] [--effort E]
                                           an open run in a new place (start.py --replace)
@@ -118,15 +120,19 @@ def norm_root(root):
 
 
 def named(given):
-    """The recorded roots `--root given` names: its main checkout, and `given` itself, so a root `scan --all` lists
-    works when passed back."""
-    return {norm_root(given), given, os.path.realpath(given)}
+    """The recorded roots `--root given` names, the closest first: `given` itself (so a root `scan --all` lists works
+    when passed back), then its main checkout."""
+    return [given, os.path.realpath(given), norm_root(given)]
 
 
 def find(runs, roots, name, state=None):
-    hits = [r for r in runs
-            if r.get("name") == name and (state is None or r.get("state") == state) and r.get("root") in roots]
-    return hits[-1] if hits else None
+    """The latest record of `name` under the first of `roots` that has one."""
+    for root in roots:
+        hits = [r for r in runs
+                if r.get("name") == name and (state is None or r.get("state") == state) and r.get("root") == root]
+        if hits:
+            return hits[-1]
+    return None
 
 
 SCANNED = ("name", "root", "branch", "base", "worktree", "workspace", "pane", "placement")
@@ -157,9 +163,9 @@ def in_scope(unreadable, roots, every):
     return [u for u in unreadable if every or u["root"] in roots or not u["root"]]
 
 
-def recorded_worktrees(unreadable):
-    """The resolved worktrees of unreadable records: recorded, so never listed as untracked."""
-    return {os.path.realpath(u["worktree"]) for u in unreadable if u["worktree"]}
+def recorded_worktrees(*records):
+    """The resolved worktrees of open records, readable or not: never listed as untracked."""
+    return {os.path.realpath(r["worktree"]) for rs in records for r in rs if r.get("worktree")}
 
 
 def placement_of(r, given):
@@ -329,8 +335,7 @@ def last_activity(r, work):
     return r.get("created_at")
 
 
-# What a tool makes again (dependencies, bytecode, caches), counted apart from what only the worker made. Build
-# outputs are not here: their names are generic and their content may be costly to make again.
+# Rebuilt by tools, so counted apart; build outputs are not here: generic names, and costly to make again.
 CACHES = {".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
           ".nox", ".cache", ".gradle", ".next", ".turbo", ".parcel-cache", ".eggs", ".DS_Store"}
 CACHE_SUFFIXES = (".pyc", ".pyo", ".egg-info")
@@ -497,14 +502,13 @@ def cmd_scan(a):
         roots = [norm_root(a.root)]
     out = {"workers": [], "open_elsewhere": sum(r["root"] not in roots for r in runs), "untracked_worktrees": [],
            "unreadable": in_scope(unreadable, roots, a.all)}
+    tracked = recorded_worktrees(runs, unreadable)
     for root in roots:
         if a.fetch and os.path.isdir(root):
             git(root, "fetch", "--quiet", "--all", "--prune")
-        tracked = recorded_worktrees(unreadable)
         for r in runs:
             if r["root"] != root:
                 continue
-            tracked.add(os.path.realpath(r["worktree"]))
             facts, blockers = classify(r)
             work = work_state(r)
             out["workers"].append({
@@ -583,7 +587,7 @@ def main():
         s.add_argument(f"--{k}", required=True)
     s.add_argument("--placement", choices=PLACEMENTS, required=True)   # place.py's output; no default to fall back on
     s.add_argument("--brief")
-    s.add_argument("--summary")   # the one-line task summary of SKILL.md step 3 (the brief's title)
+    s.add_argument("--summary")   # the one-line task summary of SKILL.md step 3
     s.add_argument("--agent"); s.add_argument("--model"); s.add_argument("--effort")   # what start.py started
     s.add_argument("--agy-trusted", action="store_true")   # start.py added the worktree to agy's trusted workspaces
     s = sub.add_parser("scan")
