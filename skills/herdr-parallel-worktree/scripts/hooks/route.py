@@ -357,7 +357,9 @@ def write_target(event, env, probe, runs, main_of):
     if not home:
         return None                              # the session's own directory is unknown: fail open
     home_top, writer_common = os.path.realpath(home[2]), os.path.realpath(home[1])
-    writer_main = home_top if home[0] == home[1] else main_of(cwd)
+
+    def writer_main():   # git calls from a linked worktree: only once a deny or an owner lookup needs it
+        return home_top if home[0] == home[1] else main_of(cwd)
     path = os.path.normpath(os.path.join(cwd, os.path.expanduser(target)))
     rp = os.path.realpath(path)
     if runs is None:
@@ -367,15 +369,16 @@ def write_target(event, env, probe, runs, main_of):
         if mine and mine["name"] != env[WORKER_VAR] \
                 and not any(r["name"] == env[WORKER_VAR] and r["worktree"] == mine["worktree"] for r in runs):
             own = ("worker", mine["name"], mine["worktree"])
-            return deny(deny_not_yours(own, who == "worker", repo_of(own, runs, writer_main)))
+            return deny(deny_not_yours(own, who == "worker", repo_of(own, runs, writer_main())))
     inner = owners.run_owning(rp, runs)
     if owners.inside(rp, home_top) and not owners.nested_root(rp, home_top) \
             and not (inner and inner["worktree"] != home_top and owners.inside(inner["worktree"], home_top)):
         return None                              # home itself, not a worktree nested inside it: no git call
-    own = owners.owner_of(path, runs, probe, writer_common, writer_main)
+    main = writer_main()
+    own = owners.owner_of(path, runs, probe, writer_common, main)
     if own is None or os.path.realpath(own[2]) == home_top or (who == "sub" and own[0] == "main-checkout"):
         return None                              # out of scope, home, or the main session's home
-    return deny(deny_not_yours(own, who == "worker", repo_of(own, runs, writer_main)))
+    return deny(deny_not_yours(own, who == "worker", repo_of(own, runs, main)))
 
 
 def repo_of(own, runs, writer_main):
