@@ -174,6 +174,7 @@ def check_worker(name, tab, state, grace_ms):
 
 
 def worker_event(name, state, grace_ms):
+    """The event the worker's result file or herdr's view of it gives, else None."""
     tab = tabs.get(name) or {}
     event = result_file_event(name, tab) if hooks_dead(tab) else None
     if event or not tab:   # a worker never started (yet): only its events count
@@ -182,8 +183,12 @@ def worker_event(name, state, grace_ms):
 
 
 def poll(names, state, grace_ms):
-    workers = (worker_event(name, state, grace_ms) for name in names)
-    return take_event(names) or next((event for event in workers if event), None)
+    event = take_event(names)
+    for name in names:
+        if event:
+            return event
+        event = worker_event(name, state, grace_ms)
+    return event
 
 
 def main(argv=None):

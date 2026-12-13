@@ -463,7 +463,7 @@ def herdr_blockers(facts, tab):
     return blockers
 
 
-def judged(r, facts):
+def judged_ids(r, facts):
     """The tab or pane ids whose agents the worker's own checks already judged."""
     if facts["placement"] == "tab":
         return {c["tab"] for c in facts["companions"]} | ({facts["tab"]} if facts["tab_open"] else set())
@@ -483,7 +483,7 @@ def herdr_view(r, facts):
     if err:
         return blockers + [f"herdr could not be queried ({err})"], err
     # any agent in the worktree that the checks above did not judge blocks too
-    return blockers + agents_in(r["worktree"], judged(r, facts), agents), None
+    return blockers + agents_in(r["worktree"], judged_ids(r, facts), agents), None
 
 
 def git_blockers(wt):
