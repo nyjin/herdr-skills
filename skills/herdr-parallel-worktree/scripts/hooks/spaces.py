@@ -1,14 +1,11 @@
-"""Which herdr space a worktree of a repository belongs under. The one place this rule lives: scripts/place.py asks
-here for every worker.
+"""Which herdr space a worktree of a repository belongs under; place.py asks here for every worker.
 
-A space counts only when `herdr worktree create --workspace <it>` (or `worktree open`) would make the worktree in
-this repository. herdr takes the repository from the space's binding (`workspace get`: `worktree`) and refuses a
-space bound to a linked worktree; only for an unbound space does it go by the space's cwd.
-
-1. The session's own space, when it is bound to the repository, or unbound and the space herdr knows for it.
-2. Otherwise the space herdr knows for the repository (`herdr worktree list` reports it as the source checkout's
-   `source_workspace_id`), unless it is bound to another repository: herdr also names a space by its cwd alone.
-3. Otherwise none: the caller must not let herdr make a new top-level space for it.
+A space counts only when `herdr worktree create --workspace <it>` would make the worktree in this repository:
+herdr takes the repository from the space's binding and refuses a space bound to a linked worktree; an unbound
+space goes by its cwd.
+1. The session's own space, when bound to the repository, or unbound and the space herdr knows for it.
+2. Else the space herdr knows for the repository (`worktree list`: source_workspace_id), unless bound elsewhere.
+3. Else none: the caller must not let herdr make a new top-level space.
 """
 import os
 
@@ -28,12 +25,8 @@ def _counts(info, key, named):
 
 
 def repo_space(root, current, herdr):
-    """Return (workspace id or None, why); why is "current", "repo-space", "none" or "herdr-error".
-
-    root: the repository's checkout. current: this session's workspace id ($HERDR_WORKSPACE_ID) or None.
-    herdr: callable(list of arguments) -> herdr's parsed JSON, or None when herdr could not be run.
-    A failed herdr call is "herdr-error", never "none": the caller must not mistake an outage for an empty sidebar.
-    """
+    """(workspace id or None, why: "current", "repo-space", "none" or "herdr-error"); `herdr(args)` returns parsed
+    JSON or None. A failed call is "herdr-error", never "none": an outage is not an empty sidebar."""
     listed = _result(herdr(["worktree", "list", "--cwd", root]))
     if listed is None:
         return None, "herdr-error"

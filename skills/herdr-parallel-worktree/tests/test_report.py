@@ -106,7 +106,7 @@ class ReportTest(unittest.TestCase):
         self.assertFalse(tabs.get("w")["background"])
 
     def test_background_turn_with_a_result_reports_it(self):
-        # a worker that leaves a server running and ends with ## Result would never wake itself (review I1)
+        # a worker that leaves a server running and ends with ## Result would never wake itself
         self.worker()
         self.report("claude", "stop", fixture("claude-stop-background.json", last_assistant_message="## Result\nok"))
         self.assertEqual([e["kind"] for e in self.events()], ["done"])

@@ -2,33 +2,21 @@
 """Turn-end reports of herdr workers: each agent's hook turns the end of a worker's turn into an event file.
 
 Usage (from a hook; one hook input on stdin):
-  report.py --agent claude|codex|agy session-start   the start marker: the first session to start while start.py
-                                                      waits for it is the worker's own (tabs.take_marker)
+  report.py --agent claude|codex|agy session-start   take the start marker (tabs.take_marker)
   report.py --agent claude|codex|agy stop            a turn ended: write its reply and an event
-  report.py --agent claude stop-failure              claude's StopFailure (an API error ended the turn): `stopped`
-  report.py --agent claude ask                       PreToolUse on AskUserQuestion: deny it; questions go to the
-                                                      orchestrator under a `## Question` heading
+  report.py --agent claude stop-failure              an API error ended the turn: a `stopped` event
+  report.py --agent claude ask                       deny AskUserQuestion: questions go under `## Question`
 
-It acts only for a worker's own agent: HERDR_PW_WORKER names a tab in DATA_DIR/agents.json (tabs.py) whose `agent`
-is --agent and, once the start marker recorded the worker's session, whose `session` is the input's (`session_id`,
-or agy's `conversationId`). A codex or agy run started inside a worker inherits HERDR_PW_WORKER but is another
-agent, or another session: it reports nothing (design doc, sections 5.8 and 6).
-
-The reply is claude's and codex's `last_assistant_message`, or the `content` of the last PLANNER_RESPONSE line of
-agy's `transcriptPath`. A claude turn that ends without a heading while one of its own background tasks runs
-reports nothing: the worker wakes itself when the task ends, and a later turn end reports. A turn that ends with
-`## Result` or `## Question` reports, whatever still runs (a server it left running never wakes it). The quiet
-turn sets `background` on the tab, so wait.py
-does not take the quiet pane for a stop meanwhile. A reply with a line `## Result` is `done`, a line `## Question`
-is `question` (the later of the two wins), anything else `stopped`.
+Only for the worker's own agent and session: HERDR_PW_WORKER names an agents.json entry whose `agent` is --agent
+and whose `session`, once the marker set it, is the input's. A claude turn that ends without a heading while its
+own background task runs reports nothing and marks the tab `background`.
 
 Each event writes DATA_DIR/results/<name>-<UTC time>.md (the reply) and DATA_DIR/events/<name>-<same>.json:
-{name, agent, kind, time, result, excerpt (the first 300 characters of the section, or of the reply when
-stopped), session, context_tokens, reason}. context_tokens: claude's last assistant usage in transcript_path
-(input + cache read + cache creation), agy's last transcript line (input_tokens + cache_read_tokens), codex None.
+{name, agent, kind (done: a `## Result` line, question: `## Question`, the later one winning; else stopped), time,
+result, excerpt (300 characters), session, context_tokens (claude and agy transcripts; codex null), reason}.
 
-Always exits 0, and prints only what the agent needs: `{}` for codex's Stop (codex requires JSON there), the deny
-for `ask`, nothing otherwise. Errors give no output: a broken hook must never stop a worker.
+Always exits 0. Prints `{}` for codex's Stop (codex requires JSON there), the deny for `ask`, nothing otherwise;
+an error prints nothing, so a broken hook never stops a worker.
 """
 import json
 import os

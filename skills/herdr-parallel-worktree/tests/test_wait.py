@@ -127,15 +127,15 @@ class WaitTest(unittest.TestCase):
         self.assertEqual(self.wait("a")["kind"], "done")
 
     def test_quiet_while_focused_does_not_wake(self):
-        # the user is working in the worker's tab: its quiet turn is theirs (review M4)
+        # the user is working in the worker's tab: its quiet turn is theirs
         self.assertEqual(self.wait("a", timeout=500, grace=100, FAKE_HERDR_FOCUSED="1"), {"kind": "timeout"})
 
     def test_an_event_another_wait_took_is_skipped(self):
         import wait
-        self.assertFalse(wait.mark_seen(os.path.join(self.events, "gone-1.json")))   # review M5
+        self.assertFalse(wait.mark_seen(os.path.join(self.events, "gone-1.json")))   # another wait took it
 
     def test_events_before_the_tab_started_are_stale(self):
-        # a reused name (--replace, or a cleaned worker's name): its earlier events are not this tab's (review M6)
+        # a reused name (--replace, or a cleaned worker's name): events from before the tab are not this tab's
         old = self.event("a", "20261212-010000-000001")
         past = time.time() - 3600
         os.utime(old, (past, past))

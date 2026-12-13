@@ -5,21 +5,16 @@ Usage:
   sessions.py --name N      the worker named N (herdr agent get N; else its record in agents.json or runs.json)
   sessions.py --dir PATH    every agent herdr lists working in PATH; with none, every store's session for PATH
 
-Prints a JSON list, one entry per agent judged. A busy agent (herdr says working or blocked) is
-{name, agent, status, dir}, and no store is read. Otherwise (idle, done, or no herdr agent: its tab is closed or it
-was cleaned up) the entry is {name, agent, status (herdr's, or null), dir, session: null | {id, source,
-updated_at}, resume: the command that resumes it | null}. The session is herdr's agent_session when herdr reports
-one (source "herdr"), else the newest one for the directory in the agent's store (source "store"):
-
+Prints a JSON list, one entry per agent judged. A working or blocked agent is {name, agent, status, dir}.
+Otherwise the entry adds session (null | {id, source: "herdr" | "store", updated_at}) and resume (the command that
+resumes it, or null). The session is herdr's when it reports one, else the newest for the directory in the store:
   claude  $CLAUDE_CONFIG_DIR (else ~/.claude)/projects/<dir, every character outside [A-Za-z0-9] as "-">/<id>.jsonl
-  codex   $CODEX_HOME (else ~/.codex)/sessions/**/rollout-*.jsonl whose first line's session_meta cwd is the dir
+  codex   $CODEX_HOME (else ~/.codex)/sessions/**/rollout-*.jsonl whose session_meta cwd is the dir
   agy     ~/.gemini/antigravity-cli/conversations/<id>.db whose trajectory_metadata_blob holds the dir
 
-The directory is herdr's cwd, else the record's (agents.json home, else the latest runs.json worktree); the agent
-is herdr's, else the record's, else every store is read. A name neither herdr nor a record knows gives [].
-Names are not unique across repositories: when the entry's dir is not the worktree you mean, use --dir. Known limit: when another session ran later in the same
-directory (a tab sharing the worktree, or one the user opened), the store's newest session is that one.
-It never writes a file. Exit 0 when it ran, found or not; 1 on bad arguments.
+An unknown agent reads every store. A name nothing knows gives []. Names are not unique across repositories: when
+the entry's dir is not the worktree you mean, use --dir. A later session in the same directory is the store's
+newest. It writes nothing. Exits 0 when it ran, found or not; 1 on bad arguments.
 """
 import argparse
 import datetime
@@ -29,18 +24,18 @@ import json
 import os
 import re
 import sqlite3
-import subprocess
+import sys
 import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import herdr_cli  # noqa: E402
+import tabs  # noqa: E402
 
 RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "agy": "agy --conversation {}"}
 
 
 def herdr(*args):
-    try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=30)
-        return json.loads(p.stdout or p.stderr).get("result") or {}
-    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
-        return {}
+    return herdr_cli.call(*args, timeout=30)[0] or {}
 
 
 real = functools.lru_cache(maxsize=None)(os.path.realpath)
@@ -65,12 +60,10 @@ def read_json(path, default):
 
 def record(name):
     """(dir, agent) from this skill's records: agents.json's entry, else the latest runs.json entry of that name."""
-    base = os.environ.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
-    data = os.path.join(base, "herdr-parallel-worktree")
-    tabs = read_json(os.path.join(data, "agents.json"), {})
-    tab = tabs.get(name) if isinstance(tabs, dict) else None
+    entries = read_json(tabs.registry_path(), {})   # read_json, not tabs.get: an unreadable file is no record
+    tab = entries.get(name) if isinstance(entries, dict) else None
     tab = tab if isinstance(tab, dict) else {}
-    runs = read_json(os.path.join(data, "runs.json"), [])
+    runs = read_json(os.path.join(tabs.data_dir(), "runs.json"), [])
     runs = [r for r in runs if isinstance(r, dict) and r.get("name") == name] if isinstance(runs, list) else []
     run = runs[-1] if runs else {}
     return tab.get("home") or run.get("worktree"), tab.get("agent") or run.get("agent")
@@ -100,8 +93,7 @@ def codex_store(d):
 
 
 def agy_store(d):
-    """The newest conversation whose metadata holds the directory: agy records its workspace there from the first
-    turn (history.jsonl lists typed inputs only, so it misses the instruction start.py passes with -i)."""
+    """The newest conversation whose metadata holds the directory (history.jsonl misses the -i instruction)."""
     folder = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "conversations")
     wants = [re.compile(re.escape(x.encode()) + rb"(?![A-Za-z0-9._~/-])") for x in {d, real(d)}]
     for path in sorted(glob.glob(os.path.join(folder, "*.db")), key=os.path.getmtime, reverse=True):
@@ -147,7 +139,7 @@ def main():
     try:
         a = p.parse_args()
     except SystemExit as e:   # argparse exits 2 on bad arguments; this script's contract is 1
-        raise SystemExit(1 if e.code else 0)
+        raise SystemExit(1 if e.code else 0) from e
     if a.dir is not None:
         a.dir = os.path.abspath(a.dir)
     if a.name is not None:

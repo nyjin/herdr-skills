@@ -33,7 +33,7 @@ class AgentsTest(unittest.TestCase):
 
     def test_claude_never_gets_add_dir(self):
         # claude asks whether to trust a folder named by --add-dir that it has never trusted, and herdr shows that
-        # dialog as `idle` (live check C4, 2026-12-12); in auto mode it reads the brief without --add-dir anyway.
+        # dialog as `idle`; in auto mode it reads the brief without --add-dir anyway.
         # An --arg the orchestrator passes still goes through.
         self.assertNotIn("add_dir", agents.agent_argv.__code__.co_varnames)
         for config in ({}, {"agents": {"claude": {"args": ["--dangerously-skip-permissions"]}}}):
@@ -44,7 +44,7 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(agents.agent_argv("claude", cfg, "L", args=["--add-dir=/x"]), ["--add-dir=/x", "--", "L"])
 
     def test_removed_keys_are_errors_naming_the_key(self):
-        # workerArgs and dispatchSkills were removed in v2.0.0 (design doc decision 19): the user deletes the key
+        # keys the config does not have, such as these, are errors that name the key for the user to delete
         for key in ("workerArgs", "dispatchSkills"):
             with self.subTest(key=key):
                 with self.assertRaisesRegex(agents.ConfigError, f"unknown key {key}"):
@@ -66,7 +66,7 @@ class AgentsTest(unittest.TestCase):
                          ["--dangerously-skip-permissions", "--model", "fable", "--effort", "xhigh", "--", "L"])
 
     def test_resumed_worker_gets_report_hooks_and_a_fresh_marker(self):
-        # resume.md builds the command with `agents.py argv --worker N --pane P` (review I2)
+        # resume.md builds the command with `agents.py argv --worker N --pane P`
         env = dict(os.environ, HERDR_SKILLS_DATA_HOME=self.tmp)
         data = os.path.join(self.tmp, "herdr-parallel-worktree")
         os.makedirs(data)

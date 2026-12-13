@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure the routing hooks' cost per call (spec §6, §12.4; plan Task 4 L2c). Usage (repo root):
+"""Measure the routing hooks' cost per call. Usage (repo root):
 python3 skills/herdr-parallel-worktree/tests/hook_cost.py
 
 Runs the commands manage.py registers through `sh -c`, as Claude Code does, against a scratch

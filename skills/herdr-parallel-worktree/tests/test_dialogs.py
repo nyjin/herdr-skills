@@ -1,5 +1,5 @@
 """Tests for scripts/dialogs.py: the dialogs an agent opens on its screen and ordinary idle screens, recorded
-2026-12-07..12 in tests/fixtures/screens/. Run from the repo root:
+in tests/fixtures/screens/. Run from the repo root:
 python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
 import os

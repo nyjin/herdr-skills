@@ -208,7 +208,7 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("hooks.md", used.get("agent-hooks", ()))
 
     def test_results_come_from_reports_not_screens(self):
-        # wait.py replaces `herdr agent wait` and screen reading for results (design doc, 5.9)
+        # wait.py, not `herdr agent wait` or reading the screen, brings the results
         for path in (SKILL_MD, DISPATCH, DELIVER):
             with self.subTest(doc=os.path.basename(path)):
                 self.assertNotIn("herdr agent wait", read(path))

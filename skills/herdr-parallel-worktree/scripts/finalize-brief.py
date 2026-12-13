@@ -4,21 +4,10 @@
 Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--workdir PATH]
                          [--outside PATH REASON]... [--then FILE] [--agent claude|codex|agy] [--result-path PATH]
 
-1. Strip HTML comments (guidance) outside code blocks.
-2. Fail on leftover placeholders ({{...}}), [NEEDS CLARIFICATION ...] markers, or sections with no content.
-3. Remove any existing closing paragraph and append it exactly once at the end. A brief whose Environment names a
-   working directory (--workdir: a worker without a worktree) gets the closing paragraph that says not to commit.
-4. With --role, --worktree, --branch, --workdir or --outside, write (or replace) the "## Environment" section right
-   after the title. With --then, write (or replace) the "## On completion" section from that file, just before the
-   closing paragraph.
-5. With --agent agy, write (or replace) the "## Worker role" section after the Environment section: the worker role
-   (route.py's role_worker, for the name in the title "# [<name>] ...") and the HERDR-HANDOFF block format. agy's
-   SessionStart hook cannot add context, as claude's and codex's do. Another --agent removes that section.
-6. With --result-path, write (or replace) the line "Also write your `## Result` or `## Question` section, as it
-   stands, to PATH." just before the closing paragraph: for a worker whose report hooks are not live.
-Without an option, a rerun keeps what an earlier run wrote for it.
-
-On success, rewrite the file and print its path. On failure, leave the file untouched, print the reasons to stderr, and exit 1.
+Strips HTML comments outside code blocks, fails on {{...}} placeholders, [NEEDS CLARIFICATION markers and empty
+sections, writes the sections its options give (references/brief-filling.md), and ends the brief with the
+closing paragraph once (the no-commit one for --workdir). On success it rewrites the file and prints its path; on
+failure it leaves the file untouched, prints the reasons to stderr and exits 1.
 """
 import argparse
 import os
@@ -33,13 +22,13 @@ TAIL = (
     "with a `## Result` heading that covers the change summary, test results and open issues. "
     + QUESTION + LAST
 )
-# For a worker without a worktree (--workdir). Its last sentence is TAIL's.
 NO_BRANCH_TAIL = (
     "When the work is done, end your final response with a `## Result` heading that covers what you did, "
     "test results and open issues. You have no branch of your own: do not commit, and change no file git tracks. "
     + QUESTION + LAST
 )
-TAILS = (TAIL, NO_BRANCH_TAIL, TAIL.replace(QUESTION, ""), NO_BRANCH_TAIL.replace(QUESTION, ""))   # + earlier ones
+# every closing paragraph a rerun replaces, those without QUESTION included
+TAILS = (TAIL, NO_BRANCH_TAIL, TAIL.replace(QUESTION, ""), NO_BRANCH_TAIL.replace(QUESTION, ""))
 RESULT_LINE = "Also write your `## Result` or `## Question` section, as it stands, to "
 ROLE = "## Worker role"
 TITLE = re.compile(r"^# \[([^\]]+)\]")

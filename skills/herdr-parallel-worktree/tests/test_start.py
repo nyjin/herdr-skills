@@ -141,7 +141,7 @@ class StartTest(unittest.TestCase):
             self.assertIn(line, f.read())
 
     def test_dialog_with_codex_hooks_puts_the_result_line_in_the_brief(self):
-        # codex asks for folder trust once per repository; its hooks may not be trusted yet either (review M3)
+        # codex asks for folder trust once per repository; its hooks may not be trusted yet either
         subprocess.run([sys.executable, os.path.join(SCRIPTS, "hooks", "manage.py"), "agent-hooks", "on", "--agent",
                         "codex", "--skill-dir", os.path.dirname(SCRIPTS)], env=self.env, check=True,
                        capture_output=True)
@@ -198,7 +198,7 @@ class StartTest(unittest.TestCase):
         self.assertIn("q", self.registry())
 
     def test_start_reports_a_dialog_on_an_idle_pane(self):
-        # herdr reported claude's --add-dir trust question as `idle` (live check C4): the screen decides
+        # herdr may report claude's --add-dir trust question as `idle`: the screen decides
         screen = os.path.join(HERE, "fixtures", "screens", "claude-add-dir-trust.txt")
         out, _ = self.start("y", expect=2, env={"FAKE_HERDR_AGENT_START": "idle", "FAKE_HERDR_SCREEN": screen})
         self.assertEqual(out["status"], "idle")
@@ -289,7 +289,7 @@ class StartTest(unittest.TestCase):
         out, brief = self.start("g", "--agent", "agy")
         wt = os.path.join(self.repo, ".worktrees", "g")
         with open(brief) as f:
-            self.assertIn("## Worker role", f.read())   # agy's SessionStart adds no context (spec 5.6)
+            self.assertIn("## Worker role", f.read())   # agy's SessionStart adds no context
         self.assertTrue(out["agy_trusted"])
         with open(self.agy) as f:
             self.assertEqual(json.load(f), {"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x", wt]})
@@ -349,6 +349,19 @@ class StartTest(unittest.TestCase):
         self.assertEqual(self.runs("p-impl")[0]["workspace"], "wNEW")
         rev, _ = self.start("p-rev", "--tab-of", "p-impl", worktree=False)
         self.assertEqual(rev["workspace"], "wNEW")
+
+    def test_a_run_without_placement_is_reported_not_guessed(self):
+        self.start("p-impl")
+        path = os.path.join(self.data, "herdr-parallel-worktree", "runs.json")
+        with open(path) as f:
+            runs = json.load(f)
+        del runs[0]["placement"]
+        with open(path, "w") as f:
+            json.dump(runs, f)
+        r = subprocess.run([sys.executable, START, "--name", "p-rev", "--summary", "s", "--brief", self.brief("p-rev"),
+                            "--tab-of", "p-impl"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("the runs.json record of p-impl has no placement", r.stderr)
 
     def test_replace_opens_new_then_closes_old(self):
         old, _ = self.start("p-impl")

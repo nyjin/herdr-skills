@@ -72,7 +72,7 @@ Shell variables do not survive between Bash calls: set `BRIEFS` again in each ca
 
 ## 5. The one direct hop
 
-Fix → re-review is the only step a tab hands to another tab itself. Every other step comes back to you (section 6). A hop sent to a tab that is working joins its current turn (measured): the tab takes the request into the turn it is in, with one reply covering both, not as a turn of its own. So a reviewer that is still working on an earlier review reads the request file only at that turn's end, and its verdict for the request comes with that turn's reply.
+Fix → re-review is the only step a tab hands to another tab itself. Every other step comes back to you (section 6). A hop sent to a tab that is working joins its current turn: the tab takes the request into the turn it is in, with one reply covering both, not as a turn of its own. So a reviewer that is still working on an earlier review reads the request file only at that turn's end, and its verdict for the request comes with that turn's reply.
 
 When a review finds issues, send the fix to `<plan>-impl` as a follow-up (`deliver.md` steps 2, 4 and 5): the other skill's fix prompt, or the verdict file to fix, with the spec path and the test command. Write the text below to `$BRIEFS/<plan>/then-<n>.md` with the Write tool, and finalize the follow-up with it. The file must not contain `#` or `##` heading lines: `finalize-brief.py` replaces sections by heading, so a heading inside `--then` duplicates on a rerun.
 
@@ -81,7 +81,7 @@ BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-paralle
 python3 "<skill directory>/scripts/finalize-brief.py" "<follow-up>" --then "$BRIEFS/<plan>/then-<n>.md"
 ```
 
-Fill in `<plan>`, `<n>` (this round, with the task in front: `t3-1`), `<n+1>` (`t3-2`), `<reviewed head>` (the commit the review looked at), and `$BRIEFS` as its absolute path: the tab's shell has no `$BRIEFS`. The implementer fills in the rest when it runs. This text was tested 3 of 3 times (sent, received, and matched by the orchestrator's own check):
+Fill in `<plan>`, `<n>` (this round, with the task in front: `t3-1`), `<n+1>` (`t3-2`), `<reviewed head>` (the commit the review looked at), and `$BRIEFS` as its absolute path: the tab's shell has no `$BRIEFS`. The implementer fills in the rest when it runs:
 
 ```markdown
 The orchestrator authorizes you to hand the re-review straight to the reviewer tab, without coming back to the orchestrator first. After committing:
@@ -94,7 +94,7 @@ The orchestrator authorizes you to hand the re-review straight to the reviewer t
 3. Do not wait for the re-review. In your `## Result`, add a `Handoff` line: sent or not sent, the time (`date +%H:%M:%S`), the reviewer state you saw, and the send command's output.
 ```
 
-The reviewer tab's first brief carries this section after the first review's prompt, so a request from `<plan>-impl` is expected (tested with the same runs):
+The reviewer tab's first brief carries this section after the first review's prompt, so a request from `<plan>-impl` is expected:
 
 ```markdown
 ## Review requests
@@ -119,4 +119,4 @@ In Claude Code, run it with the Bash tool's `run_in_background`: you are notifie
 - After a fix that hands over the re-review, read the implementer's `Handoff` line. Sent: wait for `<plan>-rev` the same way and read the verdict. Not sent: send the re-review yourself, as a follow-up to `<plan>-rev` pointing to the request file (`deliver.md` steps 4 and 5).
 - `approval`, `stopped`, `gone` or `timeout`: as in SKILL.md step 4. Never answer a tab's dialog with your own choice.
 - You decide every next step and count the fix rounds: the other skill's limits are yours to apply, and the tabs do not count them. Record each outcome in the other skill's ledger.
-- Never send anything to the orchestrator's pane (yours), and never tell a tab to: herdr submits the line together with whatever the user has half-typed there (tested).
+- Never send anything to the orchestrator's pane (yours), and never tell a tab to: herdr submits the line together with whatever the user has half-typed there.

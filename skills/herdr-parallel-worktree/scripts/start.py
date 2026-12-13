@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start a worker of any agent (claude, codex, agy) in a tab of its own, in one call.
+"""Start a worker of any agent (claude, codex, agy) in a tab of its own, in one call (SKILL.md steps 1-3).
 
 Usage:
   start.py --name N --summary S --brief FILE [--agent A] [--model M] [--effort E] [--arg=X]...
@@ -9,62 +9,22 @@ Usage:
            | --dir DIR | --tab-of WORKER | --replace )
 
 Modes:
-  --root ...   a new worker with a worktree (SKILL.md steps 1-3), recorded in runs.json for cleanup and resume.
-               ROOT is the checkout the worker starts from (the session's checkout, or the main checkout):
-               --base resolves there (HEAD is its HEAD) and --from-branch defaults to its branch, or the base
-               commit on a detached HEAD. A relative --path resolves against the repository's main checkout.
-               --label names a workspace herdr makes for the worktree (default N; a dispatch plan's <plan> for
-               <plan>-impl).
-  --dir DIR    a worker without a worktree, working in DIR (outside git or ignored by it); not in runs.json.
-  --tab-of W   another tab in recorded worker W's workspace and worktree (a dispatch plan's <plan>-rev): no
-               placement, no first-tab reuse, not in runs.json.
-  --tab-of and --replace find the worker's place in runs.json when it is an open run there, else in agents.json.
-  --replace    a fresh tab in place of the recorded tab named N (a fresh <plan>-impl), in the same workspace and
-               worktree: the new tab first, then the old one closed (so the workspace never loses its last tab and
-               the agent name is free), then the agent started and `runs.py relocate` when N is in runs.json.
-
-Inside a worker (HERDR_PW_WORKER set) it refuses at once, exit 1: workers do not start workers.
-
-What it does, in order. Every check that can fail runs before anything is made: the config, the name, the brief
-(finalized once on a copy), and a name an open run already holds.
-1. Place the worker: `place.py worktree` (or `place.py where --dir`).
-2. Finalize the brief with the worktree and branch (or --workdir DIR), --role, --outside, --then and the agent (an
-   agy brief gets the worker role); delete --draft.
-3. For an agy worker in a worktree just made: add the worktree to agy's trusted workspaces when it is not there
-   yet (scripts/agy_trust.py), so agy does not ask; runs.py mark-cleaned takes exactly that entry out again.
-4. Give it a tab of its own with HERDR_PW_WORKER=N (`worker-pane.py`; the new workspace's first tab only in
-   worktree mode), print the brief there with `cat` and wait for its last line, so the user sees the task above
-   the agent's start screen.
-5. Attach the report hooks (scripts/hooks/report.py): claude gets DATA_DIR/settings/N.json through --settings
-   (SessionStart, Stop, StopFailure, and PreToolUse on AskUserQuestion); codex and agy have them when
-   `manage.py agent-hooks` registered them, and otherwise the brief asks the worker to write its `## Result` or
-   `## Question` section to DATA_DIR/results/N.md itself. Record the tab (tabs.py) with marker_until = the start +
-   20 s, so the worker's SessionStart hook can take the start marker.
-   `herdr agent start N --kind A --pane P --timeout 20000 -- <agents.py agent_argv>`, the first line being
-   "[N] S. Read the brief at FILE and follow it." (newlines and tabs as spaces). On `timeout` read the pane's
-   status and name the agent (a failed rename is a failure: send.py and the hooks find the worker by name);
-   retry `agent_pane_busy` up to three times, a second apart. Then read the visible screen for a dialog.
-6. Wait up to 15 s (HERDR_PW_MARKER_MS) for the start marker. When none arrives (hooks registered but not
-   trusted, or skipped), close the marker window, finalize the brief with --result-path and send the worker that
-   line (send.py): its reports come through the result file. With a dialog open, the marker window stays open for
-   10 minutes instead, and a codex or agy brief gets the --result-path line (the worker reads it after the dialog).
-7. Record it: `runs.py add` (worktree mode). On a failure the tab registry entry is taken back.
+  --root ...   a new worker in a new worktree, recorded in runs.json. --base resolves in ROOT, the checkout the worker
+               starts from; --from-branch defaults to ROOT's branch; a relative --path resolves against the main
+               checkout; --label names the workspace herdr makes (default N).
+  --dir DIR    a worker without a worktree, working in DIR.
+  --tab-of W   another tab in recorded worker W's workspace and worktree.
+  --replace    a fresh tab in place of the recorded tab N; the old tab closes once the new one exists.
 
 Exit codes:
   0  started. One JSON object on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab,
      pane, home, branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status,
-     agy_trusted, recorded, hooks_live (true: the reports and guards are live; false: they are not, and the
-     worker writes its section to result_path itself; null: a dialog holds the start), result_path, and
-     result_line_sent when start.py had to send the result-path line.
-  2  a dialog is open on the worker's screen (herdr `blocked` or `agent_not_ready`, or a dialog scripts/dialogs.py
-     recognizes on the visible screen whatever herdr's status, since herdr may report a dialog as `idle`): the
-     same object plus "dialog", the visible screen (40 lines). Nothing was answered. The worker is recorded: it
-     exists, and once the user handles the dialog it carries on with its first line. Do not run start.py again for it.
-  1  failure (a usage error too), the reason on stderr; nothing is recorded. When it fails after the worktree or
-     tab was made, the message names what is left; an agy trust entry it added is taken out again, also when
-     start.py is interrupted (SIGINT, SIGTERM).
-
-HERDR_PW_QUIET_MS shortens worker-pane.py's wait for plugins (tests only).
+     agy_trusted, recorded, hooks_live (true: reports live; false: the worker writes result_path itself; null: a
+     dialog holds the start), result_path, and result_line_sent when start.py sent the result-path line.
+  2  a dialog is open on the worker's screen: the same object plus "dialog" (the visible screen). Nothing was
+     answered; the worker is recorded and goes on once the user answers it. Do not start it again.
+  1  failure (a usage error, or a call inside a worker: workers do not start workers), the reason on stderr.
+     Nothing is recorded; the message names what was left in place.
 """
 import argparse
 import json
@@ -83,6 +43,7 @@ sys.path.insert(0, HERE)
 import agents  # noqa: E402
 import agy_trust  # noqa: E402
 import dialogs  # noqa: E402
+import herdr_cli  # noqa: E402
 import tabs  # noqa: E402
 
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -111,36 +72,7 @@ def run(cmd, env=None):
 
 
 def herdr(*args):
-    """(result, error_code): herdr's result on success, else None and its error code ("herdr_unavailable" when it
-    could not be run or answered no JSON)."""
-    try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return None, "herdr_unavailable"
-    out = p.stdout.strip() or p.stderr.strip()
-    try:
-        data = json.loads(out) if out else {}
-    except ValueError:
-        return None, "herdr_unavailable"
-    if isinstance(data, dict) and data.get("error"):
-        return None, (data["error"] or {}).get("code") or "herdr_error"
-    if p.returncode != 0 or not isinstance(data, dict) or "result" not in data:
-        return None, "herdr_unavailable"
-    return data["result"], None
-
-
-def pane_text(pane, source, lines):
-    """What the pane shows: `herdr pane read` prints plain text, not JSON."""
-    try:
-        p = subprocess.run(["herdr", "pane", "read", pane, "--source", source, "--lines", str(lines)],
-                           capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return p.stdout.rstrip() if p.returncode == 0 else ""
-
-
-def screen(pane, lines=40):
-    return pane_text(pane, "visible", lines)
+    return herdr_cli.call(*args, timeout=120)
 
 
 def git(cwd, *args):
@@ -163,8 +95,7 @@ def finalize(brief, a, home, branch=None, workdir=False):
 
 
 def hooks_registered(agent):
-    """Whether the agent's report hooks are registered: claude gets them through --settings; codex and agy through
-    `manage.py agent-hooks`."""
+    """claude gets its report hooks through --settings; codex and agy only once `manage.py agent-hooks` ran."""
     if agent == "claude":
         return True
     rc, out, _ = run([sys.executable, os.path.join(HERE, "hooks", "manage.py"), "agent-hooks", "status",
@@ -176,8 +107,7 @@ def hooks_registered(agent):
 
 
 def wait_for_marker(name):
-    """Whether the worker's SessionStart hook took the start marker within HERDR_PW_MARKER_MS (default 15 s) from
-    now; the marker window stays open at least that long."""
+    """Whether the worker's SessionStart hook took the start marker within HERDR_PW_MARKER_MS (default 15 s)."""
     deadline = now_ms() + int(os.environ.get("HERDR_PW_MARKER_MS") or MARKER_MS)
     entry = tabs.get(name) or {}
     if (entry.get("marker_until") or 0) < deadline:
@@ -190,20 +120,29 @@ def wait_for_marker(name):
         time.sleep(0.2)
 
 
+def run_place(name, root):
+    """The place of `name`'s open run in runs.json, as agents.json fields, or None; Failed names a field it lacks."""
+    rc, out, _ = run([sys.executable, script("runs.py"), "show", "--root", root, "--name", name])
+    runs = [r for r in json.loads(out or "[]") if r.get("state") == "open"] if rc == 0 else []
+    if not runs:
+        return None
+    r = runs[-1]
+    lacks = [k for k in ("pane", "placement", "worktree", "workspace") if not r.get(k)]
+    if lacks:
+        raise Failed(f"the runs.json record of {name} has no {', '.join(lacks)}")
+    return {"pane": r["pane"], "placement": r["placement"], "home": r["worktree"], "tab": None,
+            "workspace": r["workspace"] if r["placement"] != "tab" else None}
+
+
 def recorded_tab(name):
-    """The tab registry's entry for `name`, with its place taken from runs.json when the worker is an open run
-    there: runs.py relocate and mark-open (deliver.md, resume.md) move a worker without touching agents.json."""
+    """The agents.json entry for `name`, its place from runs.json when it is an open run there (relocate and
+    mark-open move a run without touching agents.json)."""
     entry = tabs.get(name)
     if not entry:
         raise Failed(f"no tab named {name} is recorded in {tabs.registry_path()}")
     entry = dict(entry)
     if entry.get("mode") == "worktree" and entry.get("root"):
-        rc, out, _ = run([sys.executable, script("runs.py"), "show", "--root", entry["root"], "--name", name])
-        open_runs = [r for r in json.loads(out or "[]") if r.get("state") == "open"] if rc == 0 else []
-        if open_runs:
-            r = open_runs[-1]
-            entry.update(pane=r["pane"], placement=r.get("placement") or entry.get("placement"), home=r["worktree"],
-                         workspace=r["workspace"] if r.get("placement") != "tab" else None, tab=None)
+        entry.update(run_place(name, entry["root"]) or {})
     info, _ = herdr("pane", "get", entry.get("pane") or "")
     pane = (info or {}).get("pane") or {}
     entry["tab"] = pane.get("tab_id") or entry.get("tab")
@@ -214,8 +153,7 @@ def recorded_tab(name):
 
 
 def close_if_labelled(tab, name):
-    """Close the old tab only while it still carries the worker's label: after a herdr restart its id may name
-    another tab, which is not this skill's to close."""
+    """Close the tab only while it carries the worker's label: after a herdr restart its id may name another tab."""
     info, _ = herdr("tab", "get", tab)
     if ((info or {}).get("tab") or {}).get("label") == name:
         herdr("tab", "close", tab)
@@ -248,7 +186,7 @@ def precheck(a, cfg):
         try:
             agy_trust.readable()
         except agy_trust.AgyTrustError as e:
-            raise Failed(f"cannot trust an agy worktree: {e}")
+            raise Failed(f"cannot trust an agy worktree: {e}") from e
     rc, out, err = run([sys.executable, script("runs.py"), "root", "--path", a.root])
     if rc != 0:
         raise Failed(err)
@@ -258,8 +196,8 @@ def precheck(a, cfg):
     if rc != 0:
         raise Failed(err)
     if any(r.get("state") == "open" for r in json.loads(out or "[]")):
-        raise Failed(f"an open run named {a.name} already exists: pick another name (cleaning up the earlier "
-                     "worker is the user's pick)")
+        raise Failed(f"an open run named {a.name} already exists: pick another name (cleaning up the worker "
+                     "that holds it is the user's pick)")
 
 
 def resolve_source(a):
@@ -323,7 +261,7 @@ def open_tab(a, placed, home, reuse_root):
     pane = json.loads(out)
     if not pane.get("shell_ready"):
         raise Failed(f"the shell in the worker's tab {pane.get('tab')} did not reach its prompt; it shows:\n"
-                     + screen(pane["pane"], 20))
+                     + herdr_cli.pane_text(pane["pane"], lines=20))
     return pane
 
 
@@ -332,7 +270,7 @@ def show_brief(pane, brief):
     _, err = herdr("pane", "wait-output", pane, "--match", LAST_LINE, "--source", "recent-unwrapped",
                    "--timeout", "15000")
     if err:
-        text = pane_text(pane, "recent-unwrapped", 5)
+        text = herdr_cli.pane_text(pane, "recent-unwrapped", 5)
         if LAST_LINE not in text:   # not just a shell slow to report it
             raise Failed(f"the brief did not show in the worker's tab; it shows:\n{text}")
 
@@ -347,9 +285,10 @@ def start_agent(a, agent, pane, argv):
         if attempt < 3:
             time.sleep(1)
     else:
-        raise Failed(f"herdr kept answering agent_pane_busy; the worker's tab shows:\n{screen(pane, 20)}")
+        raise Failed("herdr kept answering agent_pane_busy; the worker's tab shows:\n"
+                     + herdr_cli.pane_text(pane, lines=20))
     if err == "timeout":
-        # the turn is still running, so herdr did not name the agent: read the pane and name it here
+        # herdr names the agent only when the turn ends: name it here
         info, _ = herdr("pane", "get", pane)
         status = ((info or {}).get("pane") or {}).get("agent_status")
         if status in RUNNING + ("blocked", "unknown"):   # unknown: an agent is there, its state not yet read
@@ -359,14 +298,14 @@ def start_agent(a, agent, pane, argv):
         if status in RUNNING + ("unknown",):
             return status, None
         if status == "blocked":
-            return status, screen(pane)
-        raise Failed(f"herdr detected no agent in the worker's tab; it shows:\n{screen(pane)}")
+            return status, herdr_cli.pane_text(pane)
+        raise Failed(f"herdr detected no agent in the worker's tab; it shows:\n{herdr_cli.pane_text(pane)}")
     if err == "agent_not_ready":
-        return err, screen(pane)
+        return err, herdr_cli.pane_text(pane)
     if err:
         raise Failed(f"herdr agent start failed: {err}")
     status = result.get("status") or result.get("agent_status") or "working"
-    return status, (screen(pane) if status == "blocked" else None)
+    return status, (herdr_cli.pane_text(pane) if status == "blocked" else None)
 
 
 def main(argv=None):
@@ -426,7 +365,7 @@ def main(argv=None):
         try:
             cfg = agents.load_config(agents.config_path())
         except agents.ConfigError as e:
-            raise Failed(f"{agents.config_path()}: {e}")
+            raise Failed(f"{agents.config_path()}: {e}") from e
         agent = a.agent or cfg["defaultAgent"]
         model = a.model or cfg["agents"][agent]["model"]
         effort = a.effort or cfg["agents"][agent]["effort"]
@@ -451,7 +390,7 @@ def main(argv=None):
             try:
                 trusted = agy_trust.add(home)
             except (agy_trust.AgyTrustError, OSError) as e:
-                raise Failed(f"cannot add {home} to agy's trusted workspaces: {e}")
+                raise Failed(f"cannot add {home} to agy's trusted workspaces: {e}") from e
             if trusted:
                 made.append(f"agy trust for {home} in {agy_trust.settings_path()}")
         pane = open_tab(a, placed, home, reuse_root=bool(a.root))
@@ -475,8 +414,8 @@ def main(argv=None):
                      "hooks_live": None if hooks else False})
         tab_recorded = True
         status, dialog = start_agent(a, agent, pane["pane"], argv_)
-        if dialog is None:   # herdr may report a dialog as idle (claude's --add-dir trust question, 2026-12-12)
-            visible = screen(pane["pane"])
+        if dialog is None:   # herdr may report a dialog as idle (claude's --add-dir trust question)
+            visible = herdr_cli.pane_text(pane["pane"])
             dialog = visible if dialogs.open_dialog(visible) else None
         line_sent = None
         if hooks and dialog is not None:   # the agent starts once the user answers: keep the marker open

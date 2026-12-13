@@ -14,7 +14,7 @@ sys.path.insert(0, HOOKS)
 import owners  # noqa: E402
 
 # A fake layout: repo R (main checkout /r, linked worktrees /w/a /w/b /w/ab), repo S (main /s, linked /x/s1).
-PROBE = {
+PROBE = {top: owners.Checkout(*info) for top, info in {
     "/r": ("/r/.git", "/r/.git", "/r"),
     "/w/a": ("/r/.git/worktrees/a", "/r/.git", "/w/a"),
     "/w/ab": ("/r/.git/worktrees/ab", "/r/.git", "/w/ab"),
@@ -22,7 +22,7 @@ PROBE = {
     "/w/b/sub": ("/r/.git/modules/sub", "/r/.git/modules/sub", "/w/b/sub"),   # a submodule inside /w/b
     "/s": ("/s/.git", "/s/.git", "/s"),
     "/x/s1": ("/s/.git/worktrees/s1", "/s/.git", "/x/s1"),
-}
+}.items()}
 
 
 def fake_probe(path):
@@ -167,10 +167,9 @@ class RealGitTest(unittest.TestCase):
         self.assertIsNone(owners.main_checkout_of(self.tmp, owners.git))
 
     def test_owner_of_with_real_probe(self):
-        import route   # noqa: E402  (route.git_probe is the real probe)
         common = self.real(os.path.join(self.repo, ".git"))
         main = self.real(self.repo)
-        own = lambda p, runs=(): owners.owner_of(p, list(runs), route.git_probe, common, main)
+        own = lambda p, runs=(): owners.owner_of(p, list(runs), owners.probe, common, main)
         self.assertEqual(own(os.path.join(self.wt, "f.py")), ("none", None, self.real(self.wt)))
         self.assertEqual(own(os.path.join(self.repo, "f.py")), ("main-checkout", None, main))
         runs = [{"name": "w", "worktree": self.real(self.wt), "state": "open"}]

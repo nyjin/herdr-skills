@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hand-run acceptance check with real claude, codex and agy workers (plan 2026-12-12, Task B8; criterion C5).
+"""Hand-run acceptance check with real claude, codex and agy workers.
 
 It starts real agents in the real herdr, so it never runs in scripts/check.sh: run it by hand from a session inside
 herdr (HERDR_ENV=1), from the orchestrator and not from a worker tab (start.py refuses inside a worker), after the

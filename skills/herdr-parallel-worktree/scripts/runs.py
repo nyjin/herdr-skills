@@ -1,49 +1,31 @@
 #!/usr/bin/env python3
-"""Registry of workers started by herdr-parallel-worktree: record, list for cleanup, resume clues.
-
-The registry is DATA_DIR/runs.json (DATA_DIR = ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree).
-herdr does not know which worktrees this skill created, so cleanup only ever considers entries recorded here.
-Which workers to clean up is the user's choice: `scan` reports every open run with where its work stands and what,
-if anything, blocks cleaning it up now (an agent herdr lists working in the worktree, recorded or not, blocks too),
-and which ignored files would go with the worktree; it never decides that a worker is finished.
-
-A repository is named by its main checkout (scripts/hooks/owners.py main_checkout_of, which the hooks use too):
-every `--root` may be any checkout of it, the main checkout or a linked worktree, and is normalized to the main
-checkout, so the runs of one repository are found from wherever the orchestrator works. A bare repository, or one
-whose main checkout git does not name, has none: `--root` there exits 1. A record written before roots were main
-checkouts may name a linked worktree: while that worktree exists, the record counts as its main checkout's run
-(read that way, never rewritten); a recorded root that no longer exists stays as it is.
+"""Registry of the worktree workers herdr-parallel-worktree started (DATA_DIR/runs.json): cleanup and resume.
 
 Usage:
-  runs.py root --path P                   the repository P belongs to: {"root": its main checkout, "checkout": the
-                                          checkout P is in (git rev-parse --show-toplevel)}
+  runs.py root --path P                   {"root": the main checkout of P's repository, "checkout": P's checkout}
   runs.py add --name N --root ROOT --branch B --base SHA --from-branch FB --worktree WT --workspace W --pane P
               --placement workspace|tab [--brief PATH] [--summary TEXT] [--agent A] [--model M] [--effort E]
-              [--agy-trusted]                 scripts/start.py records each worktree worker this way
+              [--agy-trusted]             record a worker (start.py)
   runs.py scan (--root ROOT | --all) [--fetch]
-                                          every open run of ROOT (or of every repository): where its work stands,
-                                          cleanable or what blocks it (JSON), sorted by status: done, working,
-                                          idle, then any other
+                                          {workers, open_elsewhere, untracked_worktrees, unreadable}: each open
+                                          run with its work state, ignored files and what blocks cleanup, by
+                                          status; unreadable: [{name, root, worktree, missing}], records lacking a field
   runs.py mark-cleaned --root ROOT --name N
-                                          also takes the run's worktree out of agy's trusted workspaces when
-                                          start.py added it there (agy_trusted), and nothing else
+                                          also untrusts the worktree in agy when start.py trusted it
   runs.py mark-open --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
+                                          (mark-open, relocate: exit 1 when neither --placement nor the
+                                          record gives a placement)
   runs.py relocate --root ROOT --name N --workspace W --pane P [--placement workspace|tab] [--agent A]
                    [--model M] [--effort E]
-                                          an open run reopened in a new place (with the agent, model and effort
-                                          start.py --replace started there)
-  runs.py show --root ROOT [--name N]     print runs (JSON)
+                                          an open run in a new place (start.py --replace)
+  runs.py show --root ROOT [--name N]     the records (JSON)
 
-`placement` is what scripts/place.py decided: "workspace" (the worktree has a workspace of its own, recorded as
-`workspace`) or "tab" (the worker is a tab in `workspace`, the space it runs in; herdr did not open the worktree).
-A record without it was written before 0.9.0 and is a "workspace" run. A tab worker is judged and cleaned up by
-its tab, never by the space it runs in, which is not this skill's to close; a dispatch plan's `<plan>-impl` tab
-brings its unrecorded `<plan>-rev` tab in the same worktree along (references/dispatch.md).
+--root may be any checkout of the repository; runs are kept under its main checkout (owners.main_checkout_of),
+and a repository without one (bare) exits 1. `placement`: "workspace" (the worktree's own workspace) or "tab" (a
+tab in `workspace`, judged and closed by its tab alone, with a plan's `<plan>-rev` tab).
 
-It records no session: scripts/sessions.py finds a worker's session when it is needed. A record keeps the agent
-start.py started, the worktree path and the branch; session fields an older record holds are ignored.
-
-All output is JSON on stdout; errors go to stderr with exit code 1.
+Output is JSON on stdout; errors go to stderr with exit code 1.
+DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
 import datetime
@@ -57,16 +39,13 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agy_trust  # noqa: E402
+import herdr_cli  # noqa: E402
 import owners  # noqa: E402
-
-
-def data_dir():
-    base = os.environ.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
-    return os.path.join(base, "herdr-parallel-worktree")
+import tabs  # noqa: E402
 
 
 def registry_path():
-    return os.path.join(data_dir(), "runs.json")
+    return os.path.join(tabs.data_dir(), "runs.json")
 
 
 def load():
@@ -84,8 +63,8 @@ def load():
 
 def save(runs):
     try:
-        os.makedirs(data_dir(), exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=data_dir(), prefix=".runs-", suffix=".json")
+        os.makedirs(tabs.data_dir(), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=tabs.data_dir(), prefix=".runs-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(runs, f, ensure_ascii=False, indent=2)
             f.write("\n")
@@ -110,30 +89,6 @@ def run(cmd, cwd=None):
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
     return p.returncode, p.stdout.strip()
-
-
-def herdr_call(*args):
-    """Return (result, error_code). error_code is None on success, herdr's code on a herdr error,
-    or "herdr_unavailable" when herdr could not be run or its output was not JSON."""
-    try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return None, "herdr_unavailable"
-    rc = p.returncode
-    out = p.stdout.strip() or p.stderr.strip()   # herdr writes error JSON to stderr
-    try:
-        data = json.loads(out) if out else {}
-    except json.JSONDecodeError:
-        return None, "herdr_unavailable"
-    if "error" in data:
-        return None, (data["error"] or {}).get("code") or "herdr_error"
-    if rc != 0 or "result" not in data:
-        return None, "herdr_unavailable"
-    return data["result"], None
-
-
-def herdr_json(*args):
-    return herdr_call(*args)[0]
 
 
 def git(root, *args):
@@ -164,28 +119,66 @@ def norm_root(root):
         "(a --separate-git-dir repository seen from a linked worktree, for example)")
 
 
-REPOS = {}
+def named(given):
+    """The recorded roots `--root given` names, the closest first: `given` itself (so a root `scan --all` lists works
+    when passed back), then its main checkout."""
+    return [given, os.path.realpath(given), norm_root(given)]
 
 
-def repo_of(root):
-    """The repository a recorded root counts under: its main checkout while the directory exists and git names one
-    (a record written before roots were main checkouts may name a linked worktree), else the root as recorded.
-    Resolved once per root and process."""
-    if root not in REPOS:
-        REPOS[root] = main_checkout(root) or root
-    return REPOS[root]
+def find(runs, roots, name, state=None):
+    """The latest record of `name` under the first of `roots` that has one."""
+    for root in roots:
+        hits = [r for r in runs
+                if r.get("name") == name and (state is None or r.get("state") == state) and r.get("root") == root]
+        if hits:
+            return hits[-1]
+    return None
 
 
-def find(runs, root, name, state=None):
-    hits = [r for r in runs
-            if r["name"] == name and (state is None or r["state"] == state) and repo_of(r["root"]) == root]
-    return hits[-1] if hits else None
+SCANNED = ("name", "root", "branch", "base", "worktree", "workspace", "pane", "placement")
+
+
+def lacking(r, fields=SCANNED):
+    return [k for k in fields if not r.get(k)]
+
+
+def open_runs():
+    """(open records with every SCANNED field, [{name, root, worktree, missing}] for the others: reported, never
+    guessed)."""
+    runs, unreadable = [], []
+    for r in load():
+        if r.get("state") != "open":
+            continue
+        missing = lacking(r)
+        if missing:
+            unreadable.append({"name": r.get("name"), "root": r.get("root"), "worktree": r.get("worktree"),
+                               "missing": missing})
+        else:
+            runs.append(r)
+    return runs, unreadable
+
+
+def in_scope(unreadable, roots, every):
+    """The unreadable records a scan of `roots` (or of every repository) reports; one without a root always."""
+    return [u for u in unreadable if every or u["root"] in roots or not u["root"]]
+
+
+def recorded_worktrees(*records):
+    """The resolved worktrees of open records, readable or not: never listed as untracked."""
+    return {os.path.realpath(r["worktree"]) for rs in records for r in rs if r.get("worktree")}
+
+
+def placement_of(r, given):
+    """--placement, else the record's; exits 1 naming the record when neither is there."""
+    if not (given or r.get("placement")):
+        die(f"the record of {r['name']} has no placement: pass --placement")
+    return given or r["placement"]
 
 
 def cmd_add(a):
     runs = load()
     root = norm_root(a.root)
-    if find(runs, root, a.name, "open"):
+    if find(runs, named(a.root), a.name, "open"):
         die(f"an open run named {a.name} already exists for {root}")
     runs.append({
         "name": a.name, "root": root, "branch": a.branch, "base": a.base, "from_branch": a.from_branch,
@@ -202,48 +195,41 @@ def cmd_add(a):
 PLACEMENTS = ("workspace", "tab")
 
 
-def placement(r):
-    return r.get("placement") or "workspace"
-
-
 def inside(path, top):
     return path == top or path.startswith(top.rstrip(os.sep) + os.sep)
 
 
 def companion_tabs(r):
-    """([tab ids], error): a dispatch plan's reviewer tab `<plan>-rev` beside its recorded implementer `<plan>-impl`
-    (references/dispatch.md), in the same space, with a pane working in the same worktree. A workspace placement
-    closes it with the workspace; a tab placement must judge and close it itself. Any other tab is left alone."""
+    """([tab ids], error): the `<plan>-rev` tabs beside a recorded `<plan>-impl` with a pane in its worktree."""
     if not r["name"].endswith("-impl"):
         return [], None
     want = r["name"][:-len("-impl")] + "-rev"
-    tabs, err = herdr_call("tab", "list", "--workspace", r["workspace"])
+    listed, err = herdr_cli.call("tab", "list", "--workspace", r["workspace"])
     if err:
         return None, err
-    panes, err = herdr_call("pane", "list", "--workspace", r["workspace"])
+    panes, err = herdr_cli.call("pane", "list", "--workspace", r["workspace"])
     if err:
         return None, err
-    ids = {t.get("tab_id") for t in (tabs or {}).get("tabs") or [] if t.get("label") == want}
+    ids = {t.get("tab_id") for t in (listed or {}).get("tabs") or [] if t.get("label") == want}
     wt = os.path.realpath(r["worktree"])
     return sorted({p["tab_id"] for p in (panes or {}).get("panes") or []
                    if p.get("tab_id") in ids and inside(os.path.realpath(p.get("cwd") or "/"), wt)}), None
 
 
 def tab_facts(r):
-    """(facts, error) for a tab worker, read from its pane and tab only: the space it runs in is someone else's."""
-    pane, err = herdr_call("pane", "get", r["pane"])
+    """(facts, error) for a tab worker, from its pane and tab only: the space it runs in is someone else's."""
+    pane, err = herdr_cli.call("pane", "get", r["pane"])
     if err and err != "pane_not_found":
         return None, err
     info = (pane or {}).get("pane") or {}
     tab = {}
     if info.get("tab_id"):
-        t, err = herdr_call("tab", "get", info["tab_id"])
+        t, err = herdr_cli.call("tab", "get", info["tab_id"])
         if err and err != "tab_not_found":
             return None, err
         tab = (t or {}).get("tab") or {}
         if tab.get("label") != r["name"]:
-            # worker-pane.py labels the worker's tab with its name. Another label means the recorded pane's
-            # tab is not the worker's any more (ids reused after a herdr restart, or the user took it over).
+            # another label: the tab is not the worker's (ids reused after a herdr restart, or taken over)
             tab = {}
     facts = {"tab": info.get("tab_id") if tab else None, "tab_open": bool(tab),
              "agent_status": tab.get("agent_status"), "focused": tab.get("focused", False)}
@@ -252,7 +238,7 @@ def tab_facts(r):
         return None, err
     facts["companions"] = []
     for tid in ids:
-        t, err = herdr_call("tab", "get", tid)
+        t, err = herdr_cli.call("tab", "get", tid)
         if err and err != "tab_not_found":
             return None, err
         t = (t or {}).get("tab") or {}
@@ -263,7 +249,7 @@ def tab_facts(r):
 
 
 def workspace_facts(r):
-    ws, err = herdr_call("workspace", "get", r["workspace"])
+    ws, err = herdr_cli.call("workspace", "get", r["workspace"])
     if err and err != "workspace_not_found":
         return None, err
     wsinfo = (ws or {}).get("workspace") or {}
@@ -291,8 +277,7 @@ def lines(root, *args):
 
 
 def work_state(r):
-    """Where the run's work stands against the branch it came from. Informational only: it never blocks cleanup,
-    because the branch and its commits stay and a cleaned worker can be resumed."""
+    """Where the run's work stands against the branch it came from; never a blocker (the branch stays)."""
     root, branch, base = r["root"], r["branch"], r["base"]
     w = {"state": "unknown", "into": None, "commits": None, "pushed": False}
     if not os.path.isdir(root):
@@ -311,14 +296,11 @@ def work_state(r):
         if git(root, "merge-base", "--is-ancestor", branch, t)[0] == 0:
             return {**w, "state": "merged", "into": t, "text": f"merged into {t}"}
     for t in targets:
-        # `git cherry` lists the commits t lacks, skipping merges: "-" when an equivalent patch is in t (a
-        # cherry-pick, a rebase merge, a one-commit squash). No line at all is not "by patch": nothing to compare.
+        # "-" marks a commit whose patch t has; no line at all compares nothing
         out = lines(root, "cherry", t, branch)
         if out and all(line.startswith("-") for line in out):
             return {**w, "state": "same_patches", "into": t, "text": f"in {t} by patch (cherry-pick or rebase)"}
-    # Every file the branch changed since it started is identical in t (a squash merge). The set comes from the
-    # recorded base, not the merge-base: after t was merged back into the branch that would be t itself. A base
-    # made stale that way only adds files, which can make this miss a match, never claim a false one.
+    # A squash merge: the files changed since the recorded base (not the merge-base, which t may have moved) match t.
     changed = set(lines(root, "diff", "--no-renames", "--name-only", base, branch) or []) \
         if own is not None else set()
     if changed:
@@ -335,8 +317,7 @@ def work_state(r):
 
 WORK_STATES = ("no_commits", "merged", "same_patches", "same_content", "pushed", "not_merged", "unknown")
 
-# The order the cleanup list shows workers in: done first, then working, then idle, then anything else (blocked,
-# unknown, no agent running). Within one status the registry order stays (the sort is stable).
+# The cleanup list's order; any other status comes last, and the stable sort keeps registry order within one.
 STATUS_ORDER = ("done", "working", "idle")
 
 
@@ -354,26 +335,7 @@ def last_activity(r, work):
     return r.get("created_at")
 
 
-def summary(r):
-    """The run's one-line task summary: recorded by `add --summary`, or for an older run the title of its brief,
-    `# [<name>] <summary>`. None when neither is there."""
-    if r.get("summary"):
-        return r["summary"]
-    try:
-        with open(r.get("brief") or "", encoding="utf-8") as f:
-            first = f.readline().strip()
-    except (OSError, UnicodeDecodeError):
-        return None
-    head = f"# [{r['name']}] "
-    if not first.startswith(head):
-        return None
-    return first[len(head):].strip() or None
-
-
-# Directories and files a tool makes again from tracked files or a lock file: dependencies, bytecode, tool caches,
-# OS litter. They are counted apart, so that what only the worker made (notes, ledgers, .env) is not buried under
-# thousands of cache files. Build outputs (build/, dist/, target/) are not here: the names are generic, and what is
-# in them may have taken long to make or not be reproducible.
+# Rebuilt by tools, so counted apart; build outputs are not here: generic names, and costly to make again.
 CACHES = {".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
           ".nox", ".cache", ".gradle", ".next", ".turbo", ".parcel-cache", ".eggs", ".DS_Store"}
 CACHE_SUFFIXES = (".pyc", ".pyo", ".egg-info")
@@ -391,9 +353,8 @@ def size_text(n):
 
 
 def ignored_listing(wt):
-    """(paths, caches, files) git ignores in the worktree, or None when git cannot tell. `paths` are git's entries (a
-    directory once, ending in /), `caches` the entries under a cache name (CACHES), which are not walked, and `files`
-    every other ignored file (relative paths; a symlink is a file and is never followed)."""
+    """(git's ignored entries, those under a CACHES name (not walked), every other ignored file), relative paths;
+    None when git cannot tell. A symlink is a file and is never followed."""
     rc, out = run(["git", "-C", wt, "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=normal"])
     if rc != 0:
         return None
@@ -430,9 +391,7 @@ def lsize(path):
 
 
 def ignored_files(wt):
-    """What git ignores in the worktree and removing it deletes: {files, bytes, paths, caches, text}, or None when
-    git cannot tell (ignored_listing). Never a blocker: the user decides knowing it. Untracked files that are not
-    ignored are already an "uncommitted change" blocker."""
+    """{files, bytes, paths, caches, text} of what git ignores in the worktree, or None; never a blocker."""
     listing = ignored_listing(wt)
     if listing is None:
         return None
@@ -444,8 +403,7 @@ def ignored_files(wt):
 
 
 def agents_in(wt, judged, agents):
-    """Blockers for agents working in the worktree that the run's own checks did not judge: another session's
-    worker, or one the user started there by hand. Removing the worktree takes away the directory they work in."""
+    """Blockers for agents working in the worktree that the run's own checks did not judge."""
     top = os.path.realpath(wt)
     blockers = []
     for a in agents:
@@ -456,7 +414,7 @@ def agents_in(wt, judged, agents):
             continue
         name = a.get("name")
         if not name and a.get("tab_id"):
-            t, _ = herdr_call("tab", "get", a["tab_id"])
+            t, _ = herdr_cli.call("tab", "get", a["tab_id"])
             name = ((t or {}).get("tab") or {}).get("label")
         blockers.append(f"{name or 'pane ' + a.get('pane_id', '?')} is {a['agent_status']} in its worktree")
     return blockers
@@ -468,15 +426,14 @@ AGENTS = {}
 def all_agents():
     """(herdr's agent list, error), asked once per scan."""
     if "list" not in AGENTS:
-        res, err = herdr_call("agent", "list")
+        res, err = herdr_cli.call("agent", "list")
         AGENTS["list"] = ((res or {}).get("agents") or [], err)
     return AGENTS["list"]
 
 
 def classify(r):
-    """Return (facts, blockers). Nothing about where the work stands blocks: only what would lose work or cut off
-    a live worker does, and an unknown herdr status, which is never read as "closed"."""
-    blockers, facts = [], {"placement": placement(r), "agent_status": None, "focused": False}
+    """(facts, blockers): what would lose work or cut off a live agent; an unknown herdr status blocks too."""
+    blockers, facts = [], {"placement": r["placement"], "agent_status": None, "focused": False}
     tab = facts["placement"] == "tab"
     found, err = tab_facts(r) if tab else workspace_facts(r)
     if err:
@@ -498,9 +455,7 @@ def classify(r):
     facts["remove_command"] = None
     facts["ignored"] = None
     if not err:
-        # What the run's own checks already judged: its own pane while its workspace is open, or its own tab and a
-        # plan's reviewer tab. Any other agent in the worktree is not in runs.json, and nothing else would stop the
-        # cleanup from pulling the directory out from under it, even one in the worker's own workspace.
+        # any agent in the worktree that the checks above did not judge blocks too
         if tab:
             judged = {c["tab"] for c in facts["companions"]} | ({facts["tab"]} if facts["tab_open"] else set())
         else:
@@ -512,7 +467,7 @@ def classify(r):
         else:
             blockers += agents_in(wt, judged, agents)
     if not facts["worktree_exists"]:
-        # removed outside this skill: nothing left to delete, only the record to mark
+        # removed outside this skill: only the record is left to mark
         return facts, blockers
     rc, dirty = git(wt, "status", "--porcelain", "--untracked-files=all")
     if rc != 0:
@@ -520,7 +475,6 @@ def classify(r):
     else:
         if dirty:
             blockers.append(plural(len(dirty.splitlines()), "uncommitted change"))
-        # A commit made on a detached HEAD is on no branch: it would go with the worktree.
         n = count(wt, "HEAD", "--not", "--branches", "--tags", "--remotes")
         if n is None:
             blockers.append("could not read the worktree's HEAD")
@@ -529,9 +483,7 @@ def classify(r):
         facts["ignored"] = ignored_files(wt)
     if err:
         return facts, blockers
-    # The user may have closed the workspace by hand; the worktree then has no workspace to remove it with.
-    # A tab worker's worktree was never opened in herdr: git removes it (refusing uncommitted changes), and only
-    # then is its own tab closed, never the space it runs in.
+    # git removes a worktree herdr has no open workspace for; a tab worker's own tabs close after it
     if tab:
         closing = ([facts["tab"]] if facts["tab_open"] else []) + [c["tab"] for c in facts["companions"]]
         facts["remove_command"] = f'git -C {root} worktree remove {wt}' + "".join(
@@ -543,30 +495,28 @@ def classify(r):
 
 
 def cmd_scan(a):
-    # Each run under its repository (repo_of), so a record that names a linked worktree joins its main checkout's.
-    open_runs = [dict(r, root=repo_of(r["root"])) for r in load() if r["state"] == "open"]
+    runs, unreadable = open_runs()
     if a.all:
-        roots = list(dict.fromkeys(r["root"] for r in open_runs))
+        roots = list(dict.fromkeys(r["root"] for r in runs))
     else:
         roots = [norm_root(a.root)]
-    out = {"workers": [], "open_elsewhere": sum(r["root"] not in roots for r in open_runs),
-           "untracked_worktrees": []}
+    out = {"workers": [], "open_elsewhere": sum(r["root"] not in roots for r in runs), "untracked_worktrees": [],
+           "unreadable": in_scope(unreadable, roots, a.all)}
+    tracked = recorded_worktrees(runs, unreadable)
     for root in roots:
         if a.fetch and os.path.isdir(root):
             git(root, "fetch", "--quiet", "--all", "--prune")
-        tracked = set()
-        for r in open_runs:
+        for r in runs:
             if r["root"] != root:
                 continue
-            tracked.add(os.path.realpath(r["worktree"]))
             facts, blockers = classify(r)
             work = work_state(r)
             out["workers"].append({
-                "name": r["name"], "branch": r["branch"], "root": root, "summary": summary(r),
+                "name": r["name"], "branch": r["branch"], "root": root, "summary": r.get("summary"),
                 "worktree": r["worktree"], "workspace": r["workspace"], **facts,
                 "created_at": r.get("created_at"), "last_activity": last_activity(r, work), "work": work,
                 "cleanable": not blockers, "blockers": blockers, "agent": r.get("agent")})
-        wl = (herdr_json("worktree", "list", "--cwd", root) if os.path.isdir(root) else None) or {}
+        wl = (herdr_cli.call("worktree", "list", "--cwd", root)[0] if os.path.isdir(root) else None) or {}
         for w in wl.get("worktrees", []):
             if w.get("is_linked_worktree") and os.path.realpath(w.get("path") or "/") not in tracked:
                 out["untracked_worktrees"].append({"root": root, "path": w.get("path"), "branch": w.get("branch"),
@@ -577,9 +527,11 @@ def cmd_scan(a):
 
 def cmd_mark_cleaned(a):
     runs = load()
-    r = find(runs, norm_root(a.root), a.name, "open")
+    r = find(runs, named(a.root), a.name, "open")
     if not r:
         die(f"no open run named {a.name}")
+    if r.get("agy_trusted") and not r.get("worktree"):
+        die(f"the record of {a.name} has no worktree: its agy trust cannot be taken out")
     r["state"], r["cleaned_at"] = "cleaned", now()
     if r.get("agy_trusted"):   # start.py added the worktree to agy's trusted workspaces; take exactly that out
         try:
@@ -593,34 +545,32 @@ def cmd_mark_cleaned(a):
 
 def cmd_mark_open(a):
     runs = load()
-    r = find(runs, norm_root(a.root), a.name, "cleaned")
+    r = find(runs, named(a.root), a.name, "cleaned")
     if not r:
         die(f"no cleaned run named {a.name}")
-    r.update(state="open", workspace=a.workspace, pane=a.pane, cleaned_at=None, placement=a.placement or placement(r))
+    r.update(state="open", workspace=a.workspace, pane=a.pane, cleaned_at=None, placement=placement_of(r, a.placement))
     save(runs)
     print(json.dumps(r, ensure_ascii=False))
 
 
 def cmd_relocate(a):
-    """An open run whose workspace or tab was closed and given back (place.py reopen) lives in a new place."""
     runs = load()
-    r = find(runs, norm_root(a.root), a.name, "open")
+    r = find(runs, named(a.root), a.name, "open")
     if not r:
         die(f"no open run named {a.name}")
-    r.update(workspace=a.workspace, pane=a.pane, placement=a.placement or placement(r))
+    r.update(workspace=a.workspace, pane=a.pane, placement=placement_of(r, a.placement))
     r.update({k: getattr(a, k) for k in ("agent", "model", "effort") if getattr(a, k, None)})
     save(runs)
     print(json.dumps(r, ensure_ascii=False))
 
 
 def cmd_show(a):
-    root = norm_root(a.root)
-    runs = [r for r in load() if (a.name is None or r["name"] == a.name) and repo_of(r["root"]) == root]
+    roots = named(a.root)
+    runs = [r for r in load() if (a.name is None or r.get("name") == a.name) and r.get("root") in roots]
     print(json.dumps(runs, ensure_ascii=False, indent=2))
 
 
 def cmd_root(a):
-    """SKILL.md step 0: the repository (its main checkout) and the checkout the session works in."""
     root = norm_root(a.path)
     rc, checkout = git(a.path, "rev-parse", "--show-toplevel")
     if rc != 0:
@@ -637,7 +587,7 @@ def main():
         s.add_argument(f"--{k}", required=True)
     s.add_argument("--placement", choices=PLACEMENTS, required=True)   # place.py's output; no default to fall back on
     s.add_argument("--brief")
-    s.add_argument("--summary")   # the one-line task summary of SKILL.md step 3 (the brief's title)
+    s.add_argument("--summary")   # the one-line task summary of SKILL.md step 3
     s.add_argument("--agent"); s.add_argument("--model"); s.add_argument("--effort")   # what start.py started
     s.add_argument("--agy-trusted", action="store_true")   # start.py added the worktree to agy's trusted workspaces
     s = sub.add_parser("scan")
@@ -654,9 +604,8 @@ def main():
     s = sub.add_parser("show"); s.add_argument("--root", required=True); s.add_argument("--name")
     a = p.parse_args()
     if a.cmd in ("add", "mark-cleaned", "mark-open", "relocate"):
-        # read, change and write runs.json under one lock: workers started at the same time (start.py) must not
-        # overwrite each other's records
-        os.makedirs(data_dir(), exist_ok=True)
+        # one lock from read to write: concurrent starts must not lose each other's records
+        os.makedirs(tabs.data_dir(), exist_ok=True)
         lock = open(registry_path() + ".lock", "a")
         fcntl.flock(lock, fcntl.LOCK_EX)
     {"root": cmd_root, "add": cmd_add, "scan": cmd_scan, "mark-cleaned": cmd_mark_cleaned,

@@ -50,7 +50,7 @@ class SendTest(unittest.TestCase):
         self.assertFalse(out["sent"])
 
     def test_send_refuses_a_dialog(self):
-        # herdr may show a dialog as `idle` (claude's folder trust, live check C4): typing would answer it
+        # herdr may show a dialog as `idle` (claude's folder trust): typing would answer it
         screen = os.path.join(HERE, "fixtures", "screens", "codex-folder-trust.txt")
         out = self.send("--text", "hi", expect=3, FAKE_HERDR_SCREEN=screen)
         self.assertEqual((out["sent"], out["reason"]), (False, "dialog"))
@@ -106,7 +106,7 @@ class SendTest(unittest.TestCase):
         self.put(os.path.join(events, "w-1.json"), json.dumps({"name": "w", "context_tokens": 100}))
         self.put(os.path.join(events, "w-x-2.json"), json.dumps({"name": "w-x", "context_tokens": 999}))
         self.assertEqual(self.send("--text", "x")["receiver_context_tokens"], 100)
-        # wait.py moves an event it returned to events/seen/: still the newest known (review I3)
+        # wait.py moves an event it returned to events/seen/: still the newest known
         os.makedirs(os.path.join(events, "seen"))
         os.replace(os.path.join(events, "w-1.json"), os.path.join(events, "seen", "w-1.json"))
         self.assertEqual(self.send("--text", "x")["receiver_context_tokens"], 100)

@@ -224,13 +224,6 @@ class RunsTest(unittest.TestCase):
         with open(os.path.join(self.tmp, "data", "herdr-parallel-worktree", "runs.json"), "w") as f:
             json.dump(runs, f)
 
-    def legacy(self, name, root):
-        """Worker `name` of self.repo recorded the old way, under `root` as given (`add` now records the main
-        checkout, so the record is rewritten in place)."""
-        wt = self.worker(name)
-        self.save_registry([dict(r, root=root) if r["name"] == name else r for r in self.registry()])
-        return wt
-
     def test_root_names_the_main_checkout_and_the_checkout(self):
         orch = self.linked()
         os.makedirs(os.path.join(orch, "sub"))
@@ -270,33 +263,16 @@ class RunsTest(unittest.TestCase):
         self.assertEqual([(w["name"], w["root"]) for w in out["workers"]], [("a1", self.repo)])
         self.assertEqual(out["open_elsewhere"], 1)
 
-    def test_old_record_under_a_linked_worktree_counts_as_the_main_checkouts(self):
-        # runs.json from before: a run started by a session in a linked worktree recorded that worktree as root
+    def test_a_record_is_found_by_the_root_it_names(self):
+        # a root that is not a main checkout is not mapped to one: the root scan --all lists works when passed back
         orch = self.linked()
-        wt_old = self.legacy("old", orch)
-        wt_new = self.worker("new")
-        worktrees = json.dumps([{"path": wt_old, "branch": "old"}, {"path": wt_new, "branch": "new"}])
-        for args in (("--root", self.repo), ("--root", orch), ("--all",)):
-            with self.subTest(scan=args):
-                out = self.scan(*args, WORKTREES=worktrees)
-                self.assertEqual(sorted((w["name"], w["root"]) for w in out["workers"]),
-                                 [("new", self.repo), ("old", self.repo)])
-                self.assertEqual((out["open_elsewhere"], out["untracked_worktrees"]), (0, []))
-        self.assertEqual([x["name"] for x in self.runs("show", "--root", self.repo, "--name", "old")], ["old"])
-        self.runs("mark-cleaned", "--root", self.repo, "--name", "old")
-        self.assertEqual([(r["name"], r["root"], r["state"]) for r in self.registry()],
-                         [("old", orch, "cleaned"), ("new", self.repo, "open")])   # read that way, never rewritten
-
-    def test_old_record_whose_root_is_gone_stays_as_recorded(self):
-        orch = self.linked()
-        self.legacy("old", orch)
-        self.git("worktree", "remove", orch)
-        self.assertEqual(self.scan()["workers"], [])
-        self.assertEqual(self.runs("show", "--root", self.repo), [])
-        out = self.scan("--all")
-        self.assertEqual([(w["name"], w["root"], w["work"]["text"]) for w in out["workers"]],
-                         [("old", orch, "unknown: repository not found")])
-        self.assertEqual(self.registry()[0]["root"], orch)
+        wt = self.worker("old")
+        self.save_registry([dict(r, root=orch) for r in self.registry()])
+        self.assertEqual([(w["name"], w["root"]) for w in self.scan("--all")["workers"]], [("old", orch)])
+        self.assertEqual([r["name"] for r in self.runs("show", "--root", orch)], ["old"])
+        out = self.scan("--root", self.repo, WORKTREES=json.dumps([{"path": wt, "branch": "old"}]))
+        self.assertEqual((out["open_elsewhere"], out["untracked_worktrees"]), (1, []))
+        self.assertEqual(self.runs("mark-cleaned", "--root", orch, "--name", "old")["state"], "cleaned")
 
     def test_a_root_that_is_gone_is_not_its_parent_repository(self):
         # a missing path inside a checkout is not that checkout
@@ -569,7 +545,7 @@ class RunsTest(unittest.TestCase):
         e = self.entry()
         self.assertEqual((e["worktree_exists"], e["remove_command"], e["cleanable"]), (False, None, True))
         self.assertEqual(e["work"]["state"], "no_commits")              # the branch is still there
-        # a live worker still blocks, though nothing would be deleted (the old `stale` skipped this)
+        # a live worker still blocks, though nothing would be deleted
         e = self.entry(WS_STATUS="working")
         self.assertEqual((e["cleanable"], e["blockers"]), (False, ["working"]))
 
@@ -604,21 +580,7 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(self.registry()[0]["summary"], "Fix the `flaky` test")
         self.assertEqual(self.entry()["summary"], "Fix the `flaky` test")
 
-    def test_summary_of_an_older_run_comes_from_its_brief(self):
-        brief = os.path.join(self.tmp, "w-brief.md")
-        self.write(self.tmp, brief, "# [w] Make the list pickable\n\n## Goal\nx\n")
-        self.worker(extra=("--brief", brief))
-        runs = self.registry()
-        del runs[0]["summary"]                                         # a record written before --summary
-        with open(os.path.join(self.tmp, "data", "herdr-parallel-worktree", "runs.json"), "w") as f:
-            json.dump(runs, f)
-        self.assertEqual(self.entry()["summary"], "Make the list pickable")
-        self.write(self.tmp, brief, "# Some other title\n")
-        self.assertIsNone(self.entry()["summary"])
-        os.remove(brief)
-        self.assertIsNone(self.entry()["summary"])
-
-    def test_no_summary_and_no_brief(self):
+    def test_no_summary_is_null(self):
         self.worker()
         self.assertIsNone(self.entry()["summary"])
 
@@ -675,16 +637,21 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(c["remove_command"],
                          f"git -C {self.repo} worktree remove {wt} && herdr tab close w1:t5 && herdr tab close w1:t7")
 
-    def test_record_without_placement_scans_as_workspace(self):
-        self.tab_worker()
+    def test_record_without_placement_is_reported_not_guessed(self):
+        wt = self.tab_worker()
+        self.worker("w2")
         runs = self.registry()
-        del runs[0]["placement"]                                       # a record written before 0.9.0
-        with open(os.path.join(self.tmp, "data", "herdr-parallel-worktree", "runs.json"), "w") as f:
-            json.dump(runs, f)
-        c = self.entry("t1")
-        self.assertTrue(c["remove_command"].startswith("herdr worktree remove --workspace w1"), c)
-        self.assertEqual(c["placement"], "workspace")
-        self.assertTrue(self.called("workspace", "get"))
+        del runs[0]["placement"]
+        self.save_registry(runs)
+        out = self.scan(WORKTREES=json.dumps([{"path": wt, "branch": "t1"}]))
+        self.assertEqual([w["name"] for w in out["workers"]], ["w2"])
+        self.assertEqual(out["unreadable"], [{"name": "t1", "root": self.repo, "worktree": wt,
+                                              "missing": ["placement"]}])
+        self.assertEqual(out["untracked_worktrees"], [])
+        r = self.runs("relocate", "--root", self.repo, "--name", "t1", "--workspace", "w2", "--pane", "w2:p1", ok=False)
+        self.assertIn("the record of t1 has no placement: pass --placement", r)
+        self.assertEqual(self.runs("relocate", "--root", self.repo, "--name", "t1", "--workspace", "w2", "--pane",
+                                   "w2:p1", "--placement", "tab")["placement"], "tab")
 
     # --- mark-open / relocate ------------------------------------------------------------------------------------
 
@@ -726,7 +693,7 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(sorted(r["name"] for r in self.registry()), sorted(f"p{i}" for i in range(8)))
 
     def test_mark_cleaned_removes_only_the_trust_it_added(self):
-        # decision 15: cleanup takes out the agy trust start.py added, and nothing the user trusted
+        # cleanup takes out the agy trust start.py added, and nothing the user trusted
         a, b = os.path.join(self.tmp, "a"), os.path.join(self.tmp, "b")
         with open(self.agy, "w") as f:
             json.dump({"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x", a, b]}, f)

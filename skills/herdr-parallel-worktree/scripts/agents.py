@@ -2,37 +2,18 @@
 """The config's per-agent worker defaults, and the command line each agent is started with.
 
 Usage:
-  agents.py check-config     validate DATA_DIR/config.json; on the first run (no file) write the built-in defaults.
-                             Prints {"config": path, "first_run": bool}; an invalid file exits 1 with the reason.
+  agents.py check-config     validate DATA_DIR/config.json (references/config.schema.json); write the defaults when
+                             it is missing. Prints {"config": path, "first_run": bool}; an invalid file exits 1.
   agents.py argv --agent A [--model M] [--effort E] [--arg=X]... [--worker N --pane P]
-                             the arguments that follow `--` in `herdr agent start ... --kind A`, as a JSON list.
-                             --worker (resume.md: a worker started again in pane P) also arms its turn-end reports:
-                             claude gets --settings with its report hooks (DATA_DIR/settings/N.json), and the
-                             worker's entry in DATA_DIR/agents.json gets the new pane and a fresh start marker
-                             window, so the resumed session's SessionStart hook is taken as the worker's own.
-                             --arg (repeatable) replaces the agent's configured args for this call; write it as
-                             --arg=VALUE, since a value starting with "-" is otherwise read as an option.
+                             the arguments after `--` in `herdr agent start ... --kind A`, as a JSON list. --worker
+                             (a worker resumed in pane P) also arms its reports: claude's --settings, and a fresh
+                             start marker window in its agents.json entry. --arg replaces the configured args.
 
-DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree. The config:
+No agent gets --add-dir, although the brief lives outside the worktree. claude asks whether to trust an added
+folder (bypassing does not skip it) and herdr reports that dialog as `idle`; in auto mode claude reads the brief
+anyway. codex --approve-for-me reads it too. For agy the added folder becomes its first workspace, not the worktree.
 
-  {"agents": {"claude": {"args": [...], "model": "...", "effort": "..."}, "codex": {...}, "agy": {...}},
-   "defaultAgent": "claude", "hooks": "on" | "off"}
-
-Every key is optional. An agent without "args" gets the built-in default (DEFAULT_ARGS); without "model" or
-"effort" it starts on its own default. Any other key is an error naming it. A value the orchestrator
-passes (--model, --effort, --arg) replaces the configured one for that worker only.
-
-How each agent is started (the measurements are in the design doc, sections 5.5 and 6):
-
-- claude: ARGS [--model M] [--effort E] [--settings FILE] -- LINE. No --add-dir, although the brief lives outside
-  the worktree: Claude Code asks whether to trust a folder added with --add-dir that it has never trusted (default
-  answer "No, exit"; bypassing does not skip it), and herdr reports that dialog as `idle` (live check, 2026-12-12).
-  In auto mode claude reads the brief and writes reports outside its workspace without asking, and bypassing
-  arguments reach them anyway. An --arg the orchestrator passes still goes through as given.
-- codex: ARGS [-m M] [-c model_reasoning_effort=E] LINE. Never --add-dir: --approve-for-me already reads a brief
-  outside the workspace without asking.
-- agy: ARGS [--model M] [--effort E] -i LINE. Never --add-dir: the added folder becomes agy's first workspace
-  (its hooks' cwd), not the worktree.
+DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
 import json
@@ -57,13 +38,8 @@ class ConfigError(ValueError):
     pass
 
 
-def data_dir(env=os.environ):
-    base = env.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
-    return os.path.join(base, "herdr-parallel-worktree")
-
-
-def config_path(env=os.environ):
-    return os.path.join(data_dir(env), "config.json")
+def config_path(env=None):
+    return os.path.join(tabs.data_dir(env), "config.json")
 
 
 def _strings(value, key):
@@ -79,15 +55,14 @@ def _optional_string(value, key):
 
 
 def load_config(path):
-    """The config with every default filled in. A missing file gives the defaults; anything invalid raises
-    ConfigError naming the key."""
+    """The config with every default filled in; ConfigError names an invalid key."""
     try:
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
     except FileNotFoundError:
         raw = {}
     except (OSError, ValueError) as e:
-        raise ConfigError(f"cannot read {path}: {e}")
+        raise ConfigError(f"cannot read {path}: {e}") from e
     if not isinstance(raw, dict):
         raise ConfigError("the config must be a JSON object")
     unknown = sorted(set(raw) - set(TOP_KEYS))
@@ -121,8 +96,7 @@ def load_config(path):
 
 
 def agent_argv(agent, cfg, first_line, model=None, effort=None, args=None, settings=None):
-    """What follows `--` in `herdr agent start ... --kind <agent>`. Without first_line the instruction is left out
-    (resume appends its own arguments)."""
+    """What follows `--` in `herdr agent start`; without first_line, no instruction (resume adds its own)."""
     if agent not in AGENTS:
         raise ConfigError(f"unknown agent {agent} (known: {', '.join(AGENTS)})")
     conf = cfg["agents"][agent]
@@ -142,8 +116,7 @@ def agent_argv(agent, cfg, first_line, model=None, effort=None, args=None, setti
 
 
 def claude_settings(name):
-    """DATA_DIR/settings/<name>.json: the report hooks of a claude worker, passed with --settings (they run beside
-    the user's own hooks; the user's settings are not touched)."""
+    """Write DATA_DIR/settings/<name>.json, a claude worker's report hooks for --settings, and return its path."""
     report = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "report.py")
     hook = lambda arg: {"hooks": [{"type": "command", "command": f'python3 -S "{report}" --agent claude {arg}'}]}  # noqa
     settings = {"hooks": {"SessionStart": [hook("session-start")], "Stop": [hook("stop")],
@@ -158,7 +131,6 @@ def claude_settings(name):
 
 
 def arm_worker(name, agent, pane):
-    """A worker started again (resume): its registry entry gets the new pane and an open start marker window."""
     now = int(time.time() * 1000)
     entry = tabs.get(name) or {"name": name, "mode": "worktree",
                                "result_path": os.path.join(tabs.data_dir(), "results", f"{name}.md")}
@@ -167,7 +139,7 @@ def arm_worker(name, agent, pane):
     tabs.record(entry)
 
 
-def cmd_check_config(env=os.environ):
+def cmd_check_config(env=None):
     path = config_path(env)
     first = not os.path.exists(path)
     try:

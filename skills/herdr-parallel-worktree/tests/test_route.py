@@ -12,6 +12,7 @@ ROUTE_PATH = os.path.join(SKILL_DIR, "scripts", "hooks", "route.py")
 spec = importlib.util.spec_from_file_location("route", ROUTE_PATH)
 route = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(route)
+owners = route.owners
 
 # HERDR_SKILLS_DATA_HOME points nowhere, so decide() never reads the real runs.json
 NO_DATA = "/nonexistent/herdr-skills-test"
@@ -19,13 +20,13 @@ MAIN_ENV = {"HERDR_ENV": "1", "HERDR_SKILLS_DATA_HOME": NO_DATA}
 WORKER_ENV = {"HERDR_ENV": "1", "HERDR_PW_WORKER": "w1", "HERDR_SKILLS_DATA_HOME": NO_DATA}
 
 # A fake repository: main checkout /r, linked worktrees /w/a and /w/b, and /x outside git.
-FAKE = {
+FAKE = {top: owners.Checkout(*info) for top, info in {
     "/r": ("/r/.git", "/r/.git", "/r"),
     "/w/a": ("/r/.git/worktrees/a", "/r/.git", "/w/a"),
     "/w/b": ("/r/.git/worktrees/b", "/r/.git", "/w/b"),
     "/w/c": ("/r/.git/worktrees/c", "/r/.git", "/w/c"),
     "/o": ("/o/.git", "/o/.git", "/o"),
-}
+}.items()}
 
 
 def fake_probe(path):
@@ -56,7 +57,7 @@ def decide_fake(e, env, runs=()):
     return route.decide(e, env, fake_probe, runs=list(runs), main_of=lambda p: "/r")
 
 
-# The two guard messages (design doc 2026-12-06, 5.15): rule A for the main session, rule B for a worker or a
+# The two guard messages: rule A for the main session, rule B for a worker or a
 # subagent, which names the owner and ends with a HERDR-HANDOFF block.
 TASK_WORK = route.deny_task_work()
 
@@ -162,8 +163,8 @@ class CreationTest(unittest.TestCase):
 
 
 class DetachedCheckoutTest(unittest.TestCase):
-    """The main session's `git worktree add` that makes no branch is a checkout for reading (the saju session
-    counted tests at an old commit this way) and passes. Anything that checks out or creates a branch is work
+    """The main session's `git worktree add` that makes no branch is a checkout for reading (counting tests at
+    another commit, for example) and passes. Anything that checks out or creates a branch is work
     in a worktree, and is denied. Subagents and workers get the same split."""
 
     def decide(self, command, sub=False, env=MAIN_ENV):
@@ -302,7 +303,7 @@ class MessageTest(unittest.TestCase):
             self.assertNotIn("hooks off", text)
 
     def test_length_limits(self):
-        # Design doc 5.15: each guard text before the block at most 400 characters with a 100-character path in
+        # each guard text before the block at most 400 characters with a 100-character path in
         # it, and the block template at most 330 (as a creation denial sends it; a write denial adds repo and owner).
         path, name = "/" + "p" * 99, "n" * 32
         heads = [route.deny_task_work(), route.deny_task_work(path)]
@@ -370,12 +371,12 @@ class GitProbeTest(unittest.TestCase):
         subprocess.run(["rm", "-rf", cls.tmp], check=False)
 
     def test_main_checkout_is_not_linked(self):
-        git_dir, common, top = route.git_probe(os.path.join(self.repo, "f.py"))
+        git_dir, common, top = owners.probe(os.path.join(self.repo, "f.py"))
         self.assertEqual(git_dir, common)
         self.assertEqual(top, os.path.realpath(self.repo))
 
     def test_linked_worktree(self):
-        git_dir, common, top = route.git_probe(os.path.join(self.wt, "f.py"))
+        git_dir, common, top = owners.probe(os.path.join(self.wt, "f.py"))
         self.assertNotEqual(git_dir, common)
         self.assertEqual(top, os.path.realpath(self.wt))
 
@@ -399,18 +400,18 @@ class GitProbeTest(unittest.TestCase):
                                                        os.path.realpath(self.repo)))
 
     def test_outside_git_is_none(self):
-        self.assertIsNone(route.git_probe(os.path.join(self.tmp, "f.py")))
+        self.assertIsNone(owners.probe(os.path.join(self.tmp, "f.py")))
 
     def test_git_timeout_allows(self):
-        with mock.patch.object(route.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 2)):
-            self.assertIsNone(route.git_probe(self.wt))
+        with mock.patch.object(owners.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 2)):
+            self.assertIsNone(owners.probe(self.wt))
             out = route.decide(event("Write", sub=True, cwd=self.repo, file_path=os.path.join(self.wt, "f")),
                                MAIN_ENV)
             self.assertIsNone(out)
 
     def test_missing_git_allows(self):
-        with mock.patch.object(route.subprocess, "run", side_effect=FileNotFoundError("git")):
-            self.assertIsNone(route.git_probe(self.wt))
+        with mock.patch.object(owners.subprocess, "run", side_effect=FileNotFoundError("git")):
+            self.assertIsNone(owners.probe(self.wt))
 
 
 import json as _json
@@ -426,7 +427,7 @@ def agent_fixture(name, **changes):
 
 
 class AgentGuardTest(unittest.TestCase):
-    """codex and agy workers are held to the worker rules, read from their own hook input (design doc, 5.14)."""
+    """codex and agy workers are held to the worker rules, read from their own hook input."""
 
     CODEX_TAB = {"name": "w1", "agent": "codex", "home": "/w/a", "session": None}
     AGY_TAB = {"name": "w1", "agent": "agy", "home": "/w/a", "session": None}
@@ -521,7 +522,7 @@ class ParsingFixTest(unittest.TestCase):
 
 
 class PostToolUseTest(unittest.TestCase):
-    """Only Skill gets a PostToolUse answer. An Agent/Task call, which an old install's registration still sends,
+    """Only Skill gets a PostToolUse answer. An Agent/Task call, which a registration made for it still sends,
     gets nothing, block in the reply or not: the block's own first line tells the main session what to do."""
 
     DONE = {"status": "completed", "prompt": "fix it", "handbackReport": {"text": "done\n\nHERDR-HANDOFF\nowner: none"}}
@@ -585,8 +586,8 @@ class EntryPointTest(unittest.TestCase):
         payload = _json.dumps(event("EnterWorktree", name="beta"))
         self.assertEqual(self.run_route("pre-tool-use", payload, {"HERDR_ENV": "1"}, self.data), "")
 
-    def test_old_agent_registration_gets_nothing(self):
-        # an install registered before the handoff note was removed still sends Agent/Task to post-tool-use
+    def test_agent_registration_gets_nothing(self):
+        # a registration for Agent/Task sends them to post-tool-use; they get no note
         e = event("Agent", hook="PostToolUse", prompt="x")
         e["tool_response"] = {"status": "completed", "handbackReport": {"text": "HERDR-HANDOFF\nowner: none"}}
         self.assertEqual(self.run_route("post-tool-use", _json.dumps(e), {"HERDR_ENV": "1"}, self.data), "")
@@ -636,7 +637,7 @@ class EntryPointTest(unittest.TestCase):
 
 
 class SessionStartTest(unittest.TestCase):
-    """R9: inside herdr a session learns its role when it starts; the hooks only correct it afterwards."""
+    """Inside herdr a session learns its role when it starts; the hooks only correct it afterwards."""
 
     def start(self, env, sub=False, cwd="/r"):
         e = {"session_id": "s", "cwd": cwd, "hook_event_name": "SessionStart", "source": "startup",
@@ -716,29 +717,27 @@ class OtherTabsWorktreeTest(unittest.TestCase):
                          not_yours_worker(("worker", "old", "/w/a"), "/r"))
 
 
-class SpecMatrixTest(unittest.TestCase):
-    """Every rule for every caller, cell by cell: §3 of docs/superpowers/specs/2026-10-13-register-claude-worktrees-design.md
-    as changed by docs/superpowers/specs/2026-12-06-trim-by-usage-and-worker-reports-design.md (R7 and R8 removed,
-    R6 removed too, design doc 5.16)."""
+class RuleMatrixTest(unittest.TestCase):
+    """Every tool call the hooks could judge, for every caller, cell by cell."""
     RULES = {
-        "R1": lambda sub, cwd: event("Bash", sub=sub, cwd=cwd, command="git worktree add ../x -b x"),
-        "R2": lambda sub, cwd: event("EnterWorktree", sub=sub, cwd=cwd),
-        "R3": lambda sub, cwd: event("Agent", sub=sub, cwd=cwd, prompt="p", isolation="worktree"),
-        "R4": lambda sub, cwd: event("Write", sub=sub, cwd=cwd, file_path="/w/b/f.py"),
-        "R5": lambda sub, cwd: event("Bash", sub=sub, cwd=cwd, command="cd /w/b && make"),
-        "R6": lambda sub, cwd: dict(event("Agent", sub=sub, cwd=cwd, hook="PostToolUse", prompt="p"),
+        "Bash worktree add": lambda sub, cwd: event("Bash", sub=sub, cwd=cwd, command="git worktree add ../x -b x"),
+        "EnterWorktree": lambda sub, cwd: event("EnterWorktree", sub=sub, cwd=cwd),
+        "Agent worktree": lambda sub, cwd: event("Agent", sub=sub, cwd=cwd, prompt="p", isolation="worktree"),
+        "Write": lambda sub, cwd: event("Write", sub=sub, cwd=cwd, file_path="/w/b/f.py"),
+        "Bash cd": lambda sub, cwd: event("Bash", sub=sub, cwd=cwd, command="cd /w/b && make"),
+        "PostToolUse Agent": lambda sub, cwd: dict(event("Agent", sub=sub, cwd=cwd, hook="PostToolUse", prompt="p"),
                                     tool_response={"handbackReport": {"text": "HERDR-HANDOFF\nowner: none"}}),
     }
     ACTORS = {"main": (False, "/r", MAIN_ENV), "sub": (True, "/r", MAIN_ENV),
               "worker": (False, "/w/a", WORKER_ENV), "worker-sub": (True, "/w/a", WORKER_ENV)}
     #          main     sub    worker    worker-sub
     TABLE = {
-        "R1": ("TASK_WORK", "SUB", "WORKER", "SUB"),
-        "R2": (None, "SUB", "WORKER", "SUB"),        # the main session's EnterWorktree goes through (2026-10-13)
-        "R3": ("TASK_WORK", "SUB", "WORKER", "SUB"),
-        "R4": (None, "SUB", "WORKER_WRITE", "SUB"),
-        "R5": (None, None, None, None),   # removed: Bash is not read for write targets
-        "R6": (None, None, None, None),   # removed: the handoff note
+        "Bash worktree add": ("TASK_WORK", "SUB", "WORKER", "SUB"),
+        "EnterWorktree": (None, "SUB", "WORKER", "SUB"),        # the main session's EnterWorktree goes through
+        "Agent worktree": ("TASK_WORK", "SUB", "WORKER", "SUB"),
+        "Write": (None, "SUB", "WORKER_WRITE", "SUB"),
+        "Bash cd": (None, None, None, None),   # Bash is not read for write targets
+        "PostToolUse Agent": (None, None, None, None),   # a handoff in a reply gets no note
     }
 
     @staticmethod
@@ -761,8 +760,8 @@ class SpecMatrixTest(unittest.TestCase):
                     self.assertEqual(got, want)
 
 
-class ReviewFixTest(unittest.TestCase):
-    """Findings of the final branch review: quoted or heredoc text is not a command; a failed probe allows."""
+class DataAndFailedProbeTest(unittest.TestCase):
+    """Quoted or heredoc text is not a command; a failed probe allows."""
 
     def test_worktree_add_inside_quotes_is_not_a_command(self):
         for cmd in ('git commit -m "fix; git worktree add docs"',
@@ -789,8 +788,8 @@ class ReviewFixTest(unittest.TestCase):
         self.assertIsNone(route.decide(event("Write", sub=True, cwd="/w/a", file_path="/w/b/f.py"), MAIN_ENV, probe))
 
 
-class R4OwnerMatrixTest(unittest.TestCase):
-    """Plan R4 table (spec §13.2), all 20 cells: writer x owner of the written file, exact messages."""
+class WriteOwnerMatrixTest(unittest.TestCase):
+    """All 20 cells of writer x owner of the written file, exact messages."""
     RUNS = [{"name": "b", "worktree": "/w/b", "state": "open"}]
     WORKER, MAIN_CO, NONE = ("worker", "b", "/w/b"), ("main-checkout", None, "/r"), ("none", None, "/w/c")
     WRITERS = {"main": (False, "/r", MAIN_ENV), "sub": (True, "/r", MAIN_ENV),
@@ -827,7 +826,7 @@ class R4OwnerMatrixTest(unittest.TestCase):
 
 
 class OtherRepositoryTest(unittest.TestCase):
-    """R4 does not check another repository (design doc 5.15): a worker's write there passes, its own main checkout
+    """The write guard does not check another repository: a worker's write there passes, its own main checkout
     stays denied, and paths outside git stay free."""
 
     def run_it(self, path, env=WORKER_ENV, sub=False):
@@ -883,7 +882,7 @@ class EarlyExitTest(unittest.TestCase):
 
 
 class RemovedArgsTest(unittest.TestCase):
-    """Old installs keep registrations for removed hooks until `manage.py on` replaces them."""
+    """A registration naming an argument route.py does not have exits silently."""
     def test_removed_arguments_exit_silently(self):
         cases = {"post-tool-use-bash": _json.dumps(event("Bash", sub=True, hook="PostToolUse", command="ls")),
                  "post-tool-use-failure": _json.dumps(event("Bash", sub=True, hook="PostToolUseFailure", command="ls")),
@@ -900,8 +899,8 @@ class RemovedArgsTest(unittest.TestCase):
 
 
 class NestedWorktreeTest(unittest.TestCase):
-    """Final review finding: worker worktrees inside the main checkout (`.worktrees/`, a layout SKILL.md names)
-    must be guarded like any other worktree, by R4, through the real decide() path."""
+    """Worker worktrees inside the main checkout (`.worktrees/`, a layout SKILL.md names) are guarded like any other
+    worktree, through the real decide() path."""
 
     @classmethod
     def setUpClass(cls):
