@@ -37,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -52,6 +53,7 @@ RUNNING = ("working", "idle", "done")
 MARKER_MS = 15000          # how long start.py waits for the start marker
 MARKER_WINDOW_MS = 20000   # how long after the start a SessionStart counts as the worker's own
 DIALOG_WINDOW_MS = 600000  # the same, when a dialog holds the start until the user answers it
+ROOT_ONLY = ("branch", "base", "existing", "path", "from_branch", "trust_repository", "label")
 
 
 class Failed(Exception):
@@ -120,10 +122,17 @@ def wait_for_marker(name):
         time.sleep(0.2)
 
 
+def open_runs(root, name):
+    """(the open runs.json records named `name` under root, None), or ([], runs.py's error) when it failed."""
+    rc, out, err = run([sys.executable, script("runs.py"), "show", "--root", root, "--name", name])
+    if rc != 0:
+        return [], err
+    return [r for r in json.loads(out or "[]") if r.get("state") == "open"], None
+
+
 def run_place(name, root):
     """The place of `name`'s open run in runs.json, as agents.json fields, or None; Failed names a field it lacks."""
-    rc, out, _ = run([sys.executable, script("runs.py"), "show", "--root", root, "--name", name])
-    runs = [r for r in json.loads(out or "[]") if r.get("state") == "open"] if rc == 0 else []
+    runs, _ = open_runs(root, name)
     if not runs:
         return None
     r = runs[-1]
@@ -164,8 +173,7 @@ def home_branch(home):
     return branch if rc == 0 and branch else None
 
 
-def precheck(a, cfg):
-    """Everything that can fail before anything is made."""
+def check_brief(a):
     if not NAME.match(a.name):
         raise Failed(f"invalid name {a.name!r}: it must match [a-z][a-z0-9_-]{{0,31}}")
     if not os.path.isfile(a.brief):
@@ -176,12 +184,9 @@ def precheck(a, cfg):
         rc, _, err = finalize(copy, a, a.dir or "/pending-worktree", a.branch, workdir=bool(a.dir))
         if rc != 0:
             raise Failed(err.replace(copy, a.brief))
-    if a.tab_of or a.replace:
-        return
-    if a.dir:
-        if not os.path.isdir(a.dir):
-            raise Failed(f"--dir must be an existing directory: {a.dir}")
-        return
+
+
+def check_worktree_mode(a, cfg):
     if (a.agent or cfg["defaultAgent"]) == "agy":
         try:
             agy_trust.readable()
@@ -192,12 +197,24 @@ def precheck(a, cfg):
         raise Failed(err)
     if a.path and not os.path.isabs(os.path.expanduser(a.path)):   # a convention resolves against the repository
         a.path = os.path.normpath(os.path.join(json.loads(out)["root"], a.path))
-    rc, out, err = run([sys.executable, script("runs.py"), "show", "--root", a.root, "--name", a.name])
-    if rc != 0:
+    runs, err = open_runs(a.root, a.name)
+    if err is not None:
         raise Failed(err)
-    if any(r.get("state") == "open" for r in json.loads(out or "[]")):
+    if runs:
         raise Failed(f"an open run named {a.name} already exists: pick another name (cleaning up the worker "
                      "that holds it is the user's pick)")
+
+
+def precheck(a, cfg):
+    """Everything that can fail before anything is made."""
+    check_brief(a)
+    if a.tab_of or a.replace:
+        return
+    if a.dir:
+        if not os.path.isdir(a.dir):
+            raise Failed(f"--dir must be an existing directory: {a.dir}")
+        return
+    check_worktree_mode(a, cfg)
 
 
 def resolve_source(a):
@@ -220,24 +237,33 @@ def resolve_source(a):
     return base, (base or head)
 
 
+def place_beside(a):
+    """The place of the recorded tab a new tab joins (--tab-of) or replaces (--replace)."""
+    entry = recorded_tab(a.tab_of or a.name)
+    a.old_tab = entry if a.replace else None
+    if a.replace and entry.get("mode") == "dir":
+        a.dir = entry["home"]
+    else:
+        a.branch = home_branch(entry["home"])
+    return {"placement": "tab-of" if a.tab_of else entry.get("placement"), "space": entry["workspace"],
+            "workspace": entry["workspace"], "why": "beside " + (a.tab_of or a.name), "since": now_ms(),
+            "worktree": entry["home"], "root": entry.get("root"), "mode": entry.get("mode")}
+
+
+def place_args(a, base):
+    if a.dir:
+        return ["where", "--dir", a.dir]
+    args = ["worktree", "--root", a.root, "--name", a.label or a.name, "--branch", a.branch]
+    args += ["--existing"] if a.existing else ["--base", base]
+    args += ["--path", a.path] if a.path else []
+    args += ["--trust-repository"] if a.trust_repository else []
+    return args
+
+
 def place(a, base):
     if a.tab_of or a.replace:
-        entry = recorded_tab(a.tab_of or a.name)
-        a.old_tab = entry if a.replace else None
-        if a.replace and entry.get("mode") == "dir":
-            a.dir = entry["home"]
-        else:
-            a.branch = home_branch(entry["home"])
-        return {"placement": "tab-of" if a.tab_of else entry.get("placement"), "space": entry["workspace"],
-                "workspace": entry["workspace"], "why": "beside " + (a.tab_of or a.name), "since": now_ms(),
-                "worktree": entry["home"], "root": entry.get("root"), "mode": entry.get("mode")}
-    if a.dir:
-        args = ["where", "--dir", a.dir]
-    else:
-        args = ["worktree", "--root", a.root, "--name", a.label or a.name, "--branch", a.branch]
-        args += ["--existing"] if a.existing else ["--base", base]
-        args += ["--path", a.path] if a.path else []
-        args += ["--trust-repository"] if a.trust_repository else []
+        return place_beside(a)
+    args = place_args(a, base)
     since = now_ms()
     rc, out, err = run([sys.executable, script("place.py"), *args])
     if rc != 0:
@@ -275,31 +301,40 @@ def show_brief(pane, brief):
             raise Failed(f"the brief did not show in the worker's tab; it shows:\n{text}")
 
 
-def start_agent(a, agent, pane, argv):
-    """Returns (status, dialog screen or None)."""
+def agent_start(name, agent, pane, argv):
+    """(herdr's result, error) of `herdr agent start`, asked again while herdr finds the pane busy."""
     for attempt in range(4):
-        result, err = herdr("agent", "start", a.name, "--kind", agent, "--pane", pane, "--timeout", "20000",
+        result, err = herdr("agent", "start", name, "--kind", agent, "--pane", pane, "--timeout", "20000",
                             "--", *argv)
         if err != "agent_pane_busy":
-            break
+            return result, err
         if attempt < 3:
             time.sleep(1)
-    else:
-        raise Failed("herdr kept answering agent_pane_busy; the worker's tab shows:\n"
-                     + herdr_cli.pane_text(pane, lines=20))
+    raise Failed("herdr kept answering agent_pane_busy; the worker's tab shows:\n"
+                 + herdr_cli.pane_text(pane, lines=20))
+
+
+def name_running_agent(name, pane):
+    """(status, dialog screen or None) after `agent start` timed out; Failed when no agent runs in the pane."""
+    # herdr names the agent only when the turn ends: name it here
+    info, _ = herdr("pane", "get", pane)
+    status = ((info or {}).get("pane") or {}).get("agent_status")
+    if status in RUNNING + ("blocked", "unknown"):   # unknown: an agent is there, its state not yet read
+        _, err = herdr("agent", "rename", pane, name)
+        if err:   # send.py, wait.py and the hooks find the worker by this name
+            raise Failed(f"the agent runs in the worker's tab, but herdr could not name it {name}: {err}")
+    if status in RUNNING + ("unknown",):
+        return status, None
+    if status == "blocked":
+        return status, herdr_cli.pane_text(pane)
+    raise Failed(f"herdr detected no agent in the worker's tab; it shows:\n{herdr_cli.pane_text(pane)}")
+
+
+def start_agent(a, agent, pane, argv):
+    """Returns (status, dialog screen or None)."""
+    result, err = agent_start(a.name, agent, pane, argv)
     if err == "timeout":
-        # herdr names the agent only when the turn ends: name it here
-        info, _ = herdr("pane", "get", pane)
-        status = ((info or {}).get("pane") or {}).get("agent_status")
-        if status in RUNNING + ("blocked", "unknown"):   # unknown: an agent is there, its state not yet read
-            _, err = herdr("agent", "rename", pane, a.name)
-            if err:   # send.py, wait.py and the hooks find the worker by this name
-                raise Failed(f"the agent runs in the worker's tab, but herdr could not name it {a.name}: {err}")
-        if status in RUNNING + ("unknown",):
-            return status, None
-        if status == "blocked":
-            return status, herdr_cli.pane_text(pane)
-        raise Failed(f"herdr detected no agent in the worker's tab; it shows:\n{herdr_cli.pane_text(pane)}")
+        return name_running_agent(a.name, pane)
     if err == "agent_not_ready":
         return err, herdr_cli.pane_text(pane)
     if err:
@@ -308,12 +343,14 @@ def start_agent(a, agent, pane, argv):
     return status, (herdr_cli.pane_text(pane) if status == "blocked" else None)
 
 
-def main(argv=None):
-    worker = os.environ.get("HERDR_PW_WORKER")
-    if worker:   # nested workers break herdr's tabs; checked before anything is parsed or made
-        print(f"start.py: you are worker {worker}; workers do not start workers. Put a HERDR-HANDOFF block in your "
-              "## Result instead.", file=sys.stderr)
-        sys.exit(1)
+def visible_dialog(pane):
+    """The screen when it shows a dialog, else None: herdr may report a dialog as idle (claude's --add-dir trust
+    question)."""
+    visible = herdr_cli.pane_text(pane)
+    return visible if dialogs.open_dialog(visible) else None
+
+
+def parse(argv):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True)
     p.add_argument("--summary", required=True, help="one line: what the worker is for")
@@ -347,142 +384,216 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.root and not (a.branch and (a.base or a.existing)):
         p.error("--root needs --branch and --base or --existing")
-    if not a.root and (a.branch or a.base or a.existing or a.path or a.from_branch or a.trust_repository or a.label):
+    if not a.root and any(getattr(a, k) for k in ROOT_ONLY):
         p.error("--branch, --base, --existing, --path, --from-branch, --trust-repository and --label go with --root "
                 "only")
     if a.dir:
         a.dir = os.path.abspath(a.dir)
     a.brief = os.path.abspath(a.brief)
+    return a
 
-    def interrupted(signum, frame):   # a killed start still takes back the agy trust it added
-        raise Failed(f"start.py was interrupted (signal {signum})")
+
+def choose_agent(a, s):
+    try:
+        s.cfg = agents.load_config(agents.config_path())
+    except agents.ConfigError as e:
+        raise Failed(f"{agents.config_path()}: {e}") from e
+    s.agent = a.kind = a.agent or s.cfg["defaultAgent"]
+    s.model = a.model or s.cfg["agents"][s.agent]["model"]
+    s.effort = a.effort or s.cfg["agents"][s.agent]["effort"]
+    a.result_path = os.path.join(tabs.data_dir(), "results", f"{a.name}.md")
+    s.hooks = hooks_registered(s.agent)
+    a.ask_result_file = not s.hooks   # the brief asks for the result file before the worker reads it
+
+
+def trust_home(s):
+    try:
+        s.trusted = agy_trust.add(s.home)
+    except (agy_trust.AgyTrustError, OSError) as e:
+        raise Failed(f"cannot add {s.home} to agy's trusted workspaces: {e}") from e
+    if s.trusted:
+        s.made.append(f"agy trust for {s.home} in {agy_trust.settings_path()}")
+
+
+def prepare_home(a, s):
+    """Place the worker and finalize its brief there."""
+    s.placed = place(a, s.base)
+    s.mode = "tab-of" if a.tab_of else s.placed["mode"] if a.replace else "dir" if a.dir else "worktree"
+    s.home = a.dir if a.dir else s.placed["worktree"]
+    if a.root:
+        s.made.append(f"worktree {s.home} (branch {a.branch})")
+    rc, _, err = finalize(a.brief, a, s.home, a.branch, workdir=bool(a.dir))
+    if rc != 0:
+        raise Failed(err)
+    if a.draft and os.path.exists(a.draft):
+        os.remove(a.draft)
+    if s.agent == "agy" and a.root:   # a worktree this call has just made (place.py never reuses one)
+        trust_home(s)
+
+
+def close_replaced(a, pane):
+    old = a.old_tab.get("tab") if a.replace else None
+    if old and old != pane["tab"]:
+        close_if_labelled(old, a.name)   # only once the new tab exists
+
+
+def agent_command(a, s):
+    """The agent's argv, its first prompt pointing at the brief."""
+    line = line_of(f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it.")
+    settings = agents.claude_settings(a.name) if s.agent == "claude" else None
+    return agents.agent_argv(s.agent, s.cfg, line, model=s.model, effort=s.effort, args=a.arg, settings=settings)
+
+
+def record_tab(a, s):
+    # recorded before the agent starts, so its SessionStart hook can take the start marker (tabs.take_marker)
+    s.old_entry = tabs.get(a.name)
+    started = now_ms()
+    tabs.record({"name": a.name, "agent": s.agent, "model": s.model, "effort": s.effort, "mode": s.mode,
+                 "pane": s.pane["pane"], "tab": s.pane["tab"], "workspace": s.placed["workspace"],
+                 "placement": s.placed.get("placement"), "root": a.root or s.placed.get("root"), "home": s.home,
+                 "result_path": a.result_path, "started_at": started,
+                 "marker_until": started + MARKER_WINDOW_MS if s.hooks else None, "session": None,
+                 "hooks_live": None if s.hooks else False})
+    s.tab_recorded = True
+
+
+def ask_for_result_file(a, s):
+    a.ask_result_file = True
+    finalize(a.brief, a, s.home, a.branch, workdir=bool(a.dir))
+
+
+def await_reports(a, s):
+    """Make sure the worker's result comes back: through its report hooks or, when they are not live, through the
+    result file. Returns whether the result-file line was sent, or None when none was needed."""
+    if not s.hooks:
+        return None
+    if s.dialog is not None:   # the agent starts once the user answers: keep the marker open
+        tabs.update(a.name, marker_until=now_ms() + DIALOG_WINDOW_MS)
+        if s.agent != "claude":   # codex hooks may be untrusted too: the brief, read after the dialog, asks
+            ask_for_result_file(a, s)
+        return None
+    if wait_for_marker(a.name) or not tabs.close_marker(a.name, now_ms()):
+        return None
+    # registered is not live (not trusted, or skipped): the worker writes its section to the file itself
+    ask_for_result_file(a, s)
+    rc, _, _ = run([sys.executable, script("send.py"), "--name", a.name, "--text", result_line(a.result_path),
+                    "--wait-ms", "2000"])
+    return rc == 0
+
+
+def model_effort(s):
+    return (["--model", s.model] if s.model else []) + (["--effort", s.effort] if s.effort else [])
+
+
+def relocate(a, s):
+    """["runs.json"] when --replace moved an open run's record to the new tab, else []."""
+    if not (a.replace and s.mode == "worktree"):
+        return []
+    root = s.placed.get("root") or s.home
+    runs, _ = open_runs(root, a.name)
+    if not runs:
+        return []
+    rc, _, err = run([sys.executable, script("runs.py"), "relocate", "--root", root, "--name", a.name,
+                      "--workspace", s.placed["workspace"], "--pane", s.pane["pane"], "--agent", s.agent]
+                     + model_effort(s))
+    if rc != 0:
+        raise Failed(f"runs.py relocate failed: {err}")
+    return ["runs.json"]
+
+
+def add_run(a, s):
+    """["runs.json"] once a new worktree's run is recorded, else []."""
+    if not a.root:
+        return []
+    rc, _, err = run([sys.executable, script("runs.py"), "add", "--name", a.name, "--root", a.root,
+                      "--branch", a.branch, "--base", s.base, "--from-branch", s.from_branch,
+                      "--worktree", s.home, "--workspace", s.placed["workspace"], "--pane", s.pane["pane"],
+                      "--placement", s.placed["placement"], "--brief", a.brief, "--summary", line_of(a.summary),
+                      "--agent", s.agent] + model_effort(s) + (["--agy-trusted"] if s.trusted else []))
+    if rc != 0:
+        raise Failed(f"runs.py add failed: {err}")
+    s.recorded_run = True
+    return ["runs.json"]
+
+
+def start(a, s):
+    """Make the worker, step by step; s keeps what each step made, for report and roll_back."""
+    choose_agent(a, s)
+    precheck(a, s.cfg)
+    s.base, s.from_branch = resolve_source(a) if a.root else (None, None)
+    prepare_home(a, s)
+    s.pane = open_tab(a, s.placed, s.home, reuse_root=bool(a.root))
+    s.made.append(f"tab {s.pane['tab']}")
+    close_replaced(a, s.pane)
+    show_brief(s.pane["pane"], a.brief)
+    argv = agent_command(a, s)
+    record_tab(a, s)
+    s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
+    if s.dialog is None:
+        s.dialog = visible_dialog(s.pane["pane"])
+    s.line_sent = await_reports(a, s)
+    s.recorded = relocate(a, s) + add_run(a, s) + ["agents.json"]
+
+
+def take_back_trust(s):
+    try:
+        agy_trust.remove(s.home)
+    except (agy_trust.AgyTrustError, OSError):
+        return
+    s.made = [m for m in s.made if not m.startswith("agy trust")]
+
+
+def roll_back(a, s, error):
+    print(str(error), file=sys.stderr)
+    if s.tab_recorded:   # nothing is recorded on failure; --replace keeps the tab it was to replace
+        if s.old_entry:
+            tabs.record(s.old_entry)
+        else:
+            tabs.drop(a.name)
+    if s.trusted and not s.recorded_run:   # no record would ever let mark-cleaned take it out again
+        take_back_trust(s)
+    if s.made:
+        print("Left in place: " + "; ".join(s.made) + ".", file=sys.stderr)
+
+
+def report(a, s):
+    """Print the start's JSON object; the exit code: 2 while a dialog holds the start, else 0."""
+    out = {"name": a.name, "agent": s.agent, "model": s.model, "effort": s.effort, "mode": s.mode,
+           "placement": s.placed["placement"], "space": s.placed.get("space"), "workspace": s.placed["workspace"],
+           "why": s.placed.get("why"), "tab": s.pane["tab"], "pane": s.pane["pane"], "home": s.home,
+           "branch": a.branch, "base": s.base, "brief": a.brief,
+           **{k: s.pane.get(k) for k in ("reused_root_tab", "reuse_skipped", "handlers", "still_running", "settled")},
+           "status": s.status, "agy_trusted": s.trusted, "recorded": s.recorded,
+           "hooks_live": (tabs.get(a.name) or {}).get("hooks_live"), "result_path": a.result_path}
+    if s.line_sent is not None:
+        out["result_line_sent"] = s.line_sent
+    if s.dialog is not None:
+        out["dialog"] = s.dialog
+    print(json.dumps(out, ensure_ascii=False))
+    return 2 if s.dialog is not None else 0
+
+
+def interrupted(signum, frame):   # a killed start still takes back the agy trust it added
+    raise Failed(f"start.py was interrupted (signal {signum})")
+
+
+def main(argv=None):
+    worker = os.environ.get("HERDR_PW_WORKER")
+    if worker:   # nested workers break herdr's tabs; checked before anything is parsed or made
+        print(f"start.py: you are worker {worker}; workers do not start workers. Put a HERDR-HANDOFF block in your "
+              "## Result instead.", file=sys.stderr)
+        sys.exit(1)
+    a = parse(argv)
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
-    made = []   # what exists once a later step fails
-    trusted = recorded_run = tab_recorded = False
-    home = None
+    # made: what exists once a later step fails
+    s = SimpleNamespace(made=[], trusted=False, recorded_run=False, tab_recorded=False, home=None, old_entry=None)
     try:
-        try:
-            cfg = agents.load_config(agents.config_path())
-        except agents.ConfigError as e:
-            raise Failed(f"{agents.config_path()}: {e}") from e
-        agent = a.agent or cfg["defaultAgent"]
-        model = a.model or cfg["agents"][agent]["model"]
-        effort = a.effort or cfg["agents"][agent]["effort"]
-        a.kind = agent
-        a.result_path = os.path.join(tabs.data_dir(), "results", f"{a.name}.md")
-        hooks = hooks_registered(agent)
-        a.ask_result_file = not hooks   # the brief asks for the result file before the worker reads it
-        precheck(a, cfg)
-        base, from_branch = resolve_source(a) if a.root else (None, None)
-
-        placed = place(a, base)
-        mode = ("tab-of" if a.tab_of else placed["mode"] if a.replace else "dir" if a.dir else "worktree")
-        home = a.dir if a.dir else placed["worktree"]
-        if a.root:
-            made.append(f"worktree {home} (branch {a.branch})")
-        rc, _, err = finalize(a.brief, a, home, a.branch, workdir=bool(a.dir))
-        if rc != 0:
-            raise Failed(err)
-        if a.draft and os.path.exists(a.draft):
-            os.remove(a.draft)
-        if agent == "agy" and a.root:   # a worktree this call has just made (place.py never reuses one)
-            try:
-                trusted = agy_trust.add(home)
-            except (agy_trust.AgyTrustError, OSError) as e:
-                raise Failed(f"cannot add {home} to agy's trusted workspaces: {e}") from e
-            if trusted:
-                made.append(f"agy trust for {home} in {agy_trust.settings_path()}")
-        pane = open_tab(a, placed, home, reuse_root=bool(a.root))
-        made.append(f"tab {pane['tab']}")
-        if a.replace and a.old_tab.get("tab") and a.old_tab["tab"] != pane["tab"]:
-            close_if_labelled(a.old_tab["tab"], a.name)   # only once the new tab exists
-        show_brief(pane["pane"], a.brief)
-
-        line = f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it."
-        line = line.replace("\n", " ").replace("\t", " ")
-        settings = agents.claude_settings(a.name) if agent == "claude" else None
-        argv_ = agents.agent_argv(agent, cfg, line, model=model, effort=effort, args=a.arg, settings=settings)
-        old_entry = tabs.get(a.name)
-        started = now_ms()
-        # recorded before the agent starts, so its SessionStart hook can take the start marker (tabs.take_marker)
-        tabs.record({"name": a.name, "agent": agent, "model": model, "effort": effort, "mode": mode,
-                     "pane": pane["pane"], "tab": pane["tab"], "workspace": placed["workspace"],
-                     "placement": placed.get("placement"), "root": a.root or placed.get("root"), "home": home,
-                     "result_path": a.result_path, "started_at": started,
-                     "marker_until": started + MARKER_WINDOW_MS if hooks else None, "session": None,
-                     "hooks_live": None if hooks else False})
-        tab_recorded = True
-        status, dialog = start_agent(a, agent, pane["pane"], argv_)
-        if dialog is None:   # herdr may report a dialog as idle (claude's --add-dir trust question)
-            visible = herdr_cli.pane_text(pane["pane"])
-            dialog = visible if dialogs.open_dialog(visible) else None
-        line_sent = None
-        if hooks and dialog is not None:   # the agent starts once the user answers: keep the marker open
-            tabs.update(a.name, marker_until=now_ms() + DIALOG_WINDOW_MS)
-            if agent != "claude":   # codex hooks may be untrusted too: the brief, read after the dialog, asks
-                a.ask_result_file = True
-                finalize(a.brief, a, home, a.branch, workdir=bool(a.dir))
-        elif hooks and not wait_for_marker(a.name) and tabs.close_marker(a.name, now_ms()):
-            # registered is not live (not trusted, or skipped): the worker writes its section to the file itself
-            a.ask_result_file = True
-            finalize(a.brief, a, home, a.branch, workdir=bool(a.dir))
-            rc, _, _ = run([sys.executable, script("send.py"), "--name", a.name, "--text",
-                            result_line(a.result_path), "--wait-ms", "2000"])
-            line_sent = rc == 0
-
-        recorded = []
-        if a.replace and mode == "worktree":
-            root = placed.get("root") or home
-            rc, out, _ = run([sys.executable, script("runs.py"), "show", "--root", root, "--name", a.name])
-            if rc == 0 and any(r.get("state") == "open" for r in json.loads(out or "[]")):
-                rc, _, err = run([sys.executable, script("runs.py"), "relocate", "--root", root, "--name", a.name,
-                                  "--workspace", placed["workspace"], "--pane", pane["pane"], "--agent", agent]
-                                 + (["--model", model] if model else []) + (["--effort", effort] if effort else []))
-                if rc != 0:
-                    raise Failed(f"runs.py relocate failed: {err}")
-                recorded.append("runs.json")
-        if a.root:
-            rec = [sys.executable, script("runs.py"), "add", "--name", a.name, "--root", a.root,
-                   "--branch", a.branch, "--base", base, "--from-branch", from_branch,
-                   "--worktree", home, "--workspace", placed["workspace"], "--pane", pane["pane"],
-                   "--placement", placed["placement"], "--brief", a.brief, "--summary", line_of(a.summary),
-                   "--agent", agent]
-            rec += (["--model", model] if model else []) + (["--effort", effort] if effort else [])
-            rec += ["--agy-trusted"] if trusted else []
-            rc, _, err = run(rec)
-            if rc != 0:
-                raise Failed(f"runs.py add failed: {err}")
-            recorded_run = True
-            recorded.append("runs.json")
-        recorded.append("agents.json")
+        start(a, s)
     except Failed as e:
-        print(str(e), file=sys.stderr)
-        if tab_recorded:   # nothing is recorded on failure; --replace keeps the tab it was to replace
-            tabs.record(old_entry) if old_entry else tabs.drop(a.name)
-        if trusted and not recorded_run:   # no record would ever let mark-cleaned take it out again
-            try:
-                agy_trust.remove(home)
-                made = [m for m in made if not m.startswith("agy trust")]
-            except (agy_trust.AgyTrustError, OSError):
-                pass
-        if made:
-            print("Left in place: " + "; ".join(made) + ".", file=sys.stderr)
+        roll_back(a, s, e)
         return 1
-
-    out = {"name": a.name, "agent": agent, "model": model, "effort": effort, "mode": mode,
-           "placement": placed["placement"], "space": placed.get("space"), "workspace": placed["workspace"],
-           "why": placed.get("why"), "tab": pane["tab"], "pane": pane["pane"], "home": home,
-           "branch": a.branch, "base": base, "brief": a.brief,
-           **{k: pane.get(k) for k in ("reused_root_tab", "reuse_skipped", "handlers", "still_running", "settled")},
-           "status": status, "agy_trusted": trusted, "recorded": recorded,
-           "hooks_live": (tabs.get(a.name) or {}).get("hooks_live"), "result_path": a.result_path}
-    if line_sent is not None:
-        out["result_line_sent"] = line_sent
-    if dialog is not None:
-        out["dialog"] = dialog
-    print(json.dumps(out, ensure_ascii=False))
-    return 2 if dialog is not None else 0
+    return report(a, s)
 
 
 def result_line(path):   # finalize-brief.py --result-path writes the same line
