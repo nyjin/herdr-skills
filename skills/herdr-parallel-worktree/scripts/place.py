@@ -27,6 +27,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import herdr_cli  # noqa: E402
 import spaces  # noqa: E402
 
 
@@ -36,17 +38,7 @@ def die(msg):
 
 
 def herdr(args):
-    """herdr's parsed JSON (result or error), or None when herdr could not be run or answered no JSON."""
-    try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    out = p.stdout.strip() or p.stderr.strip()   # herdr writes error JSON to stderr
-    try:
-        data = json.loads(out) if out else None
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
+    return herdr_cli.reply(args)[0]
 
 
 def herdr_or_die(args):

@@ -22,13 +22,13 @@ import glob
 import json
 import os
 import shutil
-import subprocess
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "hooks"))
+import herdr_cli  # noqa: E402
 import tabs  # noqa: E402
 from report import classify  # noqa: E402
 
@@ -40,35 +40,8 @@ def now_ms():
     return int(time.time() * 1000)
 
 
-def herdr(*args):
-    """(result, error_code)."""
-    try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return None, "herdr_unavailable"
-    out = p.stdout.strip() or p.stderr.strip()
-    try:
-        data = json.loads(out) if out else {}
-    except ValueError:
-        return None, "herdr_unavailable"
-    if isinstance(data, dict) and data.get("error"):
-        return None, (data["error"] or {}).get("code") or "herdr_error"
-    if p.returncode != 0 or not isinstance(data, dict) or "result" not in data:
-        return None, "herdr_unavailable"
-    return data["result"], None
-
-
-def screen(pane):
-    try:
-        p = subprocess.run(["herdr", "pane", "read", pane, "--source", "visible", "--lines", "40"],
-                           capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return p.stdout.rstrip() if p.returncode == 0 else ""
-
-
 def focused(tab):
-    info, _ = herdr("pane", "get", (tab or {}).get("pane") or "")
+    info, _ = herdr_cli.call("pane", "get", (tab or {}).get("pane") or "")
     return bool(((info or {}).get("pane") or {}).get("focused"))
 
 
@@ -137,7 +110,7 @@ def poll(names, state, grace_ms):
                 return event
         if not tab:
             continue   # never started (yet): only its events count
-        info, err = herdr("agent", "get", name)
+        info, err = herdr_cli.call("agent", "get", name)
         s = state.setdefault(name, {"worked": False})
         if err:   # gone only when herdr keeps saying so: a passing error must not drop a worker
             s["errors"] = s.get("errors", 0) + (err != "herdr_unavailable")
@@ -154,7 +127,7 @@ def poll(names, state, grace_ms):
         if status == "blocked" and not tab.get("approval_told"):
             tabs.update(name, approval_told=True)
             pane = ((info or {}).get("agent") or {}).get("pane_id") or tab.get("pane") or ""
-            return {"name": name, "kind": "approval", "screen": screen(pane)}
+            return {"name": name, "kind": "approval", "screen": herdr_cli.pane_text(pane)}
         if status == "working":
             s["worked"] = True
             s.pop("since", None)

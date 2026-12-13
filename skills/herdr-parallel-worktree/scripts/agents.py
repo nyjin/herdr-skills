@@ -36,13 +36,8 @@ class ConfigError(ValueError):
     pass
 
 
-def data_dir(env=os.environ):
-    base = env.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
-    return os.path.join(base, "herdr-parallel-worktree")
-
-
-def config_path(env=os.environ):
-    return os.path.join(data_dir(env), "config.json")
+def config_path(env=None):
+    return os.path.join(tabs.data_dir(env), "config.json")
 
 
 def _strings(value, key):
@@ -142,7 +137,7 @@ def arm_worker(name, agent, pane):
     tabs.record(entry)
 
 
-def cmd_check_config(env=os.environ):
+def cmd_check_config(env=None):
     path = config_path(env)
     first = not os.path.exists(path)
     try:

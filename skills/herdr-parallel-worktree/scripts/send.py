@@ -20,12 +20,12 @@ import glob
 import json
 import os
 import re
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import dialogs  # noqa: E402
+import herdr_cli  # noqa: E402
 import tabs  # noqa: E402
 
 PLAIN_LIMIT = 800
@@ -35,33 +35,6 @@ PLACEHOLDER = re.compile(r"\{\{[^{}]*\}\}")
 
 class Failed(Exception):
     pass
-
-
-def herdr(*args, timeout=60):
-    """(result, error_code); a herdr that does not answer within `timeout` seconds is herdr_unavailable."""
-    try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.SubprocessError):
-        return None, "herdr_unavailable"
-    out = p.stdout.strip() or p.stderr.strip()
-    try:
-        data = json.loads(out) if out else {}
-    except ValueError:
-        return None, "herdr_unavailable"
-    if isinstance(data, dict) and data.get("error"):
-        return None, (data["error"] or {}).get("code") or "herdr_error"
-    if p.returncode != 0 or not isinstance(data, dict) or "result" not in data:
-        return None, "herdr_unavailable"
-    return data["result"], None
-
-
-def screen(pane):
-    try:
-        p = subprocess.run(["herdr", "pane", "read", pane, "--source", "visible", "--lines", "40"],
-                           capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return p.stdout if p.returncode == 0 else ""
 
 
 def refuse(out, reason, name, prompt=None):
@@ -134,7 +107,7 @@ def main(argv=None):
             text = command_text(a)
         if not text.strip():
             raise Failed("nothing to send: the text is empty")
-        info, err = herdr("agent", "get", a.name)
+        info, err = herdr_cli.call("agent", "get", a.name)
         if err:
             raise Failed(f"herdr agent get {a.name} failed: {err}")
         status = (info.get("agent") or {}).get("agent_status")
@@ -145,12 +118,12 @@ def main(argv=None):
         if status == "blocked":
             return refuse(out, "blocked", a.name)
         if status == "working":
-            herdr("agent", "wait", a.name, "--until", "idle", "--until", "done", "--until", "blocked",
-                  "--timeout", str(a.wait_ms), timeout=a.wait_ms / 1000 + 30)
-        prompt = dialogs.open_dialog(screen(pane)) if pane else None
+            herdr_cli.call("agent", "wait", a.name, "--until", "idle", "--until", "done", "--until", "blocked",
+                           "--timeout", str(a.wait_ms), timeout=a.wait_ms / 1000 + 30)
+        prompt = dialogs.open_dialog(herdr_cli.pane_text(pane)) if pane else None
         if prompt:
             return refuse(out, "dialog", a.name, prompt)
-        _, err = herdr("agent", "prompt", a.name, text)
+        _, err = herdr_cli.call("agent", "prompt", a.name, text)
         if err == "agent_blocked":
             return refuse(out, "blocked", a.name)
         if err:

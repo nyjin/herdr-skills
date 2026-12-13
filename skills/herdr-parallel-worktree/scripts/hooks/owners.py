@@ -5,16 +5,20 @@
   None                          anything else (outside git, other repositories): out of scope
 Nothing here raises: an unreadable runs.json is [], a failed git call is unknown, and the hooks fail open on it.
 """
+import collections
 import json
 import os
 import subprocess
+import sys
 
-SKILL = "herdr-parallel-worktree"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import tabs  # noqa: E402
+
+Checkout = collections.namedtuple("Checkout", "git_dir common_dir top")   # absolute, as git prints them
 
 
 def runs_path(env):
-    base = env.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
-    return os.path.join(base, SKILL, "runs.json")
+    return os.path.join(tabs.data_dir(env), "runs.json")
 
 
 def read_open_runs(path, realpath=os.path.realpath):
@@ -94,6 +98,15 @@ def nearest_dir(path):
     return d
 
 
+def probe(path, git=git):
+    """The Checkout holding `path` (a file, or a directory that need not exist yet); None if unknown."""
+    d = nearest_dir(path)
+    out = git(["-C", d, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir",
+               "--show-toplevel"]) if d else None
+    lines = (out or "").splitlines()
+    return Checkout(*lines) if len(lines) == 3 else None
+
+
 def worktree_list(path, git=git, realpath=os.path.realpath):
     """Worktrees of the repository holding `path`, paths resolved; [] if unknown."""
     d = nearest_dir(path)
@@ -107,19 +120,15 @@ def worktree_list(path, git=git, realpath=os.path.realpath):
 def main_checkout_of(path, git=git, realpath=os.path.realpath):
     """The main checkout of the repository holding `path`; None for a bare repository or when unknown. git's first
     worktree is checked: for a --separate-git-dir repository it lists the git directory."""
-    d = nearest_dir(path)
-    here = git(["-C", d, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir",
-                "--show-toplevel"]) if d else None
-    lines = (here or "").splitlines()
-    if len(lines) == 3 and lines[0] == lines[1]:
-        return realpath(lines[2])
+    here = probe(path, git)
+    if here and here.git_dir == here.common_dir:
+        return realpath(here.top)
     entries = worktree_list(path, git, realpath)
     if not entries or entries[0]["bare"]:
         return None
     cand = entries[0]["path"]
-    check = (git(["-C", cand, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir",
-                  "--show-toplevel"]) or "").splitlines() if os.path.isdir(cand) else []
-    if len(check) == 3 and check[0] == check[1] and realpath(check[2]) == cand:
+    check = probe(cand, git) if os.path.isdir(cand) else None
+    if check and check.git_dir == check.common_dir and realpath(check.top) == cand:
         return cand
     return None
 
@@ -143,9 +152,8 @@ def owner_of(path, runs, probe, writer_common, writer_main, realpath=os.path.rea
     found = probe(path)
     if not found:
         return None
-    git_dir, common, top = found
-    top, common = realpath(top), realpath(common)
-    if git_dir != found[1]:                      # a linked worktree
+    top, common = realpath(found.top), realpath(found.common_dir)
+    if found.git_dir != found.common_dir:        # a linked worktree
         return ("none", None, top) if writer_common and common == writer_common else None
     if writer_main and top == writer_main:       # the writer's own main checkout
         return ("main-checkout", None, top)

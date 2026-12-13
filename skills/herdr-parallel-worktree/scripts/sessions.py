@@ -24,18 +24,18 @@ import json
 import os
 import re
 import sqlite3
-import subprocess
+import sys
 import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import herdr_cli  # noqa: E402
+import tabs  # noqa: E402
 
 RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "agy": "agy --conversation {}"}
 
 
 def herdr(*args):
-    try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=30)
-        return json.loads(p.stdout or p.stderr).get("result") or {}
-    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
-        return {}
+    return herdr_cli.call(*args, timeout=30)[0] or {}
 
 
 real = functools.lru_cache(maxsize=None)(os.path.realpath)
@@ -60,12 +60,9 @@ def read_json(path, default):
 
 def record(name):
     """(dir, agent) from this skill's records: agents.json's entry, else the latest runs.json entry of that name."""
-    base = os.environ.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
-    data = os.path.join(base, "herdr-parallel-worktree")
-    tabs = read_json(os.path.join(data, "agents.json"), {})
-    tab = tabs.get(name) if isinstance(tabs, dict) else None
+    tab = tabs.get(name)
     tab = tab if isinstance(tab, dict) else {}
-    runs = read_json(os.path.join(data, "runs.json"), [])
+    runs = read_json(os.path.join(tabs.data_dir(), "runs.json"), [])
     runs = [r for r in runs if isinstance(r, dict) and r.get("name") == name] if isinstance(runs, list) else []
     run = runs[-1] if runs else {}
     return tab.get("home") or run.get("worktree"), tab.get("agent") or run.get("agent")

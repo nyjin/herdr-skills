@@ -12,6 +12,7 @@ ROUTE_PATH = os.path.join(SKILL_DIR, "scripts", "hooks", "route.py")
 spec = importlib.util.spec_from_file_location("route", ROUTE_PATH)
 route = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(route)
+owners = route.owners
 
 # HERDR_SKILLS_DATA_HOME points nowhere, so decide() never reads the real runs.json
 NO_DATA = "/nonexistent/herdr-skills-test"
@@ -19,13 +20,13 @@ MAIN_ENV = {"HERDR_ENV": "1", "HERDR_SKILLS_DATA_HOME": NO_DATA}
 WORKER_ENV = {"HERDR_ENV": "1", "HERDR_PW_WORKER": "w1", "HERDR_SKILLS_DATA_HOME": NO_DATA}
 
 # A fake repository: main checkout /r, linked worktrees /w/a and /w/b, and /x outside git.
-FAKE = {
+FAKE = {top: owners.Checkout(*info) for top, info in {
     "/r": ("/r/.git", "/r/.git", "/r"),
     "/w/a": ("/r/.git/worktrees/a", "/r/.git", "/w/a"),
     "/w/b": ("/r/.git/worktrees/b", "/r/.git", "/w/b"),
     "/w/c": ("/r/.git/worktrees/c", "/r/.git", "/w/c"),
     "/o": ("/o/.git", "/o/.git", "/o"),
-}
+}.items()}
 
 
 def fake_probe(path):
@@ -370,12 +371,12 @@ class GitProbeTest(unittest.TestCase):
         subprocess.run(["rm", "-rf", cls.tmp], check=False)
 
     def test_main_checkout_is_not_linked(self):
-        git_dir, common, top = route.git_probe(os.path.join(self.repo, "f.py"))
+        git_dir, common, top = owners.probe(os.path.join(self.repo, "f.py"))
         self.assertEqual(git_dir, common)
         self.assertEqual(top, os.path.realpath(self.repo))
 
     def test_linked_worktree(self):
-        git_dir, common, top = route.git_probe(os.path.join(self.wt, "f.py"))
+        git_dir, common, top = owners.probe(os.path.join(self.wt, "f.py"))
         self.assertNotEqual(git_dir, common)
         self.assertEqual(top, os.path.realpath(self.wt))
 
@@ -399,18 +400,18 @@ class GitProbeTest(unittest.TestCase):
                                                        os.path.realpath(self.repo)))
 
     def test_outside_git_is_none(self):
-        self.assertIsNone(route.git_probe(os.path.join(self.tmp, "f.py")))
+        self.assertIsNone(owners.probe(os.path.join(self.tmp, "f.py")))
 
     def test_git_timeout_allows(self):
-        with mock.patch.object(route.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 2)):
-            self.assertIsNone(route.git_probe(self.wt))
+        with mock.patch.object(owners.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 2)):
+            self.assertIsNone(owners.probe(self.wt))
             out = route.decide(event("Write", sub=True, cwd=self.repo, file_path=os.path.join(self.wt, "f")),
                                MAIN_ENV)
             self.assertIsNone(out)
 
     def test_missing_git_allows(self):
-        with mock.patch.object(route.subprocess, "run", side_effect=FileNotFoundError("git")):
-            self.assertIsNone(route.git_probe(self.wt))
+        with mock.patch.object(owners.subprocess, "run", side_effect=FileNotFoundError("git")):
+            self.assertIsNone(owners.probe(self.wt))
 
 
 import json as _json

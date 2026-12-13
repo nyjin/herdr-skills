@@ -36,16 +36,13 @@ import tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agy_trust  # noqa: E402
+import herdr_cli  # noqa: E402
 import owners  # noqa: E402
-
-
-def data_dir():
-    base = os.environ.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
-    return os.path.join(base, "herdr-parallel-worktree")
+import tabs  # noqa: E402
 
 
 def registry_path():
-    return os.path.join(data_dir(), "runs.json")
+    return os.path.join(tabs.data_dir(), "runs.json")
 
 
 def load():
@@ -63,8 +60,8 @@ def load():
 
 def save(runs):
     try:
-        os.makedirs(data_dir(), exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=data_dir(), prefix=".runs-", suffix=".json")
+        os.makedirs(tabs.data_dir(), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=tabs.data_dir(), prefix=".runs-", suffix=".json")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(runs, f, ensure_ascii=False, indent=2)
             f.write("\n")
@@ -89,30 +86,6 @@ def run(cmd, cwd=None):
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
     return p.returncode, p.stdout.strip()
-
-
-def herdr_call(*args):
-    """Return (result, error_code). error_code is None on success, herdr's code on a herdr error,
-    or "herdr_unavailable" when herdr could not be run or its output was not JSON."""
-    try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return None, "herdr_unavailable"
-    rc = p.returncode
-    out = p.stdout.strip() or p.stderr.strip()   # herdr writes error JSON to stderr
-    try:
-        data = json.loads(out) if out else {}
-    except json.JSONDecodeError:
-        return None, "herdr_unavailable"
-    if "error" in data:
-        return None, (data["error"] or {}).get("code") or "herdr_error"
-    if rc != 0 or "result" not in data:
-        return None, "herdr_unavailable"
-    return data["result"], None
-
-
-def herdr_json(*args):
-    return herdr_call(*args)[0]
 
 
 def git(root, *args):
@@ -192,10 +165,10 @@ def companion_tabs(r):
     if not r["name"].endswith("-impl"):
         return [], None
     want = r["name"][:-len("-impl")] + "-rev"
-    tabs, err = herdr_call("tab", "list", "--workspace", r["workspace"])
+    tabs, err = herdr_cli.call("tab", "list", "--workspace", r["workspace"])
     if err:
         return None, err
-    panes, err = herdr_call("pane", "list", "--workspace", r["workspace"])
+    panes, err = herdr_cli.call("pane", "list", "--workspace", r["workspace"])
     if err:
         return None, err
     ids = {t.get("tab_id") for t in (tabs or {}).get("tabs") or [] if t.get("label") == want}
@@ -206,13 +179,13 @@ def companion_tabs(r):
 
 def tab_facts(r):
     """(facts, error) for a tab worker, from its pane and tab only: the space it runs in is someone else's."""
-    pane, err = herdr_call("pane", "get", r["pane"])
+    pane, err = herdr_cli.call("pane", "get", r["pane"])
     if err and err != "pane_not_found":
         return None, err
     info = (pane or {}).get("pane") or {}
     tab = {}
     if info.get("tab_id"):
-        t, err = herdr_call("tab", "get", info["tab_id"])
+        t, err = herdr_cli.call("tab", "get", info["tab_id"])
         if err and err != "tab_not_found":
             return None, err
         tab = (t or {}).get("tab") or {}
@@ -226,7 +199,7 @@ def tab_facts(r):
         return None, err
     facts["companions"] = []
     for tid in ids:
-        t, err = herdr_call("tab", "get", tid)
+        t, err = herdr_cli.call("tab", "get", tid)
         if err and err != "tab_not_found":
             return None, err
         t = (t or {}).get("tab") or {}
@@ -237,7 +210,7 @@ def tab_facts(r):
 
 
 def workspace_facts(r):
-    ws, err = herdr_call("workspace", "get", r["workspace"])
+    ws, err = herdr_cli.call("workspace", "get", r["workspace"])
     if err and err != "workspace_not_found":
         return None, err
     wsinfo = (ws or {}).get("workspace") or {}
@@ -419,7 +392,7 @@ def agents_in(wt, judged, agents):
             continue
         name = a.get("name")
         if not name and a.get("tab_id"):
-            t, _ = herdr_call("tab", "get", a["tab_id"])
+            t, _ = herdr_cli.call("tab", "get", a["tab_id"])
             name = ((t or {}).get("tab") or {}).get("label")
         blockers.append(f"{name or 'pane ' + a.get('pane_id', '?')} is {a['agent_status']} in its worktree")
     return blockers
@@ -431,7 +404,7 @@ AGENTS = {}
 def all_agents():
     """(herdr's agent list, error), asked once per scan."""
     if "list" not in AGENTS:
-        res, err = herdr_call("agent", "list")
+        res, err = herdr_cli.call("agent", "list")
         AGENTS["list"] = ((res or {}).get("agents") or [], err)
     return AGENTS["list"]
 
@@ -522,7 +495,7 @@ def cmd_scan(a):
                 "worktree": r["worktree"], "workspace": r["workspace"], **facts,
                 "created_at": r.get("created_at"), "last_activity": last_activity(r, work), "work": work,
                 "cleanable": not blockers, "blockers": blockers, "agent": r.get("agent")})
-        wl = (herdr_json("worktree", "list", "--cwd", root) if os.path.isdir(root) else None) or {}
+        wl = (herdr_cli.call("worktree", "list", "--cwd", root)[0] if os.path.isdir(root) else None) or {}
         for w in wl.get("worktrees", []):
             if w.get("is_linked_worktree") and os.path.realpath(w.get("path") or "/") not in tracked:
                 out["untracked_worktrees"].append({"root": root, "path": w.get("path"), "branch": w.get("branch"),
@@ -609,7 +582,7 @@ def main():
     a = p.parse_args()
     if a.cmd in ("add", "mark-cleaned", "mark-open", "relocate"):
         # one lock from read to write: concurrent starts must not lose each other's records
-        os.makedirs(data_dir(), exist_ok=True)
+        os.makedirs(tabs.data_dir(), exist_ok=True)
         lock = open(registry_path() + ".lock", "a")
         fcntl.flock(lock, fcntl.LOCK_EX)
     {"root": cmd_root, "add": cmd_add, "scan": cmd_scan, "mark-cleaned": cmd_mark_cleaned,

@@ -38,11 +38,11 @@ if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in NON_MAIN_ARG
 import json  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
-import subprocess  # noqa: E402
 import time  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import owners  # noqa: E402
+import tabs  # noqa: E402  (owners.py puts scripts/ on the path)
 
 SKILL = "herdr-parallel-worktree"
 WORKER_VAR = "HERDR_PW_WORKER"
@@ -261,26 +261,6 @@ def actor(event, env):
     return "sub" if sub else "main"
 
 
-def git_probe(path):
-    """(git_dir, git_common_dir, toplevel) of the checkout holding `path`, all absolute; None if unknown."""
-    d = path
-    while not os.path.isdir(d):   # a file, or a directory that does not exist yet
-        parent = os.path.dirname(d)
-        if parent == d:
-            return None
-        d = parent
-    try:
-        r = subprocess.run(["git", "-C", d, "rev-parse", "--path-format=absolute",
-                            "--git-dir", "--git-common-dir", "--show-toplevel"],
-                           capture_output=True, text=True, timeout=2)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    lines = r.stdout.splitlines()
-    if r.returncode != 0 or len(lines) != 3:
-        return None
-    return lines[0], lines[1], lines[2]
-
-
 def deny(text):
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                    "permissionDecision": "deny",
@@ -319,8 +299,7 @@ def real_dispatch_store():
 def save_draft(env, session_id, tool_input, now=time.time):
     """Write a dispatch (description, model, prompt) to DATA_DIR/briefs and return the path; None on any failure."""
     try:
-        base = env.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
-        briefs = os.path.join(base, SKILL, "briefs")
+        briefs = os.path.join(tabs.data_dir(env), "briefs")
         os.makedirs(briefs, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now()))
         short = re.sub(r"[^0-9A-Za-z_-]", "_", session_id)[:8] or "-"
@@ -354,10 +333,10 @@ def write_target(event, env, probe, runs, main_of):
     home = probe(cwd)
     if not home:
         return None                              # the session's own directory is unknown: fail open
-    home_top, writer_common = os.path.realpath(home[2]), os.path.realpath(home[1])
+    home_top, writer_common = os.path.realpath(home.top), os.path.realpath(home.common_dir)
 
     def writer_main():   # git calls from a linked worktree: only once a deny or an owner lookup needs it
-        return home_top if home[0] == home[1] else main_of(cwd)
+        return home_top if home.git_dir == home.common_dir else main_of(cwd)
     path = os.path.normpath(os.path.join(cwd, os.path.expanduser(target)))
     rp = os.path.realpath(path)
     if runs is None:
@@ -388,7 +367,7 @@ def repo_of(own, runs, writer_main):
     return writer_main
 
 
-def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_of, refs=None,
+def decide(event, env, probe=owners.probe, runs=None, main_of=owners.main_checkout_of, refs=None,
            store=None, save=None):
     hook, tool = event.get("hook_event_name"), event.get("tool_name")
     args = event.get("tool_input") or {}
@@ -406,7 +385,7 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
             return None                          # a subagent's own start, should one ever reach here
         if who == "main":
             home = probe(cwd)
-            if home and home[0] != home[1]:
+            if home and home.git_dir != home.common_dir:
                 return None                      # a plain claude in a linked worktree, e.g. one a plugin started
         text = role_worker(env[WORKER_VAR]) if who == "worker" else ROLE_MAIN
         return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
@@ -423,7 +402,7 @@ def decide(event, env, probe=git_probe, runs=None, main_of=owners.main_checkout_
     if tool in ("Agent", "Task") and who == "main" and args.get("subagent_type") not in READ_ONLY_AGENTS:
         home = probe(cwd)
         sid = event.get("session_id")
-        if home and home[0] == home[1] and isinstance(sid, str) and sid:
+        if home and home.git_dir == home.common_dir and isinstance(sid, str) and sid:
             store = store or real_dispatch_store()
             if not store.seen(sid):
                 draft = (save or save_draft)(env, sid, args)
@@ -463,7 +442,7 @@ def normalize(event, agent):
     return []
 
 
-def decide_agent(event, agent, env, tab, probe=git_probe, runs=None, main_of=owners.main_checkout_of, refs=None):
+def decide_agent(event, agent, env, tab, probe=owners.probe, runs=None, main_of=owners.main_checkout_of, refs=None):
     """The worker rules for a codex or agy worker (`tab`: its agents.json entry), in that agent's format, or None."""
     name = env.get(WORKER_VAR)
     if not name or not isinstance(event, dict) or not tab or tab.get("agent") != agent:
@@ -494,9 +473,8 @@ def decide_agent(event, agent, env, tab, probe=git_probe, runs=None, main_of=own
 
 def read_config(env):
     """DATA_DIR/config.json as a dict; {} when it is missing, unreadable or not an object."""
-    base = env.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
     try:
-        with open(os.path.join(base, SKILL, "config.json"), encoding="utf-8") as f:
+        with open(os.path.join(tabs.data_dir(env), "config.json"), encoding="utf-8") as f:
             cfg = json.load(f)
     except (OSError, ValueError):
         return {}
@@ -523,8 +501,6 @@ def main():
         if agent:
             if not os.environ.get(WORKER_VAR):
                 return
-            sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            import tabs
             out = decide_agent(event, agent, os.environ, tabs.get(os.environ[WORKER_VAR]))
             if out:
                 print(json.dumps(out))

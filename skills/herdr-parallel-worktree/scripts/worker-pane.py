@@ -23,27 +23,22 @@ cannot be created.
 import argparse
 import json
 import os
-import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import herdr_cli  # noqa: E402
 
 EVENTS = ("worktree.created", "worktree.opened")
 
 
 def herdr(*args):
-    """Return herdr's result, or raise RuntimeError with its error code or output."""
-    try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise RuntimeError(f"herdr {' '.join(args[:2])}: {e}") from e
-    out = p.stdout.strip() or p.stderr.strip()
-    try:
-        data = json.loads(out) if out else {}
-    except json.JSONDecodeError as e:
-        raise RuntimeError(f"herdr {' '.join(args[:2])}: {out[:200]}") from e
-    if p.returncode != 0 or "result" not in data:
-        code = (data.get("error") or {}).get("code") or out[:200]
-        raise RuntimeError(f"herdr {' '.join(args[:2])}: {code}")
+    """herdr's result; RuntimeError with its error code, or its output when it gave none."""
+    data, rc, out = herdr_cli.reply(args, timeout=30)
+    if not herdr_cli.answered(data, rc):
+        err = (data or {}).get("error")
+        code = err.get("code") if isinstance(err, dict) else None
+        raise RuntimeError(f"herdr {' '.join(args[:2])}: {code or out[:200]}")
     return data["result"]
 
 

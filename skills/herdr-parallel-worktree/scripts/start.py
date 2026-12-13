@@ -43,6 +43,7 @@ sys.path.insert(0, HERE)
 import agents  # noqa: E402
 import agy_trust  # noqa: E402
 import dialogs  # noqa: E402
+import herdr_cli  # noqa: E402
 import tabs  # noqa: E402
 
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -71,35 +72,7 @@ def run(cmd, env=None):
 
 
 def herdr(*args):
-    """(result, error_code); error_code "herdr_unavailable" when herdr could not be run or answered no JSON."""
-    try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        return None, "herdr_unavailable"
-    out = p.stdout.strip() or p.stderr.strip()
-    try:
-        data = json.loads(out) if out else {}
-    except ValueError:
-        return None, "herdr_unavailable"
-    if isinstance(data, dict) and data.get("error"):
-        return None, (data["error"] or {}).get("code") or "herdr_error"
-    if p.returncode != 0 or not isinstance(data, dict) or "result" not in data:
-        return None, "herdr_unavailable"
-    return data["result"], None
-
-
-def pane_text(pane, source, lines):
-    """What the pane shows: `herdr pane read` prints plain text, not JSON."""
-    try:
-        p = subprocess.run(["herdr", "pane", "read", pane, "--source", source, "--lines", str(lines)],
-                           capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return p.stdout.rstrip() if p.returncode == 0 else ""
-
-
-def screen(pane, lines=40):
-    return pane_text(pane, "visible", lines)
+    return herdr_cli.call(*args, timeout=120)
 
 
 def git(cwd, *args):
@@ -279,7 +252,7 @@ def open_tab(a, placed, home, reuse_root):
     pane = json.loads(out)
     if not pane.get("shell_ready"):
         raise Failed(f"the shell in the worker's tab {pane.get('tab')} did not reach its prompt; it shows:\n"
-                     + screen(pane["pane"], 20))
+                     + herdr_cli.pane_text(pane["pane"], lines=20))
     return pane
 
 
@@ -288,7 +261,7 @@ def show_brief(pane, brief):
     _, err = herdr("pane", "wait-output", pane, "--match", LAST_LINE, "--source", "recent-unwrapped",
                    "--timeout", "15000")
     if err:
-        text = pane_text(pane, "recent-unwrapped", 5)
+        text = herdr_cli.pane_text(pane, "recent-unwrapped", 5)
         if LAST_LINE not in text:   # not just a shell slow to report it
             raise Failed(f"the brief did not show in the worker's tab; it shows:\n{text}")
 
@@ -303,7 +276,8 @@ def start_agent(a, agent, pane, argv):
         if attempt < 3:
             time.sleep(1)
     else:
-        raise Failed(f"herdr kept answering agent_pane_busy; the worker's tab shows:\n{screen(pane, 20)}")
+        raise Failed("herdr kept answering agent_pane_busy; the worker's tab shows:\n"
+                     + herdr_cli.pane_text(pane, lines=20))
     if err == "timeout":
         # herdr names the agent only when the turn ends: name it here
         info, _ = herdr("pane", "get", pane)
@@ -315,14 +289,14 @@ def start_agent(a, agent, pane, argv):
         if status in RUNNING + ("unknown",):
             return status, None
         if status == "blocked":
-            return status, screen(pane)
-        raise Failed(f"herdr detected no agent in the worker's tab; it shows:\n{screen(pane)}")
+            return status, herdr_cli.pane_text(pane)
+        raise Failed(f"herdr detected no agent in the worker's tab; it shows:\n{herdr_cli.pane_text(pane)}")
     if err == "agent_not_ready":
-        return err, screen(pane)
+        return err, herdr_cli.pane_text(pane)
     if err:
         raise Failed(f"herdr agent start failed: {err}")
     status = result.get("status") or result.get("agent_status") or "working"
-    return status, (screen(pane) if status == "blocked" else None)
+    return status, (herdr_cli.pane_text(pane) if status == "blocked" else None)
 
 
 def main(argv=None):
@@ -432,7 +406,7 @@ def main(argv=None):
         tab_recorded = True
         status, dialog = start_agent(a, agent, pane["pane"], argv_)
         if dialog is None:   # herdr may report a dialog as idle (claude's --add-dir trust question)
-            visible = screen(pane["pane"])
+            visible = herdr_cli.pane_text(pane["pane"])
             dialog = visible if dialogs.open_dialog(visible) else None
         line_sent = None
         if hooks and dialog is not None:   # the agent starts once the user answers: keep the marker open

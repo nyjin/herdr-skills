@@ -24,6 +24,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import tabs  # noqa: E402
+
 SKILL = "herdr-parallel-worktree"
 MARK = f"{SKILL}/scripts/hooks/route.py"
 SETTINGS = os.environ.get("HERDR_PW_CLAUDE_SETTINGS") or os.path.expanduser("~/.claude/settings.json")
@@ -41,8 +44,7 @@ def die(msg):
 
 
 def data_config():
-    base = os.environ.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
-    return os.path.join(base, SKILL, "config.json")
+    return os.path.join(tabs.data_dir(), "config.json")
 
 
 def read_json(path, default):
