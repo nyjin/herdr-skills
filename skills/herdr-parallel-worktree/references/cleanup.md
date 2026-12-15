@@ -41,6 +41,7 @@ It only looks at worktrees a brief names: a linked worktree that a brief in `$BR
 | `names` | every name a brief gives the worktree: the worker and the tabs started beside it (`start.py --tab-of`) |
 | `summary` | what it was started to do: the brief's title after `# [<name>]`; `null` when it has none |
 | `agent_status` | herdr's status for the worker (`idle`, `done`, `working`, `blocked`); `null` when no agent is there or its place is closed |
+| `placement`, `focused` | where herdr has it: `workspace` (the worktree is open as a workspace), `tab` (tabs labelled with its `names`) or `null` (neither); and whether the user is viewing it (a blocker, below) |
 | `last_activity` | the branch's last commit, or when the worker started (`created_at`) if the branch has no commits |
 | `work` | where its work stands against the branch it came from (below); `work.text` is the wording for the table |
 | `cleanable`, `blockers` | whether it can be cleaned up now, and if not, what blocks it |

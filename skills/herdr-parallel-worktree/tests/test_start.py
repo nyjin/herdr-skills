@@ -481,6 +481,28 @@ class StartTest(unittest.TestCase):
         self.assertEqual(self.registry()["p-impl"]["pane"], new["pane"])
         self.assertEqual(self.registry()["p-impl"]["model"], "fable")
 
+    def test_every_key_step_3_reads_is_in_the_output(self):
+        # every field SKILL.md step 3 reads from the output is one start.py prints, or a value it holds
+        import re
+        sys.path.insert(0, os.path.join(SCRIPTS, "hooks"))
+        import report
+        import start
+        with open(os.path.join(os.path.dirname(HERE), "SKILL.md")) as f:
+            text = f.read()
+        step3 = text[text.index("## 3. Start the worker"):text.index("## 4. Wait and watch")]
+        read = set(re.findall(r"`([a-z_]+)`", "\n".join(l for l in step3.splitlines() if l.startswith("- **Exit"))))
+        self.config({"events": {"post-start": [{"name": "check", "run": "exit 2"}]}})
+        outs = [self.start("h", expect=4)[0]]                                       # failed_step, task_line
+        self.config({"events": {"post-start": [{"prompt": "/tdd"}]}})
+        outs.append(self.start("g", expect=2, env={"FAKE_HERDR_AGENT_START": "blocked"})[0])   # dialog
+        self.config({})
+        outs.append(self.start("n", env={"FAKE_HERDR_SESSION_START": ""})[0])
+        keys = {k for o in outs for k in o} | {k for o in outs for st in o["steps"]["post-start"] for k in st}
+        values = set(start.RUNNING) | {report.classify(r)[0] for r in ("## Result", "## Question", "")} \
+            | {"true", "false", "null"}
+        self.assertTrue({"notice_config", "result_line_sent", "dialog"} & keys)
+        self.assertEqual(read - keys - values, set())
+
 
 class AgyTrustLockTest(unittest.TestCase):
     def test_writes_wait_for_the_lock(self):

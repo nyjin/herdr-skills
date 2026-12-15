@@ -336,6 +336,25 @@ class RunsTest(unittest.TestCase):
         [e] = self.scan("--root", repo)["workers"]
         self.assertEqual(shlex.split(e["remove_command"]), ["herdr", "worktree", "remove", "--workspace", "w;1"])
 
+    def test_cleanup_reads_only_keys_the_scan_prints_and_its_table_names_them(self):
+        import re
+        with open(os.path.join(os.path.dirname(HERE), "references", "cleanup.md")) as f:
+            text = f.read()
+        self.worker("t", placement="tab")
+        self.worker("w")
+        out = self.scan()
+        entry = {k for w in out["workers"] for k in w}
+        sub = {f"{k}.{s}" for w in out["workers"] for k in ("work", "ignored") for s in w[k]}
+        read = set(re.findall(r"`([a-z_]+(?:\.[a-z_]+)?)`", text))
+        table = text[text.index("| Field | Meaning |"):text.index("`work.state` is the first")]
+        in_table = set(re.findall(r"`([a-z_]+)`", table))
+        self.assertEqual({k for k in in_table if k in entry or k in out} - entry, set())   # nothing it names is missing
+        for key in sorted(read & entry):
+            with self.subTest(key=key):
+                self.assertIn(key, in_table)                                  # every entry key it reads is described
+        self.assertEqual({r for r in read if "." in r and r.split(".")[0] in ("work", "ignored")} - sub, set())
+        self.assertTrue({"workers", "open_elsewhere", "untracked_worktrees"} <= set(out) & read)
+
     def test_the_marking_subcommands_are_gone(self):
         for sub in ("add", "mark-cleaned", "mark-open", "relocate"):
             with self.subTest(sub=sub):
