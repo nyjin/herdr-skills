@@ -37,15 +37,23 @@ def environment(lines):
     return lines[i:j]
 
 
-def read_brief(path):
-    """{path, name, summary, worktree, branch, mtime} of a brief whose Environment names a worktree, else None.
-    The name is its `- Worker:` line, else its `# [<name>]` title, else None."""
+def read_text(path, mention):
+    """(the file's text, its mtime) when it holds `mention`, else (None, None); never raises."""
     try:
         with open(path, encoding="utf-8") as f:
-            lines = f.read().splitlines()
-        mtime = os.path.getmtime(path)
+            text = f.read()
+        return (text, os.path.getmtime(path)) if mention in text else (None, None)
     except (OSError, ValueError):
+        return None, None
+
+
+def read_brief(path, mention=""):
+    """{path, name, summary, worktree, branch, mtime} of a brief whose Environment names a worktree, else None (also
+    when its text lacks `mention`). The name is its `- Worker:` line, else its `# [<name>]` title, else None."""
+    text, mtime = read_text(path, mention)
+    if mtime is None:
         return None
+    lines = text.splitlines()
     env = environment(lines)
     found = next((m for m in map(WORKTREE_LINE.match, env) if m), None)
     if not found:
@@ -57,14 +65,15 @@ def read_brief(path):
             "worktree": found.group(1), "branch": found.group(2), "mtime": mtime}
 
 
-def worktree_briefs(env=None):
-    """Every brief directly in the briefs folder that names a worktree, oldest first."""
+def worktree_briefs(env=None, mention=""):
+    """Every brief directly in the briefs folder that names a worktree (and holds the text `mention`), oldest
+    first."""
     folder = briefs_dir(env)
     try:
         names = os.listdir(folder)
     except OSError:
         return []
-    found = [read_brief(os.path.join(folder, n)) for n in names if n.endswith(".md")]
+    found = [read_brief(os.path.join(folder, n), mention) for n in names if n.endswith(".md")]
     return sorted((b for b in found if b), key=lambda b: (b["mtime"], b["path"]))
 
 
@@ -120,6 +129,10 @@ def git(args, timeout=2):
     return r.stdout if r.returncode == 0 else None
 
 
+def short_branch(ref):
+    return ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+
+
 def parse_worktree_list_z(data):
     """Entries of `git worktree list --porcelain -z`: [{"path", "bare", "prunable", "branch"}] in git's order; branch
     is the short name, None when detached."""
@@ -136,7 +149,7 @@ def parse_worktree_list_z(data):
                 entries.append(cur)
             cur = {"path": value, "bare": False, "prunable": False, "branch": None}
         elif cur is not None and key in ("bare", "prunable", "branch"):
-            cur[key] = value.removeprefix("refs/heads/") if key == "branch" else True
+            cur[key] = short_branch(value) if key == "branch" else True
     if cur:
         entries.append(cur)
     return entries
@@ -210,5 +223,5 @@ def current_branch(top, git=git):
 def owner_name(top, env=None, git=git, realpath=os.path.realpath):
     """The worker a linked worktree belongs to (main_name of its counted briefs), or None."""
     top = realpath(top)
-    briefs = [b for b in worktree_briefs(env) if realpath(b["worktree"]) == top]
+    briefs = [b for b in worktree_briefs(env, os.path.basename(top)) if realpath(b["worktree"]) == top]
     return main_name(naming(briefs, top, current_branch(top, git), realpath), env) if briefs else None

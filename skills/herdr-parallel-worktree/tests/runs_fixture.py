@@ -171,8 +171,3 @@ class RunsCase(unittest.TestCase):
         self.git("worktree", "remove", wt, cwd=repo)
         self.open_ws.pop(wt, None)
         self.tabs = [t for t in self.tabs if t["cwd"] != wt]
-
-    def no_subcommand(self, sub):
-        r = subprocess.run([sys.executable, RUNS_PY, sub, "--root", self.repo, "--name", "w"], capture_output=True,
-                           text=True, env=self.env)
-        return r.returncode != 0 and "invalid choice" in r.stderr

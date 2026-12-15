@@ -17,9 +17,9 @@ refuses a name whose brief names a worktree that still exists.
 Exit codes:
   0  started. JSON on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab, pane, home,
      branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status, agy_trusted,
-     recorded (["agents.json"]), hooks_live (false: the worker writes result_path itself; null: a dialog holds the
-     start), result_path, steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the
-     start, error), task_sent and, when false, task_line; result_line_sent; notice_config on the repository's first worker.
+     recorded (["agents.json"]), hooks_live (false: the worker writes result_path itself; null: a dialog holds it),
+     result_path, steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start,
+     error), task_sent and, when false, task_line; result_line_sent; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
   4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
   1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr. Nothing is
@@ -299,13 +299,9 @@ def resolve_source(a):
 
 
 def in_a_worktree(entry):
-    """Whether the recorded tab works in a worker's worktree: a --dir worker does not, nor a tab beside one, whose
-    home no counted brief names."""
-    if entry.get("mode") != "tab-of":
-        return entry.get("mode") != "dir"
-    home = os.path.realpath(entry.get("home") or "/")
-    briefs = [b for b in owners.worktree_briefs() if b["name"] != entry.get("name")]
-    return bool(owners.naming(briefs, home, owners.current_branch(home)))
+    """Whether the recorded tab works in a worker's worktree: only a --root worker and the tabs beside it carry the
+    repository root; a --dir worker and a tab beside one do not."""
+    return entry.get("mode") != "dir" and bool(entry.get("root"))
 
 
 def place_beside(a):

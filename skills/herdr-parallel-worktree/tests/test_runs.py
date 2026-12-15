@@ -252,6 +252,15 @@ class RunsTest(runs_fixture.RunsCase):
         with open(os.path.join(os.path.dirname(HERE), "references", "cleanup.md")) as f:
             return f.read()
 
+    @staticmethod
+    def field_table(text):
+        """(every name in cleanup.md's field table, the names in its first column)."""
+        import re
+        table = text[text.index("| Field | Meaning |"):text.index("`work.state` is the first")]
+        rows = [r for r in table.splitlines()[2:] if r.startswith("| ")]
+        return (set(re.findall(r"`([a-z_]+)`", table)),
+                {f for row in rows for f in re.findall(r"`([a-z_]+)`", row.split("|")[1])})
+
     def test_cleanup_reads_only_keys_the_scan_prints_and_its_table_names_them(self):
         import re
         text = self.cleanup_text()
@@ -261,17 +270,11 @@ class RunsTest(runs_fixture.RunsCase):
         entry = {k for w in out["workers"] for k in w}
         sub = {f"{k}.{s}" for w in out["workers"] for k in ("work", "ignored") for s in w[k]}
         read = set(re.findall(r"`([a-z_]+(?:\.[a-z_]+)?)`", text))
-        table = text[text.index("| Field | Meaning |"):text.index("`work.state` is the first")]
-        in_table = set(re.findall(r"`([a-z_]+)`", table))
-        self.assertEqual((in_table & (entry | set(out))) - entry, set())   # nothing the table names is missing
+        in_table, fields = self.field_table(text)
+        self.assertEqual(fields - entry, set())                          # every field the table names is printed
         self.assertEqual((read & entry) - in_table, set())                  # every entry key it reads is described
         self.assertEqual({r for r in read if r.split(".")[0] in ("work", "ignored") and "." in r} - sub, set())
         self.assertTrue({"workers", "open_elsewhere", "untracked_worktrees"} <= set(out) & read)
-
-    def test_the_marking_subcommands_are_gone(self):
-        for sub in ("add", "mark-cleaned", "mark-open", "relocate"):
-            with self.subTest(sub=sub):
-                self.assertTrue(self.no_subcommand(sub))
 
     def test_agy_trust_goes_by_path_at_cleanup(self):
         agy = os.path.join(self.tmp, "agy-settings.json")

@@ -275,7 +275,7 @@ class StartTest(unittest.TestCase):
         self.assertNotIn("- Worktree:", text)
         self.assertFalse(any(v.startswith("HERDR_PW_HOME") for v in self.calls("tab", "create")[-1]))
         self.assertEqual(self.runs("drev") + self.runs("d"), [])
-        out, brief = self.start("drev", "--replace", worktree=False)    # its own entry says only tab-of
+        out, brief = self.start("drev", "--replace", worktree=False)    # its own entry says tab-of, with no root
         with open(brief) as f:
             self.assertNotIn("- Worktree:", f.read())
         self.assertFalse(any(v.startswith("HERDR_PW_HOME") for v in self.calls("tab", "create")[-1]))
@@ -431,6 +431,16 @@ class StartTest(unittest.TestCase):
             self.assertIn(f"- Worktree: `{impl['home']}` (branch `b-p-impl`)", f.read())
         self.assertIn("HERDR_PW_HOME=", self.calls("tab", "create")[-1])   # empty: not its worktree
 
+    def test_a_replaced_reviewer_tab_keeps_its_empty_home_whatever_the_worktree_holds(self):
+        # mid-rebase the implementer's worktree is on no branch: the reviewer still gets no worktree of its own
+        impl, _ = self.start("p-impl")
+        self.start("p-rev", "--tab-of", "p-impl", worktree=False)
+        subprocess.run(["git", "-C", impl["home"], "checkout", "-q", "--detach"], env=self.env, check=True)
+        out, brief = self.start("p-rev", "--replace", worktree=False)
+        self.assertIn("HERDR_PW_HOME=", self.calls("tab", "create")[-1])
+        with open(brief) as f:
+            self.assertIn(f"- Worktree: `{impl['home']}`", f.read())
+
     def test_tab_modes_follow_where_herdr_has_the_pane(self):
         # a reopen moves the worker (agents.py argv --worker --pane): the new tab goes where its pane now is, and a
         # tab id that no longer carries the worker's label is never closed
@@ -513,7 +523,8 @@ class StartTest(unittest.TestCase):
         step3 = text[text.index("## 3. Start the worker"):text.index("## 4. Wait and watch")]
         read = set(re.findall(r"`([a-z_]+)`", "\n".join(l for l in step3.splitlines() if l.startswith("- **Exit"))))
         self.config({"events": {"post-start": [{"name": "check", "run": "exit 2"}]}})
-        outs = [self.start("h", expect=4)[0]]                                       # failed_step, task_line
+        outs = [self.start("h", expect=4, env={"FAKE_HERDR_SESSION_START": "s1",
+                                               "FAKE_HERDR_TURN_END": "Ok."})[0]]          # failed_step, task_line
         self.config({"events": {"post-start": [{"prompt": "/tdd"}]}})
         outs.append(self.start("g", expect=2, env={"FAKE_HERDR_AGENT_START": "blocked"})[0])   # dialog
         self.config({})
