@@ -10,7 +10,7 @@ Deliver without asking first, like starting a worker (SKILL.md step 0): the hand
 python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
 ```
 
-`ROOT` is the repository the worker belongs to (its record's `root`; for a handoff, the block's `repo:`). Any checkout of it will do: `runs.py` names a repository by its main checkout and finds its workers from a linked worktree too. No record: if `herdr agent get <name>` finds a worker without a worktree that this skill started (SKILL.md, "A worker without a worktree"), it has none by design: skip step 3, and finalize the follow-up with `--workdir` in step 2. Otherwise tell the user that `<name>` is not a worker this skill started, and handle the block as `owner: none` only if they agree.
+`ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`). Any checkout of it will do: `runs.py` names a repository by its main checkout and finds its workers from a linked worktree too. It prints the workers a brief gives that name, newest first; take the first. `[]`: if `herdr agent get <name>` finds a worker without a worktree that this skill started (SKILL.md, "A worker without a worktree"), it has none by design: skip step 3, and finalize the follow-up with `--workdir` in step 2. Otherwise tell the user that `<name>` is not a worker this skill started, and handle the block as `owner: none` only if they agree.
 
 ## 2. Write the follow-up
 
@@ -21,18 +21,18 @@ BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-paralle
 FOLLOWUP="$BRIEFS/<name>-followup-$(date +%Y%m%d-%H%M%S).md"
 ```
 
-Write `$FOLLOWUP` with the Write tool, then finalize it like a brief: `python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"`, adding `--workdir "<its directory>"` for a worker without a worktree. Workers started by this skill can read `BRIEFS` without asking (claude in auto mode or bypassing, codex and agy as they are). For a worker whose reports are not live (`hooks_live: false` in `start.py`'s output, or `false` in its `DATA_DIR/agents.json` entry), add `--result-path "<its result_path>"`, so this turn's `## Result` or `## Question` also reaches the file `wait.py` watches.
+Write `$FOLLOWUP` with the Write tool, then finalize it like a brief: `python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"`, adding `--workdir "<its directory>"` for a worker without a worktree. Workers started by this skill can read `BRIEFS` without asking (claude in auto mode or bypassing, codex and agy as they are). Unless its reports are known to be live (`hooks_live: true` in its `DATA_DIR/agents.json` entry; a reopen leaves it `null` until its hooks report, and a dialog-held start too), add `--result-path "<its result_path>"`, so this turn's `## Result` or `## Question` also reaches the file `wait.py` watches.
 
 ## 3. Make sure its agent is running there
 
-Check the record against herdr, in this order:
+Check the entry against herdr, in this order:
 
 | What you find | What to do |
 |---|---|
 | `state: open`, `herdr agent get <name>` shows the agent | Running. Go to step 4. |
-| `state: open`, its place exists (its workspace, or for `placement: tab` its pane: `references/reopen.md` step 1), but no agent in the pane | The session ended. Reopen it in that pane: `references/reopen.md` step 3, with the recorded `pane`. |
-| `state: open`, its place is gone (`workspace_not_found`, or `pane_not_found` for a tab), and the worktree directory still exists | It was closed and the worktree kept. Give it a place again, reopen it, and record where it is now (below). |
-| `state: cleaned`, or the worktree directory is gone | Follow `references/reopen.md` from step 1; it recreates the worktree and records the run as open again. |
+| `state: open`, `pane` is set (a tab with its name still has a pane in the worktree), but no agent there | The session ended. Reopen it in that pane: `references/reopen.md` step 3. |
+| `state: open`, `pane` is `null` | Its tab was closed and the worktree kept. Give it a place again and reopen it (below). |
+| `state: cleaned` (the worktree directory is gone, the branch is kept) | Follow `references/reopen.md` from step 1; it recreates the worktree. |
 
 Giving a closed worker whose worktree is still there its place again, by SKILL.md step 1's rule:
 
@@ -45,11 +45,7 @@ ROOT_TAB="$(printf '%s' "$OUT" | jq -r '.root_tab // empty')"
 ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"
 ```
 
-Then reopen it with `references/reopen.md` step 3, which gives the worker a tab of its own (`P`), and record the new place:
-
-```bash
-python3 "<skill directory>/scripts/runs.py" relocate --root "$ROOT" --name <name> --workspace "$W" --pane "$P" --placement "$PLACEMENT"
-```
+Then reopen it with `references/reopen.md` step 3, which gives the worker a tab of its own. Nothing is recorded: the next `show` finds it there.
 
 A reopened worker keeps its conversation: in testing it remembered what it had done before and followed the follow-up.
 

@@ -61,6 +61,21 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.read(), "# [t] x\n\n" + ENV_BLOCK + "\n## Goal\ndone\n\n" + TAIL + "\n")
 
+    def test_worker_line_beside_the_worktree_is_what_the_skill_reads_back(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "scripts", "hooks"))
+        import owners
+        self.write("brief.md", BRIEF)
+        r = self.run_script("--worktree", "/w/a", "--branch", "b", "--name", "t-impl")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("- Worktree: `/w/a` (branch `b`)\n- Worker: `t-impl`\n", self.read())
+        got = owners.read_brief(self.brief)
+        self.assertEqual((got["name"], got["worktree"], got["branch"], got["summary"]), ("t-impl", "/w/a", "b", "x"))
+        # a --workdir worker has no worktree, so no Worker line either
+        self.write("brief.md", BRIEF)
+        self.run_script("--workdir", "/d", "--name", "t")
+        self.assertNotIn("- Worker:", self.read())
+        self.assertIsNone(owners.read_brief(self.brief))
+
     def test_tail_asks_for_question_and_keeps_its_last_sentence(self):
         self.write("brief.md", BRIEF + "\n" + OLD_TAIL + "\n")
         r = self.run_script("--worktree", "/w/a")

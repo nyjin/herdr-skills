@@ -14,7 +14,7 @@ route = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(route)
 owners = route.owners
 
-# HERDR_SKILLS_DATA_HOME points nowhere, so decide() never reads the real runs.json
+# HERDR_SKILLS_DATA_HOME points nowhere, so decide() never reads the real briefs or agents.json
 NO_DATA = "/nonexistent/herdr-skills-test"
 MAIN_ENV = {"HERDR_ENV": "1", "HERDR_SKILLS_DATA_HOME": NO_DATA}
 WORKER_ENV = {"HERDR_ENV": "1", "HERDR_PW_WORKER": "w1", "HERDR_SKILLS_DATA_HOME": NO_DATA}
@@ -52,9 +52,10 @@ def fake_refs(repo, name):
     return name in ("main", "fix/x", "feature")
 
 
-def decide_fake(e, env, runs=()):
-    """decide() in the fake layout: /r is the main checkout of every fake worktree."""
-    return route.decide(e, env, fake_probe, runs=list(runs), main_of=lambda p: "/r")
+def decide_fake(e, env, names=None):
+    """decide() in the fake layout: /r is the main checkout of every fake worktree; `names` gives the worker whose
+    briefs name a worktree."""
+    return route.decide(e, env, fake_probe, main_of=lambda p: "/r", name_of=lambda top, env: (names or {}).get(top))
 
 
 # The two guard messages: rule A for the main session, rule B for a worker or a
@@ -432,9 +433,9 @@ class AgentGuardTest(unittest.TestCase):
     CODEX_TAB = {"name": "w1", "agent": "codex", "home": "/w/a", "session": None}
     AGY_TAB = {"name": "w1", "agent": "agy", "home": "/w/a", "session": None}
 
-    def decide(self, event, agent, tab, runs=()):
-        return route.decide_agent(event, agent, WORKER_ENV, tab, fake_probe, runs=list(runs),
-                                  main_of=lambda p: "/r", refs=fake_refs)
+    def decide(self, event, agent, tab, env=WORKER_ENV):
+        return route.decide_agent(event, agent, env, tab, fake_probe, main_of=lambda p: "/r", refs=fake_refs,
+                                  name_of=lambda top, env: None)
 
     def test_normalize(self):
         patch = ("*** Begin Patch\n*** Add File: new.py\n+a\n*** Update File: /w/b/f.py\n*** Move to: g.py\n"
@@ -479,10 +480,20 @@ class AgentGuardTest(unittest.TestCase):
         self.assertIsNone(self.decide(e, "agy", self.AGY_TAB))
         e["toolCall"]["args"]["Path"] = "/w/b/f.txt"
         self.assertEqual(self.decide(e, "agy", self.AGY_TAB)["decision"], "deny")
-        # no home in the registry: the open run's worktree
-        tab = dict(self.AGY_TAB, home=None)
-        runs = [{"name": "w1", "worktree": "/w/a", "root": "/r", "state": "open"}]
-        self.assertEqual(self.decide(e, "agy", tab, runs)["decision"], "deny")
+        # no home in the registry and no HERDR_PW_HOME: nothing to judge from
+        self.assertIsNone(self.decide(e, "agy", dict(self.AGY_TAB, home=None)))
+
+    def test_agy_home_from_the_variable_first(self):
+        e = agent_fixture("agy-pretooluse-edit-file.json", cwd="/x/briefs", workspacePaths=["/x/briefs"])
+        e["toolCall"]["args"]["Path"] = "/w/b/f.txt"
+        env = dict(WORKER_ENV, HERDR_PW_HOME="/w/b")
+        self.assertIsNone(self.decide(e, "agy", self.AGY_TAB, env))                    # the record says /w/a
+        self.assertIsNone(self.decide(e, "agy", dict(self.AGY_TAB, home=None), env))
+        e["toolCall"]["args"]["Path"] = "/w/a/f.txt"
+        self.assertEqual(self.decide(e, "agy", self.AGY_TAB, env)["decision"], "deny")
+        # empty: no worktree of its own, so the record's home is where agy's paths resolve
+        self.assertEqual(self.decide(e, "agy", self.AGY_TAB, dict(WORKER_ENV, HERDR_PW_HOME=""))["decision"],
+                         "deny")
 
     def test_agy_prompt_text_is_not_read(self):
         e = agent_fixture("agy-pretooluse-write-file.json", lastUserInput="write /w/b/f.py and git worktree add ../x -b x")
@@ -594,19 +605,18 @@ class EntryPointTest(unittest.TestCase):
 
     def test_agent_argument_reads_the_registry(self):
         # route.py --agent agy pre-tool-use, as agy's registered hook runs it: the worker's record gives its home
-        repo, home = os.path.join(self.data, "repo"), os.path.join(self.data, "home")
-        for d in (repo, home):   # the write goes to a checkout another worker owns
-            os.makedirs(d)
-            subprocess.run(["git", "init", "-q", d], check=True)
+        home, other = os.path.join(self.data, "home"), os.path.join(self.data, "other")
+        g = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "-C", home]
+        subprocess.run(["git", "init", "-q", home], check=True)
+        subprocess.run(g + ["commit", "-q", "--allow-empty", "-m", "i"], check=True)
+        # the write goes to another linked worktree of the worker's repository
+        subprocess.run(g + ["worktree", "add", "-q", other, "-b", "other"], check=True)
         reg = os.path.join(self.data, "herdr-parallel-worktree")
         os.makedirs(reg, exist_ok=True)
-        with open(os.path.join(reg, "runs.json"), "w") as f:
-            _json.dump([{"name": "other", "worktree": repo, "state": "open"}], f)
         with open(os.path.join(reg, "agents.json"), "w") as f:
-            _json.dump({"w1": {"name": "w1", "agent": "agy", "home": os.path.join(self.data, "home"),
-                               "session": None}}, f)
+            _json.dump({"w1": {"name": "w1", "agent": "agy", "home": home, "session": None}}, f)
         e = agent_fixture("agy-pretooluse-write-file.json")
-        e["toolCall"]["args"]["Path"] = os.path.join(repo, "f.txt")
+        e["toolCall"]["args"]["Path"] = os.path.join(other, "f.txt")
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
         env.update(HERDR_ENV="1", HERDR_PW_WORKER="w1", HERDR_SKILLS_DATA_HOME=self.data)
         r = subprocess.run([_sys.executable, ROUTE_PATH, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
@@ -685,36 +695,51 @@ class SessionStartTest(unittest.TestCase):
             self.assertNotIn("`!", m)
 
 
-class OtherTabsWorktreeTest(unittest.TestCase):
-    """A tab whose cwd is a worktree that belongs to another tab (the reviewer in the implementer's) must not write."""
-    RUNS = [{"name": "p-impl", "worktree": "/w/a", "state": "open"}]
+class HomeVariableTest(unittest.TestCase):
+    """HERDR_PW_HOME is the worker's own worktree: set, empty (a tab beside another worker's worktree, the reviewer
+    in the implementer's) or absent (a --dir worker, or one started before the variable: the session's git top)."""
+    NAMES = {"/w/a": "p-impl", "/w/b": "b"}
 
     @staticmethod
-    def env(name):
-        return {"HERDR_ENV": "1", "HERDR_PW_WORKER": name, "HERDR_SKILLS_DATA_HOME": NO_DATA}
+    def env(name, home=None):
+        env = {"HERDR_ENV": "1", "HERDR_PW_WORKER": name, "HERDR_SKILLS_DATA_HOME": NO_DATA}
+        return env if home is None else dict(env, HERDR_PW_HOME=home)
 
-    def write(self, name, sub=False, runs=RUNS):
-        return decide_fake(event("Write", sub=sub, cwd="/w/a", file_path="/w/a/x.py"), self.env(name), runs)
+    def write(self, name, path, home=None, sub=False, cwd="/w/a", names=NAMES):
+        return decide_fake(event("Write", sub=sub, cwd=cwd, file_path=path), self.env(name, home), names)
 
-    def test_reviewer_tab_cannot_write_in_the_implementers_worktree(self):
-        self.assertEqual(reason(self.write("p-rev")), not_yours_worker(("worker", "p-impl", "/w/a"), "/r"))
+    def test_own_home_writes_its_worktree_and_nothing_else_in_git(self):
+        self.assertIsNone(self.write("p-impl", "/w/a/x.py", home="/w/a"))
+        self.assertEqual(reason(self.write("p-impl", "/w/b/x.py", home="/w/a")),
+                         not_yours_worker(("worker", "b", "/w/b"), "/r"))
+        self.assertEqual(reason(self.write("p-impl", "/r/x.py", home="/w/a")),
+                         not_yours_worker(("main-checkout", None, "/r"), "/r"))
 
-    def test_its_subagent_too(self):
-        self.assertEqual(reason(self.write("p-rev", sub=True)),
+    def test_home_is_the_variable_not_the_cwd(self):
+        # a worker whose shell moved into another worktree still owns only its home
+        self.assertIsNone(self.write("b", "/w/b/x.py", home="/w/b", cwd="/w/a"))
+        self.assertEqual(reason(self.write("b", "/w/a/x.py", home="/w/b", cwd="/w/a")),
+                         not_yours_worker(("worker", "p-impl", "/w/a"), "/r"))
+
+    def test_empty_home_cannot_write_the_worktree_it_runs_in(self):
+        self.assertEqual(reason(self.write("p-rev", "/w/a/x.py", home="")),
+                         not_yours_worker(("worker", "p-impl", "/w/a"), "/r"))
+        self.assertEqual(reason(self.write("p-rev", "/w/a/x.py", home="", sub=True)),
                          not_yours_sub(("worker", "p-impl", "/w/a"), "/r"))
+        # no brief names the worktree: still not the reviewer's
+        self.assertEqual(reason(self.write("p-rev", "/w/a/x.py", home="", names={})),
+                         not_yours_worker(("none", None, "/w/a"), "/r"))
 
-    def test_owner_tab_writes_its_worktree(self):
-        self.assertIsNone(self.write("p-impl"))
+    def test_absent_variable_is_the_sessions_git_top(self):
+        self.assertIsNone(self.write("p-impl", "/w/a/x.py"))
+        self.assertEqual(reason(self.write("p-impl", "/w/b/x.py")), not_yours_worker(("worker", "b", "/w/b"), "/r"))
 
-    def test_unrecorded_worktree_unchanged(self):
-        self.assertIsNone(self.write("p-rev", runs=[]))
-
-    def test_stale_record_at_the_same_path_does_not_block_the_owner(self):
-        runs = [{"name": "old", "worktree": "/w/a", "state": "open"},
-                {"name": "p-impl", "worktree": "/w/a", "state": "open"}]
-        self.assertIsNone(self.write("p-impl", runs=runs))
-        self.assertEqual(reason(self.write("p-rev", runs=runs)),
-                         not_yours_worker(("worker", "old", "/w/a"), "/r"))
+    def test_paths_outside_git_pass_for_every_home(self):
+        # result_path, an --outside path, the briefs folder, a scratch file
+        for path in ("/x/data/results/p-rev.md", "/x/briefs/plan/verdict.md", "/x/scratch/n.txt"):
+            for home in ("/w/a", "", None):
+                with self.subTest(path=path, home=home):
+                    self.assertIsNone(self.write("p-rev", path, home=home))
 
 
 class RuleMatrixTest(unittest.TestCase):
@@ -790,7 +815,7 @@ class DataAndFailedProbeTest(unittest.TestCase):
 
 class WriteOwnerMatrixTest(unittest.TestCase):
     """All 20 cells of writer x owner of the written file, exact messages."""
-    RUNS = [{"name": "b", "worktree": "/w/b", "state": "open"}]
+    NAMES = {"/w/b": "b"}
     WORKER, MAIN_CO, NONE = ("worker", "b", "/w/b"), ("main-checkout", None, "/r"), ("none", None, "/w/c")
     WRITERS = {"main": (False, "/r", MAIN_ENV), "sub": (True, "/r", MAIN_ENV),
                "worker": (False, "/w/a", WORKER_ENV), "worker-sub": (True, "/w/a", WORKER_ENV)}
@@ -816,12 +841,12 @@ class WriteOwnerMatrixTest(unittest.TestCase):
             for target, path in targets.items():
                 for tool, key in (("Write", "file_path"), ("NotebookEdit", "notebook_path")):
                     with self.subTest(writer=who, target=target, tool=tool):
-                        out = decide_fake(event(tool, sub=sub, cwd=cwd, **{key: path}), env, self.RUNS)
+                        out = decide_fake(event(tool, sub=sub, cwd=cwd, **{key: path}), env, self.NAMES)
                         want = self.expected(who, target)
                         self.assertEqual(None if out is None else reason(out), want)
 
     def test_relative_path_resolves_against_cwd(self):
-        out = decide_fake(event("Edit", cwd="/w/a", file_path="../b/f.py"), WORKER_ENV, self.RUNS)
+        out = decide_fake(event("Edit", cwd="/w/a", file_path="../b/f.py"), WORKER_ENV, self.NAMES)
         self.assertEqual(reason(out), not_yours_worker(self.WORKER, "/r"))
 
 
@@ -831,7 +856,7 @@ class OtherRepositoryTest(unittest.TestCase):
 
     def run_it(self, path, env=WORKER_ENV, sub=False):
         e = event("Write", sub=sub, cwd="/w/b", file_path=path)
-        return route.decide(e, env, fake_probe, runs=[], main_of=lambda p: "/r")
+        return route.decide(e, env, fake_probe, main_of=lambda p: "/r")
 
     def test_other_repository_and_outside_git_pass(self):
         for env, sub in ((WORKER_ENV, False), (WORKER_ENV, True), (MAIN_ENV, False), (MAIN_ENV, True)):
@@ -906,14 +931,18 @@ class NestedWorktreeTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = os.path.realpath(tempfile.mkdtemp())
         cls.repo = os.path.join(cls.tmp, "repo")
-        cls.wa = os.path.join(cls.repo, ".worktrees", "a")       # recorded worker `a`
-        cls.wb = os.path.join(cls.repo, ".worktrees", "b")       # unrecorded linked worktree
+        cls.wa = os.path.join(cls.repo, ".worktrees", "a")       # worker `a`: a brief names it
+        cls.wb = os.path.join(cls.repo, ".worktrees", "b")       # a linked worktree no brief names
         g = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t"]
         subprocess.run(["git", "init", "-q", cls.repo], check=True)
         subprocess.run(g + ["-C", cls.repo, "commit", "-q", "--allow-empty", "-m", "i"], check=True)
         for path, branch in ((cls.wa, "a"), (cls.wb, "b")):
             subprocess.run(["git", "-C", cls.repo, "worktree", "add", "-q", path, "-b", branch], check=True)
-        cls.runs = [{"name": "a", "worktree": cls.wa, "root": cls.repo, "state": "open"}]
+        briefs = os.path.join(cls.tmp, "data", "herdr-parallel-worktree", "briefs")
+        os.makedirs(briefs)
+        with open(os.path.join(briefs, "a-1.md"), "w") as f:
+            f.write(f"# [a] Do a\n\n## Environment\n\n- Worktree: `{cls.wa}` (branch `a`)\n- Worker: `a`\n")
+        cls.main_env = dict(MAIN_ENV, HERDR_SKILLS_DATA_HOME=os.path.join(cls.tmp, "data"))
 
     @classmethod
     def tearDownClass(cls):
@@ -921,25 +950,25 @@ class NestedWorktreeTest(unittest.TestCase):
 
     def test_r4_subagent_write_into_a_nested_worker_worktree_is_denied(self):
         out = route.decide(event("Write", sub=True, cwd=self.repo, file_path=os.path.join(self.wa, "f.py")),
-                           MAIN_ENV, runs=self.runs)
+                           self.main_env)
         self.assertEqual(reason(out), not_yours_sub(("worker", "a", self.wa), self.repo))
 
     def test_r4_nested_unrecorded_worktree_is_owner_none(self):
         out = route.decide(event("Edit", sub=True, cwd=self.repo, file_path=os.path.join(self.wb, "x", "f.py")),
-                           MAIN_ENV, runs=self.runs)
+                           self.main_env)
         self.assertEqual(reason(out), not_yours_sub(("none", None, self.wb), self.repo))
 
     def test_r4_plain_home_write_still_allowed(self):
         self.assertIsNone(route.decide(event("Write", sub=True, cwd=self.repo,
-                                             file_path=os.path.join(self.repo, "src", "f.py")), MAIN_ENV, runs=self.runs))
+                                             file_path=os.path.join(self.repo, "src", "f.py")), self.main_env))
         # a worker inside .worktrees writing its own tree
         self.assertIsNone(route.decide(event("Write", cwd=self.wa, file_path=os.path.join(self.wa, "g.py")),
-                                       dict(WORKER_ENV, HERDR_PW_WORKER="a"), runs=self.runs))
+                                       dict(self.main_env, HERDR_PW_WORKER="a")))
 
     def test_handoff_repo_is_filled_for_a_worker_owner(self):
         # the block must name the worker's repository, not the worktree a subagent would copy from the message
         out = route.decide(event("Write", sub=True, cwd=self.repo, file_path=os.path.join(self.wa, "f.py")),
-                           MAIN_ENV, runs=self.runs)
+                           self.main_env)
         self.assertIn(f"\nrepo: {self.repo}\n", reason(out))
 
 

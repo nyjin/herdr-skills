@@ -2,7 +2,7 @@
 """Give a worker its own shell in workspace W, after herdr's plugins have laid out that workspace.
 
 Usage:
-  worker-pane.py --workspace W --worktree WT --name N --since MS [--root-tab T --root-pane P]
+  worker-pane.py --workspace W --worktree WT --name N --since MS [--home H] [--root-tab T --root-pane P]
                  [--timeout-ms 15000] [--quiet-ms 2000] [--poll-ms 200]
 
 A plugin may fill a new workspace with tabs and start programs in them, the root pane included, so:
@@ -10,7 +10,8 @@ A plugin may fill a new workspace with tabs and start programs in them, the root
    --quiet-ms.
 2. Reuse the root tab (--root-tab/--root-pane, from place.py) only when the plugin log shows no handler at all and
    the tab holds that one idle shell in WT: split it, check again, close the root pane, rename the tab N.
-3. Otherwise create a tab labelled N in W, cwd WT, with HERDR_PW_WORKER=N (and HERDR_SKILLS_DATA_HOME when set).
+3. Otherwise create a tab labelled N in W, cwd WT, with HERDR_PW_WORKER=N, HERDR_PW_HOME=H when --home is given
+   (empty: no worktree of its own) and HERDR_SKILLS_DATA_HOME when set.
 4. Wait until the worker's shell is idle at its prompt.
 
 Prints JSON: {"tab", "pane", "settled", "handlers": [{"plugin", "event", "status"}], "still_running", "log_error",
@@ -155,8 +156,8 @@ def root_tab_unfit(a, settled, seen, log_error, logged):
     return None
 
 
-def worker_env(name):
-    env = ["--env", f"HERDR_PW_WORKER={name}"]
+def worker_env(name, home=None):
+    env = ["--env", f"HERDR_PW_WORKER={name}"] + (["--env", f"HERDR_PW_HOME={home}"] if home is not None else [])
     if os.environ.get("HERDR_SKILLS_DATA_HOME"):
         env += ["--env", f"HERDR_SKILLS_DATA_HOME={os.environ['HERDR_SKILLS_DATA_HOME']}"]
     return env
@@ -168,7 +169,7 @@ def reuse_root_tab(a):
     split_ms = int(time.time() * 1000)
     try:
         made = herdr("pane", "split", a.root_pane, "--direction", "right", "--cwd", a.worktree,
-                     *worker_env(a.name), "--no-focus")
+                     *worker_env(a.name, a.home), "--no-focus")
     except RuntimeError:
         return None, "split-failed", False
     pane = (made.get("pane") or {}).get("pane_id")
@@ -232,6 +233,7 @@ def main():
     p.add_argument("--workspace", required=True)
     p.add_argument("--worktree", required=True)
     p.add_argument("--name", required=True)
+    p.add_argument("--home", help="HERDR_PW_HOME, the worktree the worker writes in (empty: none of its own)")
     p.add_argument("--since", type=int, required=True)
     p.add_argument("--root-tab", help="the first tab of the workspace herdr just made (place.py root_tab)")
     p.add_argument("--root-pane", help="that tab's pane (place.py root_pane)")
@@ -251,7 +253,7 @@ def main():
     else:
         try:
             tab = herdr("tab", "create", "--workspace", a.workspace, "--cwd", a.worktree, "--label", a.name,
-                        *worker_env(a.name), "--no-focus")
+                        *worker_env(a.name, a.home), "--no-focus")
         except RuntimeError as e:
             print(e, file=sys.stderr)
             sys.exit(1)

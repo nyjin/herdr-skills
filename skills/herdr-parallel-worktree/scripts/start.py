@@ -4,26 +4,26 @@
 Usage:
   start.py --name N --summary S --brief FILE [--agent A] [--model M] [--effort E] [--arg=X]...
            [--role R] [--outside PATH REASON]... [--then FILE] [--draft FILE]
-           ( --root ROOT --branch B (--base C | --existing) [--path P] [--from-branch F] [--trust-repository]
-             [--label L]
+           ( --root ROOT --branch B (--base C | --existing) [--path P] [--trust-repository] [--label L]
            | --dir DIR | --tab-of WORKER | --replace )
 
-Modes: --root, a new worker in a new worktree, recorded in runs.json (--base resolves in ROOT, the checkout it starts
-from; --from-branch defaults to ROOT's branch; a relative --path resolves against the main checkout; --label names
-herdr's workspace, default N); --dir, a worker without a worktree, working in DIR; --tab-of W, another tab in recorded
-worker W's worktree; --replace, a fresh tab in place of the recorded tab N. Only --root and --dir fire pre-start and
-post-start.
+Modes: --root, a new worker in a new worktree, named in its brief (--base resolves in ROOT, the checkout it starts
+from; a base at the tip of ROOT's branch starts from that branch by name; a relative --path resolves against the main
+checkout; --label names herdr's workspace, default N); --dir, a worker without a worktree, working in DIR; --tab-of
+W, another tab in recorded worker W's worktree; --replace, a fresh tab in place of the recorded tab N. Only --root and
+--dir fire pre-start and post-start. A name a herdr agent has is refused (--replace takes its own), and --root also
+refuses a name whose brief names a worktree that still exists.
 
 Exit codes:
   0  started. JSON on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab, pane, home,
      branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status, agy_trusted,
-     recorded, hooks_live (false: the worker writes result_path itself; null: a dialog holds the start), result_path,
+     recorded (["agents.json"]), hooks_live (false: the worker writes result_path itself; null: a dialog holds the start), result_path,
      steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start, error),
      task_sent and, when false, task_line; result_line_sent; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
   4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
   1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr. Nothing is
-     recorded; the message names what was left in place.
+     recorded; the message names what was left in place (worktree and branch, workspace, tab).
 """
 import argparse
 import json
@@ -40,11 +40,13 @@ from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "hooks"))
 import agents  # noqa: E402
 import agy_trust  # noqa: E402
 import config  # noqa: E402
 import dialogs  # noqa: E402
 import herdr_cli  # noqa: E402
+import owners  # noqa: E402
 import steps  # noqa: E402
 import tabs  # noqa: E402
 
@@ -55,7 +57,7 @@ MARKER_MS = 15000          # how long start.py waits for the start marker
 MARKER_WINDOW_MS = 20000   # how long after the start a SessionStart counts as the worker's own
 DIALOG_WINDOW_MS = 600000  # the same, when a dialog holds the start until the user answers it
 STEP_WAIT_MS = 600000   # how long a post-start prompt step's turn may take
-ROOT_ONLY = ("branch", "base", "existing", "path", "from_branch", "trust_repository", "label")
+ROOT_ONLY = ("branch", "base", "existing", "path", "trust_repository", "label")
 
 
 class Failed(Exception):
@@ -88,7 +90,7 @@ def finalize(brief, a, home, branch=None, workdir=False):
     if workdir:
         args += ["--workdir", home]
     else:
-        args += ["--worktree", home] + (["--branch", branch] if branch else [])
+        args += ["--worktree", home] + (["--branch", branch] if branch else []) + ["--name", a.name]
     args += ["--role", a.role] if a.role else []
     for path, reason in a.outside or []:
         args += ["--outside", path, reason]
@@ -124,40 +126,16 @@ def wait_for_marker(name):
         time.sleep(0.2)
 
 
-def open_runs_named(root, name):
-    """(the open runs.json records named `name` under root, None), or ([], runs.py's error) when it failed."""
-    rc, out, err = run([sys.executable, script("runs.py"), "show", "--root", root, "--name", name])
-    if rc != 0:
-        return [], err
-    return [r for r in json.loads(out or "[]") if r.get("state") == "open"], None
-
-
-def run_place(name, root):
-    """The place of `name`'s open run in runs.json, as agents.json fields, or None; Failed names a field it lacks."""
-    runs, _ = open_runs_named(root, name)
-    if not runs:
-        return None
-    r = runs[-1]
-    lacks = [k for k in ("pane", "placement", "worktree", "workspace") if not r.get(k)]
-    if lacks:
-        raise Failed(f"the runs.json record of {name} has no {', '.join(lacks)}")
-    return {"pane": r["pane"], "placement": r["placement"], "home": r["worktree"], "tab": None,
-            "workspace": r["workspace"] if r["placement"] != "tab" else None}
-
-
 def recorded_tab(name):
-    """The agents.json entry for `name`, its place from runs.json when it is an open run there (relocate and
-    mark-open move a run without touching agents.json)."""
+    """The agents.json entry for `name`, placed where herdr now has its pane (a reopen moves it)."""
     entry = tabs.get(name)
     if not entry:
         raise Failed(f"no tab named {name} is recorded in {tabs.registry_path()}")
     entry = dict(entry)
-    if entry.get("mode") == "worktree" and entry.get("root"):
-        entry.update(run_place(name, entry["root"]) or {})
     info, _ = herdr("pane", "get", entry.get("pane") or "")
     pane = (info or {}).get("pane") or {}
     entry["tab"] = pane.get("tab_id") or entry.get("tab")
-    entry["workspace"] = entry.get("workspace") or pane.get("workspace_id")
+    entry["workspace"] = pane.get("workspace_id") or entry.get("workspace")
     if not entry["workspace"]:
         raise Failed(f"cannot tell the workspace of {name}: its pane {entry.get('pane')} is gone")
     return entry
@@ -198,7 +176,6 @@ def parse(argv):
     base.add_argument("--base", help="the commit the new branch starts from (HEAD: ROOT's HEAD)")
     base.add_argument("--existing", action="store_true", help="check out an existing branch")
     p.add_argument("--path", help="the worktree path from the repository's convention")
-    p.add_argument("--from-branch")
     p.add_argument("--trust-repository", action="store_true", help="passed to herdr; only after the user checked")
     p.add_argument("--label", help="the label of a workspace herdr makes for the worktree (default: --name)")
     def usage_error(message):   # exit 2 means a dialog is open; a mistyped call is a plain failure
@@ -210,8 +187,7 @@ def parse(argv):
     if a.root and not (a.branch and (a.base or a.existing)):
         p.error("--root needs --branch and --base or --existing")
     if not a.root and any(getattr(a, k) for k in ROOT_ONLY):
-        p.error("--branch, --base, --existing, --path, --from-branch, --trust-repository and --label go with --root "
-                "only")
+        p.error("--branch, --base, --existing, --path, --trust-repository and --label go with --root only")
     if a.dir:
         a.dir = os.path.abspath(a.dir)
     a.brief = os.path.abspath(a.brief)
@@ -239,6 +215,30 @@ def set_up_agent(a, s):
     a.ask_result_file = not s.hooks   # the brief asks for the result file before the worker reads it
 
 
+def check_name_free(name):
+    """Failed when a herdr agent has the name: agents.json, results/<name>.md and the briefs go by it."""
+    info, err = herdr("agent", "get", name)
+    if err == "agent_not_found":
+        return
+    if err:
+        raise Failed(f"cannot tell whether a herdr agent is named {name} (herdr: {err}); the name is not used")
+    status = ((info or {}).get("agent") or {}).get("agent_status")
+    raise Failed(f"a herdr agent named {name} is running ({status}): pick another name")
+
+
+def holds_worktree(brief):
+    """Whether the brief's worktree exists with its branch checked out (owners.naming)."""
+    wt = os.path.realpath(brief["worktree"])
+    return os.path.isdir(wt) and bool(owners.naming([brief], wt, owners.current_branch(wt)))
+
+
+def check_name_kept(name):
+    """Failed when a brief gives the name to a worktree that still exists: that worker keeps its name."""
+    for b in (b for b in owners.worktree_briefs() if b["name"] == name and holds_worktree(b)):
+        raise Failed(f"worker {name} still has its worktree {os.path.realpath(b['worktree'])}: pick another name "
+                     "(cleaning it up is the user's pick)")
+
+
 def check_name_and_brief(a):
     if not NAME.match(a.name):
         raise Failed(f"invalid name {a.name!r}: it must match [a-z][a-z0-9_-]{{0,31}}")
@@ -263,18 +263,16 @@ def check_worktree_mode(a, cfg):
         raise Failed(err)
     if a.path and not os.path.isabs(os.path.expanduser(a.path)):   # a convention resolves against the repository
         a.path = os.path.normpath(os.path.join(json.loads(out)["root"], a.path))
-    runs, err = open_runs_named(a.root, a.name)
-    if err is not None:
-        raise Failed(err)
-    if runs:
-        raise Failed(f"an open run named {a.name} already exists: pick another name (cleaning up the worker "
-                     "that holds it is the user's pick)")
+    check_name_kept(a.name)
 
 
 def precheck(a, cfg):
     """Everything that can fail before anything is made."""
     check_name_and_brief(a)
-    if a.tab_of or a.replace:
+    if a.replace:   # the one mode that takes a live name: its own
+        return
+    check_name_free(a.name)
+    if a.tab_of:
         return
     if a.dir:
         if not os.path.isdir(a.dir):
@@ -284,23 +282,20 @@ def precheck(a, cfg):
 
 
 def resolve_source(a):
-    """(base commit or None, from_branch) for worktree mode, read from the checkout ROOT."""
-    base = None
-    if a.base:
-        rc, base, err = git(a.root, "rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}")
-        if rc != 0:
-            raise Failed(f"cannot resolve --base {a.base} in {a.root}: {err or 'not a commit'}")
+    """(base commit, start point) for worktree mode, read from the checkout ROOT. The start point is ROOT's branch
+    by name when the base is its tip, so the new branch's reflog names it (runs.py reads it back), else the commit;
+    None for --existing."""
     if a.existing:   # the branch's tip: what the worker starts from
         rc, base, err = git(a.root, "rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}")
         if rc != 0:
             raise Failed(f"branch {a.branch} does not exist in {a.root}")
-    if a.from_branch:
-        return base, a.from_branch
-    rc, branch, _ = git(a.root, "symbolic-ref", "--short", "-q", "HEAD")
-    if rc == 0 and branch:
-        return base, branch
-    rc, head, _ = git(a.root, "rev-parse", "HEAD")
-    return base, (base or head)
+        return base, None
+    rc, base, err = git(a.root, "rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}")
+    if rc != 0:
+        raise Failed(f"cannot resolve --base {a.base} in {a.root}: {err or 'not a commit'}")
+    branch = home_branch(a.root)
+    tip = git(a.root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[1] if branch else None
+    return base, (branch if base == tip else base)
 
 
 def place_beside(a):
@@ -316,20 +311,20 @@ def place_beside(a):
             "worktree": entry["home"], "root": entry.get("root"), "mode": entry.get("mode")}
 
 
-def place_args(a, base):
+def place_args(a, start):
     if a.dir:
         return ["where", "--dir", a.dir]
     args = ["worktree", "--root", a.root, "--name", a.label or a.name, "--branch", a.branch]
-    args += ["--existing"] if a.existing else ["--base", base]
+    args += ["--existing"] if a.existing else ["--base", start]
     args += ["--path", a.path] if a.path else []
     args += ["--trust-repository"] if a.trust_repository else []
     return args
 
 
-def place(a, base):
+def place(a, start):
     if a.tab_of or a.replace:
         return place_beside(a)
-    args = place_args(a, base)
+    args = place_args(a, start)
     since = now_ms()
     rc, out, err = run([sys.executable, script("place.py"), *args])
     if rc != 0:
@@ -351,11 +346,13 @@ def trust_home(s):
 
 def prepare_home(a, s):
     """Place the worker, finalize its brief there, delete the draft, and trust a new agy worktree."""
-    s.placed = place(a, s.base)
+    s.placed = place(a, s.start)
     s.mode = "tab-of" if a.tab_of else s.placed["mode"] if a.replace else "dir" if a.dir else "worktree"
     s.home = a.dir if a.dir else s.placed["worktree"]
     if a.root:
-        s.made.append(f"worktree {s.home} (branch {a.branch})")
+        s.made.append(f"worktree {s.home} (branch {a.branch}{'' if a.existing else ', new'})")
+        if s.placed.get("placement") == "workspace":
+            s.made.append(f"workspace {s.placed['workspace']}")
     rc, _, err = finalize(a.brief, a, s.home, a.branch, workdir=bool(a.dir))
     if rc != 0:
         raise Failed(err)
@@ -365,9 +362,24 @@ def prepare_home(a, s):
         trust_home(s)
 
 
-def open_tab(a, placed, home, reuse_root):
+def own_worktree(s):
+    """HERDR_PW_HOME for the worker's tab: its worktree, "" for a tab in another worker's worktree, None (not set)
+    for a worker without a worktree or a tab beside one."""
+    target = s.placed.get("mode") or s.mode
+    if target == "dir" or s.mode == "dir":
+        return None
+    return "" if s.mode == "tab-of" or target == "tab-of" else s.home
+
+
+def home_args(s):
+    home = own_worktree(s)
+    return [] if home is None else ["--home", home]
+
+
+def open_tab(a, s, reuse_root):
+    placed, home = s.placed, s.home
     args = [sys.executable, script("worker-pane.py"), "--workspace", placed["workspace"], "--worktree", home,
-            "--name", a.name, "--since", str(placed["since"])]
+            "--name", a.name, "--since", str(placed["since"])] + home_args(s)
     if reuse_root and placed.get("root_tab") and placed.get("root_pane"):
         args += ["--root-tab", placed["root_tab"], "--root-pane", placed["root_pane"]]
     if os.environ.get("HERDR_PW_QUIET_MS"):
@@ -508,41 +520,6 @@ def await_reports(a, s):
     return rc == 0
 
 
-def model_effort(s):
-    return (["--model", s.model] if s.model else []) + (["--effort", s.effort] if s.effort else [])
-
-
-def relocate(a, s):
-    """["runs.json"] when --replace moved an open run's record to the new tab, else []."""
-    if not (a.replace and s.mode == "worktree"):
-        return []
-    root = s.placed.get("root") or s.home
-    runs, _ = open_runs_named(root, a.name)
-    if not runs:
-        return []
-    rc, _, err = run([sys.executable, script("runs.py"), "relocate", "--root", root, "--name", a.name,
-                      "--workspace", s.placed["workspace"], "--pane", s.pane["pane"], "--agent", s.agent]
-                     + model_effort(s))
-    if rc != 0:
-        raise Failed(f"runs.py relocate failed: {err}")
-    return ["runs.json"]
-
-
-def add_run(a, s):
-    """["runs.json"] once a new worktree's run is recorded, else []."""
-    if not a.root:
-        return []
-    rc, _, err = run([sys.executable, script("runs.py"), "add", "--name", a.name, "--root", a.root,
-                      "--branch", a.branch, "--base", s.base, "--from-branch", s.from_branch,
-                      "--worktree", s.home, "--workspace", s.placed["workspace"], "--pane", s.pane["pane"],
-                      "--placement", s.placed["placement"], "--brief", a.brief, "--summary", line_of(a.summary),
-                      "--agent", s.agent] + model_effort(s) + (["--agy-trusted"] if s.trusted else []))
-    if rc != 0:
-        raise Failed(f"runs.py add failed: {err}")
-    s.recorded_run = True
-    return ["runs.json"]
-
-
 def worker(a, s):
     return steps.Worker(a.name, s.home, a.branch or home_branch(s.home) or "", config.main_checkout(s.home) or "",
                         s.agent)
@@ -606,10 +583,10 @@ def start(a, s):
     """Make the worker, step by step; s keeps what each step made, for report and roll_back."""
     set_up_agent(a, s)
     precheck(a, s.cfg)
-    s.base, s.from_branch = resolve_source(a) if a.root else (None, None)
+    s.base, s.start = resolve_source(a) if a.root else (None, None)
     prepare_home(a, s)
     pre_start(a, s)
-    s.pane = open_tab(a, s.placed, s.home, reuse_root=bool(a.root))
+    s.pane = open_tab(a, s, reuse_root=bool(a.root))
     s.made.append(f"tab {s.pane['tab']}")
     close_replaced(a, s.pane)
     show_brief(s.pane["pane"], a.brief)
@@ -620,7 +597,7 @@ def start(a, s):
     if s.dialog is None:
         s.dialog = visible_dialog(s.pane["pane"])
     s.line_sent = await_reports(a, s)
-    s.recorded = relocate(a, s) + add_run(a, s) + ["agents.json"]
+    s.recorded = ["agents.json"]
     post_start(a, s)
     try:
         s.notice = config.mark_initialized(s.home)
@@ -643,10 +620,11 @@ def roll_back(a, s, error):
             tabs.record(s.old_entry)
         else:
             tabs.drop(a.name)
-    if s.trusted and not s.recorded_run:   # no record would ever let mark-cleaned take it out again
+    if s.trusted:
         take_back_trust(s)
     if s.made:
-        print("Left in place: " + "; ".join(s.made) + ".", file=sys.stderr)
+        print("Left in place: " + "; ".join(s.made) + ". Remove them before starting this worker again; cleanup "
+              "lists the worktree.", file=sys.stderr)
 
 
 def report(a, s):
@@ -692,7 +670,7 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     # made: what exists once a later step fails
-    s = SimpleNamespace(made=[], trusted=False, recorded_run=False, tab_recorded=False, home=None, old_entry=None,
+    s = SimpleNamespace(made=[], trusted=False, tab_recorded=False, home=None, old_entry=None,
                         steps={"pre-start": [], "post-start": []}, task_sent=True, failed_step=None, notice=None,
                         recorded=None, first_in_argv=False)
     try:

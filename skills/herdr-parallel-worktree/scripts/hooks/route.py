@@ -12,11 +12,12 @@ Usage (from a hooks config):
   route.py session-start          SessionStart: the session's role, orchestrator or worker <name>.
   route.py --agent codex|agy <pre-tool-use|session-start>
                                   The worker rules for a codex or agy worker's own session (DATA_DIR/agents.json),
-                                  the denial in that agent's format. An agy worker's home comes from its record.
+                                  the denial in that agent's format. An agy worker's home is HERDR_PW_HOME, else its record.
 
 Rule A: the main session hands task work to a worker (deny_task_work). Rule B: a worker or subagent stays in its
 own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours). HERDR_PW_WORKER marks a worker,
-`agent_id` in the hook input a subagent; owners come from DATA_DIR/runs.json (owners.py).
+`agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty: none), else the session's
+git top; owners come from git and the briefs (owners.py).
 
 Prints the hook's JSON answer or nothing, and always exits 0. Silent outside herdr (HERDR_ENV != 1), with "hooks":
 "off" in DATA_DIR/config.json, and on any unexpected error, so a broken hook never blocks the user's work.
@@ -322,7 +323,18 @@ def creates_worktree(tool, args):
                 or (tool in ("Agent", "Task") and args.get("isolation") == "worktree"))   # Task: another name for Agent
 
 
-def write_target(event, env, probe, runs, main_of):
+HOME_VAR = "HERDR_PW_HOME"
+
+
+def own_home(env, cwd_top):
+    """The worktree the writer may write in: HERDR_PW_HOME when set (empty: none, a tab beside another worker's
+    worktree), else the session's git top."""
+    if HOME_VAR not in env:
+        return cwd_top
+    return os.path.realpath(env[HOME_VAR]) if env[HOME_VAR] else None
+
+
+def write_target(event, env, probe, main_of, name_of):
     """Rule B for a subagent's or worker's write, by the target's owner (owners.owner_of)."""
     who = actor(event, env)
     args = event.get("tool_input") or {}
@@ -330,45 +342,27 @@ def write_target(event, env, probe, runs, main_of):
     cwd = event.get("cwd") or os.getcwd()
     if who == "main" or not target:
         return None
-    home = probe(cwd)
-    if not home:
+    here = probe(cwd)
+    if not here:
         return None                              # the session's own directory is unknown: fail open
-    home_top, writer_common = os.path.realpath(home.top), os.path.realpath(home.common_dir)
-
-    def writer_main():   # git calls from a linked worktree: only once a deny or an owner lookup needs it
-        return home_top if home.git_dir == home.common_dir else main_of(cwd)
+    home = own_home(env, os.path.realpath(here.top))
     path = os.path.normpath(os.path.join(cwd, os.path.expanduser(target)))
     rp = os.path.realpath(path)
-    if runs is None:
-        runs = owners.read_open_runs(owners.runs_path(env))
-    if env.get(WORKER_VAR) and owners.inside(rp, home_top):
-        mine = owners.run_owning(home_top, runs)
-        if mine and mine["name"] != env[WORKER_VAR] \
-                and not any(r["name"] == env[WORKER_VAR] and r["worktree"] == mine["worktree"] for r in runs):
-            own = ("worker", mine["name"], mine["worktree"])
-            return deny(deny_not_yours(own, who == "worker", repo_of(own, runs, writer_main())))
-    inner = owners.run_owning(rp, runs)
-    if owners.inside(rp, home_top) and not owners.nested_root(rp, home_top) \
-            and not (inner and inner["worktree"] != home_top and owners.inside(inner["worktree"], home_top)):
+    if home and owners.inside(rp, home) and not owners.nested_root(rp, home):
         return None                              # home itself, not a worktree nested inside it: no git call
-    main = writer_main()
-    own = owners.owner_of(path, runs, probe, writer_common, main)
-    if own is None or os.path.realpath(own[2]) == home_top or (who == "sub" and own[0] == "main-checkout"):
+    main = here.top if here.git_dir == here.common_dir else main_of(cwd)
+    main = os.path.realpath(main) if main else None
+    own = owners.owner_of(path, probe, os.path.realpath(here.common_dir), main)
+    if own is None or own[2] == home or (who == "sub" and own[0] == "main-checkout"):
         return None                              # out of scope, home, or the main session's home
-    return deny(deny_not_yours(own, who == "worker", repo_of(own, runs, main)))
+    if own[0] == "none":                         # looked up only now: a deny names the worker whose worktree it is
+        name = name_of(own[2], env)
+        own = ("worker", name, own[2]) if name else own
+    return deny(deny_not_yours(own, who == "worker", main))
 
 
-def repo_of(own, runs, writer_main):
-    """The repository a handoff belongs to: the owning worker's recorded root, else the writer's main checkout."""
-    if own and own[0] == "worker":
-        r = next((r for r in runs if r.get("name") == own[1] and isinstance(r.get("root"), str)), None)
-        if r:
-            return r["root"]
-    return writer_main
-
-
-def decide(event, env, probe=owners.probe, runs=None, main_of=owners.main_checkout_of, refs=None,
-           store=None, save=None):
+def decide(event, env, probe=owners.probe, main_of=owners.main_checkout_of, refs=None, store=None, save=None,
+           name_of=owners.owner_name):
     hook, tool = event.get("hook_event_name"), event.get("tool_name")
     args = event.get("tool_input") or {}
     who = actor(event, env)
@@ -411,7 +405,7 @@ def decide(event, env, probe=owners.probe, runs=None, main_of=owners.main_checko
                     return deny(deny_task_work(draft))
         return None
     if tool in WRITE_TOOLS:
-        return write_target(event, env, probe, runs, main_of)
+        return write_target(event, env, probe, main_of, name_of)
     return None
 
 
@@ -442,7 +436,8 @@ def normalize(event, agent):
     return []
 
 
-def decide_agent(event, agent, env, tab, probe=owners.probe, runs=None, main_of=owners.main_checkout_of, refs=None):
+def decide_agent(event, agent, env, tab, probe=owners.probe, main_of=owners.main_checkout_of, refs=None,
+                 name_of=owners.owner_name):
     """The worker rules for a codex or agy worker (`tab`: its agents.json entry), in that agent's format, or None."""
     name = env.get(WORKER_VAR)
     if not name or not isinstance(event, dict) or not tab or tab.get("agent") != agent:
@@ -456,15 +451,13 @@ def decide_agent(event, agent, env, tab, probe=owners.probe, runs=None, main_of=
                 if agent == "codex" else None)
     if hook != "PreToolUse":
         return None
-    if runs is None:
-        runs = owners.read_open_runs(owners.runs_path(env))
     if agent == "agy":                           # agy's cwd is its first workspace, not necessarily its home
-        home = tab.get("home") or next((r.get("worktree") for r in runs if r.get("name") == name), None)
+        home = env.get(HOME_VAR) or tab.get("home")
         if not home:
             return None
         event = dict(event, cwd=home)
     for e in normalize(event, agent):
-        out = decide(e, env, probe, runs=runs, main_of=main_of, refs=refs)
+        out = decide(e, env, probe, main_of=main_of, refs=refs, name_of=name_of)
         if out and out.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
             text = out["hookSpecificOutput"]["permissionDecisionReason"]
             return out if agent == "codex" else {"decision": "deny", "reason": text}

@@ -10,9 +10,11 @@ This document gives clues and a way of working, not a per-agent recipe. `session
 python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
 ```
 
-- No match: list the runs (`show` without `--name`) and ask which one.
-- `state: open` and its place still exists: nothing to recreate. Its place is its workspace for `placement: workspace` (`herdr workspace get <workspace>` finds it), its tab for `placement: tab` (`herdr pane get <pane>` finds the pane). Tell the user where it is in the sidebar; if the agent exited there, go to step 3 with the recorded pane.
-- `state: open` but its place is gone (`workspace_not_found`, or `pane_not_found` for a tab), and the worktree directory is still there: it was closed and the worktree kept. Do not recreate anything. Give it a place again by step 1's rule of SKILL.md, go to step 3, and record the new place with `runs.py relocate` (not `mark-open`, which is for cleaned runs):
+It derives the worker from its briefs, git and herdr, and records nothing. Several entries come when briefs of that name named several worktrees: the newest is first; when it is not clear which one the user means, show them with their `branch`, `worktree` and `created_at` and ask.
+
+- `[]`: no worktree of that name is open, and none was cleaned with its branch kept in this repository. List the workers (`show` without `--name`) and ask which one. A worker without a worktree (`start.py --dir`) or a tab beside one (`--tab-of`) has none: a gone `<plan>-rev` tab comes back with `start.py --replace` while its `<plan>-impl` runs, or `--tab-of` again.
+- `state: open`, `pane` set: its tab is still there (in its workspace for `placement: workspace`, or a tab for `placement: tab`). Tell the user where it is in the sidebar; if the agent exited there, go to step 3 with that `pane`.
+- `state: open`, `pane: null`: its tab was closed and the worktree kept. Do not recreate anything. Give it a place again by SKILL.md step 1's rule and go to step 3:
 
   ```bash
   OUT="$(python3 "<skill directory>/scripts/place.py" reopen --root "$ROOT" --name <name> --worktree <worktree>)"
@@ -21,29 +23,30 @@ python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
   SINCE="$(printf '%s' "$OUT" | jq -r .since)"
   ROOT_TAB="$(printf '%s' "$OUT" | jq -r '.root_tab // empty')"
   ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"
-  # after step 3:
-  python3 "<skill directory>/scripts/runs.py" relocate --root "$ROOT" --name <name> --workspace "$W" --pane "$P" --placement "$PLACEMENT"
   ```
 
-The record holds facts, not instructions:
+- `state: cleaned`: the worktree directory is gone and the branch is still in `ROOT`. Step 2 recreates it.
+
+The entry holds facts, not instructions:
 
 | Field | What it tells you |
 |---|---|
-| `agent` | the agent `start.py` started (`claude`, `codex`, `agy`) — also the `--kind` for `herdr agent start`; for a record without it, the `sessions.py` entry's `agent` |
+| `agent` | the agent herdr reports running there, else the one whose session store has a session for the worktree (`claude`, `codex`, `agy`) — also the `--kind` for `herdr agent start`; `null` when none has: the `sessions.py` entry's `agent` |
+| `model`, `effort` | what its last session ran with, from claude's and codex's stores; `null` for agy and when the store does not say: `agents.py argv` then uses the config's |
 | `worktree` | the exact path the agent ran in. The agents store their sessions per working directory, so recreate this path exactly |
 | `branch` | what to check out there |
 
-The skill records no session (a `session_id` in a record is stale: ignore it). Find it with:
+The skill records no session. Find it with:
 
 ```bash
 python3 "<skill directory>/scripts/sessions.py" --name <name>
 ```
 
-It asks herdr first: an agent herdr reports `working` or `blocked` is still running, so there is nothing to reopen. Otherwise its entry has `session` (`id`, and `source`: `herdr` when herdr reported it, `store` when it is the newest session for the worktree in the agent's own store) and `resume`, the agent's own command that resumes the session. The store's newest session is someone else's when another session ran later in the same worktree (a tab sharing it, or one the user opened); say so if the user may have done that. If the entry's `dir` is not the record's `worktree`, it is a worker of the same name in another repository: run `sessions.py --dir <worktree>` instead. Several entries come when the agent is unknown (a record without `agent`) and more than one store has a session for the worktree: take the one whose `agent` is the record's; when the record has none, show them with their `updated_at` and ask the user. `[]` or `session: null`: no session was found for the worktree; say the conversation cannot come back and ask whether to start a fresh session there instead.
+It asks herdr first: an agent herdr reports `working` or `blocked` is still running, so there is nothing to reopen. Otherwise its entry has `session` (`id`, and `source`: `herdr` when herdr reported it, `store` when it is the newest session for the worktree in the agent's own store) and `resume`, the agent's own command that resumes the session. The store's newest session is someone else's when another session ran later in the same worktree (a tab sharing it, or one the user opened); say so if the user may have done that. If the entry's `dir` is not the `show` entry's `worktree`, it is a worker of the same name elsewhere: run `sessions.py --dir <worktree>` instead. Several entries come when the agent is unknown and more than one store has a session for the worktree: take the one whose `agent` is the `show` entry's; when that is `null`, show them with their `updated_at` and ask the user. `[]` or `session: null`: no session was found for the worktree; say the conversation cannot come back and ask whether to start a fresh session there instead.
 
 ## 2. Recreate the worktree at the same path
 
-Check first: the branch still exists (`git -C "$ROOT" rev-parse --verify --quiet <branch>`), and nothing occupies the recorded path. If the branch is gone, the worktree cannot come back; report and stop. Never overwrite an occupied path. One exception: when an earlier reopen stopped at `pre-start` (below), the path holds this branch's worktree (`git -C <worktree> symbolic-ref --short HEAD` prints `<branch>`). Then it is already recreated: give it its place with `place.py reopen` as in step 1, and go on to `pre-start` below.
+Check first: the branch still exists (`git -C "$ROOT" rev-parse --verify --quiet <branch>`), and nothing occupies the path. If the branch is gone, the worktree cannot come back; report and stop. Never overwrite an occupied path. One exception: when an earlier reopen stopped at `pre-start` (below), the path holds this branch's worktree (`git -C <worktree> symbolic-ref --short HEAD` prints `<branch>`). Then `show` already lists it as `open`: give it its place with `place.py reopen` as in step 1, and go on to `pre-start` below.
 
 It goes back by SKILL.md step 1's rule, which may place it differently from before: under a space herdr now shows for the repository, or as a tab in this session's space when it shows none.
 
@@ -73,29 +76,26 @@ The resume arguments are `sessions.py`'s `resume` without the agent's name (`--r
 Then start it in a tab of its own. Reopening or recreating the worktree as a workspace fires herdr's plugins again, and they may start programs in the workspace's panes, so the worker gets its tab exactly as in SKILL.md step 3: the new workspace's first tab when the plugin log shows no plugin reacted, else a new tab:
 
 ```bash
-PANE="$(python3 "<skill directory>/scripts/worker-pane.py" --workspace "$W" --worktree <worktree> --name <name> --since "$SINCE" --root-tab "$ROOT_TAB" --root-pane "$ROOT_PANE")"
+PANE="$(python3 "<skill directory>/scripts/worker-pane.py" --workspace "$W" --worktree <worktree> --home <worktree> --name <name> --since "$SINCE" --root-tab "$ROOT_TAB" --root-pane "$ROOT_PANE")"
 P="$(printf '%s' "$PANE" | jq -r .pane)"
 ```
 
-Handle its output as SKILL.md step 3 handles `start.py`'s (`settled`, `reused_root_tab`); `shell_ready: false` means the shell did not reach its prompt: report what `herdr pane read "$P" --source visible --lines 20` shows and stop. When its place still exists and only the agent exited, use the recorded pane instead: it is the worker's own, and still carries `HERDR_PW_WORKER`. Start there only once its shell is at the prompt (`herdr pane process-info --pane "$P" | jq '.result.process_info | .foreground_process_group_id == .shell_pid'` prints `true`); otherwise report what `herdr pane read "$P" --source visible --lines 20` shows and stop.
+`--home <worktree>` gives the tab `HERDR_PW_HOME`, the worktree the hooks let it write in, as `start.py` does. Handle its output as SKILL.md step 3 handles `start.py`'s (`settled`, `reused_root_tab`); `shell_ready: false` means the shell did not reach its prompt: report what `herdr pane read "$P" --source visible --lines 20` shows and stop. When its tab still exists and only the agent exited, use its `pane` from step 1 instead: it is the worker's own, and still carries `HERDR_PW_WORKER`. Start there only once its shell is at the prompt (`herdr pane process-info --pane "$P" | jq '.result.process_info | .foreground_process_group_id == .shell_pid'` prints `true`); otherwise report what `herdr pane read "$P" --source visible --lines 20` shows and stop.
 
 ```bash
-ARGV=(); while IFS= read -r a; do ARGV+=("$a"); done < <(python3 "<skill directory>/scripts/agents.py" argv --agent <agent> --model <model> --effort <effort> --root "$ROOT" --worker <name> --pane "$P" | jq -r '.[]')
+JSON="$(python3 "<skill directory>/scripts/agents.py" argv --agent <agent> --model <model> --effort <effort> --root "$ROOT" --worker <name> --pane "$P")" || { echo "agents.py argv failed"; exit 1; }
+ARGV=(); while IFS= read -r a; do ARGV+=("$a"); done < <(printf '%s' "$JSON" | jq -r '.[]')
 herdr agent start <name> --kind <agent> --pane "$P" --timeout 20000 -- "${ARGV[@]}" <resume arguments you found>
 ```
 
-`agents.py argv` builds the agent's configured arguments, model and effort from the repository's merged config (`--root`), the same way `start.py` does: pass the record's `model` and `effort` (leave out what the record lacks), so it comes back as it ran. It adds no `--add-dir` for any agent (the reason is in its docstring): a reopened worker reads follow-up files in the briefs folder without it. `--worker` and `--pane` arm the reopened worker's turn-end reports: a claude worker gets its report hooks through `--settings`, and its `agents.json` entry gets the new pane and a fresh start marker window, so `wait.py` (SKILL.md step 4) hears from it as from a new worker. The tab's `HERDR_PW_WORKER` marks the reopened agent as worker `<name>`, exactly as for a new worker.
+`agents.py argv` exits 1 with nothing on stdout on an invalid config: then stop, report what it printed on stderr, and start nothing (an agent started without it would lack its configured arguments and report hooks). It builds the agent's configured arguments, model and effort from the repository's merged config (`--root`), the same way `start.py` does: pass the `show` entry's `model` and `effort` (leave out what is `null`, and the config's apply). Arguments the worker was started with by `start.py --arg` are not kept: it comes back with the config's. It adds no `--add-dir` for any agent (the reason is in its docstring): a reopened worker reads follow-up files in the briefs folder without it. `--worker` and `--pane` arm the reopened worker's turn-end reports: a claude worker gets its report hooks through `--settings`, and its `agents.json` entry gets the new pane and a fresh start marker window, with `hooks_live` back to `null` until its hooks report. After the start, read `hooks_live` in its `DATA_DIR/agents.json` entry once the agent is up; unless it is `true`, send the result-file line (`send.py --name <name> --text "Also write your \`## Result\` or \`## Question\` section, as it stands, to <result_path>."`), so `wait.py` (SKILL.md step 4) hears from it either way. The tab's `HERDR_PW_WORKER` marks the reopened agent as worker `<name>`, exactly as for a new worker.
 
-Handle the result as `start.py` does: `idle`, `done` or `working` is running. `timeout` means the turn is still going: read `herdr pane get "$P" | jq -r .result.pane.agent_status`, and for `working`, `idle`, `done`, `blocked` or `unknown` name it with `herdr agent rename "$P" <name>`. `agent_pane_busy`: wait a second and run the same `agent start` again, up to three times. `blocked` or `agent_not_ready`: a dialog is open; never answer it with your own choice (SKILL.md step 3, exit 2). herdr may also report a dialog as `idle` (a folder trust question): read `herdr pane read "$P" --source visible --lines 40` before sending it anything, and handle a question on it the same way.
+Handle the result as `start.py` does: `idle`, `done` or `working` is running. `timeout` means the turn is still going: read `herdr pane get "$P" | jq -r .result.pane.agent_status`, and for `working`, `idle`, `done`, `blocked` or `unknown` name it with `herdr agent rename "$P" <name>`. `agent_pane_busy`: wait a second and run the same `agent start` again, up to three times. `blocked` or `agent_not_ready`: a dialog is open; never answer it with your own choice (SKILL.md step 3, exit 2). herdr may also report a dialog as `idle` (a folder trust question): read `herdr pane read "$P" --source visible --lines 40` before sending it anything, and handle a question on it the same way. An agy worker in a recreated worktree always shows agy's folder trust question: cleanup took the worktree out of agy's trusted workspaces, and a reopen does not add it back.
 
 If there is a follow-up instruction ("reopen proj-101 and fix the failing test", or a handoff for this worker), reopen it without the instruction first, then send it with `references/deliver.md` steps 2, 4 and 5; a reopened worker follows it with its earlier conversation intact.
 
-## 4. Verify, record and report
+## 4. Verify and report
 
-Check that the conversation really came back: `herdr agent read <name> --source recent-unwrapped --lines 60` should show the earlier turns. If the agent started fresh instead, say so plainly — the worktree and branch are back, but the history is not — and offer to continue as a new session there.
-
-```bash
-python3 "<skill directory>/scripts/runs.py" mark-open --root "$ROOT" --name <name> --workspace "$W" --pane "$P" --placement "$PLACEMENT"
-```
+Check that the conversation really came back: `herdr agent read <name> --source recent-unwrapped --lines 60` should show the earlier turns. If the agent started fresh instead, say so plainly — the worktree and branch are back, but the history is not — and offer to continue as a new session there. Nothing is recorded: the worktree, its brief and herdr's tab are the worker.
 
 Tell the user where `<name>` is back in the sidebar (its workspace and the space it is under, or its tab in this session's space), and which command brought its session back, so they can reuse it themselves. Continue with SKILL.md steps 4 and 5 if a follow-up instruction was given.

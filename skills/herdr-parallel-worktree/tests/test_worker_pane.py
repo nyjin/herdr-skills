@@ -101,10 +101,11 @@ class WorkerPaneTest(unittest.TestCase):
 
     # Each fake `herdr` call starts a Python process: ~30 ms idle, past 400 ms on a loaded machine. A test that must
     # settle gets a timeout no machine reaches; only a test that waits for the timeout itself passes a short one.
-    def run_script(self, logs, ready=(True,), tab_error=False, timeout_ms=30000, root=False, **plan):
+    def run_script(self, logs, ready=(True,), tab_error=False, timeout_ms=30000, root=False, home=None, **plan):
         with open(os.path.join(self.tmp, "plan.json"), "w") as f:
             json.dump({"logs": logs, "ready": list(ready), "tab_error": tab_error, "root_panes": 1, **plan}, f)
-        extra = ["--root-tab", "w1:t1", "--root-pane", "w1:p1"] if root else []
+        extra = (["--root-tab", "w1:t1", "--root-pane", "w1:p1"] if root else []) + \
+            (["--home", home] if home is not None else [])
         r = subprocess.run([sys.executable, SCRIPT, "--workspace", "w1", "--worktree", "/wt", "--name", "proj-1",
                             "--since", "1000", "--poll-ms", "10", "--quiet-ms", "50", "--timeout-ms", str(timeout_ms),
                             *extra], capture_output=True, text=True, env=self.env)
@@ -167,6 +168,16 @@ class WorkerPaneTest(unittest.TestCase):
         self.assertEqual(tab[tab.index("--cwd") + 1], "/wt")
         self.assertEqual(tab[tab.index("--label") + 1], "proj-1")
         self.assertIn("--no-focus", tab)
+
+    def test_home_variable_set_empty_or_absent(self):
+        # the hooks' own worktree for the worker: its worktree, none (a tab beside another worker), or not set
+        for home, want in (("/wt", "HERDR_PW_HOME=/wt"), ("", "HERDR_PW_HOME="), (None, None)):
+            with self.subTest(home=home):
+                open(os.path.join(self.tmp, "calls.jsonl"), "w").close()
+                rc, _, err = self.run_script([[log("a", "succeeded")]], home=home)
+                self.assertEqual(rc, 0, err)
+                env = [v for c in self.tab_create() for v in c if v.startswith("HERDR_PW_HOME")]
+                self.assertEqual(env, [want] if want else [])
 
     def test_a_data_home_reaches_the_workers_hooks(self):
         # the worker's hooks read the registry start.py wrote: a HERDR_SKILLS_DATA_HOME set for start.py goes along

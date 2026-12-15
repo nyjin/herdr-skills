@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Finalize a filled worker brief.
 
-Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--workdir PATH]
+Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--name NAME] [--workdir PATH]
                          [--outside PATH REASON]... [--then FILE] [--agent claude|codex|agy] [--result-path PATH]
 
 Strips HTML comments outside code blocks, fails on {{...}} placeholders, [NEEDS CLARIFICATION markers and empty
@@ -128,6 +128,8 @@ def environment_block(args, kept_workdir=None):
         out.append(kept_workdir)              # a rerun with other options: still a worker without a worktree
     elif args.worktree:
         out.append(f"- Worktree: `{args.worktree}`" + (f" (branch `{args.branch}`)" if args.branch else ""))
+        if args.name:   # the skill's record of which worker this worktree is (runs.py, the hooks)
+            out.append(f"- Worker: `{args.name}`")
     elif args.branch:
         out.append(f"- Branch: `{args.branch}`")
     for p, reason in args.outside or []:
@@ -141,6 +143,7 @@ def parse_args():
     ap.add_argument("--role", help="the worker's role, written to the Environment section")
     ap.add_argument("--worktree", metavar="PATH", help="the worker's worktree path")
     ap.add_argument("--branch", metavar="NAME", help="the worker's branch, written after the worktree path")
+    ap.add_argument("--name", metavar="NAME", help="the worker's name, written below the worktree path")
     ap.add_argument("--workdir", metavar="PATH",
                     help="for a worker without a worktree: the directory it works in; the closing paragraph then "
                          "tells it not to commit (kept on later runs)")

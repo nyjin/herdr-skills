@@ -1,11 +1,11 @@
 """The skill's own text stays in step with its code: the config layers (config.py) and SKILL.md's tables name
-exactly the keys and events of references/config.schema.json, SKILL.md points to the dispatch guide and names both
-ways a dispatching skill is loaded (the `Skill` tool and a `/name` prompt), brief-filling.md documents the
-finalize-brief.py options that write a brief's Environment and On completion sections, every `runs.py`, `start.py`,
-`send.py`, `agents.py` and `config.py` call in the docs uses real subcommands and options, cleanup.md explains every
-`work.state` that `runs.py scan` can report and runs pre-cleanup before removing, an agent started by hand takes its
-arguments from `agents.py argv`, and SKILL.md and cleanup.md name the repository by its main checkout while a new
-worker starts from the checkout the session works in.
+exactly the keys and events of references/config.schema.json, SKILL.md points to the dispatch guide and names the
+`Skill` tool as the way a dispatching skill is loaded, brief-filling.md documents the finalize-brief.py options that
+write a brief's Environment and On completion sections, every `runs.py`, `start.py`, `send.py`, `agents.py` and
+`config.py` call in the docs uses real subcommands and options, no doc records workers anywhere, cleanup.md explains
+every `work.state` that `runs.py scan` can report and runs pre-cleanup before removing, an agent started by hand
+takes its arguments from `agents.py argv`, and SKILL.md and cleanup.md name the repository by its main checkout while
+a new worker starts from the checkout the session works in.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
 import glob
@@ -148,18 +148,15 @@ class SkillTextTest(unittest.TestCase):
                     self.assertEqual(set(OPTION.findall(rest)) - offered[sub], set())
         self.assertTrue(used, "no place.py call in the docs")
 
-    def test_runs_py_records_placement(self):
-        # start.py records a new worker with its placement (StartTest)
-        for path, cmd in ((REOPEN, "mark-open"), (REOPEN, "relocate"), (DELIVER, "relocate")):
-            # lines that run the command (they pass --name), not prose that mentions it
-            lines = [l for l in read(path).splitlines() if re.search(r'runs\.py"? ' + cmd + r"\b.*--name", l)]
-            with self.subTest(doc=os.path.basename(path), cmd=cmd):
-                self.assertTrue(lines, f"no runs.py {cmd} line")
-                for line in lines:
-                    self.assertIn("--placement", line)
+    def test_no_doc_records_a_worker(self):
+        # workers are derived from their briefs, git and herdr: no registry file, no marking step
+        gone = re.compile(r"runs\.json|mark-cleaned|mark-open|relocate|runs\.py\"? add|--from-branch")
+        for path in list(doc_paths()) + glob.glob(os.path.join(SKILL_DIR, "scripts", "**", "*.py"), recursive=True):
+            with self.subTest(doc=os.path.relpath(path, SKILL_DIR)):
+                self.assertEqual(gone.findall(read(path)), [])
 
     def test_runs_py_calls_in_docs_exist(self):
-        subs = {"root", "add", "scan", "mark-cleaned", "mark-open", "relocate", "show"}
+        subs = {"root", "scan", "show"}
         offered = {s: set(OPTION.findall(help_text(RUNS, s))) for s in subs}
         used = set()
         for path in doc_paths():
@@ -168,7 +165,7 @@ class SkillTextTest(unittest.TestCase):
                 with self.subTest(doc=os.path.basename(path), call=f"runs.py {sub}{rest}"):
                     self.assertIn(sub, subs)
                     self.assertEqual(set(OPTION.findall(rest)) - offered[sub], set())
-        self.assertTrue({"scan", "mark-cleaned"} <= used, used)
+        self.assertTrue({"scan", "show", "root"} <= used, used)
 
     def test_start_send_and_agents_calls_in_docs_exist(self):
         # every call of the scripts in SKILL.md and references/ uses options the script's parser accepts

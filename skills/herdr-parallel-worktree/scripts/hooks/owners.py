@@ -1,13 +1,14 @@
-"""Who owns a path, for herdr-parallel-worktree's hooks:
-  ("worker", name, worktree)    a worktree of an open run in DATA_DIR/runs.json (any repository)
+"""Who owns a path, for herdr-parallel-worktree's hooks, and which worktrees the skill's briefs name:
   ("main-checkout", None, top)  the main checkout of the writer's own repository
-  ("none", None, worktree)      a linked worktree of the writer's repository that no worker owns
+  ("none", None, worktree)      a linked worktree of the writer's repository (its worker: owner_name)
   None                          anything else (outside git, other repositories): out of scope
-Nothing here raises: an unreadable runs.json is [], a failed git call is unknown, and the hooks fail open on it.
+A brief names a worktree by its `- Worktree:` line in `## Environment`, and counts while the branch on that line is
+the one checked out there. Nothing here raises: an unreadable brief is skipped, a failed git call is unknown, and the
+hooks fail open on it.
 """
 import collections
-import json
 import os
+import re
 import subprocess
 import sys
 
@@ -17,25 +18,65 @@ import tabs  # noqa: E402
 Checkout = collections.namedtuple("Checkout", "git_dir common_dir top")   # absolute, as git prints them
 
 
-def runs_path(env):
-    return os.path.join(tabs.data_dir(env), "runs.json")
+WORKTREE_LINE = re.compile(r"^- Worktree: `(.+?)`(?: \(branch `(.+?)`\))?\s*$")
+WORKER_LINE = re.compile(r"^- Worker: `(.+?)`\s*$")
+TITLE = re.compile(r"^# \[([^\]]+)\]\s*(.*?)\s*$")
 
 
-def read_open_runs(path, realpath=os.path.realpath):
-    """Open runs from runs.json with their worktree paths resolved. Never raises: anything unreadable is []."""
+def briefs_dir(env=None):
+    return os.path.join(tabs.data_dir(env), "briefs")
+
+
+def environment(lines):
+    """The lines of the brief's `## Environment` section."""
+    if "## Environment" not in lines:
+        return []
+    i = lines.index("## Environment") + 1
+    j = next((k for k in range(i, len(lines)) if re.match(r"^#{1,2}\s", lines[k])), len(lines))
+    return lines[i:j]
+
+
+def read_brief(path):
+    """{path, name, summary, worktree, branch, mtime} of a brief whose Environment names a worktree, else None.
+    The name is its `- Worker:` line, else its `# [<name>]` title, else None."""
     try:
         with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception:
+            lines = f.read().splitlines()
+        mtime = os.path.getmtime(path)
+    except (OSError, ValueError):
+        return None
+    env = environment(lines)
+    found = next((m for m in map(WORKTREE_LINE.match, env) if m), None)
+    if not found:
+        return None
+    worker = next((m.group(1) for m in map(WORKER_LINE.match, env) if m), None)
+    title = next((m for m in map(TITLE.match, lines) if m), None)
+    return {"path": path, "name": worker or (title.group(1) if title else None),
+            "summary": (title.group(2) or None) if title else None,
+            "worktree": found.group(1), "branch": found.group(2), "mtime": mtime}
+
+
+def worktree_briefs(env=None):
+    """Every brief directly in the briefs folder that names a worktree, oldest first."""
+    folder = briefs_dir(env)
+    try:
+        names = os.listdir(folder)
+    except OSError:
         return []
-    if not isinstance(data, list):
-        return []
-    runs = []
-    for r in data:
-        if isinstance(r, dict) and r.get("state") == "open" \
-                and isinstance(r.get("name"), str) and isinstance(r.get("worktree"), str):
-            runs.append(dict(r, worktree=realpath(r["worktree"])))
-    return runs
+    found = [read_brief(os.path.join(folder, n)) for n in names if n.endswith(".md")]
+    return sorted((b for b in found if b), key=lambda b: (b["mtime"], b["path"]))
+
+
+def naming(briefs, worktree, branch, realpath=os.path.realpath):
+    """The briefs that name `worktree` (resolved) with `branch` on their line: they count while it is checked out."""
+    return [b for b in briefs if branch and b["branch"] == branch and realpath(b["worktree"]) == worktree]
+
+
+def main_name(briefs):
+    """The name a worktree goes by among the briefs naming it (oldest first): the newest that is not a tab beside
+    another worker (agents.json mode `tab-of`), else the newest; None when none has a name."""
+    named = list(dict.fromkeys(b["name"] for b in reversed(briefs) if b["name"]))
+    return next((n for n in named if (tabs.get(n) or {}).get("mode") != "tab-of"), named[0] if named else None)
 
 
 def inside(path, top):
@@ -68,7 +109,8 @@ def git(args, timeout=2):
 
 
 def parse_worktree_list_z(data):
-    """Entries of `git worktree list --porcelain -z`: [{"path", "bare", "prunable"}], in git's order."""
+    """Entries of `git worktree list --porcelain -z`: [{"path", "bare", "prunable", "branch"}] in git's order; branch
+    is the short name, None when detached."""
     entries, cur = [], None
     for field in data.split("\0"):
         if not field:            # an empty field ends a record
@@ -80,9 +122,11 @@ def parse_worktree_list_z(data):
         if key == "worktree":
             if cur:
                 entries.append(cur)
-            cur = {"path": value, "bare": False, "prunable": False}
+            cur = {"path": value, "bare": False, "prunable": False, "branch": None}
         elif cur is not None and key in ("bare", "prunable"):
             cur[key] = True
+        elif cur is not None and key == "branch":
+            cur["branch"] = value[len("refs/heads/"):] if value.startswith("refs/heads/") else value
     if cur:
         entries.append(cur)
     return entries
@@ -133,22 +177,10 @@ def main_checkout_of(path, git=git, realpath=os.path.realpath):
     return None
 
 
-def run_owning(path, runs):
-    """The open run whose worktree holds `path` (the longest one when worktrees nest), or None."""
-    best = None
-    for r in runs:
-        if inside(path, r["worktree"]) and (best is None or len(r["worktree"]) > len(best["worktree"])):
-            best = r
-    return best
-
-
-def owner_of(path, runs, probe, writer_common, writer_main, realpath=os.path.realpath):
-    """Owner of `path` (module doc). runs.json comes before git, so a submodule in a worker's worktree is the
-    worker's. writer_common/writer_main (resolved) bound the scope to the writer's repository."""
+def owner_of(path, probe, writer_common, writer_main, realpath=os.path.realpath):
+    """Owner of `path` (module doc). writer_common/writer_main (resolved) bound the scope to the writer's
+    repository."""
     path = realpath(os.path.normpath(path))
-    r = run_owning(path, runs)
-    if r:
-        return ("worker", r["name"], r["worktree"])
     found = probe(path)
     if not found:
         return None
@@ -158,3 +190,15 @@ def owner_of(path, runs, probe, writer_common, writer_main, realpath=os.path.rea
     if writer_main and top == writer_main:       # the writer's own main checkout
         return ("main-checkout", None, top)
     return None
+
+
+def current_branch(top, git=git):
+    out = git(["-C", top, "symbolic-ref", "--short", "-q", "HEAD"])
+    return (out or "").strip() or None
+
+
+def owner_name(top, env=None, git=git, realpath=os.path.realpath):
+    """The worker a linked worktree belongs to (main_name of its counted briefs), or None."""
+    top = realpath(top)
+    briefs = [b for b in worktree_briefs(env) if realpath(b["worktree"]) == top]
+    return main_name(naming(briefs, top, current_branch(top, git), realpath)) if briefs else None

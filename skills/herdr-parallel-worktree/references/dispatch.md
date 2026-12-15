@@ -16,8 +16,8 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
 
 `<plan>` is a short name for the plan: SKILL.md's name rule, at most 27 characters so `<plan>-impl` still fits.
 
-- **One worktree per plan**, made with SKILL.md steps 1–3 (after step 0's checks) when the implementer tab starts, with section 4's brief in place of step 2's template: `start.py --name <plan>-impl --label <plan>`, and as `--branch` a new branch for `<plan>`, named by the repository's convention and based on the current `HEAD`. `scripts/place.py`, which `start.py` runs, decides its place: a `<plan>` workspace under the repository's space, or, when herdr shows no space for the repository (or only one bound to another repository), no workspace at all; then both role tabs below open in this session's space (cleanup judges and closes both: `references/cleanup.md` step 3). The branch you are on stays as it is: it is what the record's `from_branch` names and what the work merges back to. Every task's commits stack on the new branch. When the other skill asks for an isolated worktree for the plan, this is it.
-- **Implementer tab `<plan>-impl`**: the tab `start.py` opens in that worktree, recorded in `runs.json` as `<plan>-impl`.
+- **One worktree per plan**, made with SKILL.md steps 1–3 (after step 0's checks) when the implementer tab starts, with section 4's brief in place of step 2's template: `start.py --name <plan>-impl --label <plan>`, and as `--branch` a new branch for `<plan>`, named by the repository's convention and based on the current `HEAD`. `scripts/place.py`, which `start.py` runs, decides its place: a `<plan>` workspace under the repository's space, or, when herdr shows no space for the repository (or only one bound to another repository), no workspace at all; then both role tabs below open in this session's space (cleanup judges and closes both: `references/cleanup.md` step 3). The branch you are on stays as it is: the new branch's reflog names it (`from_branch` in the cleanup list), and it is what the work merges back to. Every task's commits stack on the new branch. When the other skill asks for an isolated worktree for the plan, this is it.
+- **Implementer tab `<plan>-impl`**: the tab `start.py` opens in that worktree; its brief names the worktree as `<plan>-impl`'s.
 - **Reviewer tab `<plan>-rev`**, in the same workspace and worktree, started at the first review:
 
   ```bash
@@ -25,7 +25,7 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
   python3 "<skill directory>/scripts/start.py" --tab-of <plan>-impl --name <plan>-rev --summary '<description of the dispatch>' --brief "<brief>" --role "reviewer of plan <plan>" --outside "$BRIEFS/<plan>" "shared review folder"
   ```
 
-  `--tab-of` takes the workspace and worktree from `<plan>-impl`'s record: no placement, no reuse of the workspace's first tab (it is in use), and no `runs.json` record (the worktree is `<plan>-impl`'s). Handle its exit codes as SKILL.md step 3 says. Re-reviews go to this tab too.
+  `--tab-of` takes the workspace and worktree from `<plan>-impl`'s `agents.json` entry: no placement, no reuse of the workspace's first tab (it is in use), and an empty `HERDR_PW_HOME` (the worktree is `<plan>-impl`'s). Its brief names the worktree too, so cleanup judges and closes this tab with `<plan>-impl`. Handle its exit codes as SKILL.md step 3 says. Re-reviews go to this tab too.
 - **The reviewer tab cannot write in the implementer's worktree**: the hooks stop its writes there (a codex or agy tab only once its hooks are registered, `references/hooks.md`; until then its brief says so). It writes its verdicts in `$BRIEFS/<plan>/`.
 - **A model or effort the dispatch names** goes to that tab: `--agent claude --model <model>` (and `--effort <effort>`) on its `start.py` call. Always pass `--agent` with `--model`: the dispatch names a Claude model, and without `--agent` a config whose `defaultAgent` is codex or agy would start that agent on it.
 
@@ -45,7 +45,7 @@ BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-paralle
 python3 "<skill directory>/scripts/start.py" --replace --name <plan>-impl --summary '<description of the dispatch>' --brief "<brief>" --role "implementer of plan <plan>" --outside "$BRIEFS/<plan>" "shared review folder" --agent claude --model <model>
 ```
 
-It opens the new tab in the same workspace and worktree first, then closes the old one, so the workspace never loses its last tab (the old tab may be the workspace's first, and before the first review it is the only one), then starts the agent and moves the `runs.json` record to the new tab. The old conversation is no longer on screen, but its report stays in `$BRIEFS/<plan>/` (and its transcript on disk).
+It opens the new tab in the same workspace and worktree first, then closes the old one, so the workspace never loses its last tab (the old tab may be the workspace's first, and before the first review it is the only one), then starts the agent there. Nothing else moves: the worktree's briefs and herdr's tab are the worker. The old conversation is no longer on screen, but its report stays in `$BRIEFS/<plan>/` (and its transcript on disk).
 
 ## 3. Files
 
