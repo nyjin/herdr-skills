@@ -4,7 +4,7 @@ Inside herdr, each agent another skill hands a task to runs as a herdr tab the u
 
 ## 1. When this applies
 
-- A hook stopped your first per-task `Agent` dispatch in this session and saved it to `$BRIEFS/dispatch-<session>-<time>.md`: `subagent_type`, `model` and `description` lines, and the prompt under `## Prompt`. Start the tab from it (sections 2–4), then carry on with the user's request where you were. Pass the draft to that tab's `start.py` as `--draft <path>`: it deletes the draft once the brief is finalized, so drafts do not accumulate in `$BRIEFS`.
+- A hook stopped your first per-task `Agent` dispatch in this session and saved it to `$BRIEFS/dispatch-<session prefix>-<time>.md`: `subagent_type`, `model` and `description` lines, and the prompt under `## Prompt`. Start the tab from it (sections 2–4), then carry on with the user's request where you were. Pass the draft to that tab's `start.py` as `--draft <path>`: it deletes the draft once the brief is finalized, so drafts do not accumulate in `$BRIEFS`.
 - A note said a skill that dispatches an agent per task was loaded (for example `superpowers:subagent-driven-development`). At its first dispatch, start the tab instead of calling `Agent`.
 - Any other skill, inside herdr, tells you to dispatch, resume or message an agent for a task: an implementer, a reviewer, a fixer, a final reviewer.
 

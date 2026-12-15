@@ -16,19 +16,21 @@ import sys
 
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")
+EXACT = "The heading is a line that reads exactly `## Result` or `## Question`. "   # report.py matches no variant
 LAST = "Do not push or open a pull request."   # start.py waits for this sentence on the worker's screen
 TAIL = (
     "When the work is done, commit any changes you made to this branch, and end your final response "
     "with a `## Result` heading that covers the change summary, test results and open issues. "
-    + QUESTION + LAST
+    + QUESTION + EXACT + LAST
 )
 NO_BRANCH_TAIL = (
     "When the work is done, end your final response with a `## Result` heading that covers what you did, "
     "test results and open issues. You have no branch of your own: do not commit, and change no file git tracks. "
-    + QUESTION + LAST
+    + QUESTION + EXACT + LAST
 )
-# every closing paragraph a rerun replaces, those without QUESTION included
-TAILS = (TAIL, NO_BRANCH_TAIL, TAIL.replace(QUESTION, ""), NO_BRANCH_TAIL.replace(QUESTION, ""))
+# every closing paragraph a rerun replaces, those without QUESTION or EXACT included
+TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL)
+              for q in ("", QUESTION) for e in ("", EXACT))
 RESULT_LINE = "Also write your `## Result` or `## Question` section, as it stands, to "
 ROLE = "## Worker role"
 TITLE = re.compile(r"^# \[([^\]]+)\]")

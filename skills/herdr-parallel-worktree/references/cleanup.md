@@ -111,7 +111,7 @@ Then let the user pick:
 
 ## 3. Clean up each picked worker
 
-Map the numbers or options to the entries of the table that was shown, by `root` and `name` (a name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `name`); for one that no longer is, report its blockers and leave it.
+Map the numbers or options to the entries of the table that was shown, by `root` and `name` (`start.py` refuses only a name a running agent has, so an old worker's name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `name`); for one that no longer is, report its blockers and leave it.
 
 First find its session for the report (section 4), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a dispatch plan's `<plan>-rev` works in its `<plan>-impl`'s worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` instead. With several entries, take the one whose `agent` is the scan entry's `agent`; when the scan has none, list them with their `updated_at` in the report:
 
@@ -125,7 +125,7 @@ Then run the `pre-cleanup` event's steps: the steps the user and the repository 
 python3 "<skill directory>/scripts/send.py" --name <name> --event pre-cleanup --dir "<worktree from scan>"
 ```
 
-Its `run` steps run in the worktree; a `prompt` step goes to the worker only while its agent runs there, and is otherwise `skipped` (say so in the report). Exit 1 means a step failed (`failed`, and its `error`), exit 3 that the worker refused a prompt step (a dialog or `blocked`; never answer it yourself): either way keep the worktree and report the step and why with the worker in section 4's last line. Exit 0: run the entry's `remove_command`, then take the worktree out of agy's trusted workspaces when it is there (`start.py` adds an agy worker's worktree; nothing changes when it is not there):
+Its `run` steps run in the worktree; a `prompt` step goes to the worker only while its agent runs there, and is otherwise `skipped` (say so in the report). Exit 1 means a step failed (`failed`, and its `error`), or, with nothing on stdout, that no step ran (an invalid config, a prompt step holding a `{{key}}`: cleanup passes no params; report what stderr says), exit 3 that the worker refused a prompt step (a dialog or `blocked`; never answer it yourself): either way keep the worktree and report the step and why with the worker in section 4's last line. Exit 0: run the entry's `remove_command`, then take the worktree out of agy's trusted workspaces when it is there (`start.py` adds an agy worker's worktree; nothing changes when it is not there):
 
 ```bash
 <remove_command from scan>

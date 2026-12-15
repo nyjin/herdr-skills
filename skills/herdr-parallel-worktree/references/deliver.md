@@ -56,7 +56,7 @@ python3 "<skill directory>/scripts/send.py" --name <name> --file "$FOLLOWUP"
 python3 "<skill directory>/scripts/send.py" --name <name> --text '<the follow-up>'
 ```
 
-`--file` sends one line pointing to the file, which arrives as a plain user message. `send.py` waits while the worker is `working` (up to `--wait-ms`, ten minutes by default, then sends anyway: a line sent to a working worker joins its running turn without interrupting it). It sends nothing while the worker is `blocked` or a dialog shows on its screen (exit 3, `reason`): a dialog is open. **Never answer it with your own choice.** Tell the user what the worker is waiting for (an answer they give you may be relayed exactly with `herdr pane send-keys`), and send after the dialog is handled.
+`--file` sends one line pointing to the file, which arrives as a plain user message. `send.py` waits while the worker is `working` (up to `--wait-ms`, ten minutes by default, then sends anyway: a line sent to a working worker joins its running turn without interrupting it). It sends nothing while the worker is `blocked` or a dialog shows on its screen (exit 3, `reason`): a dialog is open. Exit 1 with nothing on stdout means it could not send at all (herdr does not know the worker, a missing `--file`): report what stderr says. **Never answer it with your own choice.** Tell the user what the worker is waiting for (an answer they give you may be relayed exactly with `herdr pane send-keys`), and send after the dialog is handled.
 
 ## 5. Check that it was taken up
 

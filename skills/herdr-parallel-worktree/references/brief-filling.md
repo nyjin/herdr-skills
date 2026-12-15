@@ -7,7 +7,7 @@ How to build a worker brief. The work is split three ways:
 | **What** goes in a brief (sections, guidance) | the skill | `assets/brief-template.md` |
 | **How** to fill it (rules) | the skill | this document |
 | Rules that cannot change (closing paragraph, leftover checks) | the skill | `scripts/finalize-brief.py` |
-| Environment and On completion sections | the skill | `finalize-brief.py` options |
+| Environment, Worker role and On completion sections, and the result-file line | the skill | `finalize-brief.py` options |
 
 The template sets the sections; the user's request sets their content, including procedures such as which issue tracker or review tool to use. Rules the skill depends on, like the closing paragraph, are enforced by the script.
 
@@ -89,11 +89,11 @@ python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"
 The script:
 - strips HTML comments (guidance) outside code blocks
 - fails on leftover `{{...}}`, `[NEEDS CLARIFICATION` or sections with no content, reporting line numbers. Fix them and run it again
-- appends the closing paragraph exactly once at the end: commit, end with `## Result` when done or with `## Question` when a decision is needed, do not push. If the brief already contains it, it is removed and re-added
+- appends the closing paragraph exactly once at the end: commit, end with a `## Result` heading when done or with a `## Question` heading when a decision is needed, do not push. Only a line that reads exactly `## Result` or `## Question` counts as the report's heading (SKILL.md step 4). If the brief already contains it, it is removed and re-added
 
-Options write these sections and lines; a rerun replaces them, and keeps what an earlier run wrote for an option it is not given:
+Options write these sections and lines. A rerun with an Environment option rewrites `## Environment` from its own options alone (only the `--workdir` line carries over); the other sections and lines it does not write stay as an earlier run left them:
 
-- `--role TEXT`, `--worktree PATH`, `--branch NAME` and `--outside PATH REASON` (repeatable) write `## Environment` right after the title. Each `--outside` becomes an `- Outside path:` line, which tells the worker where outside its worktree it may write; the hooks do not read it. The path must be absolute.
+- `--role TEXT`, `--worktree PATH`, `--branch NAME`, `--name NAME` and `--outside PATH REASON` (repeatable) write `## Environment` right after the title. `--name` writes a `- Worker:` line below the worktree's: with the `Worktree:` line, it is how cleanup and reopening know this worktree is that worker's (SKILL.md, Configuration), so `start.py` passes both. Each `--outside` becomes an `- Outside path:` line, which tells the worker where outside its worktree it may write; the hooks do not read it. The path must be absolute.
 - `--workdir PATH`, in place of `--worktree` and `--branch`, is for a worker without a worktree (SKILL.md, "A worker without a worktree"): it writes a `- Working directory:` line, and the closing paragraph then tells the worker not to commit and to change no file git tracks. A rerun keeps that paragraph; a follow-up file for such a worker is finalized with `--workdir` too.
 - `--then FILE` writes `## On completion` from that file, just before the closing paragraph: what the worker does after committing, such as handing a re-review to another tab (`references/dispatch.md` section 5). The file must not contain `#` or `##` heading lines: sections are replaced by heading, so a heading inside it duplicates on a rerun.
 - `--agent agy` writes `## Worker role` after `## Environment`: the worker role and the `HERDR-HANDOFF` block format, which claude and codex workers get from their `SessionStart` hook and agy's cannot add. Another `--agent` removes it. `start.py` passes the worker's agent.
@@ -105,6 +105,6 @@ python3 "<skill directory>/scripts/start.py" --name proj-101 --summary 'Update t
   --outside "/abs/path/to/api-docs" "the API docs this ticket updates"
 ```
 
-The template does not contain these two headings: the script writes them.
+The template does not contain these three headings (`## Environment`, `## Worker role`, `## On completion`) or the result-file line: the script writes them.
 
 On failure the file is left unchanged. Fix the reported lines and run it again.
