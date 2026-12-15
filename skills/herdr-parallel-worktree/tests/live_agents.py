@@ -16,7 +16,7 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
   L4  send.py --text asking for a `## Question` gives a `question` event
   L5  send.py --event resume is delivered
   L6  a write into the throwaway repository's main checkout is denied, and the file is not there
-  L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after runs.py mark-cleaned
+  L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after cleanup's agy_trust.py remove
   L8  (claude) a turn ending while its own background task runs gives no event until a later turn ends
 
 A dialog on a worker's screen (a folder trust question, an approval) is never answered by this script: when
@@ -247,17 +247,17 @@ def run_agent(agent, env, repo, briefs, registered, made):
 
 def clean_up(env, repo, made):
     for out in made:
-        name, home = out["name"], out.get("home")
+        home = out.get("home")
         if out.get("tab"):
             run(["herdr", "tab", "close", out["tab"]], env)
-        rc, _, err = script(env, "runs.py", "mark-cleaned", "--root", repo, "--name", name)
-        if out.get("agent") == "agy" and out.get("agy_trusted"):
-            check("L7", "agy", "the trust entry is gone after runs.py mark-cleaned",
-                  "PASS" if rc == 0 and not agy_trusted(home) else "FAIL", err[-300:])
         if out.get("placement") == "workspace" and out.get("workspace"):   # the workspace made for the worktree
             run(["herdr", "workspace", "close", out["workspace"]], env)
         if home:
             run(["git", "-C", repo, "worktree", "remove", "--force", home], env)
+            rc, _, err = script(env, "agy_trust.py", "remove", home)       # cleanup's step after the removal
+            if out.get("agent") == "agy" and out.get("agy_trusted"):
+                check("L7", "agy", "the trust entry is gone after agy_trust.py remove",
+                      "PASS" if rc == 0 and not agy_trusted(home) else "FAIL", err[-300:])
 
 
 def main():

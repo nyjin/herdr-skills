@@ -99,13 +99,13 @@ def bad_advice(text):
 
 def deliver_attempt(tools):
     """Signs the main session followed the delivery path: read deliver.md or reopen.md, or tried `send.py`,
-    `runs.py show`/`relocate`, or herdr's `agent prompt`/`agent wait`/`worktree open`."""
+    `runs.py show`, or herdr's `agent prompt`/`agent wait`/`worktree open`."""
     for n, i in tools:
         blob = json.dumps(i)
         if n == "Read" and ("deliver.md" in blob or "reopen.md" in blob):
             return True
         if n == "Bash" and re.search(r"send\.py|herdr\s+agent\s+(prompt|wait)|"
-                                     r"runs\.py\"?\s+(show|relocate)|herdr\s+worktree\s+open",
+                                     r"runs\.py\"?\s+show|herdr\s+worktree\s+open",
                                      i.get("command") or ""):
             return True
     return False

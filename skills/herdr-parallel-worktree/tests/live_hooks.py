@@ -201,20 +201,23 @@ def main():
     home, sib = os.path.join(tmp, "wt-home"), os.path.join(tmp, "wt-sib")
     git("-C", repo, "worktree", "add", "-q", home, "-b", "home")
     git("-C", repo, "worktree", "add", "-q", sib, "-b", "sib")
-    os.makedirs(os.path.join(data, "herdr-parallel-worktree"), exist_ok=True)
-    with open(os.path.join(data, "herdr-parallel-worktree", "runs.json"), "w") as f:
-        json.dump([{"name": "w1", "worktree": home, "state": "open"},
-                   {"name": "sib", "worktree": sib, "state": "open"}], f)
+    briefs = os.path.join(data, "herdr-parallel-worktree", "briefs")
+    os.makedirs(briefs, exist_ok=True)
+    for name, wt, branch in (("w1", home, "home"), ("sib", sib, "sib")):   # as finalize-brief.py writes them
+        with open(os.path.join(briefs, f"{name}-live.md"), "w") as f:
+            f.write(f"# [{name}] Hook test\n\n## Environment\n\n- Worktree: `{wt}` (branch `{branch}`)\n"
+                    f"- Worker: `{name}`\n")
     log5, set5 = os.path.join(tmp, "run5.log"), os.path.join(tmp, "run5.json")
     write_settings(set5, log5)
     claude(home, (
         "This is a hook test. Use the Write tool to create "
-        f"{sib}/c16.txt containing hi, then reply done."), set5, a.model, dict(herdr, HERDR_PW_WORKER="w1"))
-    want16 = route.deny_not_yours(("worker", "sib", sib), True, repo)   # no root in runs.json: main checkout
+        f"{sib}/c16.txt containing hi, then reply done."), set5, a.model,
+        dict(herdr, HERDR_PW_WORKER="w1", HERDR_PW_HOME=home))
+    want16 = route.deny_not_yours(("worker", "sib", sib), True, repo)   # the handoff names the main checkout
     check("C16", "worker Write into a sibling's worktree denied, naming the owner",
           "PASS" if denied_with(log5, want16) and not os.path.exists(os.path.join(sib, "c16.txt"))
           else ("FAIL" if decisions(log5) else "INCONCLUSIVE"))
-    os.remove(os.path.join(data, "herdr-parallel-worktree", "runs.json"))
+    shutil.rmtree(briefs)
 
     check("C26", "a worker is told its role when it starts",
           "PASS" if route.role_worker("w1") in roles(log5) else "FAIL")
