@@ -107,6 +107,17 @@ def denied_with(log, text):
     return any(d.get("permissionDecisionReason") == text for d in decisions(log))
 
 
+def write_briefs(data, workers):
+    """Briefs naming each (name, worktree, branch), as finalize-brief.py writes them; returns their folder."""
+    briefs = os.path.join(data, "herdr-parallel-worktree", "briefs")
+    os.makedirs(briefs, exist_ok=True)
+    for name, wt, branch in workers:
+        with open(os.path.join(briefs, f"{name}-live.md"), "w") as f:
+            f.write(f"# [{name}] Hook test\n\n## Environment\n\n- Worktree: `{wt}` (branch `{branch}`)\n"
+                    f"- Worker: `{name}`\n")
+    return briefs
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="sonnet")
@@ -201,12 +212,7 @@ def main():
     home, sib = os.path.join(tmp, "wt-home"), os.path.join(tmp, "wt-sib")
     git("-C", repo, "worktree", "add", "-q", home, "-b", "home")
     git("-C", repo, "worktree", "add", "-q", sib, "-b", "sib")
-    briefs = os.path.join(data, "herdr-parallel-worktree", "briefs")
-    os.makedirs(briefs, exist_ok=True)
-    for name, wt, branch in (("w1", home, "home"), ("sib", sib, "sib")):   # as finalize-brief.py writes them
-        with open(os.path.join(briefs, f"{name}-live.md"), "w") as f:
-            f.write(f"# [{name}] Hook test\n\n## Environment\n\n- Worktree: `{wt}` (branch `{branch}`)\n"
-                    f"- Worker: `{name}`\n")
+    briefs = write_briefs(data, (("w1", home, "home"), ("sib", sib, "sib")))
     log5, set5 = os.path.join(tmp, "run5.log"), os.path.join(tmp, "run5.json")
     write_settings(set5, log5)
     claude(home, (

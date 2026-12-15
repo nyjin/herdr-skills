@@ -120,6 +120,12 @@ def section(lines, title):
     return lines[i + 1:j]
 
 
+def worktree_lines(args):
+    """The worktree line and, with --name, the worker line: the skill's record of whose worktree it is."""
+    line = f"- Worktree: `{args.worktree}`" + (f" (branch `{args.branch}`)" if args.branch else "")
+    return [line] + ([f"- Worker: `{args.name}`"] if args.name else [])
+
+
 def environment_block(args, kept_workdir=None):
     out = ["## Environment", ""]
     if args.role:
@@ -129,9 +135,7 @@ def environment_block(args, kept_workdir=None):
     elif kept_workdir and not (args.worktree or args.branch):
         out.append(kept_workdir)              # a rerun with other options: still a worker without a worktree
     elif args.worktree:
-        out.append(f"- Worktree: `{args.worktree}`" + (f" (branch `{args.branch}`)" if args.branch else ""))
-        if args.name:   # the skill's record of which worker this worktree is (runs.py, the hooks)
-            out.append(f"- Worker: `{args.name}`")
+        out += worktree_lines(args)
     elif args.branch:
         out.append(f"- Branch: `{args.branch}`")
     for p, reason in args.outside or []:

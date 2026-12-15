@@ -164,7 +164,8 @@ def plural(n, word):
 
 
 def resolves(root, ref):
-    return git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")[0] == 0
+    """Whether ref (None: no ref) names a commit in root."""
+    return ref is not None and git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")[0] == 0
 
 
 def count(root, *revs):
@@ -207,7 +208,7 @@ def work_state(r):
         return {**w, "text": "unknown: branch not found"}
     if git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}")[0] == 0:
         w["pushed"] = count(root, f"origin/{branch}..{branch}") == 0
-    own = count(root, f"{base}..{branch}") if base and resolves(root, base) else None
+    own = count(root, f"{base}..{branch}") if resolves(root, base) else None
     fb = r.get("from_branch")
     targets = [t for t in (fb, f"origin/{fb}") if fb and resolves(root, t)]
     w["commits"] = count(root, f"{targets[0]}..{branch}") if targets else own

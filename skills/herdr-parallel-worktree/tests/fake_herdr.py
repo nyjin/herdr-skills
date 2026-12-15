@@ -38,6 +38,9 @@ import os
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fake_herdr_state import agent_get_error, answer_tabs, made_worktrees, remember_tab  # noqa: E402
+
 
 def install(bin_dir):
     """Write a `herdr` shim into bin_dir that runs this file; return bin_dir."""
@@ -113,9 +116,7 @@ def main():
         src = {"repo_key": key, "repo_name": os.path.basename(os.path.dirname(key)), "repo_root": opt("--cwd")}
         if os.environ.get("FAKE_HERDR_SOURCE_WS"):
             src["source_workspace_id"] = os.environ["FAKE_HERDR_SOURCE_WS"]
-        made = [{"path": w["worktree"]["checkout_path"], "is_linked_worktree": True,
-                 "open_workspace_id": w["workspace_id"]} for w in state["workspaces"] if w.get("worktree")]
-        reply({"result": {"source": src, "worktrees": made}})
+        reply({"result": {"source": src, "worktrees": made_worktrees(state)}})
     if args[:2] == ["tab", "get"] and len(args) > 2:
         reply({"result": {"tab": {"tab_id": args[2], "agent_status": "idle", "focused": False,
                                   "label": state.get("labels", {}).get(args[2])}}})
@@ -158,21 +159,10 @@ def main():
         wid = opt("--workspace") or "wf0"
         n = state.setdefault("tabs", 0) + 1
         state["tabs"] = n
-        state.setdefault("labels", {})[f"{wid}:t{n + 1}"] = opt("--label")
-        state.setdefault("cwds", {})[f"{wid}:t{n + 1}"] = opt("--cwd")
+        remember_tab(state, f"{wid}:t{n + 1}", opt("--label"), opt("--cwd"))
         save()
         reply({"result": {"tab": {"tab_id": f"{wid}:t{n + 1}"}, "root_pane": {"pane_id": f"{wid}:p{n + 1}"}}})
-    if args[:2] == ["tab", "close"] and len(args) > 2:
-        state.get("labels", {}).pop(args[2], None)
-        state.get("cwds", {}).pop(args[2], None)
-        save()
-    if args[:2] == ["tab", "list"]:   # every tab `tab create` made and nothing closed
-        reply({"result": {"tabs": [{"tab_id": t, "label": label} for t, label in state.get("labels", {}).items()]}})
-    if args[:2] == ["pane", "list"]:
-        reply({"result": {"panes": [{"pane_id": t.replace(":t", ":p"), "tab_id": t, "workspace_id": t.split(":")[0],
-                                     "cwd": cwd} for t, cwd in state.get("cwds", {}).items()]}})
-    if args[:2] == ["pane", "process-info"]:
-        reply({"result": {"process_info": {"shell_pid": 1, "foreground_process_group_id": 1}}})
+    answer_tabs(args, state, save, reply)
     if args[:2] == ["agent", "rename"] and os.environ.get("FAKE_HERDR_RENAME"):
         reply({"error": {"code": os.environ["FAKE_HERDR_RENAME"], "message": "fake herdr"}}, 1)
     if args[:2] in (["pane", "run"], ["agent", "rename"], ["pane", "wait-output"], ["tab", "close"]):
@@ -192,8 +182,6 @@ def main():
         print("Commit your work. Do not push or open a pull request.\n$ ")
         sys.exit(0)
     if args[:2] == ["agent", "start"]:
-        state.setdefault("started", []).append(args[2])
-        save()
         if os.environ.get("FAKE_HERDR_AGENT_START_SLEEP"):
             import time
             time.sleep(float(os.environ["FAKE_HERDR_AGENT_START_SLEEP"]))
@@ -213,10 +201,8 @@ def main():
             reply({"error": {"code": "agent_not_found", "message": "fake herdr"}}, 1)
         reply({"result": {"agent": hit}})
     if args[:2] == ["agent", "get"] and len(args) > 2:
-        if os.environ.get("FAKE_HERDR_STARTED_ONLY") and args[2] not in state.get("started", []):
-            reply({"error": {"code": "agent_not_found", "message": "fake herdr"}}, 1)
-        if os.environ.get("FAKE_HERDR_AGENT_GET"):
-            reply({"error": {"code": os.environ["FAKE_HERDR_AGENT_GET"], "message": "fake herdr"}}, 1)
+        if code := agent_get_error(args, state):
+            reply({"error": {"code": code, "message": "fake herdr"}}, 1)
         reply({"result": {"agent": {"name": args[2], "agent_status": os.environ.get("FAKE_HERDR_AGENT_STATUS", "idle"),
                                     "tab_id": "wf1:t1", "pane_id": "wf1:p1"}}})
     if args[:2] == ["agent", "prompt"] and os.environ.get("FAKE_HERDR_PROMPT"):

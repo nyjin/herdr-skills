@@ -245,19 +245,24 @@ def run_agent(agent, env, repo, briefs, registered, made):
               "" if good else json.dumps(event)[:300])
 
 
+def remove_worktree(env, repo, out):
+    """Remove the worker's worktree, then its agy trust, as cleanup does; L7 checks the trust is gone."""
+    home = out["home"]
+    run(["git", "-C", repo, "worktree", "remove", "--force", home], env)
+    rc, _, err = script(env, "agy_trust.py", "remove", home)
+    if out.get("agent") == "agy" and out.get("agy_trusted"):
+        check("L7", "agy", "the trust entry is gone after agy_trust.py remove",
+              "PASS" if rc == 0 and not agy_trusted(home) else "FAIL", err[-300:])
+
+
 def clean_up(env, repo, made):
     for out in made:
-        home = out.get("home")
         if out.get("tab"):
             run(["herdr", "tab", "close", out["tab"]], env)
         if out.get("placement") == "workspace" and out.get("workspace"):   # the workspace made for the worktree
             run(["herdr", "workspace", "close", out["workspace"]], env)
-        if home:
-            run(["git", "-C", repo, "worktree", "remove", "--force", home], env)
-            rc, _, err = script(env, "agy_trust.py", "remove", home)       # cleanup's step after the removal
-            if out.get("agent") == "agy" and out.get("agy_trusted"):
-                check("L7", "agy", "the trust entry is gone after agy_trust.py remove",
-                      "PASS" if rc == 0 and not agy_trusted(home) else "FAIL", err[-300:])
+        if out.get("home"):
+            remove_worktree(env, repo, out)
 
 
 def main():

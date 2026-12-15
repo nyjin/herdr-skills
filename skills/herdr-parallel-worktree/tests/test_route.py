@@ -705,8 +705,10 @@ class HomeVariableTest(unittest.TestCase):
         env = {"HERDR_ENV": "1", "HERDR_PW_WORKER": name, "HERDR_SKILLS_DATA_HOME": NO_DATA}
         return env if home is None else dict(env, HERDR_PW_HOME=home)
 
-    def write(self, name, path, home=None, sub=False, cwd="/w/a", names=NAMES):
-        return decide_fake(event("Write", sub=sub, cwd=cwd, file_path=path), self.env(name, home), names)
+    def write(self, name, path, home=None, **kw):
+        """A Write by worker `name` with HERDR_PW_HOME `home`; `sub`, `cwd` (default /w/a) and `names` go along."""
+        e = event("Write", sub=kw.get("sub", False), cwd=kw.get("cwd", "/w/a"), file_path=path)
+        return decide_fake(e, self.env(name, home), kw.get("names", self.NAMES))
 
     def test_own_home_writes_its_worktree_and_nothing_else_in_git(self):
         self.assertIsNone(self.write("p-impl", "/w/a/x.py", home="/w/a"))

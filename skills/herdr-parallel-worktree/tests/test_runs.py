@@ -127,20 +127,26 @@ class RunsTest(unittest.TestCase):
     def brief(self, name, wt, branch, **kw):
         return brief_files.write_brief(self.data, name, wt, branch, **kw)
 
-    def worker(self, name="w", repo=None, placement="workspace", workspace="w1", tab=None, start="main", brief=True,
-               summary="Do the task", **kw):
-        """A linked worktree on a new branch `name` from `start`, named by a brief, placed in herdr: its workspace
-        (with the worker's tab `<workspace>:t1`), a tab (`tab`, default `<workspace>:t5`) or nowhere (None)."""
-        repo = repo or self.repo
-        wt = os.path.join(self.tmp, f"{os.path.basename(repo)}-{name}")
-        self.git("worktree", "add", "-q", "-b", name, wt, start, cwd=repo)
-        if brief:
-            self.brief(name, wt, name, summary=summary, **kw)
+    def place(self, name, wt, placement, **where):
+        """Place a worker in herdr: its workspace (`workspace`, default w1, with its tab `<workspace>:t1`), a tab
+        (`tab`, default `<workspace>:t5`) or nowhere (None)."""
+        workspace = where.get("workspace", "w1")
         if placement == "workspace":
             self.open_ws[wt] = workspace
             self.tabs.append({"tab_id": f"{workspace}:t1", "label": name, "cwd": wt})
         elif placement == "tab":
-            self.tabs.append({"tab_id": tab or f"{workspace}:t5", "label": name, "cwd": wt})
+            self.tabs.append({"tab_id": where.get("tab") or f"{workspace}:t5", "label": name, "cwd": wt})
+
+    def worker(self, name="w", repo=None, placement="workspace", **kw):
+        """A linked worktree on a new branch `name` from `start` (default main), named by a brief unless
+        `brief=False` (other keywords go to the brief), placed by place() (`workspace`, `tab`)."""
+        repo = repo or self.repo
+        wt = os.path.join(self.tmp, f"{os.path.basename(repo)}-{name}")
+        self.git("worktree", "add", "-q", "-b", name, wt, kw.pop("start", "main"), cwd=repo)
+        where = {k: kw.pop(k) for k in ("workspace", "tab") if k in kw}
+        if kw.pop("brief", True):
+            self.brief(name, wt, name, **kw)
+        self.place(name, wt, placement, **where)
         return wt
 
     def scan(self, *args, **env):
@@ -336,10 +342,14 @@ class RunsTest(unittest.TestCase):
         [e] = self.scan("--root", repo)["workers"]
         self.assertEqual(shlex.split(e["remove_command"]), ["herdr", "worktree", "remove", "--workspace", "w;1"])
 
+    @staticmethod
+    def cleanup_text():
+        with open(os.path.join(os.path.dirname(HERE), "references", "cleanup.md")) as f:
+            return f.read()
+
     def test_cleanup_reads_only_keys_the_scan_prints_and_its_table_names_them(self):
         import re
-        with open(os.path.join(os.path.dirname(HERE), "references", "cleanup.md")) as f:
-            text = f.read()
+        text = self.cleanup_text()
         self.worker("t", placement="tab")
         self.worker("w")
         out = self.scan()
@@ -348,11 +358,9 @@ class RunsTest(unittest.TestCase):
         read = set(re.findall(r"`([a-z_]+(?:\.[a-z_]+)?)`", text))
         table = text[text.index("| Field | Meaning |"):text.index("`work.state` is the first")]
         in_table = set(re.findall(r"`([a-z_]+)`", table))
-        self.assertEqual({k for k in in_table if k in entry or k in out} - entry, set())   # nothing it names is missing
-        for key in sorted(read & entry):
-            with self.subTest(key=key):
-                self.assertIn(key, in_table)                                  # every entry key it reads is described
-        self.assertEqual({r for r in read if "." in r and r.split(".")[0] in ("work", "ignored")} - sub, set())
+        self.assertEqual((in_table & (entry | set(out))) - entry, set())   # nothing the table names is missing
+        self.assertEqual((read & entry) - in_table, set())                  # every entry key it reads is described
+        self.assertEqual({r for r in read if r.split(".")[0] in ("work", "ignored") and "." in r} - sub, set())
         self.assertTrue({"workers", "open_elsewhere", "untracked_worktrees"} <= set(out) & read)
 
     def test_the_marking_subcommands_are_gone(self):

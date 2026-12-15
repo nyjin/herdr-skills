@@ -123,10 +123,8 @@ def parse_worktree_list_z(data):
             if cur:
                 entries.append(cur)
             cur = {"path": value, "bare": False, "prunable": False, "branch": None}
-        elif cur is not None and key in ("bare", "prunable"):
-            cur[key] = True
-        elif cur is not None and key == "branch":
-            cur["branch"] = value[len("refs/heads/"):] if value.startswith("refs/heads/") else value
+        elif cur is not None and key in ("bare", "prunable", "branch"):
+            cur[key] = value.removeprefix("refs/heads/") if key == "branch" else True
     if cur:
         entries.append(cur)
     return entries
