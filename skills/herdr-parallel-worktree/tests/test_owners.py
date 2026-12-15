@@ -105,20 +105,11 @@ class BriefTest(unittest.TestCase):
         for n, t in (("p-impl", 1), ("p-rev", 2)):
             brief_files.write_brief(self.data, n, "/w/a", "p", mtime=t)
         found = owners.worktree_briefs(self.env)
-        old = os.environ.get("HERDR_SKILLS_DATA_HOME")
-        os.environ["HERDR_SKILLS_DATA_HOME"] = self.data
-        try:
-            self.assertEqual(owners.main_name(found), "p-rev")                 # nothing says p-rev is a tab
-            reg = os.path.join(self.data, "herdr-parallel-worktree", "agents.json")
-            with open(reg, "w") as f:
-                json.dump({"p-rev": {"name": "p-rev", "mode": "tab-of"}}, f)
-            self.assertEqual(owners.main_name(found), "p-impl")
-        finally:
-            if old is None:
-                os.environ.pop("HERDR_SKILLS_DATA_HOME")
-            else:
-                os.environ["HERDR_SKILLS_DATA_HOME"] = old
-        self.assertIsNone(owners.main_name([]))
+        self.assertEqual(owners.main_name(found, self.env), "p-rev")           # nothing says p-rev is a tab
+        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
+            json.dump({"p-rev": {"name": "p-rev", "mode": "tab-of"}}, f)
+        self.assertEqual(owners.main_name(found, self.env), "p-impl")
+        self.assertIsNone(owners.main_name([], self.env))
 
 
 class WorktreeListTest(unittest.TestCase):

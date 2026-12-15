@@ -12,7 +12,8 @@ Usage (from a hooks config):
   route.py session-start          SessionStart: the session's role, orchestrator or worker <name>.
   route.py --agent codex|agy <pre-tool-use|session-start>
                                   The worker rules for a codex or agy worker's own session (DATA_DIR/agents.json),
-                                  the denial in that agent's format. An agy worker's home is HERDR_PW_HOME, else its record.
+                                  the denial in that agent's format. An agy worker's home is HERDR_PW_HOME, else
+                                  its record.
 
 Rule A: the main session hands task work to a worker (deny_task_work). Rule B: a worker or subagent stays in its
 own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours). HERDR_PW_WORKER marks a worker,

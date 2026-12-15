@@ -58,7 +58,7 @@ It only looks at worktrees a brief names: a linked worktree that a brief in `$BR
 | `same_content` | in main by content (squash merge) | every file the branch changed is identical in main |
 | `pushed` | pushed, not merged | `origin/<branch>` holds every commit; a pull request may still be under review |
 | `not_merged` | not merged (3 commits) | none of the above; the count is what main lacks |
-| `unknown` | unknown: commits could not be counted | git could not count the branch's commits |
+| `unknown` | unknown: commits could not be counted | git could not count the branch's commits (the texts for a branch or repository not found do not occur for a listed worker) |
 
 Where the work stands never blocks cleanup: the branch and its commits stay, and a cleaned worker can be reopened. It is there for the user to decide. A worker is `cleanable` unless one of these `blockers` holds:
 

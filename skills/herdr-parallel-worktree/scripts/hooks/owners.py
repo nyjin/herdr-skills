@@ -7,6 +7,7 @@ the one checked out there. Nothing here raises: an unreadable brief is skipped, 
 hooks fail open on it.
 """
 import collections
+import json
 import os
 import re
 import subprocess
@@ -72,11 +73,22 @@ def naming(briefs, worktree, branch, realpath=os.path.realpath):
     return [b for b in briefs if branch and b["branch"] == branch and realpath(b["worktree"]) == worktree]
 
 
-def main_name(briefs):
+def tab_modes(env=None):
+    """{name: mode} from DATA_DIR/agents.json; {} when it cannot be read."""
+    try:
+        with open(tabs.registry_path(env), encoding="utf-8") as f:
+            entries = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {n: e.get("mode") for n, e in entries.items() if isinstance(e, dict)} if isinstance(entries, dict) else {}
+
+
+def main_name(briefs, env=None):
     """The name a worktree goes by among the briefs naming it (oldest first): the newest that is not a tab beside
     another worker (agents.json mode `tab-of`), else the newest; None when none has a name."""
     named = list(dict.fromkeys(b["name"] for b in reversed(briefs) if b["name"]))
-    return next((n for n in named if (tabs.get(n) or {}).get("mode") != "tab-of"), named[0] if named else None)
+    modes = tab_modes(env) if named else {}
+    return next((n for n in named if modes.get(n) != "tab-of"), named[0] if named else None)
 
 
 def inside(path, top):
@@ -199,4 +211,4 @@ def owner_name(top, env=None, git=git, realpath=os.path.realpath):
     """The worker a linked worktree belongs to (main_name of its counted briefs), or None."""
     top = realpath(top)
     briefs = [b for b in worktree_briefs(env) if realpath(b["worktree"]) == top]
-    return main_name(naming(briefs, top, current_branch(top, git), realpath)) if briefs else None
+    return main_name(naming(briefs, top, current_branch(top, git), realpath), env) if briefs else None

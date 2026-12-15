@@ -16,7 +16,7 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
 
 `<plan>` is a short name for the plan: SKILL.md's name rule, at most 27 characters so `<plan>-impl` still fits.
 
-- **One worktree per plan**, made with SKILL.md steps 1–3 (after step 0's checks) when the implementer tab starts, with section 4's brief in place of step 2's template: `start.py --name <plan>-impl --label <plan>`, and as `--branch` a new branch for `<plan>`, named by the repository's convention and based on the current `HEAD`. `scripts/place.py`, which `start.py` runs, decides its place: a `<plan>` workspace under the repository's space, or, when herdr shows no space for the repository (or only one bound to another repository), no workspace at all; then both role tabs below open in this session's space (cleanup judges and closes both: `references/cleanup.md` step 3). The branch you are on stays as it is: the new branch's reflog names it (`from_branch` in the cleanup list), and it is what the work merges back to. Every task's commits stack on the new branch. When the other skill asks for an isolated worktree for the plan, this is it.
+- **One worktree per plan**, made with SKILL.md steps 1–3 (after step 0's checks) when the implementer tab starts, with section 4's brief in place of step 2's template: `start.py --name <plan>-impl --label <plan>`, and as `--branch` a new branch for `<plan>`, named by the repository's convention and based on the current `HEAD`. `scripts/place.py`, which `start.py` runs, decides its place: a `<plan>` workspace under the repository's space, or, when herdr shows no space for the repository (or only one bound to another repository), no workspace at all; then both role tabs below open in this session's space (cleanup judges and closes both: `references/cleanup.md` step 3). The branch you are on stays as it is: the new branch's reflog names it (cleanup checks the work against it), and it is what the work merges back to. Every task's commits stack on the new branch. When the other skill asks for an isolated worktree for the plan, this is it.
 - **Implementer tab `<plan>-impl`**: the tab `start.py` opens in that worktree; its brief names the worktree as `<plan>-impl`'s.
 - **Reviewer tab `<plan>-rev`**, in the same workspace and worktree, started at the first review:
 
@@ -34,7 +34,7 @@ This pair of tabs per plan is for a sequential plan, such as `superpowers:subage
 | dispatch the implementer of the first task | start `<plan>-impl` |
 | dispatch the implementer of the next task | a follow-up to `<plan>-impl` (`deliver.md` steps 2, 4 and 5); never a new tab |
 | dispatch a reviewer, the first time | start `<plan>-rev` |
-| dispatch a reviewer again, or the final reviewer | a follow-up to `<plan>-rev` (`deliver.md` steps 2, 4 and 5; `<plan>-rev` has no record, so skip steps 1 and 3) |
+| dispatch a reviewer again, or the final reviewer | a follow-up to `<plan>-rev` (`deliver.md` steps 2, 4 and 5; `<plan>-rev` is a tab in `<plan>-impl`'s worktree, so skip steps 1 and 3) |
 | send findings back to the implementer, or resume it to fix | a follow-up to `<plan>-impl` that hands over the re-review (section 5) |
 | dispatch a fresh implementer (for example a stronger model) | a new `<plan>-impl` tab in place of the old one (below) |
 

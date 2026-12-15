@@ -83,7 +83,8 @@ CREATED = "branch: Created from "
 
 def creation(root, branch):
     """(commit, start point, time) of the branch's oldest reflog entry when it records the creation, else None."""
-    rc, out = git(root, "reflog", "show", "--date=iso-strict", "--format=%H%x09%gd%x09%gs", f"refs/heads/{branch}", "--")
+    rc, out = git(root, "reflog", "show", "--date=iso-strict", "--format=%H%x09%gd%x09%gs", f"refs/heads/{branch}",
+                  "--")
     oldest = out.splitlines()[-1].split("\t", 2) if rc == 0 and out else []
     if len(oldest) != 3 or not oldest[2].startswith(CREATED):
         return None
@@ -364,11 +365,10 @@ def place_of(w):
 
 
 def herdr_agent(w):
-    """herdr's agent for the worker: by its name, else any agent working in its worktree; None."""
+    """herdr's agent working in the worker's worktree, the one with its name first; None."""
     agents, _ = all_agents()
-    by_name = [a for a in agents if a.get("name") == w["name"]]
     there = [a for a in agents if owners.inside(os.path.realpath(a.get("cwd") or "/"), w["worktree"])]
-    return next(iter(by_name + there), None)
+    return next((a for a in there if w["name"] and a.get("name") == w["name"]), next(iter(there), None))
 
 
 LIVE = ("working", "blocked")
@@ -504,13 +504,15 @@ def last_activity(w, work):
     return w["created_at"]
 
 
+def recorded_kind(w):
+    """The agent the worker's agents.json entry names, when that entry worked in this worktree; else None."""
+    e = (sessions.tabs.get(w["name"]) if w["name"] else None) or {}
+    return e.get("agent") if os.path.realpath(e.get("home") or "/") == os.path.realpath(w["worktree"]) else None
+
+
 def recorded_agent(w):
-    """The agent kind herdr reports for the worker, else its agents.json entry's when it worked in this worktree."""
-    a = herdr_agent(w) or {}
-    if a.get("agent"):
-        return a["agent"]
-    e = sessions.tabs.get(w["name"]) if w["name"] else None
-    return (e or {}).get("agent") if os.path.realpath((e or {}).get("home") or "/") == w["worktree"] else None
+    """The agent kind herdr reports for the worker, else recorded_kind."""
+    return (herdr_agent(w) or {}).get("agent") or recorded_kind(w)
 
 
 def scan_entry(w):
@@ -549,7 +551,7 @@ def show_entry(w, settings):
     """The show view of a worker: its place, and the agent with its model and effort when known."""
     ws, pane, placement, _, _ = place_of(w) if w["state"] == "open" else (None, None, None, None, None)
     running = herdr_agent(w) if w["state"] == "open" else None
-    agent = (running or {}).get("agent")
+    agent = (running or {}).get("agent") or recorded_kind(w)
     model = effort = None
     if settings and not running:
         agent, model, effort = sessions.settings(w["worktree"], agent)

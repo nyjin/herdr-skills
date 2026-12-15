@@ -81,15 +81,18 @@ def add(path):
 
 
 def remove(path):
-    """Take `path` out of agy's trusted workspaces. Returns whether it was there."""
+    """Take `path` out of agy's trusted workspaces, as given or resolved (start.py adds the path place.py gave).
+    Returns whether it was there."""
     settings = settings_path()
     if not os.path.exists(settings):   # nothing trusted: no folder or lock file is made for it
         return False
     with _locked(settings):
         data = _load(settings)
-        if not data or path not in data.get("trustedWorkspaces", []):
+        trusted = (data or {}).get("trustedWorkspaces", [])
+        kept = [p for p in trusted if os.path.realpath(p) != os.path.realpath(path)]
+        if len(kept) == len(trusted):
             return False
-        data["trustedWorkspaces"] = [p for p in data["trustedWorkspaces"] if p != path]
+        data["trustedWorkspaces"] = kept
         _save(settings, data)
         return True
 

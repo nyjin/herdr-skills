@@ -262,6 +262,20 @@ class StartTest(unittest.TestCase):
         with open(brief) as f:
             self.assertIn("do not commit", f.read())
 
+    def test_a_tab_beside_a_dir_worker_names_no_worktree(self):
+        # the --dir worker works in a linked worktree the user made: no brief may claim it for cleanup
+        own = os.path.join(self.tmp, "users-own")
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", "-b", "own", own], env=self.env, check=True)
+        self.start("d", "--dir", own, worktree=False)
+        out, brief = self.start("drev", "--tab-of", "d", worktree=False)
+        self.assertEqual((out["mode"], out["home"]), ("tab-of", own))
+        with open(brief) as f:
+            text = f.read()
+        self.assertIn(f"- Working directory: `{own}`", text)
+        self.assertNotIn("- Worktree:", text)
+        self.assertFalse(any(v.startswith("HERDR_PW_HOME") for v in self.calls("tab", "create")[-1]))
+        self.assertEqual(self.runs("drev") + self.runs("d"), [])
+
     def test_dialog_exits_2_without_answering(self):
         out, _ = self.start("q", expect=2, env={"FAKE_HERDR_AGENT_START": "agent_not_ready"})
         self.assertIn("Do not push or open a pull request.", out["dialog"])   # the screen, as herdr prints it
@@ -428,7 +442,7 @@ class StartTest(unittest.TestCase):
 
     def test_names(self):
         # a live agent's name is refused before anything is made, in any mode but --replace
-        _, _ = self.start("busy", worktree=False, expect=1, env={"FAKE_HERDR_STARTED_ONLY": ""})
+        _, _ = self.start("busy", expect=1, env={"FAKE_HERDR_STARTED_ONLY": ""})          # --root
         self.assertEqual(self.calls("worktree", "create") + self.calls("tab", "create"), [])
         work = os.path.join(self.tmp, "work")
         os.makedirs(work)
@@ -461,6 +475,8 @@ class StartTest(unittest.TestCase):
                             "--root", self.repo, "--branch", "b-kept2", "--base", "HEAD"], env=self.env,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)                    # the old worker is cleaned: the name is free
+        _, _ = self.start("busy", "--tab-of", "kept", worktree=False, expect=1,
+                          env={"FAKE_HERDR_STARTED_ONLY": ""})                          # --tab-of
         # --replace reuses its own live name
         new, _ = self.start("kept", "--replace", worktree=False)
         self.assertEqual(new["mode"], "worktree")

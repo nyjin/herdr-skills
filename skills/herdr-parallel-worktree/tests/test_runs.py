@@ -8,176 +8,17 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
-RUNS_PY = os.path.join(SCRIPTS, "runs.py")
 sys.path.insert(0, HERE)
 import brief_files  # noqa: E402
+import runs_fixture  # noqa: E402
 
-# A fake herdr: logs every call to $CALLS. `worktree list --cwd R` lists R's real linked worktrees, open as the
-# workspace $OPEN_WS ({path: workspace}) names. $TABS ([{"tab_id", "label", "cwd", "agent_status", "focused"}], pane
-# `<ws>:p<n>` for tab `<ws>:t<n>`) answers `tab list`, `pane list` and `tab get`; `workspace get` reports $WS_STATUS
-# (default idle), per workspace $WS_STATUS_MAP ({workspace: status or null}), focused when listed in $FOCUSED_WS.
-# `agent list` reports $AGENTS. $HERDR_DOWN makes every call print something that is not JSON.
-FAKE_HERDR = r"""#!/usr/bin/env python3
-import json, os, subprocess, sys
-args = sys.argv[1:]
-with open(os.environ["CALLS"], "a") as f:
-    f.write(json.dumps(args) + "\n")
-if os.environ.get("HERDR_DOWN"):
-    print("herdr: cannot connect to the server"); sys.exit(1)
-def out(result):
-    print(json.dumps({"id": "x", "result": result})); sys.exit(0)
-def err(code):
-    print(json.dumps({"id": "x", "error": {"code": code}}), file=sys.stderr); sys.exit(1)
-cmd = args[:2]
-tabs = json.loads(os.environ.get("TABS") or "[]")
-pane = lambda t: t["tab_id"].replace(":t", ":p")
-if cmd == ["tab", "get"]:
-    t = next((t for t in tabs if t["tab_id"] == args[2]), None)
-    if not t:
-        err("tab_not_found")
-    out({"tab": {"tab_id": t["tab_id"], "label": t["label"], "agent_status": t.get("agent_status", "idle"),
-                 "focused": t.get("focused", False)}})
-if cmd == ["tab", "list"]:
-    out({"tabs": [{"tab_id": t["tab_id"], "label": t["label"]} for t in tabs]})
-if cmd == ["pane", "list"]:
-    out({"panes": [{"pane_id": pane(t), "tab_id": t["tab_id"], "workspace_id": t["tab_id"].split(":")[0],
-                    "cwd": t["cwd"]} for t in tabs]})
-if cmd == ["workspace", "get"]:
-    by_ws = json.loads(os.environ.get("WS_STATUS_MAP") or "{}")
-    status = by_ws[args[2]] if args[2] in by_ws else os.environ.get("WS_STATUS", "idle")
-    out({"workspace": {"workspace_id": args[2], "agent_status": status,
-                       "focused": args[2] in os.environ.get("FOCUSED_WS", "").split()}})
-if cmd == ["agent", "list"]:   # $AGENTS: [{"pane_id", "tab_id", "workspace_id", "cwd", "agent_status", "name"?}]
-    out({"agents": json.loads(os.environ.get("AGENTS") or "[]")})
-if cmd == ["worktree", "list"]:
-    root = args[args.index("--cwd") + 1]
-    listed = subprocess.run(["git", "-C", root, "worktree", "list", "--porcelain"], capture_output=True, text=True)
-    paths = [l[len("worktree "):] for l in listed.stdout.splitlines() if l.startswith("worktree ")]
-    open_ws = json.loads(os.environ.get("OPEN_WS") or "{}")
-    out({"worktrees": [{"path": p, "is_linked_worktree": i > 0, "open_workspace_id": open_ws.get(p)}
-                       for i, p in enumerate(paths)]})
-err("unsupported")
-"""
+SCRIPTS, RUNS_PY = runs_fixture.SCRIPTS, runs_fixture.RUNS_PY
 
 
-class RunsTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = os.path.realpath(tempfile.mkdtemp())
-        bin_dir = os.path.join(self.tmp, "bin")
-        os.makedirs(bin_dir)
-        with open(os.path.join(bin_dir, "herdr"), "w") as f:
-            f.write(FAKE_HERDR.replace("/usr/bin/env python3", sys.executable, 1))
-        os.chmod(os.path.join(bin_dir, "herdr"), 0o755)
-        self.calls_file = os.path.join(self.tmp, "calls.jsonl")
-        empty = os.path.join(self.tmp, "gitconfig")
-        with open(empty, "w") as f:
-            f.write("[core]\n\tlogAllRefUpdates = true\n")
-        self.data = os.path.join(self.tmp, "data")
-        self.env = dict(os.environ, HERDR_SKILLS_DATA_HOME=self.data, CALLS=self.calls_file,
-                        PATH=bin_dir + os.pathsep + os.environ["PATH"], GIT_CONFIG_GLOBAL=empty,
-                        GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", HOME=self.tmp)
-        for k in ("HERDR_DOWN", "WS_STATUS", "WS_STATUS_MAP", "FOCUSED_WS", "TABS", "OPEN_WS", "AGENTS",
-                  "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
-            self.env.pop(k, None)
-        self.tabs, self.open_ws = [], {}
-        self.repo = self.make_repo("repo")
-
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    # --- helpers -------------------------------------------------------------------------------------------------
-
-    def runs(self, *args, ok=True, tabs=(), **env):
-        env = dict(self.env, TABS=json.dumps(self.tabs + list(tabs)), OPEN_WS=json.dumps(self.open_ws), **env)
-        r = subprocess.run([sys.executable, RUNS_PY, *args], capture_output=True, text=True, env=env)
-        if ok:
-            self.assertEqual(r.returncode, 0, r.stderr)
-            return json.loads(r.stdout)
-        self.assertNotEqual(r.returncode, 0)
-        return r.stderr
-
-    def git(self, *args, cwd=None, **env):
-        return subprocess.run(["git", "-C", cwd or self.repo, *args], capture_output=True, text=True, check=True,
-                              env=dict(self.env, **env)).stdout.strip()
-
-    def make_repo(self, name):
-        path = os.path.join(self.tmp, name)
-        subprocess.run(["git", "init", "-q", "-b", "main", path], check=True, env=self.env)
-        self.write(path, "a", "a\n")
-        self.git("add", "a", cwd=path)
-        self.git("commit", "-q", "-m", "init", cwd=path)
-        return path
-
-    def write(self, cwd, path, text):
-        with open(os.path.join(cwd, path), "w") as f:
-            f.write(text)
-
-    def commit(self, cwd, path, text, msg=None, **env):
-        self.write(cwd, path, text)
-        self.git("add", path, cwd=cwd)
-        self.git("commit", "-q", "-m", msg or f"change {path}", cwd=cwd, **env)
-        return self.git("rev-parse", "HEAD", cwd=cwd)
-
-    def brief(self, name, wt, branch, **kw):
-        return brief_files.write_brief(self.data, name, wt, branch, **kw)
-
-    def place(self, name, wt, placement, **where):
-        """Place a worker in herdr: its workspace (`workspace`, default w1, with its tab `<workspace>:t1`), a tab
-        (`tab`, default `<workspace>:t5`) or nowhere (None)."""
-        workspace = where.get("workspace", "w1")
-        if placement == "workspace":
-            self.open_ws[wt] = workspace
-            self.tabs.append({"tab_id": f"{workspace}:t1", "label": name, "cwd": wt})
-        elif placement == "tab":
-            self.tabs.append({"tab_id": where.get("tab") or f"{workspace}:t5", "label": name, "cwd": wt})
-
-    def worker(self, name="w", repo=None, placement="workspace", **kw):
-        """A linked worktree on a new branch `name` from `start` (default main), named by a brief unless
-        `brief=False` (other keywords go to the brief), placed by place() (`workspace`, `tab`)."""
-        repo = repo or self.repo
-        wt = os.path.join(self.tmp, f"{os.path.basename(repo)}-{name}")
-        self.git("worktree", "add", "-q", "-b", name, wt, kw.pop("start", "main"), cwd=repo)
-        where = {k: kw.pop(k) for k in ("workspace", "tab") if k in kw}
-        if kw.pop("brief", True):
-            self.brief(name, wt, name, **kw)
-        self.place(name, wt, placement, **where)
-        return wt
-
-    def scan(self, *args, **env):
-        return self.runs("scan", *(args or ("--root", self.repo)), **env)
-
-    def show(self, name=None, **env):
-        return self.runs("show", "--root", self.repo, *(["--name", name] if name else []), **env)
-
-    def entry(self, name="w", *args, **env):
-        out = self.scan(*args, **env)
-        hits = [w for w in out["workers"] if w["name"] == name]
-        self.assertEqual(len(hits), 1, out)
-        return hits[0]
-
-    def called(self, *prefix):
-        if not os.path.exists(self.calls_file):
-            return []
-        with open(self.calls_file) as f:
-            calls = [json.loads(line) for line in f if line.strip()]
-        return [c for c in calls if c[:len(prefix)] == list(prefix)]
-
-    def remove(self, wt, repo=None):
-        self.git("worktree", "remove", wt, cwd=repo)
-        self.open_ws.pop(wt, None)
-        self.tabs = [t for t in self.tabs if t["cwd"] != wt]
-
-    def no_subcommand(self, sub):
-        r = subprocess.run([sys.executable, RUNS_PY, sub, "--root", self.repo, "--name", "w"], capture_output=True,
-                           text=True, env=self.env)
-        return r.returncode != 0 and "invalid choice" in r.stderr
-
+class RunsTest(runs_fixture.RunsCase):
     # --- the derived view across states (show, and the scan entry) ---------------------------------------------
 
     def test_open_with_its_workspace(self):
@@ -243,6 +84,7 @@ class RunsTest(unittest.TestCase):
         out = self.scan()
         self.assertEqual(out["workers"], [])
         self.assertEqual(out["untracked_worktrees"], [{"root": self.repo, "path": wt, "branch": "w"}])
+        self.assertEqual(self.show("w"), [])
 
     def test_a_linked_worktree_no_brief_names_is_untracked(self):
         wt = self.worker(brief=False)
@@ -256,6 +98,7 @@ class RunsTest(unittest.TestCase):
         brief_files.write_brief(self.data, "d", workdir=wt)
         out = self.scan()
         self.assertEqual((out["workers"], [u["path"] for u in out["untracked_worktrees"]]), ([], [wt]))
+        self.assertEqual(self.show("d"), [])
 
     def test_a_cleaned_workers_brief_never_claims_a_later_worktree_at_its_path(self):
         wt = self.worker("old", placement=None)
@@ -271,6 +114,7 @@ class RunsTest(unittest.TestCase):
     def test_a_brief_without_a_worker_line_goes_by_its_title(self):
         self.worker("t", worker_line=False, file="renamed-later.md")
         self.assertEqual(self.entry("t")["name"], "t")
+        self.assertEqual([s["name"] for s in self.show("t")], ["t"])
         self.worker("u", worker_line=False, title=False, placement=None)
         out = self.scan()
         nameless = [w for w in out["workers"] if w["name"] is None]
@@ -282,6 +126,7 @@ class RunsTest(unittest.TestCase):
         self.brief("w", wt, "w", folder=os.path.join(brief_files.briefs_dir(self.data), "plan"))
         out = self.scan()
         self.assertEqual((out["workers"], [u["path"] for u in out["untracked_worktrees"]]), ([], [wt]))
+        self.assertEqual(self.show("w"), [])
 
     def test_an_agent_under_another_name_in_the_worktree(self):
         wt = self.worker()
@@ -291,6 +136,36 @@ class RunsTest(unittest.TestCase):
         self.assertEqual((e["cleanable"], e["blockers"]), (False, ["writer is working in its worktree"]))
         [s] = self.show("w", AGENTS=agents)
         self.assertEqual(s["agent"], "codex")                           # herdr's agent in the worktree
+
+    def test_an_agent_elsewhere_is_never_the_workers(self):
+        self.worker("u", worker_line=False, title=False, placement=None)   # a worker with no name
+        self.worker("w", placement=None)
+        elsewhere = json.dumps([{"pane_id": "w9:p3", "tab_id": "w9:t3", "workspace_id": "w9", "agent": "codex",
+                                 "agent_status": "idle", "cwd": self.tmp},                    # no name, outside
+                                {"pane_id": "w9:p4", "tab_id": "w9:t4", "workspace_id": "w9", "name": "w",
+                                 "agent": "codex", "agent_status": "idle", "cwd": "/elsewhere"}])  # its name, outside
+        self.assertEqual({w["name"]: w["agent"] for w in self.scan(AGENTS=elsewhere)["workers"]},
+                         {None: None, "w": None})
+
+    def test_show_takes_the_workers_own_agent_before_the_newest_session(self):
+        # a claude worker whose worktree also holds a newer codex session (a plugin's `codex exec`)
+        wt = self.worker(placement=None)
+        folder = "".join(c if c.isalnum() else "-" for c in wt)
+        claude = os.path.join(self.tmp, ".claude", "projects", folder)
+        os.makedirs(claude)
+        with open(os.path.join(claude, "s1.jsonl"), "w") as f:
+            f.write(json.dumps({"type": "assistant", "requestedModel": "opus", "effort": "high"}) + "\n")
+        os.utime(os.path.join(claude, "s1.jsonl"), (1000, 1000))
+        codex = os.path.join(self.tmp, ".codex", "sessions", "2026", "12", "15")
+        os.makedirs(codex)
+        with open(os.path.join(codex, "rollout-x.jsonl"), "w") as f:
+            f.write(json.dumps({"type": "session_meta", "payload": {"id": "c1", "cwd": wt}}) + "\n")
+        [s] = self.show("w")
+        self.assertEqual((s["agent"], s["model"]), ("codex", None))     # nothing says whose: the newest
+        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
+            json.dump({"w": {"name": "w", "agent": "claude", "home": wt}}, f)
+        [s] = self.show("w")
+        self.assertEqual((s["agent"], s["model"], s["effort"]), ("claude", "opus", "high"))
 
     # --- base and from_branch from the reflog ---------------------------------------------------------------------
 
@@ -379,6 +254,11 @@ class RunsTest(unittest.TestCase):
             self.assertEqual((r.returncode, json.loads(r.stdout)), (0, {"removed": removed}), r.stderr)
         with open(agy) as f:
             self.assertEqual(json.load(f), {"model": "m", "trustedWorkspaces": ["/x"]})
+        os.symlink(self.tmp, os.path.join(self.tmp, "lnk"))
+        with open(agy, "w") as f:                                       # start.py trusted the path as place.py gave it
+            json.dump({"trustedWorkspaces": [os.path.join(self.tmp, "lnk", "wt")]}, f)
+        r = subprocess.run(trust + [os.path.join(self.tmp, "wt")], capture_output=True, text=True, env=env)
+        self.assertEqual(json.loads(r.stdout), {"removed": True})       # cleanup passes the resolved path
         gone = dict(env, HERDR_PW_AGY_SETTINGS=os.path.join(self.tmp, "none", "settings.json"))
         r = subprocess.run(trust + ["/w/a"], capture_output=True, text=True, env=gone)
         self.assertEqual(json.loads(r.stdout), {"removed": False})
@@ -463,120 +343,6 @@ class RunsTest(unittest.TestCase):
         self.git("worktree", "add", "-q", "-b", "s", sepwt, cwd=sep)
         self.assertEqual(self.runs("root", "--path", sep), {"root": sep, "checkout": sep})
         self.assertIn("cannot tell the main checkout", self.runs("root", "--path", sepwt, ok=False))
-
-    def work(self, name="w", *args):
-        return self.entry(name, *args)["work"]
-
-    def test_work_no_commits(self):
-        self.worker()
-        e = self.entry()
-        self.assertEqual((e["work"]["state"], e["work"]["text"], e["work"]["commits"]), ("no_commits", "no commits", 0))
-        self.assertEqual(e["last_activity"], e["created_at"])
-        self.assertTrue(e["cleanable"])
-
-    def test_work_merged(self):
-        wt = self.worker()
-        self.commit(wt, "f", "1\n")
-        self.git("merge", "-q", "--no-ff", "--no-edit", "w")
-        w = self.work()
-        self.assertEqual((w["state"], w["into"], w["text"]), ("merged", "main", "merged into main"))
-
-    def test_work_merged_into_origin_only(self):
-        origin = os.path.join(self.tmp, "origin.git")
-        subprocess.run(["git", "init", "-q", "--bare", origin], check=True, env=self.env)
-        self.git("remote", "add", "origin", origin)
-        self.git("push", "-q", "origin", "main")
-        wt = self.worker()
-        self.commit(wt, "f", "1\n")
-        self.git("push", "-q", "origin", "w:main")                     # merged on the remote; local main is behind
-        w = self.work()
-        self.assertEqual((w["state"], w["into"], w["pushed"]), ("merged", "origin/main", False))
-
-    def test_work_cherry_picked(self):
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n")
-        self.commit(wt, "f2", "2\n")
-        self.commit(self.repo, "z", "z\n")                             # main moved on
-        self.git("cherry-pick", "w~1", "w")
-        w = self.work()
-        self.assertEqual((w["state"], w["into"], w["text"], w["commits"]),
-                         ("same_patches", "main", "in main by patch (cherry-pick or rebase)", 2))
-
-    def test_work_one_commit_squash_is_by_patch(self):
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n")
-        self.git("merge", "-q", "--squash", "w")
-        self.git("commit", "-q", "-m", "squash")
-        self.assertEqual(self.work()["state"], "same_patches")
-
-    def squash(self):
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n")
-        self.commit(wt, "f2", "2\n")
-        self.commit(self.repo, "z", "z\n")
-        self.git("merge", "-q", "--squash", "w")
-        self.git("commit", "-q", "-m", "squash")
-        return wt
-
-    def test_work_squash_merged_is_by_content(self):
-        self.squash()
-        w = self.work()
-        self.assertEqual((w["state"], w["into"], w["text"]),
-                         ("same_content", "main", "in main by content (squash merge)"))
-
-    def test_work_squash_then_main_changed_the_file(self):
-        self.squash()
-        self.commit(self.repo, "f1", "changed later\n")
-        w = self.work()
-        self.assertEqual((w["state"], w["text"]), ("not_merged", "not merged (2 commits)"))
-
-    def test_work_cherry_picked_then_main_merged_back(self):
-        # git cherry sees the picked copies on the branch side now and prints "+"; the content still matches
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n")
-        self.commit(wt, "f2", "2\n")
-        self.commit(self.repo, "z", "z\n")
-        self.git("cherry-pick", "w~1", "w")
-        self.git("merge", "-q", "--no-edit", "main", cwd=wt)
-        self.assertEqual(self.work()["state"], "same_content")
-
-    def test_work_empty_commits_are_not_claimed_by_content(self):
-        wt = self.worker()
-        self.git("commit", "-q", "--allow-empty", "-m", "nothing", cwd=wt)
-        w = self.work()
-        self.assertEqual((w["state"], w["text"]), ("not_merged", "not merged (1 commit)"))
-
-    def test_work_pushed_not_merged(self):
-        origin = os.path.join(self.tmp, "origin.git")
-        subprocess.run(["git", "init", "-q", "--bare", origin], check=True, env=self.env)
-        self.git("remote", "add", "origin", origin)
-        wt = self.worker()
-        self.commit(wt, "f", "1\n")
-        self.git("push", "-q", "origin", "w")
-        w = self.work()
-        self.assertEqual((w["state"], w["text"], w["pushed"]), ("pushed", "pushed, not merged", True))
-        self.commit(wt, "g", "2\n")                                     # one commit not pushed
-        w = self.work()
-        self.assertEqual((w["state"], w["text"], w["pushed"]), ("not_merged", "not merged (2 commits)", False))
-
-    def test_work_not_merged_is_cleanable(self):
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n", GIT_COMMITTER_DATE="2026-10-12T10:00:00+09:00")
-        self.commit(wt, "f2", "2\n", GIT_COMMITTER_DATE="2026-10-12T11:30:00+09:00")
-        e = self.entry()
-        self.assertEqual((e["work"]["state"], e["work"]["commits"], e["work"]["text"]),
-                         ("not_merged", 2, "not merged (2 commits)"))
-        self.assertEqual(e["last_activity"], "2026-10-12T11:30:00+09:00")
-        self.assertEqual((e["cleanable"], e["blockers"]), (True, []))
-        self.assertEqual(e["remove_command"], "herdr worktree remove --workspace w1")
-
-    def test_work_partly_cherry_picked_is_not_merged(self):
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n")
-        self.commit(wt, "f2", "2\n")
-        self.commit(self.repo, "z", "z\n")                             # so the pick is a new commit, not w~1
-        self.git("cherry-pick", "w~1")
-        self.assertEqual(self.work()["text"], "not merged (2 commits)")
 
     # --- what blocks cleanup -------------------------------------------------------------------------------------
 

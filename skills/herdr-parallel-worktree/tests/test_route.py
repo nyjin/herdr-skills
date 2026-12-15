@@ -736,6 +736,13 @@ class HomeVariableTest(unittest.TestCase):
         self.assertIsNone(self.write("p-impl", "/w/a/x.py"))
         self.assertEqual(reason(self.write("p-impl", "/w/b/x.py")), not_yours_worker(("worker", "b", "/w/b"), "/r"))
 
+    def test_the_owner_is_looked_up_only_on_a_deny(self):
+        def name_of(top, env):
+            raise AssertionError("looked up on the allow path")
+        e = event("Write", cwd="/w/a", file_path="/w/a/x.py")
+        self.assertIsNone(route.decide(e, self.env("p-impl", "/w/a"), fake_probe, main_of=lambda p: "/r",
+                                       name_of=name_of))
+
     def test_paths_outside_git_pass_for_every_home(self):
         # result_path, an --outside path, the briefs folder, a scratch file
         for path in ("/x/data/results/p-rev.md", "/x/briefs/plan/verdict.md", "/x/scratch/n.txt"):

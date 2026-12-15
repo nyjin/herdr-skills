@@ -17,9 +17,9 @@ refuses a name whose brief names a worktree that still exists.
 Exit codes:
   0  started. JSON on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab, pane, home,
      branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status, agy_trusted,
-     recorded (["agents.json"]), hooks_live (false: the worker writes result_path itself; null: a dialog holds the start), result_path,
-     steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start, error),
-     task_sent and, when false, task_line; result_line_sent; notice_config on the repository's first worker.
+     recorded (["agents.json"]), hooks_live (false: the worker writes result_path itself; null: a dialog holds the
+     start), result_path, steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the
+     start, error), task_sent and, when false, task_line; result_line_sent; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
   4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
   1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr. Nothing is
@@ -302,7 +302,7 @@ def place_beside(a):
     """The place of the recorded tab a new tab joins (--tab-of) or replaces (--replace)."""
     entry = recorded_tab(a.tab_of or a.name)
     a.old_tab = entry if a.replace else None
-    if a.replace and entry.get("mode") == "dir":
+    if entry.get("mode") == "dir":   # no worktree: its brief must not name the directory as one
         a.dir = entry["home"]
     else:
         a.branch = home_branch(entry["home"])

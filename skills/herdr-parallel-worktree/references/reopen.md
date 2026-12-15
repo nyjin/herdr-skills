@@ -12,7 +12,9 @@ python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
 
 It derives the worker from its briefs, git and herdr, and records nothing. Several entries come when briefs of that name named several worktrees: the newest is first; when it is not clear which one the user means, show them with their `branch`, `worktree` and `created_at` and ask.
 
-- `[]`: no worktree of that name is open, and none was cleaned with its branch kept in this repository. List the workers (`show` without `--name`) and ask which one. A worker without a worktree (`start.py --dir`) or a tab beside one (`--tab-of`) has none: a gone `<plan>-rev` tab comes back with `start.py --replace` while its `<plan>-impl` runs, or `--tab-of` again.
+When `<name>` is in an entry's `names` but is not its `name`, it is a tab started beside that worker (`start.py --tab-of`, such as a `<plan>-rev`): do not reopen it with this procedure, which would give it the worker's place and its worktree to write in. While the worker runs, bring the tab back with `start.py --replace --name <name>` if its `agents.json` entry is there, else with `--tab-of <that name>` again.
+
+- `[]`: no worktree of that name is open, and none was cleaned with its branch kept in this repository. List the workers (`show` without `--name`) and ask which one. A worker without a worktree (`start.py --dir`), and a tab beside one, have none.
 - `state: open`, `pane` set: its tab is still there (in its workspace for `placement: workspace`, or a tab for `placement: tab`). Tell the user where it is in the sidebar; if the agent exited there, go to step 3 with that `pane`.
 - `state: open`, `pane: null`: its tab was closed and the worktree kept. Do not recreate anything. Give it a place again by SKILL.md step 1's rule and go to step 3:
 
