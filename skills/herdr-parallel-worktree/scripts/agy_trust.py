@@ -89,7 +89,7 @@ def remove(path):
     with _locked(settings):
         data = _load(settings)
         trusted = (data or {}).get("trustedWorkspaces", [])
-        kept = [p for p in trusted if os.path.realpath(p) != os.path.realpath(path)]
+        kept = [p for p in trusted if not isinstance(p, str) or os.path.realpath(p) != os.path.realpath(path)]
         if len(kept) == len(trusted):
             return False
         data["trustedWorkspaces"] = kept

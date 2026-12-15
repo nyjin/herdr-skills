@@ -10,9 +10,9 @@ This document gives clues and a way of working, not a per-agent recipe. `session
 python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
 ```
 
-It derives the worker from its briefs, git and herdr, and records nothing. Several entries come when briefs of that name named several worktrees: the newest is first; when it is not clear which one the user means, show them with their `branch`, `worktree` and `created_at` and ask.
+It derives the worker from its briefs, git and herdr, and records nothing; exit 1 means herdr could not be asked where an open worker is: report what stderr says and stop. Several entries come when briefs of that name named several worktrees: open ones first, the newest first; when it is not clear which one the user means, show them with their `branch`, `worktree` and `created_at` and ask.
 
-When `<name>` is in an entry's `names` but is not its `name`, it is a tab started beside that worker (`start.py --tab-of`, such as a `<plan>-rev`): do not reopen it with this procedure, which would give it the worker's place and its worktree to write in. While the worker runs, bring the tab back with `start.py --replace --name <name>` if its `agents.json` entry is there, else with `--tab-of <that name>` again.
+When `<name>` is in an entry's `names` but is not its `name`, it is a tab started beside that worker (`start.py --tab-of`, such as a `<plan>-rev`): do not reopen it with this procedure, which would give it the worker's place and its worktree to write in. While the worker runs, bring the tab back with `start.py --replace --name <name> --summary '<its summary>' --brief "<a new brief>"` (SKILL.md step 3) if its `agents.json` entry is there, else the same with `--tab-of <that name>` in place of `--replace`.
 
 - `[]`: no worktree of that name is open, and none was cleaned with its branch kept in this repository. List the workers (`show` without `--name`) and ask which one. A worker without a worktree (`start.py --dir`), and a tab beside one, have none.
 - `state: open`, `pane` set: its tab is still there (in its workspace for `placement: workspace`, or a tab for `placement: tab`). Tell the user where it is in the sidebar; if the agent exited there, go to step 3 with that `pane`.

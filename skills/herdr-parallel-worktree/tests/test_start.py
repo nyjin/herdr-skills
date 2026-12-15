@@ -275,6 +275,11 @@ class StartTest(unittest.TestCase):
         self.assertNotIn("- Worktree:", text)
         self.assertFalse(any(v.startswith("HERDR_PW_HOME") for v in self.calls("tab", "create")[-1]))
         self.assertEqual(self.runs("drev") + self.runs("d"), [])
+        out, brief = self.start("drev", "--replace", worktree=False)    # its own entry says only tab-of
+        with open(brief) as f:
+            self.assertNotIn("- Worktree:", f.read())
+        self.assertFalse(any(v.startswith("HERDR_PW_HOME") for v in self.calls("tab", "create")[-1]))
+        self.assertEqual(self.runs("drev"), [])
 
     def test_dialog_exits_2_without_answering(self):
         out, _ = self.start("q", expect=2, env={"FAKE_HERDR_AGENT_START": "agent_not_ready"})

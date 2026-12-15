@@ -48,7 +48,7 @@ It only looks at worktrees a brief names: a linked worktree that a brief in `$BR
 | `ignored` | what git ignores in the worktree, which cleaning up deletes with it: `files` and `bytes` counted, `paths` (git's entries, a directory once, ending in `/`), `caches` (entries under a cache name, not counted) and `text`, the wording for the list (`null` when there are no files); `null` when git cannot tell |
 | `root`, `worktree`, `remove_command`, `agent` | for steps 3 and 4; not shown in the table. `root` is the worker's repository (its main checkout); pass it back as `--root`. `agent` is the agent herdr reports there, else the one `agents.json` recorded for the worker; `null` when neither knows |
 
-`work.state` is the first of these that holds, checked against `from_branch` and then `origin/<from_branch>` (the matching one is `work.into`). `from_branch` and the base the branch started from come from the branch's reflog (`branch: Created from <start point>`): the start point when it names a local branch, else the default branch (`origin/HEAD`, else `main` or `master`), whose merge-base with the branch is the base when the reflog has no such entry:
+`work.state` is the first of these that holds, checked against `from_branch` and then `origin/<from_branch>` (the matching one is `work.into`). `from_branch` and the base the branch started from come from the branch's reflog (`branch: Created from <start point>`): the start point when it names a local branch, else the default branch (`origin/HEAD`, else `main` or `master`), whose merge-base with the branch is the base when the reflog has no such entry (git expires reflog entries, after 90 days by default, so an old worker started from another branch is then checked against the default branch):
 
 | `work.state` | `work.text` | Meaning |
 |---|---|---|
@@ -81,7 +81,7 @@ A worker whose worktree is already gone is cleaned: the scan does not list it, a
 
 Run the scan right before showing it, not earlier: `focused` and the worker status change as the user moves around the sidebar.
 
-**After starting workers**, leave out every worker this run started (match by `root` and `name`): from the table, from the "Left out" line and from the `open_elsewhere` count. They were started a moment ago and are not candidates for anything. A cleanup the user asks for lists every worker.
+**After starting workers**, leave out every worker this run started (match its `worktree` to the `home` `start.py` printed): from the table, from the "Left out" line and from the `open_elsewhere` count. They were started a moment ago and are not candidates for anything. A cleanup the user asks for lists every worker.
 
 Under the heading **Cleanable workers**, in the user's language like the rest of the report, show one numbered table of the `cleanable` entries, in the scan's order (by status), with the status as the leftmost column and the number to pick by next to it:
 
@@ -112,7 +112,7 @@ Then let the user pick:
 
 ## 3. Clean up each picked worker
 
-Map the numbers or options to the entries of the table that was shown, by `root` and `name` (`start.py` refuses only a name a running agent has, so an old worker's name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `name`); for one that no longer is, report its blockers and leave it.
+Map the numbers or options to the entries of the table that was shown, by `root` and `worktree` (a name can be `null`, and `start.py` refuses only a name a running agent has, so an old worker's name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `worktree`); for one that no longer is, report its blockers and leave it.
 
 First find its session for the report (section 4), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a dispatch plan's `<plan>-rev` works in its `<plan>-impl`'s worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` instead. With several entries, take the one whose `agent` is the scan entry's `agent`; when the scan has none, list them with their `updated_at` in the report:
 

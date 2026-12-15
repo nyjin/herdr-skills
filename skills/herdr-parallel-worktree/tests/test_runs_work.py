@@ -14,6 +14,17 @@ class WorkStateTest(runs_fixture.RunsCase):
     def work(self, name="w", *args):
         return self.entry(name, *args)["work"]
 
+    def test_from_branch_is_never_the_branch_itself(self):
+        # a branch made from origin/<its own name> (`git branch x origin/x`) started from no other branch
+        self.git("update-ref", "refs/remotes/origin/x", "main")
+        self.git("branch", "x", "origin/x")
+        wt = os.path.join(self.tmp, "repo-x")
+        self.git("worktree", "add", "-q", wt, "x")
+        self.brief("x", wt, "x")
+        self.commit(wt, "f", "1\n")
+        w = self.work("x")
+        self.assertEqual((w["state"], w["text"]), ("not_merged", "not merged (1 commit)"))
+
     def test_work_no_commits(self):
         self.worker()
         e = self.entry()

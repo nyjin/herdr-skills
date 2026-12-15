@@ -335,6 +335,11 @@ def own_home(env, cwd_top):
     return os.path.realpath(env[HOME_VAR]) if env[HOME_VAR] else None
 
 
+def writer_seat(env, cwd):
+    """Where the writer's repository is read from: its HERDR_PW_HOME, else its session's directory."""
+    return env.get(HOME_VAR) or cwd
+
+
 def write_target(event, env, probe, main_of, name_of):
     """Rule B for a subagent's or worker's write, by the target's owner (owners.owner_of)."""
     who = actor(event, env)
@@ -343,15 +348,16 @@ def write_target(event, env, probe, main_of, name_of):
     cwd = event.get("cwd") or os.getcwd()
     if who == "main" or not target:
         return None
-    here = probe(cwd)
+    seat = writer_seat(env, cwd)
+    here = probe(seat)
     if not here:
         return None                              # the session's own directory is unknown: fail open
     home = own_home(env, os.path.realpath(here.top))
     path = os.path.normpath(os.path.join(cwd, os.path.expanduser(target)))
     rp = os.path.realpath(path)
     if home and owners.inside(rp, home) and not owners.nested_root(rp, home):
-        return None                              # home itself, not a worktree nested inside it: no git call
-    main = here.top if here.git_dir == here.common_dir else main_of(cwd)
+        return None                              # home itself, not a worktree nested inside it: no further git call
+    main = here.top if here.git_dir == here.common_dir else main_of(seat)
     main = os.path.realpath(main) if main else None
     own = owners.owner_of(path, probe, os.path.realpath(here.common_dir), main)
     if own is None or own[2] == home or (who == "sub" and own[0] == "main-checkout"):

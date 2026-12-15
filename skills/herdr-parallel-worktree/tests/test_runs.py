@@ -135,7 +135,10 @@ class RunsTest(runs_fixture.RunsCase):
         e = self.entry(AGENTS=agents)
         self.assertEqual((e["cleanable"], e["blockers"]), (False, ["writer is working in its worktree"]))
         [s] = self.show("w", AGENTS=agents)
-        self.assertEqual(s["agent"], "codex")                           # herdr's agent in the worktree
+        self.assertIsNone(s["agent"])                                   # another name's agent is not the worker's
+        agents = json.dumps([{"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "name": "w",
+                              "agent": "claude", "agent_status": "working", "cwd": wt}])
+        self.assertEqual(self.show("w", AGENTS=agents)[0]["agent"], "claude")   # its own, running
 
     def test_an_agent_elsewhere_is_never_the_workers(self):
         self.worker("u", worker_line=False, title=False, placement=None)   # a worker with no name
@@ -146,6 +149,33 @@ class RunsTest(runs_fixture.RunsCase):
                                  "agent": "codex", "agent_status": "idle", "cwd": "/elsewhere"}])  # its name, outside
         self.assertEqual({w["name"]: w["agent"] for w in self.scan(AGENTS=elsewhere)["workers"]},
                          {None: None, "w": None})
+
+    def test_show_exits_1_when_herdr_cannot_say_where_an_open_worker_is(self):
+        self.worker()
+        self.assertIn("herdr could not be queried", self.runs("show", "--root", self.repo, "--name", "w", ok=False,
+                                                              HERDR_DOWN="1"))
+        self.remove(os.path.join(self.tmp, "repo-w"))
+        self.assertEqual([s["state"] for s in self.show("w", HERDR_DOWN="1")], ["cleaned"])   # nothing to ask
+
+    def test_show_lists_an_open_worker_before_a_cleaned_one(self):
+        old = os.path.join(self.tmp, "old-w")
+        self.git("worktree", "add", "-q", "-b", "w-old", old, "main")
+        self.brief("w", old, "w-old", file="w-old.md", mtime=5000000000)   # the newer brief, cleaned
+        self.remove(old)
+        self.worker("w", placement=None, mtime=1)
+        self.git("reflog", "expire", "--expire=all", "refs/heads/w")    # its start is now its brief's: older
+        shown = self.show("w")
+        self.assertLess(shown[0]["created_at"], shown[1]["created_at"])
+        self.assertEqual([s["state"] for s in shown], ["open", "cleaned"])
+
+    def test_a_tab_worker_opened_as_a_workspace_is_still_judged_by_its_tab(self):
+        wt = self.worker("t1", placement="tab", tab="w0:t5")
+        self.open_ws[wt] = "w7"                                         # the user opened it from herdr's worktree view
+        agents = json.dumps([{"pane_id": "w0:p5", "tab_id": "w0:t5", "workspace_id": "w0", "name": "t1",
+                              "agent_status": "working", "cwd": wt}])
+        e = self.entry("t1", AGENTS=agents)
+        self.assertEqual((e["placement"], e["cleanable"], e["blockers"]),
+                         ("workspace", False, ["t1 is working in its worktree"]))
 
     def test_show_takes_the_workers_own_agent_before_the_newest_session(self):
         # a claude worker whose worktree also holds a newer codex session (a plugin's `codex exec`)

@@ -743,6 +743,13 @@ class HomeVariableTest(unittest.TestCase):
         self.assertIsNone(route.decide(e, self.env("p-impl", "/w/a"), fake_probe, main_of=lambda p: "/r",
                                        name_of=name_of))
 
+    def test_the_writers_repository_is_its_homes_not_its_cwds(self):
+        # a worker whose shell moved into another repository: that repository is not checked
+        e = event("Write", cwd="/o", file_path="/o/x.py")
+        self.assertIsNone(decide_fake(e, self.env("p-impl", "/w/a")))
+        self.assertEqual(reason(decide_fake(dict(e, tool_input={"file_path": "/r/x.py"}), self.env("p-impl", "/w/a"))),
+                         not_yours_worker(("main-checkout", None, "/r"), "/r"))
+
     def test_paths_outside_git_pass_for_every_home(self):
         # result_path, an --outside path, the briefs folder, a scratch file
         for path in ("/x/data/results/p-rev.md", "/x/briefs/plan/verdict.md", "/x/scratch/n.txt"):

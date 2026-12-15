@@ -6,7 +6,8 @@ Usage:
   runs.py scan (--root ROOT | --all) [--fetch]
                                           {workers, open_elsewhere, untracked_worktrees}: each worker worktree with
                                           its work state, ignored files and what blocks cleanup, by status
-  runs.py show --root ROOT [--name N]     the workers of ROOT's repository, open and cleaned, newest first
+  runs.py show --root ROOT [--name N]     the workers of ROOT's repository: open ones first, newest first; exits 1
+                                          when herdr cannot say where an open one is
 
 A worker is a linked worktree that a brief directly in DATA_DIR/briefs names by its `- Worktree:` line, while the
 branch on that line is checked out there; once its directory is gone and the branch is still in ROOT, it is cleaned.
@@ -93,10 +94,10 @@ def creation(root, branch):
     return sha, subject[len(CREATED):], when
 
 
-def local_branch(root, point):
-    """The local branch a start point names (`origin/X` as X), or None for HEAD or a commit."""
+def local_branch(root, point, branch):
+    """The local branch other than `branch` a start point names (`origin/X` as X), or None for HEAD or a commit."""
     names = [point] + ([point[len("origin/"):]] if point.startswith("origin/") else [])
-    return next((n for n in names if n != "HEAD" and resolves(root, f"refs/heads/{n}")), None)
+    return next((n for n in names if n not in ("HEAD", branch) and resolves(root, f"refs/heads/{n}")), None)
 
 
 def default_branch(root):
@@ -109,7 +110,7 @@ def source(root, branch):
     """{base, from_branch, created_at} from the branch's reflog; without its creation entry, from the default branch
     (a base equal to the branch's tip says nothing, so it is None)."""
     made = creation(root, branch)
-    fb = (made and local_branch(root, made[1])) or default_branch(root)
+    fb = (made and local_branch(root, made[1], branch)) or default_branch(root)
     if made:
         return {"base": made[0], "from_branch": fb, "created_at": made[2]}
     rc, base = git(root, "merge-base", fb, branch) if fb else (1, "")
@@ -151,13 +152,14 @@ def cleaned(root, brief):
         and resolves(root, f"refs/heads/{brief['branch']}")
 
 
-def cleaned_workers(root, briefs):
-    """Entries for the workers whose worktree is gone and whose branch is kept."""
+def cleaned_workers(root, briefs, name=None):
+    """Entries for the workers whose worktree is gone and whose branch is kept (only those `name` names, if given)."""
     groups = {}
     for b in briefs:
         if cleaned(root, b):
             groups.setdefault((b["worktree"], b["branch"]), []).append(b)
-    return [entry(root, {"path": wt, "branch": branch}, named, "cleaned") for (wt, branch), named in groups.items()]
+    return [entry(root, {"path": wt, "branch": branch}, named, "cleaned") for (wt, branch), named in groups.items()
+            if name is None or any(b["name"] == name for b in named)]
 
 
 def plural(n, word):
@@ -448,10 +450,11 @@ def herdr_blockers(facts):
     return blockers
 
 
-def judged_ids(facts):
-    """The tab or pane ids whose agents the worker's own checks already judged."""
+def judged_ids(w, facts):
+    """The tab or pane ids whose agents the worker's own checks already judged: its pane when it is in the workspace
+    judged (a tab worker whose worktree the user opened as a workspace is not), or its tabs."""
     if facts["placement"] == "workspace":
-        return {facts["pane"]} if facts["pane"] else set()
+        return {t["pane"] for t in place_of(w)[3] if t["label"] == w["name"] and t["workspace"] == facts["workspace"]}
     return {c["tab"] for c in facts["companions"]} | ({facts["tab"]} if facts["tab"] else set())
 
 
@@ -464,7 +467,7 @@ def herdr_view(w, facts):
     agents, err = all_agents()
     if err:
         return blockers + [f"herdr could not be queried ({err})"], err
-    return blockers + agents_in(w["worktree"], judged_ids(facts), agents), None
+    return blockers + agents_in(w["worktree"], judged_ids(w, facts), agents), None
 
 
 def git_blockers(wt):
@@ -547,10 +550,19 @@ def cmd_scan(a):
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
 
+def own_agent(w):
+    """herdr's agent in the worktree under the worker's own name (not a tab beside it), or None."""
+    there = herdr_agent(w) or {}
+    return there if w["name"] and there.get("name") == w["name"] else None
+
+
 def show_entry(w, settings):
-    """The show view of a worker: its place, and the agent with its model and effort when known."""
-    ws, pane, placement, _, _ = place_of(w) if w["state"] == "open" else (None, None, None, None, None)
-    running = herdr_agent(w) if w["state"] == "open" else None
+    """The show view of a worker: its place, and the agent with its model and effort when known; exits 1 when herdr
+    cannot be asked (a closed tab and a failed query must not look alike)."""
+    ws, pane, placement, _, err = place_of(w) if w["state"] == "open" else (None, None, None, None, None)
+    if err:
+        die(f"herdr could not be queried ({err}): where {w['name'] or w['worktree']} is stays unknown")
+    running = own_agent(w) if w["state"] == "open" else None
     agent = (running or {}).get("agent") or recorded_kind(w)
     model = effort = None
     if settings and not running:
@@ -561,9 +573,10 @@ def show_entry(w, settings):
 def cmd_show(a):
     root = norm_root(a.root)
     briefs = owners.worktree_briefs()
-    found = open_workers(root, briefs)[0] + cleaned_workers(root, briefs)
+    found = open_workers(root, briefs)[0] + cleaned_workers(root, briefs, a.name)
     found = [w for w in found if a.name is None or a.name in w["names"]]
     found.sort(key=lambda w: w["created_at"], reverse=True)
+    found.sort(key=lambda w: w["state"] != "open")   # open first, then newest
     print(json.dumps([show_entry(w, a.name is not None) for w in found], ensure_ascii=False, indent=2))
 
 

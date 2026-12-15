@@ -298,11 +298,21 @@ def resolve_source(a):
     return base, (branch if base == tip else base)
 
 
+def in_a_worktree(entry):
+    """Whether the recorded tab works in a worker's worktree: a --dir worker does not, nor a tab beside one, whose
+    home no counted brief names."""
+    if entry.get("mode") != "tab-of":
+        return entry.get("mode") != "dir"
+    home = os.path.realpath(entry.get("home") or "/")
+    briefs = [b for b in owners.worktree_briefs() if b["name"] != entry.get("name")]
+    return bool(owners.naming(briefs, home, owners.current_branch(home)))
+
+
 def place_beside(a):
     """The place of the recorded tab a new tab joins (--tab-of) or replaces (--replace)."""
     entry = recorded_tab(a.tab_of or a.name)
     a.old_tab = entry if a.replace else None
-    if entry.get("mode") == "dir":   # no worktree: its brief must not name the directory as one
+    if not in_a_worktree(entry):   # its brief must not name the directory as a worktree
         a.dir = entry["home"]
     else:
         a.branch = home_branch(entry["home"])
@@ -362,24 +372,23 @@ def prepare_home(a, s):
         trust_home(s)
 
 
-def own_worktree(s):
+def own_worktree(a, s):
     """HERDR_PW_HOME for the worker's tab: its worktree, "" for a tab in another worker's worktree, None (not set)
     for a worker without a worktree or a tab beside one."""
-    target = s.placed.get("mode") or s.mode
-    if target == "dir" or s.mode == "dir":
+    if a.dir:
         return None
-    return "" if s.mode == "tab-of" or target == "tab-of" else s.home
+    return "" if "tab-of" in (s.mode, s.placed.get("mode")) else s.home
 
 
-def home_args(s):
-    home = own_worktree(s)
+def home_args(a, s):
+    home = own_worktree(a, s)
     return [] if home is None else ["--home", home]
 
 
 def open_tab(a, s, reuse_root):
     placed, home = s.placed, s.home
     args = [sys.executable, script("worker-pane.py"), "--workspace", placed["workspace"], "--worktree", home,
-            "--name", a.name, "--since", str(placed["since"])] + home_args(s)
+            "--name", a.name, "--since", str(placed["since"])] + home_args(a, s)
     if reuse_root and placed.get("root_tab") and placed.get("root_pane"):
         args += ["--root-tab", placed["root_tab"], "--root-pane", placed["root_pane"]]
     if os.environ.get("HERDR_PW_QUIET_MS"):
