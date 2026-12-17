@@ -344,13 +344,16 @@ class SkillTextTest(unittest.TestCase):
 
     def test_deliver_sends_a_separate_task_to_a_fresh_session(self):
         # user decision: more of a worker's task continues its session; a separate task starts a fresh one under the
-        # same name with start.py --replace, never while the worker is working or blocked; unsure means continue
+        # same name with start.py --replace, only while its tab is there and never while the worker is working,
+        # blocked or running its own background task; unsure means continue
         choice = section(read(DELIVER), "Same session or a fresh one")
         self.assertIn("**Continuation**", choice)
         self.assertIn("**Separate task**", choice)
         self.assertIn("When unsure, continue in the same session.", choice)
         self.assertRegex(choice, r'start\.py" --replace --name <name> ')
-        self.assertIn("Never replace it while it is `working` or `blocked`", choice)
+        self.assertIn("never while it is `working` or `blocked`, nor while its `agents.json` entry has "
+                      "`background: true`", choice)
+        self.assertIn("Replace it only when the entry is `state: open` with `pane` set", choice)
         self.assertLess(read(DELIVER).index("## Same session or a fresh one"), read(DELIVER).index("## 1. "))
         self.assertIn("a separate task into a fresh one (`start.py --replace`)", read(SKILL_MD))
 

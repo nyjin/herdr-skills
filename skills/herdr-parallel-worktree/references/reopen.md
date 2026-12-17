@@ -94,7 +94,7 @@ herdr agent start <name> --kind <agent> --pane "$P" --timeout 20000 -- "${ARGV[@
 
 Handle the result as `start.py` does: `idle`, `done` or `working` is running. `timeout` means the turn is still going: read `herdr pane get "$P" | jq -r .result.pane.agent_status`, and for `working`, `idle`, `done`, `blocked` or `unknown` name it with `herdr agent rename "$P" <name>`. `agent_pane_busy`: wait a second and run the same `agent start` again, up to three times. `blocked` or `agent_not_ready`: a dialog is open; never answer it with your own choice (SKILL.md step 3, exit 2). herdr may also report a dialog as `idle` (a folder trust question): read `herdr pane read "$P" --source visible --lines 40` before sending it anything, and handle a question on it the same way. An agy worker in a recreated worktree always shows agy's folder trust question: cleanup took the worktree out of agy's trusted workspaces, and a reopen does not add it back.
 
-If there is a follow-up instruction ("reopen proj-101 and fix the failing test", or a handoff for this worker), reopen it without the instruction first, then send it with `references/deliver.md` steps 2, 4 and 5; a reopened worker follows it with its earlier conversation intact.
+If there is a follow-up instruction ("reopen proj-101 and fix the failing test", or a handoff for this worker), reopen it without the instruction first, then deliver it as `references/deliver.md` says: a continuation with its steps 2, 4 and 5, which a reopened worker follows with its earlier conversation intact, a separate task with `start.py --replace`.
 
 ## 4. Verify and report
 

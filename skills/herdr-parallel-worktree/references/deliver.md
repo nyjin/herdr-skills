@@ -7,22 +7,29 @@ Deliver without asking first, like starting a worker (SKILL.md step 0): the hand
 ## Same session or a fresh one
 
 - **Continuation**: more of the task the worker has, review fixes, an answer to its `## Question`, a handoff block for its work, or a follow-up a dispatch sends (`references/dispatch.md`, whose table says which those are). Steps 1 to 5 below send it into the same session.
-- **Separate task**: it has its own brief and does not need the earlier conversation, or the user or the request says it is new or unrelated. A running conversation carries every earlier task and biases the new one, so it starts in a fresh session in the same worktree, under the same name.
+- **Separate task**: it stands on its own and does not build on the worker's current task or its conversation, or the user or the request says it is new or unrelated. A running conversation carries every earlier task and biases the new one, so it starts in a fresh session in the same worktree, under the same name.
 
 When unsure, continue in the same session.
 
-For a separate task, check the worker's state with `herdr agent get <name>` (`.result.agent.agent_status`). Never replace it while it is `working` or `blocked`: wait for its report first (SKILL.md step 4), and for `blocked` tell the user what it is waiting for, as in step 4 below. Once it is `idle` or `done`, or its agent has exited, write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
+For a separate task, find the worker with step 1. Replace it only when the entry is `state: open` with `pane` set (its tab is there); otherwise bring it back with step 3 first. Then check, and wait or ask before replacing:
+
+- `herdr agent get <name>` (`.result.agent.agent_status`): never while it is `working` or `blocked`, nor while its `agents.json` entry has `background: true` (its own background task runs: replacing it would kill the task). Wait for its report (SKILL.md step 4); for `blocked`, tell the user what it is waiting for, as in step 4 below. `idle` or `done` after its last report, or an exited agent, can be replaced.
+- `herdr pane get <pane>` shows `focused: true`: the user is looking at its tab, and the replace closes it. Ask the user first.
+- `git -C <worktree> status --porcelain` lists changes: the fresh session finds them without their story. Name them in the new brief, or ask the user whether they go first.
+
+Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
 
 ```bash
 python3 "<skill directory>/scripts/start.py" --replace --name <name> --summary '<one line: the new task>' --brief "<brief>"
 ```
 
-Pass `--agent`, `--model`, `--effort`, `--role` and `--outside` as for a new worker (SKILL.md step 3). Leaving `--agent` out starts the config's `defaultAgent`, not the agent the worker ran before: to keep that agent, pass it (`runs.py show` gives it as `agent`). `start.py` finalizes the brief; handle its exit codes as SKILL.md step 3 says, then continue with SKILL.md steps 4 and 5. It opens a new tab in the worker's recorded workspace and worktree, closes the old tab once the new one is open, and starts the agent on the brief; the branch, the worktree and the name stay, and the old transcript stays on disk. Tell the user that `<name>` started a fresh session for the new task and that its earlier conversation stays on disk.
+Pass `--agent`, `--model`, `--effort`, `--role` and `--outside` as for a new worker (SKILL.md step 3). Left out, the agent, model and effort are the config's defaults, not what the worker ran before: to keep them, pass the `agent`, `model` and `effort` of its `agents.json` entry. `start.py` finalizes the brief; handle its exit codes as SKILL.md step 3 says, then continue with SKILL.md steps 4 and 5. It opens a new tab in the worker's recorded workspace and worktree, closes the old tab once the new one is open, and starts the agent on the brief; the branch, the worktree and the name stay. Tell the user that `<name>` started a fresh session for the new task, and that the earlier conversation stays on disk (a later reopen brings back the newest session, the fresh one).
 
 Known limits:
 
 - `--replace` needs the worker's entry in `DATA_DIR/agents.json` (a worker without one exits 1 with `no tab named <name> is recorded`). Then send the task into its running session with steps 1 to 5, and say so to the user.
-- It places the tab in the recorded workspace and recreates nothing: when the worker's tab was closed or its worktree cleaned (step 3's last two rows), bring it back with step 3 first, then replace it.
+- The old tab closes before the agent starts in the new one: an exit 1 that leaves a tab in place may leave the worker with no running agent. Tell the user and check with `herdr agent get <name>` before anything else.
+- No `post-start` steps run (SKILL.md, Configuration): a repository's `post-start` prompts do not reach the fresh session. Put what they would say in the brief when the task needs it.
 - Replacing a claude or codex worker with agy shows agy's folder-trust dialog (exit 2; the user answers it, SKILL.md step 3): only `--root` adds a worktree to agy's trusted workspaces.
 
 ## 1. Find the worker
