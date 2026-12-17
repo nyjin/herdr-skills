@@ -29,7 +29,7 @@ worktrees and their agy trust entries, and deletes the data folder and the repos
 (the next run makes the repository again). An agy trust entry an interrupted run left for the repository's agy
 worktree is taken out before the run. Exits 1 on any FAIL.
 
-Usage (repo root): python3 skills/herdr-parallel-worktree/tests/live_agents.py [--agent claude|codex|agy]... [--keep]
+Usage (repo root): python3 tests/herdr-parallel-worktree/live_agents.py [--agent claude|codex|agy]... [--keep]
 """
 import argparse
 import json
@@ -39,9 +39,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL_DIR = os.path.dirname(HERE)
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 sys.path.insert(0, SCRIPTS)
 import agy_trust  # noqa: E402

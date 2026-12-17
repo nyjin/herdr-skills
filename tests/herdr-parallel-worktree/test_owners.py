@@ -1,5 +1,5 @@
 """Unit tests for scripts/hooks/owners.py. Run from the repo root:
-python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json
 import os
@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HOOKS = os.path.join(os.path.dirname(HERE), "scripts", "hooks")
+HOOKS = os.path.join(SKILL_DIR, "scripts", "hooks")
 sys.path.insert(0, HOOKS)
 import owners  # noqa: E402
 

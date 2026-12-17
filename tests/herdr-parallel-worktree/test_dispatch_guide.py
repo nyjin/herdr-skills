@@ -1,7 +1,7 @@
 """The guide the dispatch hooks point to (references/dispatch.md): it exists where route.GUIDE says, names the
 contract (tab names, shared folder, finalize-brief options, pull-based waiting), shows only
 one tab-to-tab send (fix -> re-review), and every finalize-brief option it uses exists.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import importlib.util
 import os
@@ -9,9 +9,9 @@ import re
 import subprocess
 import sys
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL_DIR = os.path.dirname(HERE)
 GUIDE = os.path.join(SKILL_DIR, "references", "dispatch.md")
 FINALIZE = os.path.join(SKILL_DIR, "scripts", "finalize-brief.py")
 ROUTE_PATH = os.path.join(SKILL_DIR, "scripts", "hooks", "route.py")

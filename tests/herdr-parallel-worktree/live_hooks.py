@@ -10,7 +10,7 @@ directory whose config turns hooks off, and only the hooks under test are pointe
 Prints PASS / FAIL / INCONCLUSIVE per check; exits 1 on any FAIL.
 INCONCLUSIVE means the model never attempted the action under test: rerun once before treating it as a FAIL.
 
-Usage (repo root): python3 skills/herdr-parallel-worktree/tests/live_hooks.py [--model sonnet] [--keep]
+Usage (repo root): python3 tests/herdr-parallel-worktree/live_hooks.py [--model sonnet] [--keep]
 """
 import argparse
 import glob
@@ -21,9 +21,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL_DIR = os.path.dirname(HERE)
 
 
 def load(name):

@@ -1,5 +1,5 @@
 """Tests for scripts/config.py: the three layers (built-in, user, repository) and how they merge, one test per rule.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json
 import os
@@ -8,9 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL_DIR = os.path.dirname(HERE)
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 sys.path.insert(0, SCRIPTS)
 import config  # noqa: E402

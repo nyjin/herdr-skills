@@ -1,14 +1,15 @@
 """Tests for scripts/finalize-brief.py, run as a subprocess. Run from the repo root:
-python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(os.path.dirname(HERE), "scripts", "finalize-brief.py")
+SCRIPT = os.path.join(SKILL_DIR, "scripts", "finalize-brief.py")
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")
 EXACT = "The heading is a line that reads exactly `## Result` or `## Question`. "
@@ -64,7 +65,7 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(self.read(), "# [t] x\n\n" + ENV_BLOCK + "\n## Goal\ndone\n\n" + TAIL + "\n")
 
     def test_worker_line_beside_the_worktree_is_what_the_skill_reads_back(self):
-        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "scripts", "hooks"))
+        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
         import owners
         self.write("brief.md", BRIEF)
         r = self.run_script("--worktree", "/w/a", "--branch", "b", "--name", "t-impl")
@@ -91,7 +92,7 @@ class FinalizeTest(unittest.TestCase):
         self.assertTrue(NO_BRANCH_TAIL.endswith("Do not push or open a pull request."))
 
     def test_agy_role_section(self):
-        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "scripts", "hooks"))
+        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
         import route
         self.write("brief.md", "# [g-1] x\n\n## Goal\ndone\n")
         for _ in range(2):

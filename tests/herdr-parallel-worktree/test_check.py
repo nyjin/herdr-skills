@@ -1,12 +1,12 @@
 """scripts/check.sh gives the same answer inside a herdr worker tab as outside it: the hook checks build their own
 callers, so the worker variable the tab's shell carries must not leak into them.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import os
 import subprocess
 import unittest
+from skill_paths import REPO
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 
 class CheckScriptTest(unittest.TestCase):

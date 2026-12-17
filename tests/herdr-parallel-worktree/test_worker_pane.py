@@ -1,5 +1,5 @@
 """Tests for scripts/worker-pane.py, with a scripted fake `herdr` on PATH.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json
 import os
@@ -8,9 +8,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(os.path.dirname(HERE), "scripts", "worker-pane.py")
+SCRIPT = os.path.join(SKILL_DIR, "scripts", "worker-pane.py")
 
 # Answers come from $FAKE/plan.json: {"logs": [[...], [...]], "ready": [false, true]}. Each `plugin log list`
 # pops the next logs snapshot (the last one repeats), each `pane process-info` the next readiness ("ready_by"

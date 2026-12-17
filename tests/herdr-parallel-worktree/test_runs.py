@@ -1,6 +1,6 @@
 """Tests for scripts/runs.py, the workers derived from the briefs, git and herdr, with a temporary DATA_DIR,
 throwaway git repositories and a fake `herdr` on PATH. Nothing here touches the real data folder or a real worktree.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json
 import os
@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -249,7 +250,7 @@ class RunsTest(runs_fixture.RunsCase):
 
     @staticmethod
     def cleanup_text():
-        with open(os.path.join(os.path.dirname(HERE), "references", "cleanup.md")) as f:
+        with open(os.path.join(SKILL_DIR, "references", "cleanup.md")) as f:
             return f.read()
 
     @staticmethod

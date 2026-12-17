@@ -8,9 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL_DIR = os.path.dirname(HERE)
 
 spec = importlib.util.spec_from_file_location("manage", os.path.join(SKILL_DIR, "scripts", "hooks", "manage.py"))
 manage = importlib.util.module_from_spec(spec)

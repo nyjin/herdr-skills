@@ -1,5 +1,5 @@
 """Tests for scripts/send.py against tests/fake_herdr.py, with a temporary DATA_DIR. Nothing reaches a real herdr.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json
 import os
@@ -9,9 +9,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL_DIR = os.path.dirname(HERE)
 SEND = os.path.join(SKILL_DIR, "scripts", "send.py")
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))

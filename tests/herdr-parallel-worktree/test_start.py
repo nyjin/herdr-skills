@@ -1,6 +1,6 @@
 """Tests for scripts/start.py against tests/fake_herdr.py, with a throwaway git repository and a temporary DATA_DIR
 and agy settings file. No agent runs and nothing touches the user's herdr, registry or agy settings.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json
 import os
@@ -9,9 +9,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
+SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 START = os.path.join(SCRIPTS, "start.py")
 RUNS = os.path.join(SCRIPTS, "runs.py")
 sys.path.insert(0, HERE)
@@ -518,7 +519,7 @@ class StartTest(unittest.TestCase):
         sys.path.insert(0, os.path.join(SCRIPTS, "hooks"))
         import report
         import start
-        with open(os.path.join(os.path.dirname(HERE), "SKILL.md")) as f:
+        with open(os.path.join(SKILL_DIR, "SKILL.md")) as f:
             text = f.read()
         step3 = text[text.index("## 3. Start the worker"):text.index("## 4. Wait and watch")]
         read = set(re.findall(r"`([a-z_]+)`", "\n".join(l for l in step3.splitlines() if l.startswith("- **Exit"))))

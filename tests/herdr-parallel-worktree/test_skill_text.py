@@ -6,7 +6,7 @@ write a brief's Environment and On completion sections, every `runs.py`, `start.
 every `work.state` that `runs.py scan` can report and runs pre-cleanup before removing, an agent started by hand
 takes its arguments from `agents.py argv`, and SKILL.md and cleanup.md name the repository by its main checkout while
 a new worker starts from the checkout the session works in.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import glob
 import json
@@ -14,8 +14,8 @@ import os
 import re
 import sys
 import unittest
+from skill_paths import REPO, SKILL_DIR
 
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILL_MD = os.path.join(SKILL_DIR, "SKILL.md")
 SCHEMA = os.path.join(SKILL_DIR, "references", "config.schema.json")
 BRIEF_FILLING = os.path.join(SKILL_DIR, "references", "brief-filling.md")
@@ -33,7 +33,6 @@ MANAGE_PY = os.path.join(SKILL_DIR, "scripts", "hooks", "manage.py")
 DISPATCH = os.path.join(REFS, "dispatch.md")
 CLEANUP = os.path.join(REFS, "cleanup.md")
 HOOKS_MD = os.path.join(REFS, "hooks.md")
-REPO = os.path.dirname(os.path.dirname(SKILL_DIR))
 sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
 import manage  # noqa: E402
 OPTION = re.compile(r"(?<![\w-])--[a-z][a-z-]*")

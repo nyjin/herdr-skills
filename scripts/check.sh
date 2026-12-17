@@ -165,19 +165,24 @@ check_release() {
   python3 -m unittest discover -s scripts/tests || { echo "::error::scripts/release.sh tests failed"; return 1; }
 }
 
-# Unit tests (tests/test_*.py) of every skill and herdr plugin, each run from its own directory. The live_*.py and
-# hook_cost.py scripts start claude and are run by hand; live_agents.py starts real claude, codex and agy workers
-# in the real herdr.
-# Python units run unittest on their tests/*.py; Rust units (a Cargo.toml) run cargo test. A glob that matches
-# nothing (no herdr-plugins/ folder) stays literal and fails both tests, so it is skipped.
+# Unit tests (test_*.py) of every skill and herdr plugin. A skill's tests live in tests/<skill name>/ at the
+# repository root, so an installed skill carries none; a herdr plugin's stay in herdr-plugins/<name>/tests/. Each
+# folder runs from its unit's directory. The live_*.py and hook_cost.py scripts start claude and are run by hand;
+# live_agents.py starts real claude, codex and agy workers in the real herdr.
+# Python units run unittest on their test folder's *.py; Rust units (a Cargo.toml) run cargo test. A glob that
+# matches nothing (no herdr-plugins/ folder) stays literal and fails both tests, so it is skipped.
 check_unit() {
-  local unit fail=0
+  local unit tests fail=0
   for unit in skills/*/ herdr-plugins/*/; do
     if [ -f "${unit}Cargo.toml" ]; then
       (cd "$unit" && cargo test --quiet) || { echo "::error::${unit} cargo tests failed"; fail=1; }
     fi
-    compgen -G "${unit}tests/*.py" >/dev/null || continue
-    (cd "$unit" && python3 -m unittest discover -s tests) || { echo "::error::${unit} unit tests failed"; fail=1; }
+    case "$unit" in
+      skills/*) tests="$PWD/tests/$(basename "$unit")" ;;
+      *) tests="$PWD/${unit}tests" ;;
+    esac
+    compgen -G "${tests}/*.py" >/dev/null || continue
+    (cd "$unit" && python3 -m unittest discover -s "$tests") || { echo "::error::${unit} unit tests failed"; fail=1; }
   done
   return "$fail"
 }

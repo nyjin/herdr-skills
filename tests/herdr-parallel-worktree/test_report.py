@@ -1,6 +1,6 @@
 """Tests for scripts/hooks/report.py, run as the agents run it (stdin, `python3 -S`), from the recorded hook inputs in
 tests/fixtures/hook-inputs/ and a temporary DATA_DIR. Run from the repo root:
-python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import glob
 import json
@@ -11,9 +11,10 @@ import sys
 import tempfile
 import time
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
+SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 REPORT = os.path.join(SCRIPTS, "hooks", "report.py")
 FIXTURES = os.path.join(HERE, "fixtures", "hook-inputs")
 sys.path.insert(0, SCRIPTS)

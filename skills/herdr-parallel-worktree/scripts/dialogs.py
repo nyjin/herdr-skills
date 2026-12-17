@@ -1,5 +1,6 @@
-"""The dialogs an agent opens on its screen, which herdr may report as `idle` (tests/fixtures/screens/), so
-start.py and send.py read the screen themselves: typing into a dialog answers it.
+"""The dialogs an agent opens on its screen, which herdr may report as `idle`
+(tests/herdr-parallel-worktree/fixtures/screens/), so start.py and send.py read the screen themselves: typing into a
+dialog answers it.
 
 A dialog is a block of at least two option lines near the bottom (a choice such as Yes, No, Trust, Allow or a
 numbered one; one marked selected with ❯, › or >; wrapped lines indented past the option's text), at most a few

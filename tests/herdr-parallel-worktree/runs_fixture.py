@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
+SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 RUNS_PY = os.path.join(SCRIPTS, "runs.py")
 sys.path.insert(0, HERE)
 import brief_files  # noqa: E402

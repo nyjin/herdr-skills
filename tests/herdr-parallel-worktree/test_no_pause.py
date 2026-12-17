@@ -2,17 +2,17 @@
 they start (the user's decision). Wording that asks for confirmation ("get the user's confirmation once", a step-0
 confirmation question) makes the main session stop with "shall I start the workers?". These checks pin the skill
 text so the pause does not creep back in.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import os
 import re
 import sys
 import unittest
+from skill_paths import SKILL_DIR
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_skill_text import SKILL_MD, read, section  # noqa: E402
 
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAUSE = re.compile(r"confirmation question|step-0 confirmation|confirms once|confirming with the user|"
                    r"get the user's confirmation|before asking for confirmation|AskUserQuestion")
 

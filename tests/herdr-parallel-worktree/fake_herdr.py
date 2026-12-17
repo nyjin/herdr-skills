@@ -17,7 +17,7 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_PANE_STATUS  the agent_status `pane get` reports (default working)
   FAKE_HERDR_AGENT_STATUS the agent_status `agent get` reports (default idle)
   FAKE_HERDR_PROMPT    set to a herdr error code (agent_blocked, ...) for `agent prompt` to answer with
-  FAKE_HERDR_SCREEN    a file whose text `pane read` prints (a dialog screen from tests/fixtures/screens/)
+  FAKE_HERDR_SCREEN    a file whose text `pane read` prints (a dialog screen from fixtures/screens/)
   FAKE_HERDR_RENAME    set to a herdr error code for `agent rename` to answer with
   FAKE_HERDR_AGENT_START_SLEEP  seconds `agent start` sleeps before it answers
   FAKE_HERDR_FOCUSED   set to 1 for `pane get` to report the pane as focused (the user is viewing it)
@@ -39,6 +39,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from skill_paths import SKILL_DIR  # noqa: E402
 from fake_herdr_state import agent_get_error, answer_tabs, made_worktrees, remember_tab  # noqa: E402
 
 
@@ -62,7 +63,7 @@ def calls(fake_dir):
 
 def report_hook(agent, name, arg, event):
     """Run the skill's report.py hook as the worker's agent would."""
-    report = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "hooks", "report.py")
+    report = os.path.join(SKILL_DIR, "scripts", "hooks", "report.py")
     subprocess.run([sys.executable, "-S", report, "--agent", agent, arg], input=json.dumps(event), text=True,
                    env=dict(os.environ, HERDR_PW_WORKER=name))
 

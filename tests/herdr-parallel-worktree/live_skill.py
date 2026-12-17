@@ -14,7 +14,7 @@ worker, and worktrees in the throwaway repository. Prints PASS / FAIL / INCONCLU
 scenario (INCONCLUSIVE: the run hit --max-turns with no final reply); exits 1 on any FAIL. Model behaviour
 varies: rerun a FAIL or INCONCLUSIVE once before acting on it.
 
-Usage (repo root): python3 skills/herdr-parallel-worktree/tests/live_skill.py [--model sonnet]
+Usage (repo root): python3 tests/herdr-parallel-worktree/live_skill.py [--model sonnet]
 """
 import argparse
 import importlib.util
@@ -25,10 +25,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from skill_paths import SKILL_DIR
 
 SKILL = "herdr-parallel-worktree"
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(SKILL_DIR, "tests"))
 import fake_herdr  # noqa: E402
 _spec = importlib.util.spec_from_file_location("route", os.path.join(SKILL_DIR, "scripts", "hooks", "route.py"))
 route = importlib.util.module_from_spec(_spec)
