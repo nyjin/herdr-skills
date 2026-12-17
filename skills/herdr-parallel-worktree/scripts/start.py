@@ -406,7 +406,7 @@ def close_replaced(a, pane):
 
 
 def show_brief(pane, brief):
-    herdr("pane", "run", pane, f"cat {shlex.quote(brief)}")
+    herdr("pane", "run", pane, f"command cat {shlex.quote(brief)}")   # an alias such as cat=bat must not change it
     _, err = herdr("pane", "wait-output", pane, "--match", LAST_LINE, "--source", "recent-unwrapped",
                    "--timeout", "15000")
     if err:

@@ -4,6 +4,7 @@ Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-wor
 """
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -113,6 +114,12 @@ class StartTest(unittest.TestCase):
         with open(brief) as f:
             self.assertIn(f"- Worktree: `{wt}` (branch `b-a`)\n- Worker: `a`\n", f.read())
         self.assertIn(f"HERDR_PW_HOME={wt}", self.calls("tab", "create")[0])
+
+    def test_the_brief_shows_with_command_cat(self):
+        # typed into the worker's interactive shell, where an alias such as cat=bat would change what shows
+        out, brief = self.start("a")
+        self.assertEqual(self.calls("pane", "run"),
+                         [["pane", "run", out["pane"], f"command cat {shlex.quote(brief)}"]])
 
     def test_pre_start_runs_in_the_new_worktree_before_the_agent(self):
         self.config({"events": {"pre-start": [{"name": "deps", "run": "grep -q '\"agent\", \"start\"' ../../../fake/calls.jsonl "
