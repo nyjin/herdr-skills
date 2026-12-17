@@ -1,5 +1,5 @@
 """Tests for scripts/sessions.py with a temporary home holding the three agents' session stores and
-tests/fake_herdr.py as herdr. Nothing here reads the real stores or asks the real herdr.
+fake_herdr.py as herdr. Nothing here reads the real stores or asks the real herdr.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json

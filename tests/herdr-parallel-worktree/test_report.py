@@ -1,5 +1,5 @@
 """Tests for scripts/hooks/report.py, run as the agents run it (stdin, `python3 -S`), from the recorded hook inputs in
-tests/fixtures/hook-inputs/ and a temporary DATA_DIR. Run from the repo root:
+fixtures/hook-inputs/ and a temporary DATA_DIR. Run from the repo root:
 python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import glob

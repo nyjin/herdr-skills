@@ -170,9 +170,14 @@ check_release() {
 # folder runs from its unit's directory. The live_*.py and hook_cost.py scripts start claude and are run by hand;
 # live_agents.py starts real claude, codex and agy workers in the real herdr.
 # Python units run unittest on their test folder's *.py; Rust units (a Cargo.toml) run cargo test. A glob that
-# matches nothing (no herdr-plugins/ folder) stays literal and fails both tests, so it is skipped.
+# matches nothing (no herdr-plugins/ folder) stays literal and fails both tests, so it is skipped. A tests/<name>/
+# with no skills/<name>/ (a renamed skill) would never run, so it fails.
 check_unit() {
   local unit tests fail=0
+  for tests in tests/*/; do
+    [ -d "$tests" ] && [ ! -d "skills/$(basename "$tests")" ] \
+      && { echo "::error::${tests} names no skill in skills/"; fail=1; }
+  done
   for unit in skills/*/ herdr-plugins/*/; do
     if [ -f "${unit}Cargo.toml" ]; then
       (cd "$unit" && cargo test --quiet) || { echo "::error::${unit} cargo tests failed"; fail=1; }

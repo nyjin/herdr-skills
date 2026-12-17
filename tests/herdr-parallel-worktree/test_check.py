@@ -8,7 +8,6 @@ import unittest
 from skill_paths import REPO
 
 
-
 class CheckScriptTest(unittest.TestCase):
     def test_hooks_check_passes_inside_a_worker(self):
         env = dict(os.environ, HERDR_PW_WORKER="probe", HERDR_WORKSPACE_ID="w1")

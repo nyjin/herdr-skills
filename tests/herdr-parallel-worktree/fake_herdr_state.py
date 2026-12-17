@@ -1,4 +1,4 @@
-"""The answers tests/fake_herdr.py takes from its state.json: the tabs `tab create` made, the names `agent start`
+"""The answers fake_herdr.py takes from its state.json: the tabs `tab create` made, the names `agent start`
 started and the worktrees `worktree create` made."""
 import os
 

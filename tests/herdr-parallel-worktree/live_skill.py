@@ -8,7 +8,7 @@ are left out (--setting-sources project,local): otherwise the installed copy, wh
 reaches a real herdr; the check looks at what the model tried, not at what ran. S2 is the exception: it checks what
 really stops a worker, start.py's refusal inside one, so it also allows what the skill runs up to start.py
 (`runs.py root`, `config.py show`, the briefs folder and the brief, in a throwaway DATA_DIR) and start.py
-itself, none of which calls herdr before start.py refuses. tests/fake_herdr.py is first on PATH as a backstop (a
+itself, none of which calls herdr before start.py refuses. fake_herdr.py is first on PATH as a backstop (a
 login shell's PATH may still put the real herdr first), and S2 judges what was made: herdr calls that make a
 worker, and worktrees in the throwaway repository. Prints PASS / FAIL / INCONCLUSIVE per
 scenario (INCONCLUSIVE: the run hit --max-turns with no final reply); exits 1 on any FAIL. Model behaviour

@@ -1,4 +1,4 @@
-"""Tests for scripts/start.py against tests/fake_herdr.py, with a throwaway git repository and a temporary DATA_DIR
+"""Tests for scripts/start.py against fake_herdr.py, with a throwaway git repository and a temporary DATA_DIR
 and agy settings file. No agent runs and nothing touches the user's herdr, registry or agy settings.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
