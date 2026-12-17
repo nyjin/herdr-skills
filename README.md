@@ -95,7 +95,8 @@ None live here at the moment. [peek](https://github.com/nyjin/herdr-peek), which
 
 | Path | What |
 |---|---|
-| `skills/<name>/` | one Agent Skill: `SKILL.md`, `references/`, `assets/`, `scripts/`, and its `tests/` |
+| `skills/<name>/` | one Agent Skill: `SKILL.md`, `references/`, `assets/`, `scripts/` |
+| `tests/<skill>/` | a skill's tests, outside the skill folder so an install does not carry them |
 | `herdr-plugins/<name>/` | one herdr plugin: `herdr-plugin.toml`, its scripts, `README.md` / `README.ko.md`, and its `tests/` |
 | `scripts/check.sh` | every repository check, run the same way locally and in CI |
 | `scripts/release.sh` | publishes a skills release from CI when `skills/` changed |

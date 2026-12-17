@@ -1,13 +1,14 @@
 """Tests for scripts/dialogs.py: the dialogs an agent opens on its screen and ordinary idle screens, recorded
-in tests/fixtures/screens/. Run from the repo root:
-python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+in fixtures/screens/. Run from the repo root:
+python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import os
 import sys
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(HERE), "scripts"))
+sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
 import dialogs  # noqa: E402
 
 SCREENS = os.path.join(HERE, "fixtures", "screens")

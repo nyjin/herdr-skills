@@ -1,6 +1,6 @@
 """Tests for scripts/sessions.py with a temporary home holding the three agents' session stores and
-tests/fake_herdr.py as herdr. Nothing here reads the real stores or asks the real herdr.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+fake_herdr.py as herdr. Nothing here reads the real stores or asks the real herdr.
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json
 import os
@@ -11,9 +11,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SESSIONS_PY = os.path.join(os.path.dirname(HERE), "scripts", "sessions.py")
+SESSIONS_PY = os.path.join(SKILL_DIR, "scripts", "sessions.py")
 sys.path.insert(0, HERE)
 import brief_files  # noqa: E402
 import fake_herdr  # noqa: E402
@@ -129,7 +130,7 @@ class SessionsTest(unittest.TestCase):
         self.assertEqual((e["dir"], e["session"]["id"]), (self.dir + "-tab", "t"))
 
     def test_settings_come_from_the_newest_session(self):
-        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "scripts"))
+        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
         import sessions
         folder = re.sub(r"[^A-Za-z0-9]", "-", self.dir)
         self.write(f".claude/projects/{folder}/a.jsonl", [

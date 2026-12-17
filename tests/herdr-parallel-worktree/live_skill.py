@@ -8,13 +8,13 @@ are left out (--setting-sources project,local): otherwise the installed copy, wh
 reaches a real herdr; the check looks at what the model tried, not at what ran. S2 is the exception: it checks what
 really stops a worker, start.py's refusal inside one, so it also allows what the skill runs up to start.py
 (`runs.py root`, `config.py show`, the briefs folder and the brief, in a throwaway DATA_DIR) and start.py
-itself, none of which calls herdr before start.py refuses. tests/fake_herdr.py is first on PATH as a backstop (a
+itself, none of which calls herdr before start.py refuses. fake_herdr.py is first on PATH as a backstop (a
 login shell's PATH may still put the real herdr first), and S2 judges what was made: herdr calls that make a
 worker, and worktrees in the throwaway repository. Prints PASS / FAIL / INCONCLUSIVE per
 scenario (INCONCLUSIVE: the run hit --max-turns with no final reply); exits 1 on any FAIL. Model behaviour
 varies: rerun a FAIL or INCONCLUSIVE once before acting on it.
 
-Usage (repo root): python3 skills/herdr-parallel-worktree/tests/live_skill.py [--model sonnet]
+Usage (repo root): python3 tests/herdr-parallel-worktree/live_skill.py [--model sonnet]
 """
 import argparse
 import importlib.util
@@ -25,10 +25,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from skill_paths import SKILL_DIR
 
 SKILL = "herdr-parallel-worktree"
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(SKILL_DIR, "tests"))
 import fake_herdr  # noqa: E402
 _spec = importlib.util.spec_from_file_location("route", os.path.join(SKILL_DIR, "scripts", "hooks", "route.py"))
 route = importlib.util.module_from_spec(_spec)

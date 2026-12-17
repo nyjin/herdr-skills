@@ -26,7 +26,8 @@ Prints the hook's JSON answer or nothing, and always exits 0. Silent outside her
 import os
 import sys
 
-# The write hook fires on every edit: the main session's own returns here, before any import (tests/hook_cost.py).
+# The write hook fires on every edit: the main session's own returns here, before any import
+# (tests/herdr-parallel-worktree/hook_cost.py).
 NON_MAIN_ARGS = ("pre-tool-use-write",)
 ALL_ARGS = ("pre-tool-use", "post-tool-use", "session-start") + NON_MAIN_ARGS
 EVENT_OF_ARG = {"pre-tool-use": "PreToolUse", "pre-tool-use-write": "PreToolUse", "post-tool-use": "PostToolUse",

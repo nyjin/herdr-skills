@@ -1,5 +1,5 @@
 """Tests for where a worker's work stands in runs.py scan (`work`), against the branch it came from.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import os
 import subprocess

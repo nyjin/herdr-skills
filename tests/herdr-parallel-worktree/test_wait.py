@@ -1,5 +1,5 @@
-"""Tests for scripts/wait.py against tests/fake_herdr.py, with a temporary DATA_DIR. Nothing reaches a real herdr.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+"""Tests for scripts/wait.py against fake_herdr.py, with a temporary DATA_DIR. Nothing reaches a real herdr.
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json
 import os
@@ -9,9 +9,10 @@ import sys
 import tempfile
 import time
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
+SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 WAIT = os.path.join(SCRIPTS, "wait.py")
 sys.path.insert(0, HERE)
 sys.path.insert(0, SCRIPTS)

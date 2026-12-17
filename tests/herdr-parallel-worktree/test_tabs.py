@@ -1,5 +1,5 @@
 """Tests for scripts/tabs.py, the registry of every tab the skill starts, in a temporary DATA_DIR.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import os
 import shutil
@@ -8,9 +8,9 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from skill_paths import SKILL_DIR
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
+SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 sys.path.insert(0, SCRIPTS)
 import tabs  # noqa: E402
 

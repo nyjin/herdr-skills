@@ -1,12 +1,12 @@
 """Unit tests for scripts/hooks/route.py. Run from the repo root:
-python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import importlib.util
 import os
 import unittest
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL_DIR = os.path.dirname(HERE)
 ROUTE_PATH = os.path.join(SKILL_DIR, "scripts", "hooks", "route.py")
 
 spec = importlib.util.spec_from_file_location("route", ROUTE_PATH)

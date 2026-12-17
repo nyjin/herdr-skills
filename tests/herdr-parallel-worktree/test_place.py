@@ -1,5 +1,5 @@
 """Tests for scripts/place.py, with a scripted fake `herdr` on PATH and a real git repository.
-Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
+Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json
 import os
@@ -8,9 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from skill_paths import SKILL_DIR
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(os.path.dirname(HERE), "scripts", "place.py")
+SCRIPT = os.path.join(SKILL_DIR, "scripts", "place.py")
 
 # Answers come from $FAKE/plan.json: {"keys": {ws: repo_key}, "source": ws or null, "fail": ["worktree list", ...]}.
 # Every call is appended to $FAKE/calls.jsonl.

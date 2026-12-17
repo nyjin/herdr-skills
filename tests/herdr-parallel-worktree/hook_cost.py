@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Measure the routing hooks' cost per call. Usage (repo root):
-python3 skills/herdr-parallel-worktree/tests/hook_cost.py
+python3 tests/herdr-parallel-worktree/hook_cost.py
 
 Runs the commands manage.py registers through `sh -c`, as Claude Code does, against a scratch
 repository with 3000 files and one linked worktree. Prints PASS/FAIL per line; exits 1 on any FAIL.
@@ -12,8 +12,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from skill_paths import SKILL_DIR
 
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
 import manage  # noqa: E402
 
