@@ -4,7 +4,7 @@
 Records every call and answers, in the shapes herdr prints, `workspace get`, `workspace list`, `worktree
 list` (the space herdr knows for the repository), `worktree open` (idempotent, like herdr's `already_open`) and
 `workspace close`. The hooks call no herdr command; it plays through the skill's worker start (`worktree create` makes a real git worktree,
-`plugin log list` (no plugins), `tab create`, `pane process-info`, `pane run`, `agent start`, `agent wait`,
+`plugin log list` (no plugins), `tab create`, `tab list`, `pane list`, `pane process-info`, `pane run`, `agent start`, `agent wait`,
 `agent read`, ...) without running any agent. Anything else is recorded
 and fails, which is enough to see that it was attempted.
 
@@ -22,6 +22,7 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_AGENT_START_SLEEP  seconds `agent start` sleeps before it answers
   FAKE_HERDR_FOCUSED   set to 1 for `pane get` to report the pane as focused (the user is viewing it)
   FAKE_HERDR_AGENT_GET set to a herdr error code (agent_not_found, ...) for `agent get` to answer with
+  FAKE_HERDR_STARTED_ONLY  set: `agent get` knows only the names `agent start` started (agent_not_found otherwise)
   FAKE_HERDR_AGENTS    a JSON list of agents ({name?, agent, agent_status, cwd, agent_session}): `agent list` lists
                        them and `agent get` finds one by name (agent_not_found otherwise)
   FAKE_HERDR_SESSION_START  a session id: `agent start` runs the skill's report.py session-start hook for the
@@ -36,6 +37,9 @@ import json
 import os
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fake_herdr_state import agent_get_error, answer_tabs, made_worktrees, remember_tab  # noqa: E402
 
 
 def install(bin_dir):
@@ -112,7 +116,7 @@ def main():
         src = {"repo_key": key, "repo_name": os.path.basename(os.path.dirname(key)), "repo_root": opt("--cwd")}
         if os.environ.get("FAKE_HERDR_SOURCE_WS"):
             src["source_workspace_id"] = os.environ["FAKE_HERDR_SOURCE_WS"]
-        reply({"result": {"source": src, "worktrees": []}})
+        reply({"result": {"source": src, "worktrees": made_worktrees(state)}})
     if args[:2] == ["tab", "get"] and len(args) > 2:
         reply({"result": {"tab": {"tab_id": args[2], "agent_status": "idle", "focused": False,
                                   "label": state.get("labels", {}).get(args[2])}}})
@@ -155,11 +159,10 @@ def main():
         wid = opt("--workspace") or "wf0"
         n = state.setdefault("tabs", 0) + 1
         state["tabs"] = n
-        state.setdefault("labels", {})[f"{wid}:t{n + 1}"] = opt("--label")
+        remember_tab(state, f"{wid}:t{n + 1}", opt("--label"), opt("--cwd"))
         save()
         reply({"result": {"tab": {"tab_id": f"{wid}:t{n + 1}"}, "root_pane": {"pane_id": f"{wid}:p{n + 1}"}}})
-    if args[:2] == ["pane", "process-info"]:
-        reply({"result": {"process_info": {"shell_pid": 1, "foreground_process_group_id": 1}}})
+    answer_tabs(args, state, save, reply)
     if args[:2] == ["agent", "rename"] and os.environ.get("FAKE_HERDR_RENAME"):
         reply({"error": {"code": os.environ["FAKE_HERDR_RENAME"], "message": "fake herdr"}}, 1)
     if args[:2] in (["pane", "run"], ["agent", "rename"], ["pane", "wait-output"], ["tab", "close"]):
@@ -198,8 +201,8 @@ def main():
             reply({"error": {"code": "agent_not_found", "message": "fake herdr"}}, 1)
         reply({"result": {"agent": hit}})
     if args[:2] == ["agent", "get"] and len(args) > 2:
-        if os.environ.get("FAKE_HERDR_AGENT_GET"):
-            reply({"error": {"code": os.environ["FAKE_HERDR_AGENT_GET"], "message": "fake herdr"}}, 1)
+        if code := agent_get_error(args, state):
+            reply({"error": {"code": code, "message": "fake herdr"}}, 1)
         reply({"result": {"agent": {"name": args[2], "agent_status": os.environ.get("FAKE_HERDR_AGENT_STATUS", "idle"),
                                     "tab_id": "wf1:t1", "pane_id": "wf1:p1"}}})
     if args[:2] == ["agent", "prompt"] and os.environ.get("FAKE_HERDR_PROMPT"):

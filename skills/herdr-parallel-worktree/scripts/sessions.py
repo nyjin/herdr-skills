@@ -2,7 +2,7 @@
 """A worker's state and session, found when needed: herdr first, the agent's own session store only when idle.
 
 Usage:
-  sessions.py --name N      the worker named N (herdr agent get N; else its record in agents.json or runs.json)
+  sessions.py --name N      the worker named N (herdr agent get N; else agents.json's entry; else its newest brief)
   sessions.py --dir PATH    every agent herdr lists working in PATH; with none, every store's session for PATH
 
 Prints a JSON list, one entry per agent judged. A working or blocked agent is {name, agent, status, dir}.
@@ -27,8 +27,10 @@ import sqlite3
 import sys
 import urllib.parse
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import herdr_cli  # noqa: E402
+import owners  # noqa: E402
 import tabs  # noqa: E402
 
 RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "agy": "agy --conversation {}"}
@@ -59,14 +61,13 @@ def read_json(path, default):
 
 
 def record(name):
-    """(dir, agent) from this skill's records: agents.json's entry, else the latest runs.json entry of that name."""
+    """(dir, agent) from this skill's records: agents.json's entry, else the worktree of the newest brief naming the
+    worker (agent unknown)."""
     entries = read_json(tabs.registry_path(), {})   # read_json, not tabs.get: an unreadable file is no record
     tab = entries.get(name) if isinstance(entries, dict) else None
     tab = tab if isinstance(tab, dict) else {}
-    runs = read_json(os.path.join(tabs.data_dir(), "runs.json"), [])
-    runs = [r for r in runs if isinstance(r, dict) and r.get("name") == name] if isinstance(runs, list) else []
-    run = runs[-1] if runs else {}
-    return tab.get("home") or run.get("worktree"), tab.get("agent") or run.get("agent")
+    brief = next((b for b in reversed(owners.worktree_briefs()) if b["name"] == name), {})
+    return tab.get("home") or brief.get("worktree"), tab.get("agent")
 
 
 def claude_store(d):
@@ -74,7 +75,8 @@ def claude_store(d):
     folders = {re.sub(r"[^A-Za-z0-9]", "-", p) for p in (d, real(d))}
     paths = [f for x in folders for f in glob.glob(os.path.join(base, "projects", x, "*.jsonl")) if os.path.isfile(f)]
     path = max(paths, key=os.path.getmtime, default=None)
-    return path and {"id": os.path.basename(path)[:-len(".jsonl")], "updated_at": iso(os.path.getmtime(path))}
+    return path and {"id": os.path.basename(path)[:-len(".jsonl")], "updated_at": iso(os.path.getmtime(path)),
+                     "path": path}
 
 
 def codex_store(d):
@@ -88,7 +90,7 @@ def codex_store(d):
         except (OSError, ValueError, AttributeError):
             continue
         if meta.get("type") == "session_meta" and payload.get("id") and same(payload.get("cwd"), d):
-            return {"id": payload["id"], "updated_at": iso(os.path.getmtime(path))}
+            return {"id": payload["id"], "updated_at": iso(os.path.getmtime(path)), "path": path}
     return None
 
 
@@ -113,6 +115,51 @@ def agy_store(d):
 STORES = {"claude": claude_store, "codex": codex_store, "agy": agy_store}
 
 
+def records(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict):
+                    yield rec
+    except OSError:
+        return
+
+
+def claude_settings(path):
+    model = effort = None
+    for rec in records(path):
+        model, effort = rec.get("requestedModel") or model, rec.get("effort") or effort
+    return model, effort
+
+
+def codex_settings(path):
+    model = effort = None
+    for rec in records(path):
+        payload = rec.get("payload") if rec.get("type") == "turn_context" else None
+        if isinstance(payload, dict):
+            model, effort = payload.get("model") or model, payload.get("effort") or effort
+    return model, effort
+
+
+SETTINGS = {"claude": claude_settings, "codex": codex_settings}
+
+
+def settings(d, agent=None):
+    """(agent, model, effort) of the newest session the stores keep for directory d (only `agent`'s store when
+    given); the model and effort its last turn ran with, None where the store does not say (agy)."""
+    found = [(kind, STORES[kind](d)) for kind in ([agent] if agent in STORES else STORES)]
+    found = [(kind, s) for kind, s in found if s]
+    if not found:
+        return agent, None, None
+    kind, newest = max(found, key=lambda f: f[1]["updated_at"])
+    model, effort = SETTINGS[kind](newest["path"]) if kind in SETTINGS and newest.get("path") else (None, None)
+    return kind, model, effort
+
+
 def judge(name, agent, status, d, herdr_session=None):
     """The entries for one agent (several when the agent is unknown and more than one store has a session)."""
     if status in ("working", "blocked"):
@@ -124,7 +171,7 @@ def judge(name, agent, status, d, herdr_session=None):
         for kind in [agent] if agent in STORES else ([] if agent else list(STORES)):
             found = STORES[kind](d)
             if found:
-                entries.append((kind, dict(found, source="store")))
+                entries.append((kind, {"id": found["id"], "source": "store", "updated_at": found["updated_at"]}))
     if not entries and (agent or name):   # --name always gets its entry; --dir only for an agent it knows
         entries.append((agent, None))
     return [{"name": name, "agent": kind, "status": status, "dir": d, "session": s,

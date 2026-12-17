@@ -40,7 +40,7 @@ class StartTest(unittest.TestCase):
         self.agy_hooks = os.path.join(self.tmp, "agy-hooks.json")
         self.env = dict(env, HERDR_SKILLS_DATA_HOME=self.data, HERDR_PW_AGY_SETTINGS=self.agy,
                         HERDR_PW_CODEX_HOOKS=self.codex_hooks, HERDR_PW_AGY_HOOKS=self.agy_hooks,
-                        HERDR_PW_MARKER_MS="300",
+                        HERDR_PW_MARKER_MS="300", FAKE_HERDR_STARTED_ONLY="1",
                         HERDR_WORKSPACE_ID="w0", HERDR_PW_QUIET_MS="50", FAKE_HERDR_DIR=self.fake,
                         FAKE_HERDR_REPO=self.repo, FAKE_HERDR_REPO_KEY=os.path.join(self.repo, ".git"),
                         PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"],
@@ -98,31 +98,43 @@ class StartTest(unittest.TestCase):
         self.assertEqual(start[0][start[0].index("--") + 1:], agents.agent_argv("claude", cfg, line,
                                                                                  settings=settings))
         run = self.runs("a")[0]
-        self.assertEqual((run["agent"], run["model"], run["effort"], run["summary"], run["worktree"]),
-                         ("claude", "opus", "medium", "Task a", wt))
+        self.assertEqual((run["state"], run["summary"], run["worktree"], run["placement"], run["pane"]),
+                         ("open", "Task", wt, "workspace", out["pane"]))
         self.assertEqual(run["base"], subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"], env=self.env,
                                                      capture_output=True, text=True).stdout.strip())
-        self.assertEqual(run["from_branch"], "main")
+        self.assertEqual(run["from_branch"], "main")   # --base HEAD went to herdr as the branch's name
+        self.assertEqual(self.calls("worktree", "create")[0][self.calls("worktree", "create")[0].index("--base") + 1],
+                         "main")
+        self.assertEqual(out["recorded"], ["agents.json"])
         tab = self.registry()["a"]
         self.assertEqual((tab["agent"], tab["model"], tab["effort"], tab["mode"], tab["home"], tab["pane"]),
                          ("claude", "opus", "medium", "worktree", wt, out["pane"]))
         with open(brief) as f:
-            self.assertIn(f"- Worktree: `{wt}` (branch `b-a`)", f.read())
+            self.assertIn(f"- Worktree: `{wt}` (branch `b-a`)\n- Worker: `a`\n", f.read())
+        self.assertIn(f"HERDR_PW_HOME={wt}", self.calls("tab", "create")[0])
 
     def test_pre_start_runs_in_the_new_worktree_before_the_agent(self):
-        self.config({"events": {"pre-start": [{"name": "deps", "run": "grep -q agent ../../../fake/calls.jsonl "
+        self.config({"events": {"pre-start": [{"name": "deps", "run": "grep -q '\"agent\", \"start\"' ../../../fake/calls.jsonl "
                                                                      "|| pwd > deps.txt"}]}})
         out, _ = self.start("p")
         with open(os.path.join(out["home"], "deps.txt")) as f:
             self.assertEqual(f.read().strip(), out["home"])
         self.assertEqual(out["steps"]["pre-start"], [{"name": "deps", "kind": "run", "result": "ok"}])
 
-    def test_failing_pre_start_starts_no_agent(self):
+    def test_failing_pre_start_starts_no_agent_and_names_what_is_left(self):
         self.config({"events": {"pre-start": [{"name": "deps", "run": "exit 4"}]}})
-        _, _ = self.start("f", expect=1)
+        brief = self.brief("f")
+        r = subprocess.run([sys.executable, START, "--name", "f", "--summary", "s", "--brief", brief, "--root",
+                            self.repo, "--branch", "b-f", "--base", "HEAD", "--path", ".worktrees/f"], env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        wt = os.path.join(self.repo, ".worktrees", "f")
         self.assertEqual(self.calls("agent", "start"), [])
-        self.assertEqual(self.runs("f"), [])
-        self.assertTrue(os.path.isdir(os.path.join(self.repo, ".worktrees", "f")))
+        self.assertTrue(os.path.isdir(wt))
+        ws = self.calls("worktree", "create") and "wf1"
+        self.assertIn(f"Left in place: worktree {wt} (branch b-f, new); workspace {ws}.", r.stderr)
+        self.assertIn("Remove them before starting this worker again", r.stderr)
+        self.assertEqual([x["state"] for x in self.runs("f")], ["open"])   # its brief names it: cleanup lists it
 
     def test_post_start_steps_run_before_the_task(self):
         self.config({"events": {"post-start": [{"prompt": "/superpowers:test-driven-development"},
@@ -250,6 +262,25 @@ class StartTest(unittest.TestCase):
         with open(brief) as f:
             self.assertIn("do not commit", f.read())
 
+    def test_a_tab_beside_a_dir_worker_names_no_worktree(self):
+        # the --dir worker works in a linked worktree the user made: no brief may claim it for cleanup
+        own = os.path.join(self.tmp, "users-own")
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", "-b", "own", own], env=self.env, check=True)
+        self.start("d", "--dir", own, worktree=False)
+        out, brief = self.start("drev", "--tab-of", "d", worktree=False)
+        self.assertEqual((out["mode"], out["home"]), ("tab-of", own))
+        with open(brief) as f:
+            text = f.read()
+        self.assertIn(f"- Working directory: `{own}`", text)
+        self.assertNotIn("- Worktree:", text)
+        self.assertFalse(any(v.startswith("HERDR_PW_HOME") for v in self.calls("tab", "create")[-1]))
+        self.assertEqual(self.runs("drev") + self.runs("d"), [])
+        out, brief = self.start("drev", "--replace", worktree=False)    # its own entry says tab-of, with no root
+        with open(brief) as f:
+            self.assertNotIn("- Worktree:", f.read())
+        self.assertFalse(any(v.startswith("HERDR_PW_HOME") for v in self.calls("tab", "create")[-1]))
+        self.assertEqual(self.runs("drev"), [])
+
     def test_dialog_exits_2_without_answering(self):
         out, _ = self.start("q", expect=2, env={"FAKE_HERDR_AGENT_START": "agent_not_ready"})
         self.assertIn("Do not push or open a pull request.", out["dialog"])   # the screen, as herdr prints it
@@ -274,7 +305,8 @@ class StartTest(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 1)
         self.assertIn("name_taken", r.stderr)
-        self.assertEqual(self.runs("n"), [])
+        self.assertIn("Left in place: worktree", r.stderr)
+        self.assertNotIn("n", self.registry())
 
     def test_interrupted_start_takes_back_agy_trust(self):
         import signal
@@ -354,7 +386,6 @@ class StartTest(unittest.TestCase):
         self.assertTrue(out["agy_trusted"])
         with open(self.agy) as f:
             self.assertEqual(json.load(f), {"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x", wt]})
-        self.assertTrue(self.runs("g")[0]["agy_trusted"])
         self.assertEqual(self.calls("agent", "start")[0][-2:][0], "-i")
         # a path the user already trusts is not the skill's to add, or to take away later
         other = os.path.join(self.repo, ".worktrees", "h")
@@ -362,7 +393,6 @@ class StartTest(unittest.TestCase):
             json.dump({"model": "m", "trustedWorkspaces": [other]}, f)
         out, _ = self.start("h", "--agent", "agy")
         self.assertFalse(out["agy_trusted"])
-        self.assertFalse(self.runs("h")[0]["agy_trusted"])
         with open(self.agy) as f:
             self.assertEqual(json.load(f), {"model": "m", "trustedWorkspaces": [other]})
 
@@ -381,7 +411,7 @@ class StartTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("{{goal}}", r.stderr)
         self.start("a")
-        _, _ = self.start("a", expect=1)   # an open run already holds the name
+        _, _ = self.start("a", expect=1)   # a herdr agent has the name
         self.assertEqual(len(self.calls("worktree", "create")), 1)
 
     def test_tab_of_opens_beside_the_worker(self):
@@ -392,37 +422,80 @@ class StartTest(unittest.TestCase):
                          ("tab-of", impl["workspace"], impl["home"], "b-p-impl"))
         self.assertEqual(self.calls("tab", "create")[-1][self.calls("tab", "create")[-1].index("--workspace") + 1],
                          impl["workspace"])
-        self.assertEqual(self.runs("p-impl"), before)
-        self.assertEqual(self.runs("p-rev"), [])
+        after = self.runs("p-impl")
+        self.assertEqual([(x["name"], x["names"], x["worktree"]) for x in after],
+                         [("p-impl", ["p-impl", "p-rev"], before[0]["worktree"])])
+        self.assertEqual(self.runs("p-rev"), after)                     # the same worktree, found by either name
         self.assertEqual(self.registry()["p-rev"]["mode"], "tab-of")
         with open(brief) as f:
             self.assertIn(f"- Worktree: `{impl['home']}` (branch `b-p-impl`)", f.read())
+        self.assertIn("HERDR_PW_HOME=", self.calls("tab", "create")[-1])   # empty: not its worktree
 
-    def test_tab_modes_follow_the_runs_record(self):
-        # a run moved by runs.py relocate (deliver.md, reopen.md): the new tab goes where the worker now is, and a
+    def test_a_replaced_reviewer_tab_keeps_its_empty_home_whatever_the_worktree_holds(self):
+        # mid-rebase the implementer's worktree is on no branch: the reviewer still gets no worktree of its own
+        impl, _ = self.start("p-impl")
+        self.start("p-rev", "--tab-of", "p-impl", worktree=False)
+        subprocess.run(["git", "-C", impl["home"], "checkout", "-q", "--detach"], env=self.env, check=True)
+        out, brief = self.start("p-rev", "--replace", worktree=False)
+        self.assertIn("HERDR_PW_HOME=", self.calls("tab", "create")[-1])
+        with open(brief) as f:
+            self.assertIn(f"- Worktree: `{impl['home']}`", f.read())
+
+    def test_tab_modes_follow_where_herdr_has_the_pane(self):
+        # a reopen moves the worker (agents.py argv --worker --pane): the new tab goes where its pane now is, and a
         # tab id that no longer carries the worker's label is never closed
-        old, _ = self.start("p-impl")
-        subprocess.run([sys.executable, RUNS, "relocate", "--root", self.repo, "--name", "p-impl", "--workspace",
-                        "wNEW", "--pane", "wNEW:p9"], env=self.env, check=True, capture_output=True)
+        self.start("p-impl")
+        import tabs
+        os.environ["HERDR_SKILLS_DATA_HOME"] = self.data
+        self.addCleanup(os.environ.pop, "HERDR_SKILLS_DATA_HOME")
+        tabs.update("p-impl", pane="wNEW:p9", workspace="wOLD")
         new, _ = self.start("p-impl", "--replace", worktree=False)
         self.assertEqual(new["workspace"], "wNEW")
         self.assertEqual(self.calls("tab", "close"), [])
-        self.assertEqual(self.runs("p-impl")[0]["workspace"], "wNEW")
         rev, _ = self.start("p-rev", "--tab-of", "p-impl", worktree=False)
         self.assertEqual(rev["workspace"], "wNEW")
 
-    def test_a_run_without_placement_is_reported_not_guessed(self):
-        self.start("p-impl")
-        path = os.path.join(self.data, "herdr-parallel-worktree", "runs.json")
-        with open(path) as f:
-            runs = json.load(f)
-        del runs[0]["placement"]
-        with open(path, "w") as f:
-            json.dump(runs, f)
-        r = subprocess.run([sys.executable, START, "--name", "p-rev", "--summary", "s", "--brief", self.brief("p-rev"),
-                            "--tab-of", "p-impl"], env=self.env, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("the runs.json record of p-impl has no placement", r.stderr)
+    def test_names(self):
+        # a live agent's name is refused before anything is made, in any mode but --replace
+        _, _ = self.start("busy", expect=1, env={"FAKE_HERDR_STARTED_ONLY": ""})          # --root
+        self.assertEqual(self.calls("worktree", "create") + self.calls("tab", "create"), [])
+        work = os.path.join(self.tmp, "work")
+        os.makedirs(work)
+        _, _ = self.start("busy", "--dir", work, worktree=False, expect=1, env={"FAKE_HERDR_STARTED_ONLY": ""})
+        r = subprocess.run([sys.executable, START, "--name", "busy", "--summary", "s", "--brief", self.brief("busy"),
+                            "--dir", work], env=dict(self.env, FAKE_HERDR_STARTED_ONLY=""), capture_output=True,
+                           text=True)
+        self.assertIn("a herdr agent named busy is running (idle): pick another name", r.stderr)
+        r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
+                            "--dir", work], env=dict(self.env, FAKE_HERDR_AGENT_GET="server_unavailable", FAKE_HERDR_STARTED_ONLY=""),
+                           capture_output=True, text=True)
+        self.assertIn("cannot tell whether a herdr agent is named x", r.stderr)
+        self.assertEqual(self.calls("tab", "create"), [])
+        # --root also refuses a name whose brief names a worktree that still exists, until that worktree is gone
+        out, _ = self.start("kept")
+        with open(os.path.join(self.fake, "state.json")) as f:
+            state = json.load(f)
+        state["started"] = []                                           # its agent exited
+        with open(os.path.join(self.fake, "state.json"), "w") as f:
+            json.dump(state, f)
+        old = os.path.join(self.briefs, "kept-old.md")
+        os.rename(os.path.join(self.briefs, "kept-1.md"), old)
+        r = subprocess.run([sys.executable, START, "--name", "kept", "--summary", "s", "--brief", self.brief("kept"),
+                            "--root", self.repo, "--branch", "b-kept2", "--base", "HEAD"], env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"worker kept still has its worktree {out['home']}", r.stderr)
+        subprocess.run(["git", "-C", self.repo, "worktree", "remove", out["home"]], env=self.env, check=True)
+        r = subprocess.run([sys.executable, START, "--name", "kept", "--summary", "s", "--brief", self.brief("kept"),
+                            "--root", self.repo, "--branch", "b-kept2", "--base", "HEAD"], env=self.env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)                    # the old worker is cleaned: the name is free
+        _, _ = self.start("busy", "--tab-of", "kept", worktree=False, expect=1,
+                          env={"FAKE_HERDR_STARTED_ONLY": ""})                          # --tab-of
+        # --replace reuses its own live name
+        new, _ = self.start("kept", "--replace", worktree=False)
+        self.assertEqual(new["mode"], "worktree")
+        self.assertIn(f"HERDR_PW_HOME={new['home']}", self.calls("tab", "create")[-1])
 
     def test_replace_opens_new_then_closes_old(self):
         old, _ = self.start("p-impl")
@@ -438,7 +511,29 @@ class StartTest(unittest.TestCase):
         self.assertEqual((len(run), run[0]["pane"]), (1, new["pane"]))
         self.assertEqual(self.registry()["p-impl"]["pane"], new["pane"])
         self.assertEqual(self.registry()["p-impl"]["model"], "fable")
-        self.assertEqual((run[0]["agent"], run[0]["model"]), ("claude", "fable"))
+
+    def test_every_key_step_3_reads_is_in_the_output(self):
+        # every field SKILL.md step 3 reads from the output is one start.py prints, or a value it holds
+        import re
+        sys.path.insert(0, os.path.join(SCRIPTS, "hooks"))
+        import report
+        import start
+        with open(os.path.join(os.path.dirname(HERE), "SKILL.md")) as f:
+            text = f.read()
+        step3 = text[text.index("## 3. Start the worker"):text.index("## 4. Wait and watch")]
+        read = set(re.findall(r"`([a-z_]+)`", "\n".join(l for l in step3.splitlines() if l.startswith("- **Exit"))))
+        self.config({"events": {"post-start": [{"name": "check", "run": "exit 2"}]}})
+        outs = [self.start("h", expect=4, env={"FAKE_HERDR_SESSION_START": "s1",
+                                               "FAKE_HERDR_TURN_END": "Ok."})[0]]          # failed_step, task_line
+        self.config({"events": {"post-start": [{"prompt": "/tdd"}]}})
+        outs.append(self.start("g", expect=2, env={"FAKE_HERDR_AGENT_START": "blocked"})[0])   # dialog
+        self.config({})
+        outs.append(self.start("n", env={"FAKE_HERDR_SESSION_START": ""})[0])
+        keys = {k for o in outs for k in o} | {k for o in outs for st in o["steps"]["post-start"] for k in st}
+        values = set(start.RUNNING) | {report.classify(r)[0] for r in ("## Result", "## Question", "")} \
+            | {"true", "false", "null"}
+        self.assertTrue({"notice_config", "result_line_sent", "dialog"} & keys)
+        self.assertEqual(read - keys - values, set())
 
 
 class AgyTrustLockTest(unittest.TestCase):

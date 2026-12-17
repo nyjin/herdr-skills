@@ -1,85 +1,41 @@
 #!/usr/bin/env python3
-"""Registry of the worktree workers herdr-parallel-worktree started (DATA_DIR/runs.json): cleanup and reopening.
+"""The worktree workers herdr-parallel-worktree started, derived when asked: cleanup and reopening.
 
 Usage:
   runs.py root --path P                   {"root": the main checkout of P's repository, "checkout": P's checkout}
-  runs.py add --name N --root ROOT --branch B --base SHA --from-branch FB --worktree WT --workspace W --pane P
-              --placement workspace|tab [--brief PATH] [--summary TEXT] [--agent A] [--model M] [--effort E]
-              [--agy-trusted]             record a worker (start.py)
   runs.py scan (--root ROOT | --all) [--fetch]
-                                          {workers, open_elsewhere, untracked_worktrees, unreadable}: each open
-                                          run with its work state, ignored files and what blocks cleanup, by
-                                          status; unreadable: [{name, root, worktree, missing}], records lacking a field
-  runs.py mark-cleaned --root ROOT --name N
-                                          also untrusts the worktree in agy when start.py trusted it
-  runs.py mark-open --root ROOT --name N --workspace W --pane P [--placement workspace|tab]
-                                          (mark-open, relocate: exit 1 when neither --placement nor the
-                                          record gives a placement)
-  runs.py relocate --root ROOT --name N --workspace W --pane P [--placement workspace|tab] [--agent A]
-                   [--model M] [--effort E]
-                                          an open run in a new place (start.py --replace)
-  runs.py show --root ROOT [--name N]     the records (JSON)
+                                          {workers, open_elsewhere, untracked_worktrees}: each worker worktree with
+                                          its work state, ignored files and what blocks cleanup, by status
+  runs.py show --root ROOT [--name N]     the workers of ROOT's repository: open ones first, newest first; exits 1
+                                          when herdr cannot say where an open one is
 
---root may be any checkout of the repository; runs are kept under its main checkout (owners.main_checkout_of),
-and a repository without one (bare) exits 1. `placement`: "workspace" (the worktree's own workspace) or "tab" (a
-tab in `workspace`, judged and closed by its tab alone, with a plan's `<plan>-rev` tab).
+A worker is a linked worktree that a brief directly in DATA_DIR/briefs names by its `- Worktree:` line, while the
+branch on that line is checked out there; once its directory is gone and the branch is still in ROOT, it is cleaned.
+--root may be any checkout of the repository, named by its main checkout; a bare repository exits 1. `placement`:
+"workspace" (herdr has the worktree open as a workspace), "tab" (tabs labelled with the worker's names, with a pane
+in the worktree) or null.
 
 Output is JSON on stdout; errors go to stderr with exit code 1.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
 import datetime
-import fcntl
 import json
 import os
+import shlex
 import subprocess
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import agy_trust  # noqa: E402
 import herdr_cli  # noqa: E402
 import owners  # noqa: E402
-import tabs  # noqa: E402
-
-
-def registry_path():
-    return os.path.join(tabs.data_dir(), "runs.json")
-
-
-def load():
-    try:
-        with open(registry_path(), encoding="utf-8") as f:
-            data = json.load(f)
-    except FileNotFoundError:
-        return []
-    except (OSError, json.JSONDecodeError) as e:
-        die(f"cannot read {registry_path()}: {e}")
-    if not isinstance(data, list):
-        die(f"{registry_path()} must contain a JSON array")
-    return data
-
-
-def save(runs):
-    try:
-        os.makedirs(tabs.data_dir(), exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=tabs.data_dir(), prefix=".runs-", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(runs, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-        os.replace(tmp, registry_path())
-    except OSError as e:
-        die(f"cannot write {registry_path()}: {e.strerror}")
+import sessions  # noqa: E402
 
 
 def die(msg):
     print(msg, file=sys.stderr)
     sys.exit(1)
-
-
-def now():
-    return datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
 def run(cmd, cwd=None):
@@ -114,156 +70,96 @@ def norm_root(root):
         die(f"not a git repository: {root}")
     entries = owners.worktree_list(root, git_out)
     if entries and entries[0]["bare"]:
-        die(f"{root} belongs to a bare repository: it has no main checkout to record workers under")
+        die(f"{root} belongs to a bare repository: it has no main checkout")
     die(f"cannot tell the main checkout of {root}: git names no checkout as the repository's main worktree "
         "(a --separate-git-dir repository seen from a linked worktree, for example)")
 
 
-def named(given):
-    """The recorded roots `--root given` names, the closest first: `given` itself (so a root `scan --all` lists works
-    when passed back), then its main checkout."""
-    return [given, os.path.realpath(given), norm_root(given)]
+def iso(seconds):
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
-def find(runs, roots, name, state=None):
-    """The latest record of `name` under the first of `roots` that has one."""
-    for root in roots:
-        hits = [r for r in runs
-                if r.get("name") == name and (state is None or r.get("state") == state) and r.get("root") == root]
-        if hits:
-            return hits[-1]
-    return None
+CREATED = "branch: Created from "
 
 
-SCANNED = ("name", "root", "branch", "base", "worktree", "workspace", "pane", "placement")
+def creation(root, branch):
+    """(commit, start point, time) of the branch's oldest reflog entry when it records the creation, else None."""
+    rc, out = git(root, "reflog", "show", "--date=iso-strict", "--format=%H%x09%gd%x09%gs", f"refs/heads/{branch}",
+                  "--")
+    oldest = out.splitlines()[-1].split("\t", 2) if rc == 0 and out else []
+    if len(oldest) != 3 or not oldest[2].startswith(CREATED):
+        return None
+    sha, selector, subject = oldest
+    when = selector[selector.find("@{") + 2:-1] if selector.endswith("}") and "@{" in selector else None
+    return sha, subject[len(CREATED):], when
 
 
-def lacking(r, fields=SCANNED):
-    return [k for k in fields if not r.get(k)]
+def local_branch(root, point, branch):
+    """The local branch other than `branch` a start point names (`origin/X` as X), or None for HEAD or a commit."""
+    names = [point] + ([point[len("origin/"):]] if point.startswith("origin/") else [])
+    return next((n for n in names if n not in ("HEAD", branch) and resolves(root, f"refs/heads/{n}")), None)
 
 
-def open_runs():
-    """(open records with every SCANNED field, [{name, root, worktree, missing}] for the others: reported, never
-    guessed)."""
-    runs, unreadable = [], []
-    for r in load():
-        if r.get("state") != "open":
-            continue
-        missing = lacking(r)
-        if missing:
-            unreadable.append({"name": r.get("name"), "root": r.get("root"), "worktree": r.get("worktree"),
-                               "missing": missing})
+def default_branch(root):
+    rc, out = git(root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+    names = ([out.split("/", 1)[-1]] if rc == 0 and out else []) + ["main", "master"]
+    return next((b for b in names if resolves(root, f"refs/heads/{b}")), None)
+
+
+def source(root, branch):
+    """{base, from_branch, created_at} from the branch's reflog; without its creation entry, from the default branch
+    (a base equal to the branch's tip says nothing, so it is None)."""
+    made = creation(root, branch)
+    fb = (made and local_branch(root, made[1], branch)) or default_branch(root)
+    if made:
+        return {"base": made[0], "from_branch": fb, "created_at": made[2]}
+    rc, base = git(root, "merge-base", fb, branch) if fb else (1, "")
+    tip = git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[1]
+    return {"base": base if rc == 0 and base and base != tip else None, "from_branch": fb, "created_at": None}
+
+
+def linked_worktrees(root):
+    """git's linked worktrees of root whose directory exists: [{path (resolved), branch or None}]."""
+    return [e for e in owners.worktree_list(root, git_out)[1:] if not e["bare"] and os.path.isdir(e["path"])]
+
+
+def entry(root, wt, named, state):
+    """The derived view of one worker worktree ({path, branch}) from the briefs that name it (oldest first)."""
+    name = owners.main_name(named)
+    brief = next((b for b in reversed(named) if b["name"] == name), named[-1])
+    out = {"name": name, "names": list(dict.fromkeys(b["name"] for b in named if b["name"])), "root": root,
+           "branch": wt["branch"], "worktree": wt["path"], "state": state, "brief": brief["path"],
+           "summary": brief["summary"], **source(root, wt["branch"])}
+    out["created_at"] = out["created_at"] or iso(named[0]["mtime"])
+    return out
+
+
+def open_workers(root, briefs):
+    """([open worker entries], [untracked worktrees]) of root's existing linked worktrees."""
+    workers, untracked = [], []
+    for wt in linked_worktrees(root):
+        named = owners.naming(briefs, wt["path"], wt["branch"])
+        if named:
+            workers.append(entry(root, wt, named, "open"))
         else:
-            runs.append(r)
-    return runs, unreadable
+            untracked.append({"root": root, "path": wt["path"], "branch": wt["branch"]})
+    return workers, untracked
 
 
-def in_scope(unreadable, roots, every):
-    """The unreadable records a scan of `roots` (or of every repository) reports; one without a root always."""
-    return [u for u in unreadable if every or u["root"] in roots or not u["root"]]
+def cleaned(root, brief):
+    """Whether the brief's worktree directory is gone while its branch is still in root."""
+    return bool(brief["branch"]) and not os.path.lexists(brief["worktree"]) \
+        and resolves(root, f"refs/heads/{brief['branch']}")
 
 
-def recorded_worktrees(*records):
-    """The resolved worktrees of open records, readable or not: never listed as untracked."""
-    return {os.path.realpath(r["worktree"]) for rs in records for r in rs if r.get("worktree")}
-
-
-def placement_of(r, given):
-    """--placement, else the record's; exits 1 naming the record when neither is there."""
-    if not (given or r.get("placement")):
-        die(f"the record of {r['name']} has no placement: pass --placement")
-    return given or r["placement"]
-
-
-def cmd_add(a):
-    runs = load()
-    root = norm_root(a.root)
-    if find(runs, named(a.root), a.name, "open"):
-        die(f"an open run named {a.name} already exists for {root}")
-    runs.append({
-        "name": a.name, "root": root, "branch": a.branch, "base": a.base, "from_branch": a.from_branch,
-        "worktree": a.worktree, "workspace": a.workspace, "pane": a.pane, "placement": a.placement,
-        "brief": a.brief, "summary": a.summary, "agent": a.agent,
-        "model": a.model, "effort": a.effort, "agy_trusted": a.agy_trusted, "state": "open",
-        "created_at": now(),
-        "cleaned_at": None,
-    })
-    save(runs)
-    print(json.dumps(runs[-1], ensure_ascii=False))
-
-
-PLACEMENTS = ("workspace", "tab")
-
-
-def inside(path, top):
-    return path == top or path.startswith(top.rstrip(os.sep) + os.sep)
-
-
-def companion_tabs(r):
-    """([tab ids], error): the `<plan>-rev` tabs beside a recorded `<plan>-impl` with a pane in its worktree."""
-    if not r["name"].endswith("-impl"):
-        return [], None
-    want = r["name"][:-len("-impl")] + "-rev"
-    listed, err = herdr_cli.call("tab", "list", "--workspace", r["workspace"])
-    if err:
-        return None, err
-    panes, err = herdr_cli.call("pane", "list", "--workspace", r["workspace"])
-    if err:
-        return None, err
-    ids = {t.get("tab_id") for t in (listed or {}).get("tabs") or [] if t.get("label") == want}
-    wt = os.path.realpath(r["worktree"])
-    return sorted({p["tab_id"] for p in (panes or {}).get("panes") or []
-                   if p.get("tab_id") in ids and inside(os.path.realpath(p.get("cwd") or "/"), wt)}), None
-
-
-def companions(r):
-    """([{tab, label, agent_status, focused}] of the open companion tabs, error)."""
-    ids, err = companion_tabs(r)
-    if err:
-        return None, err
-    found = []
-    for tid in ids:
-        t, err = herdr_cli.call("tab", "get", tid)
-        if err and err != "tab_not_found":
-            return None, err
-        t = (t or {}).get("tab") or {}
-        if t:
-            found.append({"tab": tid, "label": t.get("label"), "agent_status": t.get("agent_status"),
-                          "focused": t.get("focused", False)})
-    return found, None
-
-
-def tab_facts(r):
-    """(facts, error) for a tab worker, from its pane and tab only: the space it runs in is someone else's."""
-    pane, err = herdr_cli.call("pane", "get", r["pane"])
-    if err and err != "pane_not_found":
-        return None, err
-    info = (pane or {}).get("pane") or {}
-    tab = {}
-    if info.get("tab_id"):
-        t, err = herdr_cli.call("tab", "get", info["tab_id"])
-        if err and err != "tab_not_found":
-            return None, err
-        tab = (t or {}).get("tab") or {}
-        if tab.get("label") != r["name"]:
-            # another label: the tab is not the worker's (ids reused after a herdr restart, or taken over)
-            tab = {}
-    facts = {"tab": info.get("tab_id") if tab else None, "tab_open": bool(tab),
-             "agent_status": tab.get("agent_status"), "focused": tab.get("focused", False)}
-    facts["companions"], err = companions(r)
-    if err:
-        return None, err
-    return facts, None
-
-
-def workspace_facts(r):
-    ws, err = herdr_cli.call("workspace", "get", r["workspace"])
-    if err and err != "workspace_not_found":
-        return None, err
-    wsinfo = (ws or {}).get("workspace") or {}
-    facts = {"workspace_open": bool(wsinfo), "agent_status": wsinfo.get("agent_status"),
-             "focused": wsinfo.get("focused", False)}
-    return facts, None
+def cleaned_workers(root, briefs, name=None):
+    """Entries for the workers whose worktree is gone and whose branch is kept (only those `name` names, if given)."""
+    groups = {}
+    for b in briefs:
+        if cleaned(root, b):
+            groups.setdefault((b["worktree"], b["branch"]), []).append(b)
+    return [entry(root, {"path": wt, "branch": branch}, named, "cleaned") for (wt, branch), named in groups.items()
+            if name is None or any(b["name"] == name for b in named)]
 
 
 def plural(n, word):
@@ -271,7 +167,8 @@ def plural(n, word):
 
 
 def resolves(root, ref):
-    return git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")[0] == 0
+    """Whether ref (None: no ref) names a commit in root."""
+    return ref is not None and git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")[0] == 0
 
 
 def count(root, *revs):
@@ -305,7 +202,7 @@ def landed(r, has_base, targets):
 
 
 def work_state(r):
-    """Where the run's work stands against the branch it came from; never a blocker (the branch stays)."""
+    """Where the worker's work stands against the branch it came from; never a blocker (the branch stays)."""
     root, branch, base = r["root"], r["branch"], r["base"]
     w = {"state": "unknown", "into": None, "commits": None, "pushed": False}
     if not os.path.isdir(root):
@@ -333,22 +230,13 @@ def work_state(r):
 
 WORK_STATES = ("no_commits", "merged", "same_patches", "same_content", "pushed", "not_merged", "unknown")
 
-# The cleanup list's order; any other status comes last, and the stable sort keeps registry order within one.
+# The cleanup list's order; any other status comes last, and the stable sort keeps creation order within one.
 STATUS_ORDER = ("done", "working", "idle")
 
 
 def status_rank(entry):
     s = entry.get("agent_status")
     return STATUS_ORDER.index(s) if s in STATUS_ORDER else len(STATUS_ORDER)
-
-
-def last_activity(r, work):
-    """The branch's last commit (committer date), or when the run started if it has no commits of its own."""
-    if work["state"] not in ("no_commits", "unknown"):
-        rc, out = git(r["root"], "log", "-1", "--format=%cI", r["branch"])
-        if rc == 0 and out:
-            return out
-    return r.get("created_at")
 
 
 # Rebuilt by tools, so counted apart; build outputs are not here: generic names, and costly to make again.
@@ -418,18 +306,85 @@ def ignored_files(wt):
     return {"files": len(files), "bytes": size, "paths": paths, "caches": caches, "text": text}
 
 
+HERDR = {}
+
+
+def herdr_list(*args):
+    """(herdr's answer, error) for a listing, asked once per call of this script."""
+    if args not in HERDR:
+        HERDR[args] = herdr_cli.call(*args)
+    return HERDR[args]
+
+
+def all_agents():
+    res, err = herdr_list("agent", "list")
+    return (res or {}).get("agents") or [], err
+
+
+def open_workspace(root, wt):
+    """(the workspace herdr has open for the worktree or None, error)."""
+    res, err = herdr_list("worktree", "list", "--cwd", root)
+    for w in (res or {}).get("worktrees") or []:
+        if os.path.realpath(w.get("path") or "/") == wt:
+            return w.get("open_workspace_id"), err
+    return None, err
+
+
+def listing(*args):
+    """(herdr's list of `args[0]`s, error)."""
+    res, err = herdr_list(*args)
+    return (res or {}).get(args[0] + "s") or [], err
+
+
+def works_in(pane, wt):
+    return owners.inside(os.path.realpath(pane.get("cwd") or "/"), wt)
+
+
+def worker_tabs(names, wt):
+    """([{tab, pane, workspace, label}] of the tabs labelled with one of the names whose pane works in the worktree,
+    error)."""
+    tabs, err = listing("tab", "list")
+    panes, err2 = listing("pane", "list")
+    if err or err2:
+        return [], err or err2
+    label = {t.get("tab_id"): t.get("label") for t in tabs}
+    found = {}
+    for p in (p for p in panes if label.get(p.get("tab_id")) in names and works_in(p, wt)):
+        found.setdefault(p["tab_id"], {"tab": p["tab_id"], "pane": p.get("pane_id"), "workspace": p.get("workspace_id"),
+                                       "label": label[p["tab_id"]]})
+    return sorted(found.values(), key=lambda t: names.index(t["label"])), None
+
+
+def place_of(w):
+    """(workspace, pane, placement, tabs, error) of an open worker, from herdr."""
+    ws, err = open_workspace(w["root"], w["worktree"])
+    tabs, err2 = worker_tabs([w["name"]] + [n for n in w["names"] if n != w["name"]] if w["name"] else w["names"],
+                             w["worktree"])
+    err = err or err2
+    own = next((t for t in tabs if t["label"] == w["name"]), None)
+    placement = "workspace" if ws else "tab" if tabs else None
+    return ws or (own or {}).get("workspace"), (own or {}).get("pane"), placement, tabs, err
+
+
+def herdr_agent(w):
+    """herdr's agent working in the worker's worktree, the one with its name first; None."""
+    agents, _ = all_agents()
+    there = [a for a in agents if owners.inside(os.path.realpath(a.get("cwd") or "/"), w["worktree"])]
+    return next((a for a in there if w["name"] and a.get("name") == w["name"]), next(iter(there), None))
+
+
 LIVE = ("working", "blocked")
 
 
 def agents_in(wt, judged, agents):
-    """Blockers for agents working in the worktree that the run's own checks did not judge."""
+    """Blockers for agents working in the worktree that the worker's own checks did not judge."""
     top = os.path.realpath(wt)
     blockers = []
     for a in agents:
         if a.get("agent_status") not in LIVE or a.get("pane_id") in judged \
                 or a.get("tab_id") in judged or a.get("workspace_id") in judged:
             continue
-        if not any(inside(os.path.realpath(a.get(k) or "/"), top) for k in ("cwd", "foreground_cwd")):
+        if not any(owners.inside(os.path.realpath(a.get(k) or "/"), top) for k in ("cwd", "foreground_cwd")):
             continue
         name = a.get("name")
         if not name and a.get("tab_id"):
@@ -439,23 +394,55 @@ def agents_in(wt, judged, agents):
     return blockers
 
 
-AGENTS = {}
+def tab_states(tabs):
+    """(the tabs with herdr's agent_status and focused, error)."""
+    found = []
+    for t in tabs:
+        info, err = herdr_cli.call("tab", "get", t["tab"])
+        if err and err != "tab_not_found":
+            return None, err
+        info = (info or {}).get("tab") or {}
+        if info:
+            found.append(dict(t, agent_status=info.get("agent_status"), focused=info.get("focused", False)))
+    return found, None
 
 
-def all_agents():
-    """(herdr's agent list, error), asked once per scan."""
-    if "list" not in AGENTS:
-        res, err = herdr_cli.call("agent", "list")
-        AGENTS["list"] = ((res or {}).get("agents") or [], err)
-    return AGENTS["list"]
+def workspace_facts(ws, facts):
+    """herdr's status of the worker's workspace into facts; an error or None."""
+    info, err = herdr_cli.call("workspace", "get", ws)
+    if err and err != "workspace_not_found":
+        return err
+    info = (info or {}).get("workspace") or {}
+    facts.update(agent_status=info.get("agent_status"), focused=info.get("focused", False))
+    return None
 
 
-def herdr_blockers(facts, tab):
-    """Blockers in herdr's view of the worker and its companion tabs."""
+def tab_facts(name, tabs, facts):
+    """herdr's status of the worker's own tab and the others named by its briefs into facts; an error or None."""
+    tabs, err = tab_states(tabs)
+    if err:
+        return err
+    own = next((t for t in tabs if t["label"] == name), {})
+    facts.update(tab=own.get("tab"), companions=[t for t in tabs if t is not own],
+                 agent_status=own.get("agent_status"), focused=own.get("focused", False))
+    return None
+
+
+def place_facts(w, facts):
+    """The worker's herdr facts (placement, workspace, tab, companions, agent_status, focused); an error or None."""
+    ws, pane, placement, tabs, err = place_of(w)
+    facts.update(placement=placement, workspace=ws, pane=pane, tab=None, companions=[])
+    if err:
+        return err
+    return workspace_facts(ws, facts) if placement == "workspace" else tab_facts(w["name"], tabs, facts)
+
+
+def herdr_blockers(facts):
+    """Blockers in herdr's view of the worker and the other tabs named by its briefs."""
     blockers = [facts["agent_status"]] if facts["agent_status"] in LIVE else []
     if facts["focused"]:
-        blockers.append(f"user is viewing its {'tab' if tab else 'workspace'}")
-    for c in facts.get("companions") or []:
+        blockers.append(f"user is viewing its {'workspace' if facts['placement'] == 'workspace' else 'tab'}")
+    for c in facts["companions"]:
         if c["agent_status"] in LIVE:
             blockers.append(f"{c['label']} is {c['agent_status']}")
         if c["focused"]:
@@ -463,27 +450,24 @@ def herdr_blockers(facts, tab):
     return blockers
 
 
-def judged_ids(r, facts):
-    """The tab or pane ids whose agents the worker's own checks already judged."""
-    if facts["placement"] == "tab":
-        return {c["tab"] for c in facts["companions"]} | ({facts["tab"]} if facts["tab_open"] else set())
-    return {r["pane"]} if facts["workspace_open"] else set()
+def judged_ids(w, facts):
+    """The tab or pane ids whose agents the worker's own checks already judged: its pane when it is in the workspace
+    judged (a tab worker whose worktree the user opened as a workspace is not), or its tabs."""
+    if facts["placement"] == "workspace":
+        return {t["pane"] for t in place_of(w)[3] if t["label"] == w["name"] and t["workspace"] == facts["workspace"]}
+    return {c["tab"] for c in facts["companions"]} | ({facts["tab"]} if facts["tab"] else set())
 
 
-def herdr_view(r, facts):
-    """(blockers, error) from herdr: the worker, its companions and any other agent in its worktree.
-    Adds the worker's herdr facts to facts."""
-    tab = facts["placement"] == "tab"
-    found, err = tab_facts(r) if tab else workspace_facts(r)
+def herdr_view(w, facts):
+    """(blockers, error) from herdr: the worker, its other tabs and any other agent in its worktree."""
+    err = place_facts(w, facts)
     if err:
         return [f"herdr could not be queried ({err})"], err
-    facts.update(found)
-    blockers = herdr_blockers(facts, tab)
+    blockers = herdr_blockers(facts)
     agents, err = all_agents()
     if err:
         return blockers + [f"herdr could not be queried ({err})"], err
-    # any agent in the worktree that the checks above did not judge blocks too
-    return blockers + agents_in(r["worktree"], judged_ids(r, facts), agents), None
+    return blockers + agents_in(w["worktree"], judged_ids(w, facts), agents), None
 
 
 def git_blockers(wt):
@@ -491,121 +475,109 @@ def git_blockers(wt):
     rc, dirty = git(wt, "status", "--porcelain", "--untracked-files=all")
     if rc != 0:
         return ["git status failed"], None
-    blockers = [plural(len(dirty.splitlines()), "uncommitted change")] if dirty else []
-    n = count(wt, "HEAD", "--not", "--branches", "--tags", "--remotes")
-    if n is None:
-        blockers.append("could not read the worktree's HEAD")
-    elif n:
-        blockers.append(f"{plural(n, 'commit')} on no branch (detached HEAD)")
-    return blockers, ignored_files(wt)
+    # a worker's branch is checked out (a detached worktree is no worker), so HEAD's commits are on a branch
+    return [plural(len(dirty.splitlines()), "uncommitted change")] if dirty else [], ignored_files(wt)
 
 
-def remove_command(r, facts):
-    # git removes a worktree herdr has no open workspace for; a tab worker's own tabs close after it
-    wt, root = r["worktree"], r["root"]
-    if facts["placement"] == "tab":
-        closing = ([facts["tab"]] if facts["tab_open"] else []) + [c["tab"] for c in facts["companions"]]
-        return f'git -C {root} worktree remove {wt}' + "".join(f" && herdr tab close {t}" for t in closing)
-    if facts["workspace_open"]:
-        return f'herdr worktree remove --workspace {r["workspace"]}'
-    return f'git -C {root} worktree remove {wt}'
+def remove_command(w, facts):
+    """git removes a worktree herdr has no open workspace for; the worker's own tabs close after it."""
+    q = shlex.quote
+    if facts["placement"] == "workspace":
+        return f"herdr worktree remove --workspace {q(facts['workspace'])}"
+    closing = ([facts["tab"]] if facts["tab"] else []) + [c["tab"] for c in facts["companions"]]
+    return f"git -C {q(w['root'])} worktree remove {q(w['worktree'])}" + "".join(
+        f" && herdr tab close {q(t)}" for t in closing)
 
 
-def classify(r):
+def classify(w):
     """(facts, blockers): what would lose work or cut off a live agent; an unknown herdr status blocks too."""
-    facts = {"placement": r["placement"], "agent_status": None, "focused": False}
-    blockers, err = herdr_view(r, facts)
-    facts.update(worktree_exists=os.path.isdir(r["worktree"]), remove_command=None, ignored=None)
-    if not facts["worktree_exists"]:
-        # removed outside this skill: only the record is left to mark
-        return facts, blockers
-    found, facts["ignored"] = git_blockers(r["worktree"])
-    blockers += found
-    if not err:
-        facts["remove_command"] = remove_command(r, facts)
-    return facts, blockers
+    facts = {"agent_status": None, "focused": False}
+    blockers, err = herdr_view(w, facts)
+    found, facts["ignored"] = git_blockers(w["worktree"])
+    facts["remove_command"] = None if err else remove_command(w, facts)
+    return facts, blockers + found
 
 
-def worker(r):
-    """The scan's entry for one open run."""
-    facts, blockers = classify(r)
-    work = work_state(r)
-    return {"name": r["name"], "branch": r["branch"], "root": r["root"], "summary": r.get("summary"),
-            "worktree": r["worktree"], "workspace": r["workspace"], **facts,
-            "created_at": r.get("created_at"), "last_activity": last_activity(r, work), "work": work,
-            "cleanable": not blockers, "blockers": blockers, "agent": r.get("agent")}
+def last_activity(w, work):
+    """The branch's last commit (committer date), or when the worker started if it has no commits of its own."""
+    if work["state"] not in ("no_commits", "unknown"):
+        rc, out = git(w["root"], "log", "-1", "--format=%cI", w["branch"])
+        if rc == 0 and out:
+            return out
+    return w["created_at"]
 
 
-def scan_root(root, runs, tracked, fetch):
-    """(workers, untracked worktrees) of one repository root."""
-    if fetch and os.path.isdir(root):
-        git(root, "fetch", "--quiet", "--all", "--prune")
-    workers = [worker(r) for r in runs if r["root"] == root]
-    wl = (herdr_cli.call("worktree", "list", "--cwd", root)[0] if os.path.isdir(root) else None) or {}
-    untracked = [{"root": root, "path": w.get("path"), "branch": w.get("branch"),
-                  "workspace": w.get("open_workspace_id")}
-                 for w in wl.get("worktrees", [])
-                 if w.get("is_linked_worktree") and os.path.realpath(w.get("path") or "/") not in tracked]
-    return workers, untracked
+def recorded_kind(w):
+    """The agent the worker's agents.json entry names, when that entry worked in this worktree; else None."""
+    e = (sessions.tabs.get(w["name"]) if w["name"] else None) or {}
+    return e.get("agent") if os.path.realpath(e.get("home") or "/") == os.path.realpath(w["worktree"]) else None
+
+
+def recorded_agent(w):
+    """The agent kind herdr reports for the worker, else recorded_kind."""
+    return (herdr_agent(w) or {}).get("agent") or recorded_kind(w)
+
+
+def scan_entry(w):
+    """The scan's entry for one open worker."""
+    facts, blockers = classify(w)
+    work = work_state(w)
+    return {"name": w["name"], "names": w["names"], "branch": w["branch"], "root": w["root"],
+            "summary": w["summary"], "worktree": w["worktree"], **facts, "created_at": w["created_at"],
+            "last_activity": last_activity(w, work), "work": work, "cleanable": not blockers,
+            "blockers": blockers, "agent": recorded_agent(w)}
+
+
+def repositories(briefs):
+    """The main checkouts of the repositories the briefs' existing worktrees belong to."""
+    paths = dict.fromkeys(os.path.realpath(b["worktree"]) for b in briefs if os.path.isdir(b["worktree"]))
+    return list(dict.fromkeys(m for m in map(main_checkout, paths) if m))
 
 
 def cmd_scan(a):
-    runs, unreadable = open_runs()
-    roots = list(dict.fromkeys(r["root"] for r in runs)) if a.all else [norm_root(a.root)]
-    out = {"workers": [], "open_elsewhere": sum(r["root"] not in roots for r in runs), "untracked_worktrees": [],
-           "unreadable": in_scope(unreadable, roots, a.all)}
-    tracked = recorded_worktrees(runs, unreadable)
+    briefs = owners.worktree_briefs()
+    known = repositories(briefs)
+    roots = known if a.all else [norm_root(a.root)]
+    out = {"workers": [], "open_elsewhere": 0, "untracked_worktrees": []}
     for root in roots:
-        workers, untracked = scan_root(root, runs, tracked, a.fetch)
-        out["workers"] += workers
+        if a.fetch:
+            git(root, "fetch", "--quiet", "--all", "--prune")
+        workers, untracked = open_workers(root, briefs)
+        out["workers"] += [scan_entry(w) for w in sorted(workers, key=lambda w: w["created_at"])]
         out["untracked_worktrees"] += untracked
+    out["open_elsewhere"] = sum(len(open_workers(r, briefs)[0]) for r in known if r not in roots)
     out["workers"].sort(key=status_rank)
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
 
-def cmd_mark_cleaned(a):
-    runs = load()
-    r = find(runs, named(a.root), a.name, "open")
-    if not r:
-        die(f"no open run named {a.name}")
-    if r.get("agy_trusted") and not r.get("worktree"):
-        die(f"the record of {a.name} has no worktree: its agy trust cannot be taken out")
-    r["state"], r["cleaned_at"] = "cleaned", now()
-    if r.get("agy_trusted"):   # start.py added the worktree to agy's trusted workspaces; take exactly that out
-        try:
-            agy_trust.remove(r["worktree"])
-            r["agy_trusted"] = False
-        except (agy_trust.AgyTrustError, OSError) as e:
-            print(f"warning: {r['worktree']} stays in agy's trusted workspaces: {e}", file=sys.stderr)
-    save(runs)
-    print(json.dumps(r, ensure_ascii=False, indent=2))
+def own_agent(w):
+    """herdr's agent in the worktree under the worker's own name (not a tab beside it), or None."""
+    there = herdr_agent(w) or {}
+    return there if w["name"] and there.get("name") == w["name"] else None
 
 
-def cmd_mark_open(a):
-    runs = load()
-    r = find(runs, named(a.root), a.name, "cleaned")
-    if not r:
-        die(f"no cleaned run named {a.name}")
-    r.update(state="open", workspace=a.workspace, pane=a.pane, cleaned_at=None, placement=placement_of(r, a.placement))
-    save(runs)
-    print(json.dumps(r, ensure_ascii=False))
-
-
-def cmd_relocate(a):
-    runs = load()
-    r = find(runs, named(a.root), a.name, "open")
-    if not r:
-        die(f"no open run named {a.name}")
-    r.update(workspace=a.workspace, pane=a.pane, placement=placement_of(r, a.placement))
-    r.update({k: getattr(a, k) for k in ("agent", "model", "effort") if getattr(a, k, None)})
-    save(runs)
-    print(json.dumps(r, ensure_ascii=False))
+def show_entry(w, settings):
+    """The show view of a worker: its place, and the agent with its model and effort when known; exits 1 when herdr
+    cannot be asked (a closed tab and a failed query must not look alike)."""
+    ws, pane, placement, _, err = place_of(w) if w["state"] == "open" else (None, None, None, None, None)
+    if err:
+        die(f"herdr could not be queried ({err}): where {w['name'] or w['worktree']} is stays unknown")
+    running = own_agent(w) if w["state"] == "open" else None
+    agent = (running or {}).get("agent") or recorded_kind(w)
+    model = effort = None
+    if settings and not running:
+        agent, model, effort = sessions.settings(w["worktree"], agent)
+    return dict(w, workspace=ws, pane=pane, placement=placement, agent=agent, model=model, effort=effort)
 
 
 def cmd_show(a):
-    roots = named(a.root)
-    runs = [r for r in load() if (a.name is None or r.get("name") == a.name) and r.get("root") in roots]
-    print(json.dumps(runs, ensure_ascii=False, indent=2))
+    root = norm_root(a.root)
+    briefs = owners.worktree_briefs()
+    found = open_workers(root, briefs)[0] + cleaned_workers(root, briefs, a.name)
+    found = [w for w in found if a.name is None or a.name in w["names"]]
+    found.sort(key=lambda w: w["created_at"], reverse=True)
+    found.sort(key=lambda w: w["state"] != "open")   # open first, then newest
+    print(json.dumps([show_entry(w, a.name is not None) for w in found], ensure_ascii=False, indent=2))
 
 
 def cmd_root(a):
@@ -620,34 +592,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("root"); s.add_argument("--path", required=True)
-    s = sub.add_parser("add")
-    for k in ("name", "root", "branch", "base", "from-branch", "worktree", "workspace", "pane"):
-        s.add_argument(f"--{k}", required=True)
-    s.add_argument("--placement", choices=PLACEMENTS, required=True)   # place.py's output; no default to fall back on
-    s.add_argument("--brief")
-    s.add_argument("--summary")   # the one-line task summary of SKILL.md step 3
-    s.add_argument("--agent"); s.add_argument("--model"); s.add_argument("--effort")   # what start.py started
-    s.add_argument("--agy-trusted", action="store_true")   # start.py added the worktree to agy's trusted workspaces
     s = sub.add_parser("scan")
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--root")
     g.add_argument("--all", action="store_true")
     s.add_argument("--fetch", action="store_true")
-    s = sub.add_parser("mark-cleaned"); s.add_argument("--root", required=True); s.add_argument("--name", required=True)
-    for cmd in ("mark-open", "relocate"):
-        s = sub.add_parser(cmd); s.add_argument("--root", required=True); s.add_argument("--name", required=True)
-        s.add_argument("--workspace", required=True); s.add_argument("--pane", required=True)
-        s.add_argument("--placement", choices=PLACEMENTS)
-    s.add_argument("--agent"); s.add_argument("--model"); s.add_argument("--effort")   # relocate: start.py --replace
     s = sub.add_parser("show"); s.add_argument("--root", required=True); s.add_argument("--name")
     a = p.parse_args()
-    if a.cmd in ("add", "mark-cleaned", "mark-open", "relocate"):
-        # one lock from read to write: concurrent starts must not lose each other's records
-        os.makedirs(tabs.data_dir(), exist_ok=True)
-        lock = open(registry_path() + ".lock", "a")
-        fcntl.flock(lock, fcntl.LOCK_EX)
-    {"root": cmd_root, "add": cmd_add, "scan": cmd_scan, "mark-cleaned": cmd_mark_cleaned,
-     "mark-open": cmd_mark_open, "relocate": cmd_relocate, "show": cmd_show}[a.cmd](a)
+    {"root": cmd_root, "scan": cmd_scan, "show": cmd_show}[a.cmd](a)
 
 
 if __name__ == "__main__":

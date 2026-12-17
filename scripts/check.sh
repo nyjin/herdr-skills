@@ -9,8 +9,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 # The checks build their own hook callers. Run from a herdr worker tab (a reviewer running this script), the tab's
-# HERDR_PW_WORKER would make every simulated caller a worker; drop it, and the tab's workspace with it.
-unset HERDR_PW_WORKER HERDR_WORKSPACE_ID
+# HERDR_PW_WORKER would make every simulated caller a worker; drop it, its home and the tab's workspace with it.
+unset HERDR_PW_WORKER HERDR_PW_HOME HERDR_WORKSPACE_ID
 
 CHECKS=(skill-spec names readme language finalize-brief hooks runs release unit)
 TMP="${RUNNER_TEMP:-$(mktemp -d)}"
@@ -157,7 +157,7 @@ check_runs() {
   data=$(mktemp -d)
   python3 "$r" --help >/dev/null || { echo "::error::runs.py --help failed"; return 1; }
   HERDR_SKILLS_DATA_HOME="$data" python3 "$r" show --root . | jq -e 'length == 0' >/dev/null \
-    || { echo "::error::runs.py show on an empty registry should print []"; return 1; }
+    || { echo "::error::runs.py show with no briefs should print []"; return 1; }
 }
 
 # scripts/release.sh's version decision, against throwaway git repositories with a fake gh that records its calls.

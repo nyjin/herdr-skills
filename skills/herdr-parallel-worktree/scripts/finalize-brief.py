@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Finalize a filled worker brief.
 
-Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--workdir PATH]
+Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--name NAME] [--workdir PATH]
                          [--outside PATH REASON]... [--then FILE] [--agent claude|codex|agy] [--result-path PATH]
 
 Strips HTML comments outside code blocks, fails on {{...}} placeholders, [NEEDS CLARIFICATION markers and empty
@@ -16,19 +16,21 @@ import sys
 
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")
+EXACT = "The heading is a line that reads exactly `## Result` or `## Question`. "   # report.py matches no variant
 LAST = "Do not push or open a pull request."   # start.py waits for this sentence on the worker's screen
 TAIL = (
     "When the work is done, commit any changes you made to this branch, and end your final response "
     "with a `## Result` heading that covers the change summary, test results and open issues. "
-    + QUESTION + LAST
+    + QUESTION + EXACT + LAST
 )
 NO_BRANCH_TAIL = (
     "When the work is done, end your final response with a `## Result` heading that covers what you did, "
     "test results and open issues. You have no branch of your own: do not commit, and change no file git tracks. "
-    + QUESTION + LAST
+    + QUESTION + EXACT + LAST
 )
-# every closing paragraph a rerun replaces, those without QUESTION included
-TAILS = (TAIL, NO_BRANCH_TAIL, TAIL.replace(QUESTION, ""), NO_BRANCH_TAIL.replace(QUESTION, ""))
+# every closing paragraph a rerun replaces, those without QUESTION or EXACT included
+TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL)
+              for q in ("", QUESTION) for e in ("", EXACT))
 RESULT_LINE = "Also write your `## Result` or `## Question` section, as it stands, to "
 ROLE = "## Worker role"
 TITLE = re.compile(r"^# \[([^\]]+)\]")
@@ -118,6 +120,12 @@ def section(lines, title):
     return lines[i + 1:j]
 
 
+def worktree_lines(args):
+    """The worktree line and, with --name, the worker line: the skill's record of whose worktree it is."""
+    line = f"- Worktree: `{args.worktree}`" + (f" (branch `{args.branch}`)" if args.branch else "")
+    return [line] + ([f"- Worker: `{args.name}`"] if args.name else [])
+
+
 def environment_block(args, kept_workdir=None):
     out = ["## Environment", ""]
     if args.role:
@@ -127,7 +135,7 @@ def environment_block(args, kept_workdir=None):
     elif kept_workdir and not (args.worktree or args.branch):
         out.append(kept_workdir)              # a rerun with other options: still a worker without a worktree
     elif args.worktree:
-        out.append(f"- Worktree: `{args.worktree}`" + (f" (branch `{args.branch}`)" if args.branch else ""))
+        out += worktree_lines(args)
     elif args.branch:
         out.append(f"- Branch: `{args.branch}`")
     for p, reason in args.outside or []:
@@ -141,6 +149,7 @@ def parse_args():
     ap.add_argument("--role", help="the worker's role, written to the Environment section")
     ap.add_argument("--worktree", metavar="PATH", help="the worker's worktree path")
     ap.add_argument("--branch", metavar="NAME", help="the worker's branch, written after the worktree path")
+    ap.add_argument("--name", metavar="NAME", help="the worker's name, written below the worktree path")
     ap.add_argument("--workdir", metavar="PATH",
                     help="for a worker without a worktree: the directory it works in; the closing paragraph then "
                          "tells it not to commit (kept on later runs)")

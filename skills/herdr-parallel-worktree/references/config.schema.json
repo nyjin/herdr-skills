@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "herdr-parallel-worktree config",
-  "description": "One schema for the three layers, merged in this order: built-in (the skill's assets/config.json), user (DATA_DIR/config.json) and repository (DATA_DIR/repos/<key>/config.json), as SKILL.md's Configuration section defines them. Every key is optional. `hooks` is read from the user layer only and `initialized` belongs to the repository layer only; scripts/config.py rejects them in any other layer, and start.py's --agent, --model, --effort and --arg win over every layer.",
+  "description": "One schema for the three layers, merged in this order: built-in (the skill's assets/config.json), user (DATA_DIR/config.json) and repository (DATA_DIR/repos/<key>/config.json), as SKILL.md's Configuration section defines them. Every key is optional. `hooks` is set in the user layer (the built-in layer holds its default) and `initialized` belongs to the repository layer only; scripts/config.py rejects `hooks` in the repository layer and `initialized` in the user layer, and start.py's --agent, --model, --effort and --arg win over every layer.",
   "type": "object",
   "properties": {
     "agents": {
@@ -19,12 +19,18 @@
               "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Replaces the earlier layers' list as a whole."
             },
             "model": {
-              "type": "string",
-              "description": "The model the agent starts on. Absent: the agent's own default. A model the orchestrator passes replaces it for that worker."
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The model the agent starts on. Absent: the agent's own default. A model the orchestrator passes replaces it for that worker. null unsets an earlier layer's value."
             },
             "effort": {
-              "type": "string",
-              "description": "The reasoning effort. Absent: the agent's own default. An effort the orchestrator passes replaces it for that worker."
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The reasoning effort. Absent: the agent's own default. An effort the orchestrator passes replaces it for that worker. null unsets an earlier layer's value."
             }
           },
           "additionalProperties": false,
@@ -41,12 +47,18 @@
               "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Replaces the earlier layers' list as a whole."
             },
             "model": {
-              "type": "string",
-              "description": "The model the agent starts on. Absent: the agent's own default. A model the orchestrator passes replaces it for that worker."
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The model the agent starts on. Absent: the agent's own default. A model the orchestrator passes replaces it for that worker. null unsets an earlier layer's value."
             },
             "effort": {
-              "type": "string",
-              "description": "The reasoning effort. Absent: the agent's own default. An effort the orchestrator passes replaces it for that worker."
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The reasoning effort. Absent: the agent's own default. An effort the orchestrator passes replaces it for that worker. null unsets an earlier layer's value."
             }
           },
           "additionalProperties": false,
@@ -63,12 +75,18 @@
               "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Replaces the earlier layers' list as a whole."
             },
             "model": {
-              "type": "string",
-              "description": "The model the agent starts on. Absent: the agent's own default. A model the orchestrator passes replaces it for that worker."
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The model the agent starts on. Absent: the agent's own default. A model the orchestrator passes replaces it for that worker. null unsets an earlier layer's value."
             },
             "effort": {
-              "type": "string",
-              "description": "The reasoning effort. Absent: the agent's own default. An effort the orchestrator passes replaces it for that worker."
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The reasoning effort. Absent: the agent's own default. An effort the orchestrator passes replaces it for that worker. null unsets an earlier layer's value."
             }
           },
           "additionalProperties": false,
@@ -119,7 +137,7 @@
         "off"
       ],
       "default": "on",
-      "description": "Whether the routing hooks act. User layer only (the hooks run on every edit and look up no repository). See SKILL.md Hooks."
+      "description": "Whether the routing hooks act. Set in the user layer; the built-in layer holds the default, and a repository layer may not set it (the hooks run on every edit and look up no repository). See SKILL.md Hooks."
     },
     "events": {
       "type": "object",

@@ -1,16 +1,18 @@
+#!/usr/bin/env python3
 """agy's folder trust for the worktrees the skill makes: `trustedWorkspaces` in $HERDR_PW_AGY_SETTINGS (default
-~/.gemini/antigravity-cli/settings.json).
+~/.gemini/antigravity-cli/settings.json). agy asks to trust every new path, also under a trusted repository.
 
-agy asks to trust every new path, also under a trusted repository and with --dangerously-skip-permissions.
-start.py adds a worktree it has just made, runs.py mark-cleaned takes exactly that entry out, and a path the user
-trusted is never touched. Changes are locked, atomic, keep every other key and back the file up once; a file
-that is not a JSON object is left untouched (AgyTrustError).
+Usage: agy_trust.py remove PATH   take PATH out at cleanup; prints {"removed": bool}, exits 1 on an unreadable file
+start.py adds a worktree it has just made; cleanup takes the worktree's path out when it is there. Changes are
+locked, atomic, keep every other key and back the file up once; a file that is not a JSON object is left untouched
+(AgyTrustError).
 """
 import contextlib
 import fcntl
 import json
 import os
 import shutil
+import sys
 import tempfile
 
 
@@ -79,12 +81,33 @@ def add(path):
 
 
 def remove(path):
-    """Take `path` out of agy's trusted workspaces. Returns whether it was there."""
+    """Take `path` out of agy's trusted workspaces, as given or resolved (start.py adds the path place.py gave).
+    Returns whether it was there."""
     settings = settings_path()
+    if not os.path.exists(settings):   # nothing trusted: no folder or lock file is made for it
+        return False
     with _locked(settings):
         data = _load(settings)
-        if not data or path not in data.get("trustedWorkspaces", []):
+        trusted = (data or {}).get("trustedWorkspaces", [])
+        kept = [p for p in trusted if not isinstance(p, str) or os.path.realpath(p) != os.path.realpath(path)]
+        if len(kept) == len(trusted):
             return False
-        data["trustedWorkspaces"] = [p for p in data["trustedWorkspaces"] if p != path]
+        data["trustedWorkspaces"] = kept
         _save(settings, data)
         return True
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] != "remove":
+        print("usage: agy_trust.py remove PATH", file=sys.stderr)
+        return 1
+    try:
+        print(json.dumps({"removed": remove(argv[1])}))
+    except (AgyTrustError, OSError) as e:
+        print(f"{argv[1]} stays in agy's trusted workspaces: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -11,16 +11,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(os.path.dirname(HERE), "scripts", "finalize-brief.py")
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")
+EXACT = "The heading is a line that reads exactly `## Result` or `## Question`. "
 TAIL = (
     "When the work is done, commit any changes you made to this branch, and end your final response "
     "with a `## Result` heading that covers the change summary, test results and open issues. "
-    + QUESTION + "Do not push or open a pull request."
+    + QUESTION + EXACT + "Do not push or open a pull request."
 )
 NO_BRANCH_TAIL = (
     "When the work is done, end your final response with a `## Result` heading that covers what you did, "
     "test results and open issues. You have no branch of your own: do not commit, and change no file git tracks. "
-    + QUESTION + "Do not push or open a pull request."
+    + QUESTION + EXACT + "Do not push or open a pull request."
 )
+PREVIOUS_TAIL = TAIL.replace(EXACT, "")   # the closing paragraph before the exact-heading sentence
 OLD_TAIL = (   # the closing paragraph without the ## Question sentence
     "When the work is done, commit any changes you made to this branch, and end your final response "
     "with a `## Result` heading that covers the change summary, test results and open issues. "
@@ -61,6 +63,21 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.read(), "# [t] x\n\n" + ENV_BLOCK + "\n## Goal\ndone\n\n" + TAIL + "\n")
 
+    def test_worker_line_beside_the_worktree_is_what_the_skill_reads_back(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "scripts", "hooks"))
+        import owners
+        self.write("brief.md", BRIEF)
+        r = self.run_script("--worktree", "/w/a", "--branch", "b", "--name", "t-impl")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("- Worktree: `/w/a` (branch `b`)\n- Worker: `t-impl`\n", self.read())
+        got = owners.read_brief(self.brief)
+        self.assertEqual((got["name"], got["worktree"], got["branch"], got["summary"]), ("t-impl", "/w/a", "b", "x"))
+        # a --workdir worker has no worktree, so no Worker line either
+        self.write("brief.md", BRIEF)
+        self.run_script("--workdir", "/d", "--name", "t")
+        self.assertNotIn("- Worker:", self.read())
+        self.assertIsNone(owners.read_brief(self.brief))
+
     def test_tail_asks_for_question_and_keeps_its_last_sentence(self):
         self.write("brief.md", BRIEF + "\n" + OLD_TAIL + "\n")
         r = self.run_script("--worktree", "/w/a")
@@ -68,6 +85,9 @@ class FinalizeTest(unittest.TestCase):
         text = self.read()
         self.assertTrue(text.endswith(TAIL + "\n"), text)
         self.assertNotIn(OLD_TAIL, text)
+        self.write("brief.md", BRIEF + "\n" + PREVIOUS_TAIL + "\n")
+        self.run_script("--worktree", "/w/a")
+        self.assertEqual(self.read().count("Do not push"), 1)   # a brief finalized before is replaced, not doubled
         self.assertTrue(NO_BRANCH_TAIL.endswith("Do not push or open a pull request."))
 
     def test_agy_role_section(self):

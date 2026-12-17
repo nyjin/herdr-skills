@@ -1,180 +1,301 @@
-"""Tests for scripts/runs.py's registry commands, with a temporary DATA_DIR, throwaway git repositories and a fake
-`herdr` on PATH. Nothing here touches the real registry or a real worktree.
+"""Tests for scripts/runs.py, the workers derived from the briefs, git and herdr, with a temporary DATA_DIR,
+throwaway git repositories and a fake `herdr` on PATH. Nothing here touches the real data folder or a real worktree.
 Run from the repo root: python3 -m unittest discover -s skills/herdr-parallel-worktree/tests -v
 """
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RUNS_PY = os.path.join(os.path.dirname(HERE), "scripts", "runs.py")
+sys.path.insert(0, HERE)
+import brief_files  # noqa: E402
+import runs_fixture  # noqa: E402
 
-# A fake herdr: logs every call to $CALLS; `pane get` reports a claude session whose id comes from the pane id and
-# the tab `<ws>:t<n>` for pane `<ws>:p<n>` (pane_not_found for panes listed in $CLOSED); `tab get` reports
-# focused for tabs listed in $FOCUSED_TABS; `workspace get` a workspace whose status is $WS_STATUS (default idle),
-# focused when listed in $FOCUSED_WS; $WS_STATUS_MAP ({workspace: status or null}) sets it per workspace.
-# `agent list` reports $AGENTS. $HERDR_DOWN makes every call print something that is not JSON.
-FAKE_HERDR = r'''#!/usr/bin/env python3
-import json, os, sys
-args = sys.argv[1:]
-with open(os.environ["CALLS"], "a") as f:
-    f.write(json.dumps(args) + "\n")
-if os.environ.get("HERDR_DOWN"):
-    print("herdr: cannot connect to the server"); sys.exit(1)
-def out(result):
-    print(json.dumps({"id": "x", "result": result})); sys.exit(0)
-def err(code):
-    print(json.dumps({"id": "x", "error": {"code": code}}), file=sys.stderr); sys.exit(1)
-cmd = args[:2]
-if cmd == ["pane", "get"]:
-    pane = args[2]
-    if pane in os.environ.get("CLOSED", "").split():
-        err("pane_not_found")
-    ws, _, n = pane.partition(":p")
-    out({"pane": {"pane_id": pane, "tab_id": f"{ws}:t{n}", "workspace_id": ws,
-                  "agent_session": {"agent": "claude", "kind": "id", "source": "herdr:claude", "value": f"sess-{pane}"}}})
-# $TABS: more tabs in the space, [{"tab_id", "label", "cwd", "agent_status", "focused"}], one pane each
-tabs = json.loads(os.environ.get("TABS") or "[]")
-if cmd == ["tab", "get"]:   # a tab not in $TABS is labelled $DEFAULT_LABEL (default "t1": tab_worker's name)
-    t = next((t for t in tabs if t["tab_id"] == args[2]), {})
-    out({"tab": {"tab_id": args[2], "label": t.get("label", os.environ.get("DEFAULT_LABEL", "t1")),
-                 "agent_status": t.get("agent_status", "idle"),
-                 "focused": t.get("focused", args[2] in os.environ.get("FOCUSED_TABS", "").split())}})
-if cmd == ["tab", "list"]:
-    out({"tabs": [{"tab_id": t["tab_id"], "label": t["label"]} for t in tabs]})
-if cmd == ["pane", "list"]:
-    out({"panes": [{"pane_id": t["tab_id"].replace(":t", ":p"), "tab_id": t["tab_id"], "cwd": t["cwd"]} for t in tabs]})
-if cmd == ["workspace", "get"]:
-    by_ws = json.loads(os.environ.get("WS_STATUS_MAP") or "{}")
-    status = by_ws[args[2]] if args[2] in by_ws else os.environ.get("WS_STATUS", "idle")
-    out({"workspace": {"workspace_id": args[2], "agent_status": status,
-                       "focused": args[2] in os.environ.get("FOCUSED_WS", "").split()}})
-if cmd == ["agent", "list"]:   # $AGENTS: [{"pane_id", "tab_id", "workspace_id", "cwd", "agent_status", "name"?}]
-    out({"agents": json.loads(os.environ.get("AGENTS") or "[]")})
-if cmd == ["worktree", "list"]:   # $WORKTREES: [{"path", "branch"}], every one a linked worktree
-    out({"worktrees": [{"is_linked_worktree": True, "open_workspace_id": None, **w}
-                       for w in json.loads(os.environ.get("WORKTREES") or "[]")]})
-err("unsupported")
-'''
+SCRIPTS, RUNS_PY = runs_fixture.SCRIPTS, runs_fixture.RUNS_PY
 
 
-class RunsTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = os.path.realpath(tempfile.mkdtemp())
-        bin_dir = os.path.join(self.tmp, "bin")
-        os.makedirs(bin_dir)
-        with open(os.path.join(bin_dir, "herdr"), "w") as f:
-            f.write(FAKE_HERDR.replace("/usr/bin/env python3", sys.executable, 1))
-        os.chmod(os.path.join(bin_dir, "herdr"), 0o755)
-        self.calls_file = os.path.join(self.tmp, "calls.jsonl")
-        empty = os.path.join(self.tmp, "gitconfig")
-        open(empty, "w").close()
-        self.env = dict(os.environ, HERDR_SKILLS_DATA_HOME=os.path.join(self.tmp, "data"), CALLS=self.calls_file,
-                        PATH=bin_dir + os.pathsep + os.environ["PATH"], GIT_CONFIG_GLOBAL=empty,
-                        GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-        for k in ("HERDR_DOWN", "WS_STATUS", "WS_STATUS_MAP", "FOCUSED_WS", "FOCUSED_TABS", "TABS", "CLOSED", "WORKTREES",
-                  "AGENTS"):
-            self.env.pop(k, None)
-        self.agy = os.path.join(self.tmp, "agy-settings.json")   # never the user's agy settings
-        self.env["HERDR_PW_AGY_SETTINGS"] = self.agy
-        self.repo = self.make_repo("repo")
+class RunsTest(runs_fixture.RunsCase):
+    # --- the derived view across states (show, and the scan entry) ---------------------------------------------
 
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
+    def test_open_with_its_workspace(self):
+        wt = self.worker(summary="Fix the `flaky` test")
+        [s] = self.show("w")
+        self.assertEqual({k: s[k] for k in ("name", "names", "state", "worktree", "branch", "placement", "workspace",
+                                            "pane", "summary", "root")},
+                         {"name": "w", "names": ["w"], "state": "open", "worktree": wt, "branch": "w",
+                          "placement": "workspace", "workspace": "w1", "pane": "w1:p1",
+                          "summary": "Fix the `flaky` test", "root": self.repo})
+        e = self.entry()
+        self.assertEqual((e["cleanable"], e["remove_command"], e["placement"]),
+                         (True, "herdr worktree remove --workspace w1", "workspace"))
 
-    # --- helpers -------------------------------------------------------------------------------------------------
+    def test_open_with_its_workspace_closed(self):
+        wt = self.worker(placement=None)
+        [s] = self.show("w")
+        self.assertEqual((s["state"], s["placement"], s["workspace"], s["pane"]), ("open", None, None, None))
+        e = self.entry()
+        self.assertEqual((e["cleanable"], e["remove_command"], e["agent_status"]),
+                         (True, f"git -C {self.repo} worktree remove {wt}", None))
+        self.assertEqual(self.called("workspace", "get"), [])
 
-    def runs(self, *args, ok=True, **env):
-        r = subprocess.run([sys.executable, RUNS_PY, *args], capture_output=True, text=True,
-                           env=dict(self.env, **env))
-        if ok:
-            self.assertEqual(r.returncode, 0, r.stderr)
-            return json.loads(r.stdout)
-        self.assertNotEqual(r.returncode, 0)
-        return r.stderr
+    def test_open_as_a_tab(self):
+        wt = self.worker(placement="tab", tab="w9:t5")
+        [s] = self.show("w")
+        self.assertEqual((s["placement"], s["workspace"], s["pane"]), ("tab", "w9", "w9:p5"))
+        e = self.entry()
+        self.assertEqual((e["placement"], e["tab"], e["cleanable"]), ("tab", "w9:t5", True))
+        self.assertEqual(e["remove_command"], f"git -C {self.repo} worktree remove {wt} && herdr tab close w9:t5")
 
-    def git(self, *args, cwd=None, **env):
-        return subprocess.run(["git", "-C", cwd or self.repo, *args], capture_output=True, text=True, check=True,
-                              env=dict(self.env, **env)).stdout.strip()
+    def test_worktree_gone_with_the_branch_kept_is_cleaned(self):
+        wt = self.worker()
+        self.remove(wt)
+        [s] = self.show("w")
+        self.assertEqual((s["state"], s["worktree"], s["branch"], s["placement"]), ("cleaned", wt, "w", None))
+        out = self.scan()
+        self.assertEqual((out["workers"], out["untracked_worktrees"]), ([], []))
 
-    def make_repo(self, name):
-        path = os.path.join(self.tmp, name)
-        subprocess.run(["git", "init", "-q", "-b", "main", path], check=True, env=self.env)
-        self.write(path, "a", "a\n")
-        self.git("add", "a", cwd=path)
-        self.git("commit", "-q", "-m", "init", cwd=path)
-        return path
+    def test_worktree_and_branch_gone_is_nothing(self):
+        wt = self.worker()
+        self.remove(wt)
+        self.git("branch", "-D", "w")
+        self.assertEqual(self.show("w"), [])
+        self.assertEqual(self.scan()["workers"], [])
 
-    def write(self, cwd, path, text):
-        with open(os.path.join(cwd, path), "w") as f:
-            f.write(text)
+    def test_two_briefs_naming_one_worktree(self):
+        wt = self.worker("p-impl", placement="tab", mtime=1)
+        self.brief("p-rev", wt, "p-impl", mtime=2)                     # a --tab-of tab beside it
+        self.tabs.append({"tab_id": "w1:t7", "label": "p-rev", "cwd": os.path.join(wt, "sub")})
+        os.makedirs(os.path.join(wt, "sub"))
+        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
+            json.dump({"p-rev": {"name": "p-rev", "mode": "tab-of", "home": wt}}, f)
+        [e] = self.scan()["workers"]
+        self.assertEqual((e["name"], e["names"]), ("p-impl", ["p-impl", "p-rev"]))
+        self.assertEqual(e["remove_command"],
+                         f"git -C {self.repo} worktree remove {wt} && herdr tab close w1:t5 && herdr tab close w1:t7")
+        self.assertEqual([s["name"] for s in self.show("p-rev")], ["p-impl"])   # found by either name
 
-    def commit(self, cwd, path, text, msg=None, **env):
-        self.write(cwd, path, text)
-        self.git("add", path, cwd=cwd)
-        self.git("commit", "-q", "-m", msg or f"change {path}", cwd=cwd, **env)
-        return self.git("rev-parse", "HEAD", cwd=cwd)
+    def test_a_brief_without_a_worktree_line_names_nothing(self):
+        wt = self.worker(brief=False, placement=None)
+        brief_files.write_brief(self.data, "w")                         # no Environment line
+        out = self.scan()
+        self.assertEqual(out["workers"], [])
+        self.assertEqual(out["untracked_worktrees"], [{"root": self.repo, "path": wt, "branch": "w"}])
+        self.assertEqual(self.show("w"), [])
 
-    def worker(self, name="w", repo=None, placement="workspace", workspace="w1", pane=None, extra=()):
-        """A linked worktree on a new branch `name` from main, recorded as an open run."""
-        repo = repo or self.repo
-        base = self.git("rev-parse", "main", cwd=repo)
-        wt = os.path.join(self.tmp, f"{os.path.basename(repo)}-{name}")
-        self.git("worktree", "add", "-q", "-b", name, wt, base, cwd=repo)
-        self.runs("add", "--name", name, "--root", repo, "--branch", name, "--base", base, "--from-branch", "main",
-                  "--worktree", wt, "--workspace", workspace, "--pane", pane or f"{workspace}:p1",
-                  "--placement", placement, *extra)
-        return wt
+    def test_a_linked_worktree_no_brief_names_is_untracked(self):
+        wt = self.worker(brief=False)
+        out = self.scan()
+        self.assertEqual((out["workers"], out["untracked_worktrees"]),
+                         ([], [{"root": self.repo, "path": wt, "branch": "w"}]))
+        self.assertEqual(self.show(), [])
 
-    def add(self, name="w1", pane="w1:p1", placement="workspace"):
-        """A record only: its worktree and branch `b` do not exist."""
-        return self.runs("add", "--name", name, "--root", self.repo, "--branch", "b", "--base", "abc",
-                         "--from-branch", "main", "--worktree", os.path.join(self.tmp, name), "--workspace", "w1",
-                         "--pane", pane, "--placement", placement)
+    def test_a_dir_workers_brief_is_never_a_candidate(self):
+        wt = self.worker(brief=False, placement=None)
+        brief_files.write_brief(self.data, "d", workdir=wt)
+        out = self.scan()
+        self.assertEqual((out["workers"], [u["path"] for u in out["untracked_worktrees"]]), ([], [wt]))
+        self.assertEqual(self.show("d"), [])
 
-    def tab_worker(self, name="t1", pane="w1:p5"):
-        """A clean linked worktree with no commits of its own, recorded as a tab worker in workspace w1."""
-        return self.worker(name, placement="tab", pane=pane)
+    def test_a_cleaned_workers_brief_never_claims_a_later_worktree_at_its_path(self):
+        wt = self.worker("old", placement=None)
+        self.remove(wt)
+        self.git("worktree", "add", "-q", "-b", "new", wt, "main")       # the same path, another branch
+        out = self.scan()
+        self.assertEqual((out["workers"], out["untracked_worktrees"]),
+                         ([], [{"root": self.repo, "path": wt, "branch": "new"}]))
+        self.assertEqual(self.show("old"), [])                          # not open, and its path is taken
+        self.git("checkout", "-q", "--detach", cwd=wt)                   # nor while no branch is checked out
+        self.assertEqual(self.scan()["workers"], [])
 
-    def scan(self, *args, **env):
-        return self.runs("scan", *(args or ("--root", self.repo)), **env)
+    def test_a_brief_without_a_worker_line_goes_by_its_title(self):
+        self.worker("t", worker_line=False, file="renamed-later.md")
+        self.assertEqual(self.entry("t")["name"], "t")
+        self.assertEqual([s["name"] for s in self.show("t")], ["t"])
+        self.worker("u", worker_line=False, title=False, placement=None)
+        out = self.scan()
+        nameless = [w for w in out["workers"] if w["name"] is None]
+        self.assertEqual([(w["names"], w["branch"], w["summary"]) for w in nameless], [([], "u", None)])
 
-    def entry(self, name="w", *args, **env):
-        out = self.scan(*args, **env)
-        hits = [w for w in out["workers"] if w["name"] == name]
-        self.assertEqual(len(hits), 1, out)
-        return hits[0]
+    def test_a_brief_outside_the_briefs_folder_is_not_read(self):
+        wt = self.worker(brief=False)
+        self.brief("w", wt, "w", folder=os.path.join(self.tmp, "elsewhere"))
+        self.brief("w", wt, "w", folder=os.path.join(brief_files.briefs_dir(self.data), "plan"))
+        out = self.scan()
+        self.assertEqual((out["workers"], [u["path"] for u in out["untracked_worktrees"]]), ([], [wt]))
+        self.assertEqual(self.show("w"), [])
 
-    def called(self, *prefix):
-        if not os.path.exists(self.calls_file):
-            return []
-        with open(self.calls_file) as f:
-            calls = [json.loads(line) for line in f if line.strip()]
-        return [c for c in calls if c[:len(prefix)] == list(prefix)]
+    def test_an_agent_under_another_name_in_the_worktree(self):
+        wt = self.worker()
+        agents = json.dumps([{"pane_id": "w9:p3", "tab_id": "w9:t3", "workspace_id": "w9", "name": "writer",
+                              "agent": "codex", "agent_status": "working", "cwd": wt}])
+        e = self.entry(AGENTS=agents)
+        self.assertEqual((e["cleanable"], e["blockers"]), (False, ["writer is working in its worktree"]))
+        [s] = self.show("w", AGENTS=agents)
+        self.assertIsNone(s["agent"])                                   # another name's agent is not the worker's
+        agents = json.dumps([{"pane_id": "w1:p1", "tab_id": "w1:t1", "workspace_id": "w1", "name": "w",
+                              "agent": "claude", "agent_status": "working", "cwd": wt}])
+        self.assertEqual(self.show("w", AGENTS=agents)[0]["agent"], "claude")   # its own, running
 
-    def registry(self):
-        with open(os.path.join(self.tmp, "data", "herdr-parallel-worktree", "runs.json")) as f:
-            return json.load(f)
+    def test_an_agent_elsewhere_is_never_the_workers(self):
+        self.worker("u", worker_line=False, title=False, placement=None)   # a worker with no name
+        self.worker("w", placement=None)
+        elsewhere = json.dumps([{"pane_id": "w9:p3", "tab_id": "w9:t3", "workspace_id": "w9", "agent": "codex",
+                                 "agent_status": "idle", "cwd": self.tmp},                    # no name, outside
+                                {"pane_id": "w9:p4", "tab_id": "w9:t4", "workspace_id": "w9", "name": "w",
+                                 "agent": "codex", "agent_status": "idle", "cwd": "/elsewhere"}])  # its name, outside
+        self.assertEqual({w["name"]: w["agent"] for w in self.scan(AGENTS=elsewhere)["workers"]},
+                         {None: None, "w": None})
 
-    # --- add -----------------------------------------------------------------------------------------------------
+    def test_show_exits_1_when_herdr_cannot_say_where_an_open_worker_is(self):
+        self.worker()
+        self.assertIn("herdr could not be queried", self.runs("show", "--root", self.repo, "--name", "w", ok=False,
+                                                              HERDR_DOWN="1"))
+        self.remove(os.path.join(self.tmp, "repo-w"))
+        self.assertEqual([s["state"] for s in self.show("w", HERDR_DOWN="1")], ["cleaned"])   # nothing to ask
 
-    def test_add_requires_placement(self):
-        # a dropped flag would record a tab worker as a workspace one, and cleanup would aim at the host space
-        r = subprocess.run([sys.executable, RUNS_PY, "add", "--name", "w1", "--root", self.repo, "--branch", "b",
-                            "--base", "abc", "--from-branch", "main", "--worktree", os.path.join(self.tmp, "w1"),
-                            "--workspace", "w1", "--pane", "w1:p1"], capture_output=True, text=True, env=self.env)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("--placement", r.stderr)
-        self.assertEqual(self.add()["placement"], "workspace")
+    def test_show_lists_an_open_worker_before_a_cleaned_one(self):
+        old = os.path.join(self.tmp, "old-w")
+        self.git("worktree", "add", "-q", "-b", "w-old", old, "main")
+        self.brief("w", old, "w-old", file="w-old.md", mtime=5000000000)   # the newer brief, cleaned
+        self.remove(old)
+        self.worker("w", placement=None, mtime=1)
+        self.git("reflog", "expire", "--expire=all", "refs/heads/w")    # its start is now its brief's: older
+        shown = self.show("w")
+        self.assertLess(shown[0]["created_at"], shown[1]["created_at"])
+        self.assertEqual([s["state"] for s in shown], ["open", "cleaned"])
 
-    def test_add_records_tab_placement(self):
-        self.assertEqual(self.add("w1", "w1:p1", "tab")["placement"], "tab")
-        self.assertEqual(self.runs("show", "--root", self.repo, "--name", "w1")[0]["placement"], "tab")
+    def test_a_tab_worker_opened_as_a_workspace_is_still_judged_by_its_tab(self):
+        wt = self.worker("t1", placement="tab", tab="w0:t5")
+        self.open_ws[wt] = "w7"                                         # the user opened it from herdr's worktree view
+        agents = json.dumps([{"pane_id": "w0:p5", "tab_id": "w0:t5", "workspace_id": "w0", "name": "t1",
+                              "agent_status": "working", "cwd": wt}])
+        e = self.entry("t1", AGENTS=agents)
+        self.assertEqual((e["placement"], e["cleanable"], e["blockers"]),
+                         ("workspace", False, ["t1 is working in its worktree"]))
+
+    def test_show_takes_the_workers_own_agent_before_the_newest_session(self):
+        # a claude worker whose worktree also holds a newer codex session (a plugin's `codex exec`)
+        wt = self.worker(placement=None)
+        folder = "".join(c if c.isalnum() else "-" for c in wt)
+        claude = os.path.join(self.tmp, ".claude", "projects", folder)
+        os.makedirs(claude)
+        with open(os.path.join(claude, "s1.jsonl"), "w") as f:
+            f.write(json.dumps({"type": "assistant", "requestedModel": "opus", "effort": "high"}) + "\n")
+        os.utime(os.path.join(claude, "s1.jsonl"), (1000, 1000))
+        codex = os.path.join(self.tmp, ".codex", "sessions", "2026", "12", "15")
+        os.makedirs(codex)
+        with open(os.path.join(codex, "rollout-x.jsonl"), "w") as f:
+            f.write(json.dumps({"type": "session_meta", "payload": {"id": "c1", "cwd": wt}}) + "\n")
+        [s] = self.show("w")
+        self.assertEqual((s["agent"], s["model"]), ("codex", None))     # nothing says whose: the newest
+        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
+            json.dump({"w": {"name": "w", "agent": "claude", "home": wt}}, f)
+        [s] = self.show("w")
+        self.assertEqual((s["agent"], s["model"], s["effort"]), ("claude", "opus", "high"))
+
+    # --- base and from_branch from the reflog ---------------------------------------------------------------------
+
+    def source(self, name="w"):
+        [s] = self.show(name)
+        return s["base"], s["from_branch"]
+
+    def test_reflog_with_a_branch_name(self):
+        self.git("branch", "dev")
+        dev = self.commit(self.repo, "d", "d\n")                        # main moves on; dev stays behind
+        self.git("branch", "-f", "dev", "HEAD~1")
+        self.worker(start="dev")
+        self.assertEqual(self.source(), (self.git("rev-parse", "dev"), "dev"))
+        self.assertNotEqual(dev, self.git("rev-parse", "dev"))
+
+    def test_reflog_with_a_commit_or_head(self):
+        sha = self.git("rev-parse", "main")
+        self.worker("c", start=sha)
+        self.assertEqual(self.source("c"), (sha, "main"))               # a commit names no branch: the default
+        self.worker("h", start="HEAD")
+        self.assertEqual(self.source("h"), (sha, "main"))
+
+    def test_no_reflog_falls_back_to_the_default_branch(self):
+        wt = self.worker()
+        own = self.commit(wt, "f", "1\n")
+        self.git("reflog", "expire", "--expire=all", "--all")
+        self.assertEqual(self.source(), (self.git("merge-base", "main", "w"), "main"))
+        self.assertNotEqual(own, self.source()[0])
+        self.git("merge", "-q", "--no-ff", "--no-edit", "w")             # merged: the merge-base is the tip itself
+        self.assertEqual(self.source(), (None, "main"))
+        self.assertEqual(self.entry()["work"]["state"], "merged")
+
+    def test_the_default_branch_is_origin_head_first(self):
+        self.git("branch", "trunk")
+        self.git("update-ref", "refs/remotes/origin/trunk", "trunk")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+        self.worker("c", start=self.git("rev-parse", "main"))
+        self.assertEqual(self.source("c")[1], "trunk")
+
+    # --- cleanup -------------------------------------------------------------------------------------------------
+
+    def test_remove_command_quotes_paths_and_ids(self):
+        repo = self.make_repo("my repo")
+        wt = self.worker("q", repo=repo, placement="tab", tab="w 1:t5")
+        [e] = self.scan("--root", repo)["workers"]
+        self.assertEqual(shlex.split(e["remove_command"]),
+                         ["git", "-C", repo, "worktree", "remove", wt, "&&", "herdr", "tab", "close", "w 1:t5"])
+        self.open_ws[wt] = "w;1"
+        [e] = self.scan("--root", repo)["workers"]
+        self.assertEqual(shlex.split(e["remove_command"]), ["herdr", "worktree", "remove", "--workspace", "w;1"])
+
+    @staticmethod
+    def cleanup_text():
+        with open(os.path.join(os.path.dirname(HERE), "references", "cleanup.md")) as f:
+            return f.read()
+
+    @staticmethod
+    def field_table(text):
+        """(every name in cleanup.md's field table, the names in its first column)."""
+        import re
+        table = text[text.index("| Field | Meaning |"):text.index("`work.state` is the first")]
+        rows = [r for r in table.splitlines()[2:] if r.startswith("| ")]
+        return (set(re.findall(r"`([a-z_]+)`", table)),
+                {f for row in rows for f in re.findall(r"`([a-z_]+)`", row.split("|")[1])})
+
+    def test_cleanup_reads_only_keys_the_scan_prints_and_its_table_names_them(self):
+        import re
+        text = self.cleanup_text()
+        self.worker("t", placement="tab")
+        self.worker("w")
+        out = self.scan()
+        entry = {k for w in out["workers"] for k in w}
+        sub = {f"{k}.{s}" for w in out["workers"] for k in ("work", "ignored") for s in w[k]}
+        read = set(re.findall(r"`([a-z_]+(?:\.[a-z_]+)?)`", text))
+        in_table, fields = self.field_table(text)
+        self.assertEqual(fields - entry, set())                          # every field the table names is printed
+        self.assertEqual((read & entry) - in_table, set())                  # every entry key it reads is described
+        self.assertEqual({r for r in read if r.split(".")[0] in ("work", "ignored") and "." in r} - sub, set())
+        self.assertTrue({"workers", "open_elsewhere", "untracked_worktrees"} <= set(out) & read)
+
+    def test_agy_trust_goes_by_path_at_cleanup(self):
+        agy = os.path.join(self.tmp, "agy-settings.json")
+        with open(agy, "w") as f:
+            json.dump({"model": "m", "trustedWorkspaces": ["/x", "/w/a"]}, f)
+        trust = [sys.executable, os.path.join(SCRIPTS, "agy_trust.py"), "remove"]
+        env = dict(self.env, HERDR_PW_AGY_SETTINGS=agy)
+        for path, removed in (("/w/a", True), ("/w/a", False), ("/w/b", False)):
+            r = subprocess.run(trust + [path], capture_output=True, text=True, env=env)
+            self.assertEqual((r.returncode, json.loads(r.stdout)), (0, {"removed": removed}), r.stderr)
+        with open(agy) as f:
+            self.assertEqual(json.load(f), {"model": "m", "trustedWorkspaces": ["/x"]})
+        os.symlink(self.tmp, os.path.join(self.tmp, "lnk"))
+        with open(agy, "w") as f:                                       # start.py trusted the path as place.py gave it
+            json.dump({"trustedWorkspaces": [os.path.join(self.tmp, "lnk", "wt")]}, f)
+        r = subprocess.run(trust + [os.path.join(self.tmp, "wt")], capture_output=True, text=True, env=env)
+        self.assertEqual(json.loads(r.stdout), {"removed": True})       # cleanup passes the resolved path
+        gone = dict(env, HERDR_PW_AGY_SETTINGS=os.path.join(self.tmp, "none", "settings.json"))
+        r = subprocess.run(trust + ["/w/a"], capture_output=True, text=True, env=gone)
+        self.assertEqual(json.loads(r.stdout), {"removed": False})
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "none")))   # no folder made for nothing
 
     # --- which repositories --------------------------------------------------------------------------------------
 
@@ -184,33 +305,35 @@ class RunsTest(unittest.TestCase):
 
     def test_scan_root_lists_its_repository_and_counts_the_others(self):
         other = self.make_repo("other")
-        self.worker("a1")
-        self.worker("b1", repo=other)
-        self.worker("b2", repo=other)
-        self.worker("b3", repo=other)
-        self.runs("mark-cleaned", "--root", other, "--name", "b3")       # cleaned runs are not open
+        self.worker("a1", workspace="wa")
+        self.worker("b1", repo=other, workspace="wb1")
+        self.worker("b2", repo=other, workspace="wb2")
+        self.remove(self.worker("b3", repo=other, workspace="wb3"), other)      # cleaned workers are not open
         out = self.scan()
         self.assertEqual([w["name"] for w in out["workers"]], ["a1"])
         self.assertEqual(out["open_elsewhere"], 2)
         out = self.scan("--all")
-        self.assertEqual([(w["name"], w["root"]) for w in out["workers"]],
+        self.assertEqual(sorted((w["name"], w["root"]) for w in out["workers"]),
                          [("a1", self.repo), ("b1", other), ("b2", other)])
         self.assertEqual(out["open_elsewhere"], 0)
-        # cleaning up takes each entry's own root
-        self.runs("mark-cleaned", "--root", out["workers"][1]["root"], "--name", "b1")
-        self.assertEqual([w["name"] for w in self.scan("--all")["workers"]], ["a1", "b2"])
 
-    def test_scan_all_survives_a_repository_that_is_gone(self):
+    def test_scan_from_a_linked_worktree_lists_the_main_checkouts_workers(self):
+        orch = self.linked()
+        self.worker("a1")
         other = self.make_repo("other")
-        self.worker("b1", repo=other)
+        self.worker("b1", repo=other, workspace="wb")
+        out = self.scan("--root", orch)
+        self.assertEqual([(w["name"], w["root"]) for w in out["workers"]], [("a1", self.repo)])
+        self.assertEqual(out["open_elsewhere"], 1)
+        self.assertEqual([w["name"] for w in self.runs("show", "--root", orch)], ["a1"])
+
+    def test_scan_all_skips_a_repository_that_is_gone(self):
+        other = self.make_repo("other")
+        self.worker("b1", repo=other, workspace="wb")
         self.worker("a1")
         shutil.rmtree(other)
         shutil.rmtree(os.path.join(self.tmp, "other-b1"))
-        out = self.scan("--all")
-        b1 = next(w for w in out["workers"] if w["name"] == "b1")
-        self.assertEqual((b1["work"]["state"], b1["work"]["text"]), ("unknown", "unknown: repository not found"))
-        self.assertFalse(b1["worktree_exists"])
-        self.assertEqual([w["name"] for w in out["workers"]], ["b1", "a1"])
+        self.assertEqual([w["name"] for w in self.scan("--all")["workers"]], ["a1"])
 
     # --- the repository, by its main checkout --------------------------------------------------------------------
 
@@ -220,59 +343,12 @@ class RunsTest(unittest.TestCase):
         self.git("worktree", "add", "-q", "-b", name, wt, "main")
         return wt
 
-    def save_registry(self, runs):
-        with open(os.path.join(self.tmp, "data", "herdr-parallel-worktree", "runs.json"), "w") as f:
-            json.dump(runs, f)
-
     def test_root_names_the_main_checkout_and_the_checkout(self):
         orch = self.linked()
         os.makedirs(os.path.join(orch, "sub"))
         self.assertEqual(self.runs("root", "--path", os.path.join(orch, "sub")),
                          {"root": self.repo, "checkout": orch})
         self.assertEqual(self.runs("root", "--path", self.repo), {"root": self.repo, "checkout": self.repo})
-
-    def test_add_from_a_linked_worktree_records_the_main_checkout(self):
-        orch = self.linked()
-        base = self.git("rev-parse", "HEAD", cwd=orch)
-        wt = os.path.join(self.tmp, "repo-w")
-        self.git("worktree", "add", "-q", "-b", "w", wt, base, cwd=orch)
-        r = self.runs("add", "--name", "w", "--root", orch, "--branch", "w", "--base", base, "--from-branch", "orch",
-                      "--worktree", wt, "--workspace", "w1", "--pane", "w1:p1", "--placement", "workspace")
-        self.assertEqual(r["root"], self.repo)
-        for where in (orch, self.repo):
-            with self.subTest(root=where):
-                self.assertEqual([x["name"] for x in self.runs("show", "--root", where)], ["w"])
-                self.assertEqual(self.entry("w", "--root", where)["root"], self.repo)
-        self.assertIn("already exists", self.runs("add", "--name", "w", "--root", self.repo, "--branch", "w2",
-                                                  "--base", base, "--from-branch", "main", "--worktree", wt,
-                                                  "--workspace", "w1", "--pane", "w1:p1", "--placement", "workspace",
-                                                  ok=False))
-        self.assertEqual(self.runs("relocate", "--root", orch, "--name", "w", "--workspace", "w2",
-                                   "--pane", "w2:p1")["workspace"], "w2")
-        self.runs("mark-cleaned", "--root", orch, "--name", "w")
-        self.assertEqual(self.runs("show", "--root", self.repo, "--name", "w")[0]["state"], "cleaned")
-        self.assertEqual(self.runs("mark-open", "--root", orch, "--name", "w", "--workspace", "w3",
-                                   "--pane", "w3:p1")["state"], "open")
-
-    def test_scan_from_a_linked_worktree_lists_the_main_checkouts_workers(self):
-        orch = self.linked()
-        self.worker("a1")
-        other = self.make_repo("other")
-        self.worker("b1", repo=other)
-        out = self.scan("--root", orch)
-        self.assertEqual([(w["name"], w["root"]) for w in out["workers"]], [("a1", self.repo)])
-        self.assertEqual(out["open_elsewhere"], 1)
-
-    def test_a_record_is_found_by_the_root_it_names(self):
-        # a root that is not a main checkout is not mapped to one: the root scan --all lists works when passed back
-        orch = self.linked()
-        wt = self.worker("old")
-        self.save_registry([dict(r, root=orch) for r in self.registry()])
-        self.assertEqual([(w["name"], w["root"]) for w in self.scan("--all")["workers"]], [("old", orch)])
-        self.assertEqual([r["name"] for r in self.runs("show", "--root", orch)], ["old"])
-        out = self.scan("--root", self.repo, WORKTREES=json.dumps([{"path": wt, "branch": "old"}]))
-        self.assertEqual((out["open_elsewhere"], out["untracked_worktrees"]), (1, []))
-        self.assertEqual(self.runs("mark-cleaned", "--root", orch, "--name", "old")["state"], "cleaned")
 
     def test_a_root_that_is_gone_is_not_its_parent_repository(self):
         # a missing path inside a checkout is not that checkout
@@ -301,131 +377,6 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(self.runs("root", "--path", sep), {"root": sep, "checkout": sep})
         self.assertIn("cannot tell the main checkout", self.runs("root", "--path", sepwt, ok=False))
 
-    # --- where the work stands -----------------------------------------------------------------------------------
-
-    def work(self, name="w", *args):
-        return self.entry(name, *args)["work"]
-
-    def test_work_no_commits(self):
-        self.worker()
-        e = self.entry()
-        self.assertEqual((e["work"]["state"], e["work"]["text"], e["work"]["commits"]), ("no_commits", "no commits", 0))
-        self.assertEqual(e["last_activity"], e["created_at"])
-        self.assertTrue(e["cleanable"])
-
-    def test_work_merged(self):
-        wt = self.worker()
-        self.commit(wt, "f", "1\n")
-        self.git("merge", "-q", "--no-ff", "--no-edit", "w")
-        w = self.work()
-        self.assertEqual((w["state"], w["into"], w["text"]), ("merged", "main", "merged into main"))
-
-    def test_work_merged_into_origin_only(self):
-        origin = os.path.join(self.tmp, "origin.git")
-        subprocess.run(["git", "init", "-q", "--bare", origin], check=True, env=self.env)
-        self.git("remote", "add", "origin", origin)
-        self.git("push", "-q", "origin", "main")
-        wt = self.worker()
-        self.commit(wt, "f", "1\n")
-        self.git("push", "-q", "origin", "w:main")                     # merged on the remote; local main is behind
-        w = self.work()
-        self.assertEqual((w["state"], w["into"], w["pushed"]), ("merged", "origin/main", False))
-
-    def test_work_cherry_picked(self):
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n")
-        self.commit(wt, "f2", "2\n")
-        self.commit(self.repo, "z", "z\n")                             # main moved on
-        self.git("cherry-pick", "w~1", "w")
-        w = self.work()
-        self.assertEqual((w["state"], w["into"], w["text"], w["commits"]),
-                         ("same_patches", "main", "in main by patch (cherry-pick or rebase)", 2))
-
-    def test_work_one_commit_squash_is_by_patch(self):
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n")
-        self.git("merge", "-q", "--squash", "w")
-        self.git("commit", "-q", "-m", "squash")
-        self.assertEqual(self.work()["state"], "same_patches")
-
-    def squash(self):
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n")
-        self.commit(wt, "f2", "2\n")
-        self.commit(self.repo, "z", "z\n")
-        self.git("merge", "-q", "--squash", "w")
-        self.git("commit", "-q", "-m", "squash")
-        return wt
-
-    def test_work_squash_merged_is_by_content(self):
-        self.squash()
-        w = self.work()
-        self.assertEqual((w["state"], w["into"], w["text"]),
-                         ("same_content", "main", "in main by content (squash merge)"))
-
-    def test_work_squash_then_main_changed_the_file(self):
-        self.squash()
-        self.commit(self.repo, "f1", "changed later\n")
-        w = self.work()
-        self.assertEqual((w["state"], w["text"]), ("not_merged", "not merged (2 commits)"))
-
-    def test_work_cherry_picked_then_main_merged_back(self):
-        # git cherry sees the picked copies on the branch side now and prints "+"; the content still matches
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n")
-        self.commit(wt, "f2", "2\n")
-        self.commit(self.repo, "z", "z\n")
-        self.git("cherry-pick", "w~1", "w")
-        self.git("merge", "-q", "--no-edit", "main", cwd=wt)
-        self.assertEqual(self.work()["state"], "same_content")
-
-    def test_work_empty_commits_are_not_claimed_by_content(self):
-        wt = self.worker()
-        self.git("commit", "-q", "--allow-empty", "-m", "nothing", cwd=wt)
-        w = self.work()
-        self.assertEqual((w["state"], w["text"]), ("not_merged", "not merged (1 commit)"))
-
-    def test_work_pushed_not_merged(self):
-        origin = os.path.join(self.tmp, "origin.git")
-        subprocess.run(["git", "init", "-q", "--bare", origin], check=True, env=self.env)
-        self.git("remote", "add", "origin", origin)
-        wt = self.worker()
-        self.commit(wt, "f", "1\n")
-        self.git("push", "-q", "origin", "w")
-        w = self.work()
-        self.assertEqual((w["state"], w["text"], w["pushed"]), ("pushed", "pushed, not merged", True))
-        self.commit(wt, "g", "2\n")                                     # one commit not pushed
-        w = self.work()
-        self.assertEqual((w["state"], w["text"], w["pushed"]), ("not_merged", "not merged (2 commits)", False))
-
-    def test_work_not_merged_is_cleanable(self):
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n", GIT_COMMITTER_DATE="2026-10-12T10:00:00+09:00")
-        self.commit(wt, "f2", "2\n", GIT_COMMITTER_DATE="2026-10-12T11:30:00+09:00")
-        e = self.entry()
-        self.assertEqual((e["work"]["state"], e["work"]["commits"], e["work"]["text"]),
-                         ("not_merged", 2, "not merged (2 commits)"))
-        self.assertEqual(e["last_activity"], "2026-10-12T11:30:00+09:00")
-        self.assertEqual((e["cleanable"], e["blockers"]), (True, []))
-        self.assertEqual(e["remove_command"], "herdr worktree remove --workspace w1")
-
-    def test_work_partly_cherry_picked_is_not_merged(self):
-        wt = self.worker()
-        self.commit(wt, "f1", "1\n")
-        self.commit(wt, "f2", "2\n")
-        self.commit(self.repo, "z", "z\n")                             # so the pick is a new commit, not w~1
-        self.git("cherry-pick", "w~1")
-        self.assertEqual(self.work()["text"], "not merged (2 commits)")
-
-    def test_branch_and_worktree_gone(self):
-        wt = self.worker()
-        self.git("worktree", "remove", wt)
-        self.git("branch", "-D", "w")
-        e = self.entry()
-        self.assertEqual((e["work"]["state"], e["work"]["text"]), ("unknown", "unknown: branch not found"))
-        self.assertEqual((e["worktree_exists"], e["remove_command"], e["cleanable"]), (False, None, True))
-        self.assertEqual(e["last_activity"], e["created_at"])
-
     # --- what blocks cleanup -------------------------------------------------------------------------------------
 
     def test_working_or_blocked_worker_is_not_cleanable(self):
@@ -449,19 +400,19 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(self.entry()["blockers"], ["1 uncommitted change"])
 
     def test_git_status_failure_blocks(self):
-        plain = os.path.join(self.tmp, "plain")                        # a directory git does not know
-        os.makedirs(plain)
-        self.runs("add", "--name", "w", "--root", self.repo, "--branch", "main", "--base", "main", "--from-branch",
-                  "main", "--worktree", plain, "--workspace", "w1", "--pane", "w1:p1", "--placement", "workspace")
+        wt = self.worker()
+        with open(os.path.join(wt, ".git"), "w") as f:
+            f.write("gitdir: /nonexistent\n")                       # git cannot read this checkout any more
         self.assertEqual(self.entry()["blockers"], ["git status failed"])
 
-    def test_commits_on_a_detached_head_block(self):
+    def test_a_detached_worktree_is_no_longer_a_worker(self):
+        # mid-rebase or checked out by hand: untracked, so never removed with commits only its HEAD holds
         wt = self.worker()
         self.git("checkout", "-q", "--detach", cwd=wt)
         self.commit(wt, "f", "1\n")
-        e = self.entry()
-        self.assertEqual(e["blockers"], ["1 commit on no branch (detached HEAD)"])
-        self.assertEqual(e["work"]["state"], "no_commits")              # the branch itself has none
+        out = self.scan()
+        self.assertEqual((out["workers"], out["untracked_worktrees"]),
+                         ([], [{"root": self.repo, "path": wt, "branch": None}]))
 
     def test_herdr_unavailable_blocks(self):
         self.worker()
@@ -475,39 +426,35 @@ class RunsTest(unittest.TestCase):
         return json.dumps([{"pane_id": p, "tab_id": p.replace(":p", ":t"), "workspace_id": p.split(":")[0],
                             "agent_status": st, "cwd": cwd, "foreground_cwd": cwd} for p, st, cwd in specs])
 
-    def test_an_agent_outside_the_registry_working_in_the_worktree_blocks(self):
-        # another session's worker in this worktree: not in runs.json, and its directory would be pulled away
+    def test_an_agent_the_briefs_do_not_name_working_in_the_worktree_blocks(self):
+        # another session's agent in this worktree: its directory would be pulled away
         wt = self.worker()
         os.makedirs(os.path.join(wt, "sub"))
+        mine = [{"tab_id": "w9:t3", "label": "notes", "cwd": self.tmp}]
         for status, blocks in (("working", True), ("blocked", True), ("idle", False), ("done", False)):
             with self.subTest(status=status):
-                e = self.entry(AGENTS=self.agents(wt, ("w9:p3", status, os.path.join(wt, "sub"))))
-                self.assertEqual(e["blockers"], [f"t1 is {status} in its worktree"] if blocks else [])
-        e = self.entry(AGENTS=json.dumps([{"pane_id": "w9:p3", "tab_id": "w9:t3", "workspace_id": "w9",
-                                           "name": "writer", "agent_status": "working", "cwd": wt}]))
-        self.assertEqual(e["blockers"], ["writer is working in its worktree"])
+                e = self.entry(tabs=mine, AGENTS=self.agents(wt, ("w9:p3", status, os.path.join(wt, "sub"))))
+                self.assertEqual(e["blockers"], [f"notes is {status} in its worktree"] if blocks else [])
+        e = self.entry(AGENTS=self.agents(wt, ("w9:p4", "working", wt)))
+        self.assertEqual(e["blockers"], ["pane w9:p4 is working in its worktree"])
         e = self.entry(AGENTS=self.agents(wt, ("w9:p3", "working", self.tmp),        # elsewhere
                                           ("w9:p4", "working", wt + "-other")))      # a sibling, not inside
         self.assertTrue(e["cleanable"], e)
 
-    def test_agents_the_run_already_judged_are_not_counted_again(self):
+    def test_agents_the_worker_already_judged_are_not_counted_again(self):
         wt = self.worker()
         # the worker's own pane is its workspace's status; another agent in that workspace is named on its own
         e = self.entry(WS_STATUS="working", AGENTS=self.agents(wt, ("w1:p1", "working", wt)))
         self.assertEqual(e["blockers"], ["working"])
         e = self.entry(WS_STATUS="working", AGENTS=self.agents(wt, ("w1:p1", "working", wt), ("w1:p2", "working", wt)))
-        self.assertEqual(e["blockers"], ["working", "t1 is working in its worktree"])
+        self.assertEqual(e["blockers"], ["working", "pane w1:p2 is working in its worktree"])
         # a tab worker's own tab and its plan's reviewer tab are judged by their tabs
-        twt = self.tab_worker("p-impl", pane="w2:p5")
-        tabs = json.dumps([{"tab_id": "w2:t7", "label": "p-rev", "cwd": twt, "agent_status": "idle"}])
-        agents = self.agents(twt, ("w2:p5", "working", twt), ("w2:p7", "working", twt))
-        c = self.entry("p-impl", TABS=tabs, DEFAULT_LABEL="p-impl", AGENTS=agents)
-        self.assertTrue(c["cleanable"], c)
-        # once the recorded pane's tab is not the worker's, an agent there is someone else's
-        c = self.entry("p-impl", DEFAULT_LABEL="notes", AGENTS=self.agents(twt, ("w2:p5", "working", twt)))
-        self.assertEqual(c["blockers"], ["notes is working in its worktree"])
+        twt = self.plan()
+        rev = [{"tab_id": "w1:t7", "label": "p-rev", "cwd": twt}]
+        c = self.entry("p-impl", tabs=rev, AGENTS=self.agents(twt, ("w1:p5", "working", twt), ("w1:p7", "working", twt)))
+        self.assertEqual((c["cleanable"], c["blockers"]), (True, []))
 
-    def test_agent_list_failure_blocks_like_any_herdr_failure(self):
+    def test_herdr_listing_failure_blocks_like_any_herdr_failure(self):
         wt = self.worker()
         e = self.entry(AGENTS="not json")
         self.assertEqual((e["cleanable"], e["remove_command"]), (False, None))
@@ -539,32 +486,14 @@ class RunsTest(unittest.TestCase):
         self.write(wt, "new.txt", "x\n")
         self.assertEqual(self.entry()["blockers"], ["1 uncommitted change"])
 
-    def test_worktree_gone_is_only_a_record(self):
-        wt = self.worker()
-        self.git("worktree", "remove", wt)
-        e = self.entry()
-        self.assertEqual((e["worktree_exists"], e["remove_command"], e["cleanable"]), (False, None, True))
-        self.assertEqual(e["work"]["state"], "no_commits")              # the branch is still there
-        # a live worker still blocks, though nothing would be deleted
-        e = self.entry(WS_STATUS="working")
-        self.assertEqual((e["cleanable"], e["blockers"]), (False, ["working"]))
-
-    def test_untracked_worktrees_are_listed_with_their_root(self):
-        wt = self.worker()
-        out = self.scan(WORKTREES=json.dumps([{"path": wt, "branch": "w"},
-                                              {"path": "/elsewhere/hand-made", "branch": "x"}]))
-        self.assertEqual(out["untracked_worktrees"],
-                         [{"root": self.repo, "path": "/elsewhere/hand-made", "branch": "x", "workspace": None}])
-
     def test_scan_sorts_by_status(self):
-        # the cleanup list shows done first, then working, then idle, then anything else; registry order within one
+        # the cleanup list shows done first, then working, then idle, then anything else; creation order within one
         statuses = {"a": "idle", "b": "blocked", "c": "done", "d": "working", "e": None, "f": "done", "g": "idle"}
         for name in statuses:
             self.worker(name, workspace=f"ws-{name}")
         out = self.scan(WS_STATUS_MAP=json.dumps({f"ws-{n}": s for n, s in statuses.items()}))
-        self.assertEqual([(w["name"], w["agent_status"]) for w in out["workers"]],
-                         [("c", "done"), ("f", "done"), ("d", "working"), ("a", "idle"), ("g", "idle"),
-                          ("b", "blocked"), ("e", None)])
+        got = [(w["name"], w["agent_status"]) for w in out["workers"]]
+        self.assertEqual([s for _, s in got], ["done", "done", "working", "idle", "idle", "blocked", None])
 
     def test_scan_all_sorts_across_repositories(self):
         other = self.make_repo("other")
@@ -573,143 +502,59 @@ class RunsTest(unittest.TestCase):
         out = self.scan("--all", WS_STATUS_MAP=json.dumps({"wa": "idle", "wb": "done"}))
         self.assertEqual([w["name"] for w in out["workers"]], ["b1", "a1"])
 
-    # --- what the worker is for ----------------------------------------------------------------------------------
-
-    def test_summary_from_add(self):
-        self.worker(extra=("--summary", "Fix the `flaky` test"))
-        self.assertEqual(self.registry()[0]["summary"], "Fix the `flaky` test")
-        self.assertEqual(self.entry()["summary"], "Fix the `flaky` test")
-
-    def test_no_summary_is_null(self):
-        self.worker()
-        self.assertIsNone(self.entry()["summary"])
-
     # --- tab workers ---------------------------------------------------------------------------------------------
 
     def test_scan_tab_worker_is_judged_by_its_tab(self):
-        wt = self.tab_worker()
+        self.worker("t1", placement="tab")
         c = self.entry("t1")
         self.assertTrue(c["cleanable"], c)
-        self.assertEqual(c["remove_command"], f"git -C {self.repo} worktree remove {wt} && herdr tab close w1:t5")
-        self.assertEqual((c["placement"], c["tab"], c["tab_open"]), ("tab", "w1:t5", True))
+        self.assertEqual((c["placement"], c["tab"]), ("tab", "w1:t5"))
         self.assertEqual(self.called("workspace", "get"), [])
 
-    def test_scan_closed_tab_removes_only_the_worktree(self):
-        wt = self.tab_worker()
-        c = self.entry("t1", CLOSED="w1:p5")
-        self.assertEqual(c["remove_command"], f"git -C {self.repo} worktree remove {wt}")
-        self.assertFalse(c["tab_open"])
-
-    def test_scan_never_closes_a_tab_that_is_no_longer_the_workers(self):
-        # the recorded pane's tab now carries another label (an id reused after a herdr restart, or a tab the
-        # user took over): it is not the worker's tab any more, so it is neither judged nor closed
-        wt = self.tab_worker()
-        c = self.entry("t1", DEFAULT_LABEL="notes", FOCUSED_TABS="w1:t5")
-        self.assertEqual(c["remove_command"], f"git -C {self.repo} worktree remove {wt}")
-        self.assertFalse(c["tab_open"])
-        self.assertTrue(c["cleanable"])
+    def test_scan_never_closes_a_tab_that_does_not_carry_a_workers_name(self):
+        # a tab labelled otherwise (an id reused after a herdr restart, or a tab the user took over) is neither
+        # judged nor closed
+        wt = self.worker("t1", placement=None)
+        c = self.entry("t1", tabs=[{"tab_id": "w1:t5", "label": "notes", "cwd": wt, "focused": True}])
+        self.assertEqual((c["remove_command"], c["placement"], c["cleanable"]),
+                         (f"git -C {self.repo} worktree remove {wt}", None, True))
 
     def test_scan_focused_tab_is_kept(self):
-        self.tab_worker()
-        c = self.entry("t1", FOCUSED_TABS="w1:t5")
+        self.worker("t1", placement=None)
+        wt = os.path.join(self.tmp, "repo-t1")
+        c = self.entry("t1", tabs=[{"tab_id": "w1:t5", "label": "t1", "cwd": wt, "focused": True}])
         self.assertEqual((c["cleanable"], c["blockers"]), (False, ["user is viewing its tab"]))
 
     def plan_tabs(self, wt, status="idle", focused=False):
-        return json.dumps([
+        return [
             {"tab_id": "w1:t7", "label": "p-rev", "cwd": os.path.join(wt, "sub"), "agent_status": status,
              "focused": focused},                                                  # the plan's reviewer tab
             {"tab_id": "w1:t8", "label": "notes", "cwd": wt, "agent_status": "idle"},   # the user's own tab
             {"tab_id": "w1:t9", "label": "p-rev", "cwd": self.tmp, "agent_status": "idle"},  # elsewhere
-        ])
+        ]
+
+    def plan(self):
+        wt = self.worker("p-impl", placement="tab", mtime=1)
+        self.brief("p-rev", wt, "p-impl", mtime=2)
+        os.makedirs(os.path.join(wt, "sub"))
+        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
+            json.dump({"p-rev": {"name": "p-rev", "mode": "tab-of", "home": wt}}, f)
+        return wt
 
     def test_scan_tab_plan_keeps_a_working_reviewer_tab(self):
-        wt = self.tab_worker("p-impl")
+        wt = self.plan()
         for status, focused, reason in (("working", False, "p-rev is working"),
                                         ("blocked", False, "p-rev is blocked"),
                                         ("idle", True, "user is viewing p-rev")):
             with self.subTest(status=status, focused=focused):
-                c = self.entry("p-impl", TABS=self.plan_tabs(wt, status, focused), DEFAULT_LABEL="p-impl")
+                c = self.entry("p-impl", tabs=self.plan_tabs(wt, status, focused))
                 self.assertEqual((c["cleanable"], c["blockers"]), (False, [reason]))
 
     def test_scan_tab_plan_closes_its_reviewer_tab_too(self):
-        wt = self.tab_worker("p-impl")
-        c = self.entry("p-impl", TABS=self.plan_tabs(wt), DEFAULT_LABEL="p-impl")
+        wt = self.plan()
+        c = self.entry("p-impl", tabs=self.plan_tabs(wt))
         self.assertEqual(c["remove_command"],
                          f"git -C {self.repo} worktree remove {wt} && herdr tab close w1:t5 && herdr tab close w1:t7")
-
-    def test_record_without_placement_is_reported_not_guessed(self):
-        wt = self.tab_worker()
-        self.worker("w2")
-        runs = self.registry()
-        del runs[0]["placement"]
-        self.save_registry(runs)
-        out = self.scan(WORKTREES=json.dumps([{"path": wt, "branch": "t1"}]))
-        self.assertEqual([w["name"] for w in out["workers"]], ["w2"])
-        self.assertEqual(out["unreadable"], [{"name": "t1", "root": self.repo, "worktree": wt,
-                                              "missing": ["placement"]}])
-        self.assertEqual(out["untracked_worktrees"], [])
-        r = self.runs("relocate", "--root", self.repo, "--name", "t1", "--workspace", "w2", "--pane", "w2:p1", ok=False)
-        self.assertIn("the record of t1 has no placement: pass --placement", r)
-        self.assertEqual(self.runs("relocate", "--root", self.repo, "--name", "t1", "--workspace", "w2", "--pane",
-                                   "w2:p1", "--placement", "tab")["placement"], "tab")
-
-    # --- mark-open / relocate ------------------------------------------------------------------------------------
-
-    def test_relocate_and_mark_open_take_placement(self):
-        self.add()
-        self.assertEqual(self.runs("relocate", "--root", self.repo, "--name", "w1", "--workspace", "w2", "--pane",
-                                   "w2:p1", "--placement", "tab")["placement"], "tab")
-        self.assertEqual(self.runs("relocate", "--root", self.repo, "--name", "w1", "--workspace", "w2", "--pane",
-                                   "w2:p1")["placement"], "tab")                      # kept when not given
-        self.runs("mark-cleaned", "--root", self.repo, "--name", "w1")
-        self.assertEqual(self.runs("mark-open", "--root", self.repo, "--name", "w1", "--workspace", "w3", "--pane",
-                                   "w3:p2", "--placement", "workspace")["placement"], "workspace")
-
-    def test_relocate_updates_an_open_run_whose_workspace_moved(self):
-        self.add()
-        r = self.runs("relocate", "--root", self.repo, "--name", "w1", "--workspace", "w24", "--pane", "w24:p1")
-        self.assertEqual((r["state"], r["workspace"], r["pane"]), ("open", "w24", "w24:p1"))
-        self.assertNotIn("session_id", r)                                     # sessions.py finds it when needed
-        shown = self.runs("show", "--root", self.repo, "--name", "w1")
-        self.assertEqual([(x["workspace"], x["pane"]) for x in shown], [("w24", "w24:p1")])
-
-    def test_relocate_needs_an_open_run(self):
-        self.assertIn("no open run named nope", self.runs("relocate", "--root", self.repo, "--name", "nope",
-                                                          "--workspace", "w2", "--pane", "w2:p1", ok=False))
-        self.add()
-        self.runs("mark-cleaned", "--root", self.repo, "--name", "w1")
-        self.assertIn("no open run named w1", self.runs("relocate", "--root", self.repo, "--name", "w1",
-                                                        "--workspace", "w2", "--pane", "w2:p1", ok=False))
-
-    def test_parallel_adds_keep_every_record(self):
-        # workers started at the same time (start.py runs runs.py add for each) must all be recorded
-        procs = [subprocess.Popen([sys.executable, RUNS_PY, "add", "--name", f"p{i}", "--root", self.repo, "--branch",
-                                   f"p{i}", "--base", "abc", "--from-branch", "main", "--worktree",
-                                   os.path.join(self.tmp, f"p{i}"), "--workspace", "w1", "--pane", f"w1:p{i}",
-                                   "--placement", "workspace"], env=self.env, stdout=subprocess.DEVNULL)
-                 for i in range(8)]
-        for p in procs:
-            self.assertEqual(p.wait(), 0)
-        self.assertEqual(sorted(r["name"] for r in self.registry()), sorted(f"p{i}" for i in range(8)))
-
-    def test_mark_cleaned_removes_only_the_trust_it_added(self):
-        # cleanup takes out the agy trust start.py added, and nothing the user trusted
-        a, b = os.path.join(self.tmp, "a"), os.path.join(self.tmp, "b")
-        with open(self.agy, "w") as f:
-            json.dump({"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x", a, b]}, f)
-        for name, wt, extra in (("a", a, ["--agy-trusted"]), ("b", b, [])):
-            self.runs("add", "--name", name, "--root", self.repo, "--branch", name, "--base", "abc",
-                      "--from-branch", "main", "--worktree", wt, "--workspace", "w1", "--pane", "w1:p1",
-                      "--placement", "workspace", "--agent", "agy", *extra)
-        self.runs("mark-cleaned", "--root", self.repo, "--name", "a")
-        self.runs("mark-cleaned", "--root", self.repo, "--name", "b")
-        with open(self.agy) as f:
-            self.assertEqual(json.load(f), {"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x", b]})
-
-    def test_mark_open_still_only_reopens_cleaned_runs(self):
-        self.add()
-        self.assertIn("no cleaned run named w1", self.runs("mark-open", "--root", self.repo, "--name", "w1",
-                                                           "--workspace", "w2", "--pane", "w2:p1", ok=False))
 
 
 if __name__ == "__main__":

@@ -13,6 +13,9 @@ HOOKS = os.path.join(os.path.dirname(HERE), "scripts", "hooks")
 sys.path.insert(0, HOOKS)
 import owners  # noqa: E402
 
+sys.path.insert(0, HERE)
+import brief_files  # noqa: E402
+
 # A fake layout: repo R (main checkout /r, linked worktrees /w/a /w/b /w/ab), repo S (main /s, linked /x/s1).
 PROBE = {top: owners.Checkout(*info) for top, info in {
     "/r": ("/r/.git", "/r/.git", "/r"),
@@ -34,69 +37,79 @@ def fake_probe(path):
     return best[1] if best else None
 
 
-RUNS = [{"name": "b", "worktree": "/w/b", "state": "open"}]
-
-
-def owner(path, runs=RUNS):
-    return owners.owner_of(path, runs, fake_probe, writer_common="/r/.git", writer_main="/r", realpath=lambda p: p)
+def owner(path):
+    return owners.owner_of(path, fake_probe, writer_common="/r/.git", writer_main="/r", realpath=lambda p: p)
 
 
 class OwnerTest(unittest.TestCase):
-    def test_four_kinds(self):
-        self.assertEqual(owner("/w/b/f.py"), ("worker", "b", "/w/b"))
-        self.assertEqual(owner("/w/a/f.py"), ("none", None, "/w/a"))
+    def test_three_kinds(self):
+        self.assertEqual(owner("/w/b/f.py"), ("none", None, "/w/b"))
         self.assertEqual(owner("/r/f.py"), ("main-checkout", None, "/r"))
         self.assertIsNone(owner("/tmp/f.py"))
 
     def test_path_boundary(self):
-        self.assertEqual(owner("/w/ab/f.py"), ("none", None, "/w/ab"))   # not worker b, not worktree a
+        self.assertEqual(owner("/w/ab/f.py"), ("none", None, "/w/ab"))   # not worktree a
 
-    def test_longest_worktree_wins(self):
-        runs = [{"name": "outer", "worktree": "/w", "state": "open"},
-                {"name": "b", "worktree": "/w/b", "state": "open"}]
-        self.assertEqual(owner("/w/b/f.py", runs), ("worker", "b", "/w/b"))
-        self.assertEqual(owner("/w/c.py", runs), ("worker", "outer", "/w"))
+    def test_submodule_inside_a_worktree_is_another_repository(self):
+        self.assertIsNone(owner("/w/b/sub/f.c"))
 
-    def test_submodule_inside_a_worker_worktree_belongs_to_that_worker(self):
-        self.assertEqual(owner("/w/b/sub/f.c"), ("worker", "b", "/w/b"))
-
-    def test_other_repos_are_out_of_scope_unless_recorded(self):
+    def test_other_repos_are_out_of_scope(self):
         self.assertIsNone(owner("/s/f.py"))       # another repo's main checkout
-        self.assertIsNone(owner("/x/s1/f.py"))    # another repo's linked worktree, not in runs.json
-        runs = RUNS + [{"name": "s1", "worktree": "/x/s1", "state": "open"}]
-        self.assertEqual(owner("/x/s1/f.py", runs), ("worker", "s1", "/x/s1"))
+        self.assertIsNone(owner("/x/s1/f.py"))    # another repo's linked worktree
 
     def test_new_file_path_is_normalised(self):
-        self.assertEqual(owner("/w/a/../b/new/f.py"), ("worker", "b", "/w/b"))
+        self.assertEqual(owner("/w/a/../b/new/f.py"), ("none", None, "/w/b"))
 
 
-class ReadOpenRunsTest(unittest.TestCase):
+class BriefTest(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.mkdtemp()
-        self.path = os.path.join(self.dir, "runs.json")
+        self.data = tempfile.mkdtemp()
+        self.env = {"HERDR_SKILLS_DATA_HOME": self.data}
 
     def tearDown(self):
-        subprocess.run(["rm", "-rf", self.dir], check=False)
+        subprocess.run(["rm", "-rf", self.data], check=False)
 
-    def write(self, text):
-        with open(self.path, "w") as f:
-            f.write(text)
+    def test_worker_line_title_or_no_name(self):
+        brief_files.write_brief(self.data, "a", "/w/a", "a", summary="Fix a")
+        brief_files.write_brief(self.data, "b", "/w/b", "b", worker_line=False, file="other-name.md")
+        brief_files.write_brief(self.data, "c", "/w/c", "c", worker_line=False, title=False)
+        got = {b["worktree"]: (b["name"], b["summary"], b["branch"]) for b in owners.worktree_briefs(self.env)}
+        self.assertEqual(got, {"/w/a": ("a", "Fix a", "a"), "/w/b": ("b", "Do the task", "b"),
+                               "/w/c": (None, None, "c")})
 
-    def test_never_raises(self):
-        self.assertEqual(owners.read_open_runs(os.path.join(self.dir, "missing.json")), [])
-        for text in ("not json", "{}", '"x"', "[1, null, \"a\"]", '[{"state": "open"}]', ""):
-            with self.subTest(text=text):
-                self.write(text)
-                self.assertEqual(owners.read_open_runs(self.path), [])
+    def test_only_worktree_briefs_directly_in_the_folder(self):
+        brief_files.write_brief(self.data, "d", workdir="/d")                       # a --dir worker
+        brief_files.write_brief(self.data, "n")                                       # no Environment line
+        brief_files.write_brief(self.data, "p", "/w/p", "p",
+                                folder=os.path.join(brief_files.briefs_dir(self.data), "plan"))
+        with open(os.path.join(brief_files.briefs_dir(self.data), "notes.txt"), "w") as f:
+            f.write("- Worktree: `/w/x` (branch `x`)\n")
+        self.assertEqual(owners.worktree_briefs(self.env), [])
+        self.assertEqual(owners.worktree_briefs({"HERDR_SKILLS_DATA_HOME": "/nonexistent"}), [])
 
-    def test_keeps_open_runs_only_and_resolves_paths(self):
-        real = os.path.realpath(self.dir)   # on macOS /var/... -> /private/var/...
-        self.write(json.dumps([
-            {"name": "a", "worktree": os.path.join(self.dir, "a"), "state": "open"},
-            {"name": "b", "worktree": os.path.join(self.dir, "b"), "state": "cleaned"},
-        ]))
-        runs = owners.read_open_runs(self.path)
-        self.assertEqual([(r["name"], r["worktree"]) for r in runs], [("a", os.path.join(real, "a"))])
+    def test_a_worktree_line_outside_environment_does_not_count(self):
+        path = brief_files.write_brief(self.data, "a")
+        with open(path, "a") as f:
+            f.write("## Notes\n\n- Worktree: `/w/a` (branch `a`)\n")
+        self.assertEqual(owners.worktree_briefs(self.env), [])
+
+    def test_naming_needs_the_branch_on_the_line(self):
+        briefs = [brief_files.write_brief(self.data, n, "/w/a", br, mtime=t)
+                  for n, br, t in (("old", "x", 1), ("a", "a", 2), ("nobranch", None, 3))]
+        self.assertTrue(briefs)
+        found = owners.worktree_briefs(self.env)
+        self.assertEqual([b["name"] for b in owners.naming(found, "/w/a", "a", lambda p: p)], ["a"])
+        self.assertEqual(owners.naming(found, "/w/a", None, lambda p: p), [])        # detached
+
+    def test_main_name_skips_a_tab_beside_the_worker(self):
+        for n, t in (("p-impl", 1), ("p-rev", 2)):
+            brief_files.write_brief(self.data, n, "/w/a", "p", mtime=t)
+        found = owners.worktree_briefs(self.env)
+        self.assertEqual(owners.main_name(found, self.env), "p-rev")           # nothing says p-rev is a tab
+        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
+            json.dump({"p-rev": {"name": "p-rev", "mode": "tab-of"}}, f)
+        self.assertEqual(owners.main_name(found, self.env), "p-impl")
+        self.assertIsNone(owners.main_name([], self.env))
 
 
 class WorktreeListTest(unittest.TestCase):
@@ -108,6 +121,7 @@ class WorktreeListTest(unittest.TestCase):
         self.assertEqual([e["path"] for e in got], ["/r", "/w/a", "/w/gone"])
         self.assertTrue(got[2]["prunable"])
         self.assertFalse(got[0]["bare"])
+        self.assertEqual([e["branch"] for e in got], ["main", None, "g"])
 
     def test_parse_bare(self):
         got = owners.parse_worktree_list_z("worktree /bare.git\0bare\0\0worktree /w/a\0HEAD 1\0branch refs/heads/a\0\0")
@@ -169,12 +183,19 @@ class RealGitTest(unittest.TestCase):
     def test_owner_of_with_real_probe(self):
         common = self.real(os.path.join(self.repo, ".git"))
         main = self.real(self.repo)
-        own = lambda p, runs=(): owners.owner_of(p, list(runs), owners.probe, common, main)
-        self.assertEqual(own(os.path.join(self.wt, "f.py")), ("none", None, self.real(self.wt)))
+        own = lambda p: owners.owner_of(p, owners.probe, common, main)  # noqa: E731
+        self.assertEqual(own(os.path.join(self.wt, "new", "f.py")), ("none", None, self.real(self.wt)))
         self.assertEqual(own(os.path.join(self.repo, "f.py")), ("main-checkout", None, main))
-        runs = [{"name": "w", "worktree": self.real(self.wt), "state": "open"}]
-        self.assertEqual(own(os.path.join(self.wt, "new", "f.py"), runs), ("worker", "w", self.real(self.wt)))
         self.assertIsNone(own(os.path.join(self.sep, "f.py")))   # another repository
+
+    def test_owner_name_is_the_counted_brief(self):
+        data = os.path.join(self.tmp, "data")
+        env = {"HERDR_SKILLS_DATA_HOME": data}
+        self.assertIsNone(owners.owner_name(self.wt, env))
+        brief_files.write_brief(data, "old", self.wt, "gone", mtime=1)     # a cleaned worker's, another branch
+        self.assertIsNone(owners.owner_name(self.wt, env))
+        brief_files.write_brief(data, "w", self.wt, "w", mtime=2)          # unresolved path, branch checked out
+        self.assertEqual(owners.owner_name(self.real(self.wt), env), "w")
 
 
 if __name__ == "__main__":

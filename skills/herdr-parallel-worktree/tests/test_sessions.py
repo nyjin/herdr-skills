@@ -15,6 +15,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SESSIONS_PY = os.path.join(os.path.dirname(HERE), "scripts", "sessions.py")
 sys.path.insert(0, HERE)
+import brief_files  # noqa: E402
 import fake_herdr  # noqa: E402
 
 
@@ -113,17 +114,38 @@ class SessionsTest(unittest.TestCase):
         self.assertEqual((e["session"]["id"], e["session"]["source"]), ("from-herdr", "herdr"))
 
     def test_no_herdr_agent_uses_the_record(self):
-        self.record("runs.json", [{"name": "w1", "worktree": "/elsewhere", "agent": "codex", "state": "cleaned"},
-                                  {"name": "w1", "worktree": self.dir, "agent": "claude", "state": "cleaned"}])
+        # the newest brief naming the worker gives its worktree; its agent is the store's that has a session there
+        brief_files.write_brief(self.data, "w1", "/elsewhere", "w1", mtime=1, file="w1-old.md")
+        brief_files.write_brief(self.data, "w1", self.dir, "w1", mtime=2)
         self.claude_session("s", 1000)
         [e] = self.run_sessions("--name", "w1")
         self.assertEqual((e["name"], e["agent"], e["status"], e["dir"], e["session"]["id"]),
                          ("w1", "claude", None, self.dir, "s"))
-        # agents.json, which every start writes, comes before runs.json
+        self.assertEqual(set(e["session"]), {"id", "source", "updated_at"})
+        # agents.json, which every start writes, comes before the briefs
         self.record("agents.json", {"w1": {"name": "w1", "home": self.dir + "-tab", "agent": "claude"}})
         self.claude_session("t", 1000, cwd=self.dir + "-tab")
         [e] = self.run_sessions("--name", "w1")
         self.assertEqual((e["dir"], e["session"]["id"]), (self.dir + "-tab", "t"))
+
+    def test_settings_come_from_the_newest_session(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "scripts"))
+        import sessions
+        folder = re.sub(r"[^A-Za-z0-9]", "-", self.dir)
+        self.write(f".claude/projects/{folder}/a.jsonl", [
+            {"type": "user"}, {"type": "assistant", "requestedModel": "opus", "effort": "high"},
+            {"type": "assistant", "requestedModel": "opus", "effort": "medium"}], 1000)
+        self.write(".codex/sessions/2026/12/15/rollout-x.jsonl", [
+            {"type": "session_meta", "payload": {"id": "c1", "cwd": self.dir}},
+            {"type": "turn_context", "payload": {"model": "gpt-x", "effort": "high"}}], 2000)
+        old = {k: os.environ.pop(k, None) for k in ("HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME")}
+        os.environ["HOME"] = self.home
+        try:
+            self.assertEqual(sessions.settings(self.dir), ("codex", "gpt-x", "high"))      # the newer store
+            self.assertEqual(sessions.settings(self.dir, "claude"), ("claude", "opus", "medium"))
+            self.assertEqual(sessions.settings(self.dir + "-none", "agy"), ("agy", None, None))
+        finally:
+            os.environ.update({k: v for k, v in old.items() if v is not None})
 
 
 if __name__ == "__main__":

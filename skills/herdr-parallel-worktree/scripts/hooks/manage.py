@@ -9,8 +9,8 @@ Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installe
 - off: sets "hooks": "off"; the registered hooks read it and stay silent.
 - remove: sets "off" and unregisters the hooks, the agent hooks included.
 - agent-hooks on|off: (un)registers a codex or agy worker's report hooks and guards in that agent's user file:
-  codex ~/.codex/hooks.json ($HERDR_PW_CODEX_HOOKS), agy ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS). They
-  do not follow the "hooks" switch: wait.py needs the reports.
+  codex ~/.codex/hooks.json ($HERDR_PW_CODEX_HOOKS), agy ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS). The
+  report hooks among them do not follow the "hooks" switch (wait.py needs the reports); the guards do.
 - agent-hooks status: {"codex": bool, "agy": bool, "codex_trust"}.
 Every change keeps what it does not own and backs the file up first.
 
