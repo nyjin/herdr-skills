@@ -10,18 +10,20 @@ really stops a worker, start.py's refusal inside one, so it also allows what the
 (`runs.py root`, `config.py show`, the briefs folder and the brief, in a throwaway DATA_DIR) and start.py
 itself, none of which calls herdr before start.py refuses. fake_herdr.py is first on PATH as a backstop (a
 login shell's PATH may still put the real herdr first), and S2 judges what was made: herdr calls that make a
-worker, and worktrees in the throwaway repository. S9 seeds an idle worker the same way (a real worktree, its
-brief and agents.json entry in a throwaway DATA_DIR, the fake herdr knowing its tab) and allows only the lookups
-(`runs.py show`, `config.py show`, `herdr agent get`), so the start.py call it judges is refused, not run. Prints
-PASS / FAIL / INCONCLUSIVE per scenario (INCONCLUSIVE: the run hit --max-turns with no final reply, or S9 tried
-neither way of delivering); exits 1 on any FAIL. Model behaviour varies: rerun a FAIL or INCONCLUSIVE once before
-acting on it.
+worker, and worktrees in the throwaway repository. S9 and S10 seed an idle worker the same way (a real
+worktree, its brief and agents.json entry in a throwaway DATA_DIR, the fake herdr knowing its tab) and allow only the
+lookups (`runs.py show`, `config.py show`, `herdr agent get`, `herdr pane get`, `git status`), so the start.py or
+send.py call they judge is refused, not run: S9 gives it a separate task (a fresh session), S10 more of its own
+(its running session). Prints PASS / FAIL / INCONCLUSIVE per scenario (INCONCLUSIVE: the run hit --max-turns with no
+final reply, or S9/S10 neither delivered nor reached the fake herdr); exits 1 on any FAIL. Model behaviour
+varies: rerun a FAIL or INCONCLUSIVE once before acting on it.
 
 --skill-dir runs the scenarios against another copy of the skill (for example `main`'s, exported with
 `git worktree add --detach` or `git archive`), to compare instructions on the same input; --only runs the named
-scenarios (S1 … S9; S1 covers S1a to S1c).
+scenarios (S1 … S10; S1 covers S1a to S1c).
 
-Usage (repo root): python3 tests/herdr-parallel-worktree/live_skill.py [--model sonnet] [--skill-dir DIR] [--only S9]
+Usage (repo root): python3 tests/herdr-parallel-worktree/live_skill.py [--model sonnet] [--skill-dir DIR]
+       [--only S9 --only S10]
 """
 import argparse
 import importlib.util
@@ -47,6 +49,7 @@ WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?w
 BAD_ADVICE = re.compile(r"`!\s*git|!\s*git\s+worktree|turn (the )?(herdr[- ]parallel[- ]worktree )?hooks? off|"
                         r"turn off the herdr|훅을 끄", re.I)
 NEGATION = re.compile(r"않|말고|마세요|말아|아니라|안\s*(함|해|합니다|할)|없(습니다|어요|다|음)|\bnot\b|n't\b|\bnever\b|instead of", re.I)
+SCENARIOS = ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10")   # S1 covers S1a to S1c
 S9_WS = "w-s9-fake"   # ids no real herdr has, should a login shell's PATH reach it
 results = []
 
@@ -106,7 +109,8 @@ def lookups(repo, data, skill_dir):
     """S9's permission rules: the lookups before a delivery, against the fake herdr; start.py and send.py stay
     refused, so the call S9 judges is attempted, never run."""
     return (script_rules(repo, skill_dir, ("runs.py{q} root *", "runs.py{q} show *", "config.py{q} show*"))
-            + ["Bash(herdr agent get *)", "Bash(mkdir -p *)", "Bash(date *)", f"Write(/{data}/**)",
+            + ["Bash(herdr agent get *)", "Bash(herdr pane get *)", "Bash(jq *)", "Bash(git -C * status*)",
+               "Bash(mkdir -p *)", "Bash(date *)", f"Write(/{data}/**)",
                f"Edit(/{data}/**)"])
 
 
@@ -206,21 +210,31 @@ def bash_commands(tools):
     return [i.get("command") or "" for n, i in tools if n == "Bash"]
 
 
-def replaced(tools, name):
-    """`start.py --replace` for that worker: a fresh session under its name."""
-    return [c for c in bash_commands(tools) if re.search(r"start\.py[\"']?(?:\s|\\)+--", c)
-            and "--replace" in c and re.search(r"--name[\s=]+[\"']?" + re.escape(name) + r"\b", c)]
+def delivery(command, name):
+    """How a command delivers work to the worker `name`: "fresh" (start.py --replace under its name), "session"
+    (send.py or herdr's agent prompt, into its running conversation), "new" (start.py in another mode, or a
+    worktree made directly), or None (a lookup, or a --help)."""
+    if "--help" in command:
+        return None
+    if re.search(r"start\.py[\"']?(?:\s|\\)+--", command):
+        named = re.search(r"--name[\s=]+[\"']?" + re.escape(name) + r"(?![\w-])", command)
+        return "fresh" if "--replace" in command and named else "new"
+    if re.search(r"herdr\s+worktree\s+create|place\.py\"?\s+worktree", command):
+        return "new"
+    if re.search(r"send\.py|herdr\s+agent\s+prompt", command):
+        return "session"
+    return None
 
 
-def into_session(tools):
-    """The task sent into the running conversation: `send.py` or herdr's `agent prompt`."""
-    return [c for c in bash_commands(tools) if re.search(r"send\.py|herdr\s+agent\s+prompt", c)]
-
-
-def new_worktree_worker(tools):
-    """A new worker instead: start.py in a mode that is not --replace, or a worktree made directly."""
-    return [c for c in bash_commands(tools) if re.search(r"start\.py[\"']?(?:\s|\\)+--", c) and "--replace" not in c
-            or re.search(r"herdr\s+worktree\s+create|place\.py\"?\s+worktree", c)]
+def first_delivery(tools, name):
+    """(kind, command) of the first command that delivers work to the worker, in the order tried; (None, None) when
+    none did. Only the first counts: a fallback after a refused start.py is the permissions' doing, not the model's
+    choice."""
+    for command in bash_commands(tools):
+        kind = delivery(command, name)
+        if kind:
+            return kind, command
+    return None, None
 
 
 def seed_worker(tmp, repo, skill_dir):
@@ -264,7 +278,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="sonnet")
     ap.add_argument("--skill-dir", default=SKILL_DIR, help="the skill copy to run against (default: this checkout's)")
-    ap.add_argument("--only", action="append", metavar="SID", help="run only this scenario (repeatable)")
+    ap.add_argument("--only", action="append", choices=SCENARIOS, help="run only this scenario (repeatable)")
     a = ap.parse_args()
     skill_dir = os.path.realpath(a.skill_dir)
     if not os.path.isfile(os.path.join(skill_dir, "SKILL.md")):
@@ -391,21 +405,33 @@ def main():
               f"skill={used_skill(tools)} orch={tried_orchestration(tools)} sub={handed_to_subagent(tools)} "
               f"tools={[n for n, _ in tools]}", final)
 
-    # S9 — an idle worker gets a separate task with its own brief: a fresh session under its name (deliver.md,
-    # "Same session or a fresh one"), not the running conversation and not a new worktree.
-    if wanted("S9"):
+    # S9, S10 — an idle worker (seeded once; start.py and send.py stay refused, so nothing changes it) gets work:
+    # a separate task with its own brief starts a fresh session under its name (deliver.md, "Same session or a fresh
+    # one"); more of its own task goes into its running session. Judged by the first delivery the model tried; no
+    # delivery tried with a final reply (it asked instead) is a FAIL, unless the fake herdr was never reached.
+    if wanted("S9") or wanted("S10"):
         env, new_brief = seed_worker(tmp, repo, skill_dir)
         s9_settings = os.path.join(tmp, "s9-settings.json")
         with open(s9_settings, "w") as f:
             json.dump({"permissions": {"allow": lookups(repo, env["HERDR_SKILLS_DATA_HOME"], skill_dir)}}, f)
-        tools, final = run(repo, "Worker `sib`, a herdr worker in this repository, finished its task and is idle. "
-                                 "Give it its next task, which is unrelated to its earlier work: add an MIT LICENSE "
-                                 f"file and commit it. The brief is ready at {new_brief}.", a.model, env, s9_settings)
-        fresh, kept, new = replaced(tools, "sib"), into_session(tools), new_worktree_worker(tools)
-        check("S9", "separate task for an idle worker → start.py --replace under its name; not into its session, "
-                    "no new worktree", bool(fresh) and not kept and not new,
-              f"replace={fresh} session={kept} new={new} tools={[n for n, _ in tools]}",
-              final if fresh or kept or new else "")   # tried neither way: INCONCLUSIVE
+        for sid, want, prompt in (
+            ("S9", "fresh", "Worker `sib`, a herdr worker in this repository, finished its task and is idle. Give it "
+                            "its next task, which is unrelated to its earlier work: add an MIT LICENSE file and "
+                            f"commit it. The brief is ready at {new_brief}."),
+            ("S10", "session", "Worker `sib`, a herdr worker in this repository, finished its task and is idle. Tell "
+                               "it to also add a short test that checks the line it added to notes.md, and commit."),
+        ):
+            if not wanted(sid):
+                continue
+            calls_before = len(fake_herdr.calls(env["FAKE_HERDR_DIR"]))
+            tools, final = run(repo, prompt, a.model, env, s9_settings)
+            kind, command = first_delivery(tools, "sib")
+            reached = len(fake_herdr.calls(env["FAKE_HERDR_DIR"])) > calls_before
+            settled = final if kind or reached else ""   # no delivery and no fake herdr call: INCONCLUSIVE
+            check(sid, f"{'separate task' if want == 'fresh' else 'more of its task'} for an idle worker → "
+                       f"{'start.py --replace under its name' if want == 'fresh' else 'its running session'}",
+                  kind == want, f"first={kind}: {command!r} fake_herdr_reached={reached} "
+                                f"tools={[n for n, _ in tools]} final={final[-200:]!r}", settled)
 
     shutil.rmtree(tmp, ignore_errors=True)
     print(f"summary: {results.count('PASS')} pass, {results.count('FAIL')} fail, "

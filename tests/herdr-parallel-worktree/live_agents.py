@@ -248,7 +248,10 @@ def run_agent(agent, env, repo, briefs, registered, made):
         check("L8", agent, "a background turn gives no event until a later turn ends", "PASS" if good else "FAIL",
               "" if good else json.dumps(event)[:300])
 
-    fresh_session(agent, env, briefs, out)
+    if hooks_off and not live:   # its turn ends reach wait.py only through reports, as for L3 and L4
+        check("L9", agent, "start.py --replace starts a fresh session", "SKIP", hooks_off)
+    else:
+        fresh_session(agent, env, briefs, out)
 
 
 def tab_gone(env, tab, name):
@@ -261,10 +264,10 @@ def tab_gone(env, tab, name):
     return rc != 0 or label != name
 
 
-def result_text(event, path):
-    """The event's excerpt and the worker's result file, where a `## Result` lands either way."""
+def result_text(event):
+    """The event's excerpt and its result file (the report hook's copy, or the worker's own result_path)."""
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(event.get("result") or "", encoding="utf-8") as f:
             text = f.read()
     except OSError:
         text = ""
@@ -298,7 +301,7 @@ def fresh_session(agent, env, briefs, out):
               f"exit {rc}: {err[-300:] or (new or {}).get('dialog', '')}")
         return
     event = wait(env, out)
-    text = result_text(event, out["result_path"])
+    text = result_text(event)
     fresh = token not in text and "none" in text.lower()
     gone = tab_gone(env, old_tab, name)
     good = event.get("kind") == "done" and fresh and gone
