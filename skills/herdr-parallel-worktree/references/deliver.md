@@ -11,19 +11,19 @@ Deliver without asking first, like starting a worker (SKILL.md step 0): the hand
 
 When unsure, continue in the same session.
 
-For a separate task, find the worker with step 1. Replace it only when the entry is `state: open` with `pane` set (its tab is there); otherwise bring it back with step 3 first. Then check, and wait or ask before replacing:
+For a separate task, find the worker with step 1. Replace it only when the entry is `state: open` with `pane` set (its tab is there); otherwise bring it back with step 3 first. A worker without a worktree (step 1 gives `[]` and `herdr agent get` finds it) is replaced the same way while its tab is there. Then check; these are the only questions on this path, otherwise deliver without asking:
 
 - `herdr agent get <name>` (`.result.agent.agent_status`): never while it is `working` or `blocked`, nor while its `agents.json` entry has `background: true` (its own background task runs: replacing it would kill the task). Wait for its report (SKILL.md step 4); for `blocked`, tell the user what it is waiting for, as in step 4 below. `idle` or `done` after its last report, or an exited agent, can be replaced.
 - `herdr pane get <pane>` shows `focused: true`: the user is looking at its tab, and the replace closes it. Ask the user first.
 - `git -C <worktree> status --porcelain` lists changes: the fresh session finds them without their story. Name them in the new brief, or ask the user whether they go first.
 
-Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
+Note the worktree's `HEAD` (`git -C <worktree> rev-parse HEAD`): `start.py --replace` prints `base: null`, and that commit is the new task's `<base>` in SKILL.md step 5. Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
 
 ```bash
 python3 "<skill directory>/scripts/start.py" --replace --name <name> --summary '<one line: the new task>' --brief "<brief>"
 ```
 
-Pass `--agent`, `--model`, `--effort`, `--role` and `--outside` as for a new worker (SKILL.md step 3). Left out, the agent, model and effort are the config's defaults, not what the worker ran before: to keep them, pass the `agent`, `model` and `effort` of its `agents.json` entry. `start.py` finalizes the brief; handle its exit codes as SKILL.md step 3 says, then continue with SKILL.md steps 4 and 5. It opens a new tab in the worker's recorded workspace and worktree, closes the old tab once the new one is open, and starts the agent on the brief; the branch, the worktree and the name stay. Tell the user that `<name>` started a fresh session for the new task, and that the earlier conversation stays on disk (a later reopen brings back the newest session, the fresh one).
+Pass `--agent`, `--model`, `--effort`, `--role` and `--outside` as for a new worker (SKILL.md step 3). Left out, the agent, model and effort are the config's defaults, not what the worker ran before: to keep them, pass the `agent`, `model` and `effort` of its `agents.json` entry. `start.py` finalizes the brief; handle its exit codes as SKILL.md step 3 says, then continue with SKILL.md steps 4 and 5. It opens a new tab in the worker's recorded workspace and worktree, closes the old tab once the new one is open, and starts the agent on the brief; the branch, the worktree and the name stay. Tell the user that `<name>` started a fresh session for the new task, and that the earlier conversation stays on disk under the `session` id its `agents.json` entry had before the replace (give it: a later reopen brings back the newest session, the fresh one).
 
 Known limits:
 
