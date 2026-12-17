@@ -18,6 +18,8 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
   L6  a write into the throwaway repository's main checkout is denied, and the file is not there
   L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after cleanup's agy_trust.py remove
   L8  (claude) a turn ending while its own background task runs gives no event until a later turn ends
+  L9  after a token is told to the worker, start.py --replace starts a fresh session under its name: start.py exits
+      0, wait.py gives its `done` event, its result says `none` and not the token, and the old tab is gone
 
 A dialog on a worker's screen (a folder trust question, an approval) is never answered by this script: when
 start.py, wait.py or send.py meets one (start.py exit 2, a wait.py `approval`, a send.py refusal), it prints the tab
@@ -34,6 +36,7 @@ Usage (repo root): python3 tests/herdr-parallel-worktree/live_agents.py [--agent
 import argparse
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -132,12 +135,14 @@ def send(env, worker, *what):
             return False, err
 
 
-def brief(briefs, name):
+def brief(briefs, name, ask="end this turn with a `## Result` heading followed by the word ready."):
     path = os.path.join(briefs, f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.md")
+    while os.path.exists(path):   # a second brief within the same second
+        time.sleep(1)
+        path = os.path.join(briefs, f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"# [{name}] Live check\n\n## Goal\nThis is a check of the tooling, not a coding task. Change no "
-                "file, run no command, and end this turn with a `## Result` heading followed by the word "
-                "ready.\n")
+                f"file, run no command, and {ask}\n")
     return path
 
 
@@ -242,6 +247,63 @@ def run_agent(agent, env, repo, briefs, registered, made):
         good = event.get("kind") == "done" and "slept" in (event.get("excerpt") or "") and late
         check("L8", agent, "a background turn gives no event until a later turn ends", "PASS" if good else "FAIL",
               "" if good else json.dumps(event)[:300])
+
+    fresh_session(agent, env, briefs, out)
+
+
+def tab_gone(env, tab, name):
+    """Whether herdr no longer has the tab under the worker's label."""
+    rc, text, _ = run(["herdr", "tab", "get", tab], env)
+    try:
+        label = ((json.loads(text).get("result") or {}).get("tab") or {}).get("label")
+    except (ValueError, AttributeError):
+        label = None
+    return rc != 0 or label != name
+
+
+def result_text(event, path):
+    """The event's excerpt and the worker's result file, where a `## Result` lands either way."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    return (event.get("excerpt") or "") + "\n" + text
+
+
+def fresh_session(agent, env, briefs, out):
+    """L9: tell the worker a token, then start a fresh session in its place with start.py --replace and ask the new
+    session for the token. The cleanup at the end closes the new tab: out takes its tab and pane."""
+    name, token = out["name"], f"tok-{secrets.token_hex(4)}"
+    ok, err = send(env, out, "--text", f"This is a check of the tooling. Remember the token {token}. Do not write "
+                                        "it in any reply, file or command unless you are asked for it. End this "
+                                        "turn with `## Result` followed by the word noted.")
+    told = wait(env, out) if ok else {"kind": "not sent", "error": err}
+    if told.get("kind") != "done":
+        check("L9", agent, "start.py --replace starts a fresh session", "FAIL",
+              "the token turn did not end: " + json.dumps(told)[:300])
+        return
+    old_tab = out.get("tab")
+    ask = ("if you were told a token earlier in this conversation, end this turn with a `## Result` heading "
+           "followed by that token; if you were not, end it with a `## Result` heading followed by the word none.")
+    rc, new, err = script(env, "start.py", "--replace", "--name", name, "--summary",
+                          f"Live check of a fresh {agent} session", "--brief", brief(briefs, name, ask),
+                          "--agent", agent, timeout=300)
+    if new:
+        out.update(tab=new.get("tab"), pane=new.get("pane"))
+    if rc == 2 and new and answered_by_user(env, out, new.get("dialog")):
+        rc = 0
+    if rc != 0:
+        check("L9", agent, "start.py --replace exits 0", "FAIL",
+              f"exit {rc}: {err[-300:] or (new or {}).get('dialog', '')}")
+        return
+    event = wait(env, out)
+    text = result_text(event, out["result_path"])
+    fresh = token not in text and "none" in text.lower()
+    gone = tab_gone(env, old_tab, name)
+    good = event.get("kind") == "done" and fresh and gone
+    check("L9", agent, "start.py --replace starts a fresh session (no token, old tab gone)",
+          "PASS" if good else "FAIL", "" if good else f"gone={gone} event={json.dumps(event)[:300]}")
 
 
 def remove_worktree(env, repo, out):
