@@ -2,7 +2,7 @@
 name: herdr-parallel-worktree
 license: MIT
 description: >-
-  Lets one Claude session hand coding work inside herdr (HERDR_ENV=1) to visible workers: each task gets its own git worktree and its own claude in the herdr sidebar, where the user can watch and step in. Use it when a task, even a single ticket, should run in its own worktree or branch that the user can watch or step into (for example to review before the PR), when several tasks or alternative fixes should run at the same time, when a subagent or hook hands back a HERDR-HANDOFF block, or to give an existing worker more work, pause it, reopen it or clean it up; it also manages its hooks. Not for quick edits done in this session, explanations, or anything outside herdr.
+  Lets one Claude session hand coding work inside herdr (HERDR_ENV=1) to visible workers: each task gets its own git worktree and its own claude in the herdr sidebar, where the user can watch and step in. Use it when a task, even a single ticket, should run in its own worktree or branch that the user can watch or step into (for example to review before the PR), when several tasks or alternative fixes should run at the same time, when a subagent or hook hands back a HERDR-HANDOFF block, or to give an existing worker more work (a separate task in a fresh session), pause it, reopen it or clean it up; it also manages its hooks. Not for quick edits done in this session, explanations, or anything outside herdr.
 ---
 
 # herdr parallel worktree
@@ -218,7 +218,7 @@ python3 "<skill directory>/scripts/send.py" --name <name> --file "<path>"
 python3 "<skill directory>/scripts/send.py" --name <name> --event pause --param reason='<why>'
 ```
 
-`send.py` waits while the worker is `working` (a line sent to a working worker joins its running turn), refuses while it is `blocked` or a dialog shows on its screen (exit 3, `reason`; handle the dialog as in step 3), exits 1 with nothing on stdout when it cannot send (herdr does not know the worker, a missing `--file`: report what stderr says), and reports what it sent: `bytes`, `arrives_as` (`plain`, or `pasted` for text with a newline or over 800 characters) and the receiver's last known context size. A handoff for a worker, or more work the user gives it, goes through `references/deliver.md`.
+`send.py` waits while the worker is `working` (a line sent to a working worker joins its running turn), refuses while it is `blocked` or a dialog shows on its screen (exit 3, `reason`; handle the dialog as in step 3), exits 1 with nothing on stdout when it cannot send (herdr does not know the worker, a missing `--file`: report what stderr says), and reports what it sent: `bytes`, `arrives_as` (`plain`, or `pasted` for text with a newline or over 800 characters) and the receiver's last known context size. A handoff for a worker, or more work the user gives it, goes through `references/deliver.md`: more of its task into the same session, a separate task into a fresh one (`start.py --replace`).
 
 Inline or a file is decided by cost, and what drives the cost is the receiver's context at that moment, not the text's size. The content enters the worker's context either way; a pointer to a file adds a turn that re-reads the whole context. For a worker mid-task (median context about 280k tokens) that turn costs about 28k input-token equivalents, 20 to 30 times a median follow-up (about 2.7 KB). So:
 
