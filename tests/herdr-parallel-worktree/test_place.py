@@ -10,7 +10,6 @@ import tempfile
 import unittest
 from skill_paths import SKILL_DIR
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(SKILL_DIR, "scripts", "place.py")
 
 # Answers come from $FAKE/plan.json: {"keys": {ws: repo_key}, "source": ws or null, "fail": ["worktree list", ...]}.

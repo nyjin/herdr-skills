@@ -8,7 +8,6 @@ import tempfile
 import unittest
 from skill_paths import SKILL_DIR
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(SKILL_DIR, "scripts", "finalize-brief.py")
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")

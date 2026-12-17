@@ -10,7 +10,6 @@ import unittest
 from unittest import mock
 from skill_paths import SKILL_DIR
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 sys.path.insert(0, SCRIPTS)
 import tabs  # noqa: E402

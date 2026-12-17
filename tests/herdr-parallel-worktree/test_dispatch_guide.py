@@ -11,7 +11,6 @@ import sys
 import unittest
 from skill_paths import SKILL_DIR
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 GUIDE = os.path.join(SKILL_DIR, "references", "dispatch.md")
 FINALIZE = os.path.join(SKILL_DIR, "scripts", "finalize-brief.py")
 ROUTE_PATH = os.path.join(SKILL_DIR, "scripts", "hooks", "route.py")
