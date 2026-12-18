@@ -28,8 +28,6 @@ Pass `--agent`, `--model`, `--effort`, `--role` and `--outside` as for a new wor
 Known limits:
 
 - `--replace` needs the worker's entry in `DATA_DIR/agents.json` (a worker without one exits 1 with `no tab named <name> is recorded`). Then send the task into its running session with steps 1 to 5, and say so to the user.
-- The old tab closes before the agent starts in the new one: an exit 1 that leaves a tab in place may leave the worker with no running agent. Tell the user and check with `herdr agent get <name>` before anything else.
-- No `post-start` steps run (SKILL.md, Configuration): a repository's `post-start` prompts do not reach the fresh session. Put what they would say in the brief when the task needs it.
 - Replacing a claude or codex worker with agy shows agy's folder-trust dialog (exit 2; the user answers it, SKILL.md step 3): only `--root` adds a worktree to agy's trusted workspaces.
 
 ## 1. Find the worker
