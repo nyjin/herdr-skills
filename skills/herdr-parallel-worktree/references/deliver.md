@@ -1,8 +1,34 @@
 # Delivering work to an existing worker
 
-Use this when a `HERDR-HANDOFF` block names a worker as its `owner:` (SKILL.md step 0, "Receiving a handoff"), or when the user asks to give more work to a worker they already have ("give this to proj-101 too"). The work goes to that worker, in its own worktree; never start a second worker for it.
+Use this when a `HERDR-HANDOFF` block names a worker as its `owner:` (SKILL.md step 0, "Receiving a handoff"), or when the user asks to give more work to a worker they already have ("give this to proj-101 too"). The work goes to that worker, in its own worktree; never start a second worker for it. First decide whether it goes into the worker's running session or into a fresh one (below).
 
 Deliver without asking first, like starting a worker (SKILL.md step 0): the handoff or the user's request already says what goes where. Afterwards, report the worker's name, the goal and the steps you delivered, so the user can correct it through that worker.
+
+## Same session or a fresh one
+
+- **Continuation**: more of the task the worker has, review fixes, an answer to its `## Question`, a handoff block for its work, or a follow-up a dispatch sends (`references/dispatch.md`, whose table says which those are). Steps 1 to 5 below send it into the same session.
+- **Separate task**: it stands on its own and does not build on the worker's current task or its conversation, or the user or the request says it is new or unrelated. A running conversation carries every earlier task and biases the new one, so it starts in a fresh session in the same worktree, under the same name.
+
+When unsure, continue in the same session.
+
+For a separate task, find the worker with step 1. Replace it only when the entry is `state: open` with `pane` set (its tab is there); otherwise bring it back with step 3 first. A worker without a worktree (step 1 gives `[]` and `herdr agent get` finds it) is replaced the same way while its tab is there. Then check; these are the only questions on this path, otherwise deliver without asking:
+
+- `herdr agent get <name>` (`.result.agent.agent_status`): never while it is `working` or `blocked`, nor while its `agents.json` entry has `background: true` (its own background task runs: replacing it would kill the task). Wait for its report (SKILL.md step 4); for `blocked`, tell the user what it is waiting for, as in step 4 below. `idle` or `done` after its last report, or an exited agent, can be replaced.
+- `herdr pane get <pane>` shows `focused: true`: the user is looking at its tab, and the replace closes it. Ask the user first.
+- `git -C <worktree> status --porcelain` lists changes: the fresh session finds them without their story. Name them in the new brief, or ask the user whether they go first.
+
+Note the worktree's `HEAD` (`git -C <worktree> rev-parse HEAD`): `start.py --replace` prints `base: null`, and that commit is the new task's `<base>` in SKILL.md step 5. Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
+
+```bash
+python3 "<skill directory>/scripts/start.py" --replace --name <name> --summary '<one line: the new task>' --brief "<brief>"
+```
+
+Pass `--agent`, `--model`, `--effort`, `--role` and `--outside` as for a new worker (SKILL.md step 3). Left out, the agent, model and effort are the config's defaults, not what the worker ran before: to keep them, pass the `agent`, `model` and `effort` of its `agents.json` entry. `start.py` finalizes the brief; handle its exit codes as SKILL.md step 3 says, then continue with SKILL.md steps 4 and 5. It opens a new tab in the worker's recorded workspace and worktree, closes the old tab once the new one is open, and starts the agent on the brief; the branch, the worktree and the name stay. Tell the user that `<name>` started a fresh session for the new task, and that the earlier conversation stays on disk under the `session` id its `agents.json` entry had before the replace (give it: a later reopen brings back the newest session, the fresh one).
+
+Known limits:
+
+- `--replace` needs the worker's entry in `DATA_DIR/agents.json` (a worker without one exits 1 with `no tab named <name> is recorded`). Then send the task into its running session with steps 1 to 5, and say so to the user.
+- Replacing a claude or codex worker with agy shows agy's folder-trust dialog (exit 2; the user answers it, SKILL.md step 3): only `--root` adds a worktree to agy's trusted workspaces.
 
 ## 1. Find the worker
 
