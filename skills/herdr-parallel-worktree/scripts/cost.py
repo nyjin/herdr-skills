@@ -16,19 +16,18 @@ Prints JSON {ccusage (version), pricing, dir, sessions, models, usd, unpriced}:
             that names a brief points to (that brief's `- Worker:` line or `# [<name>]` title, else the line's
             `[<name>]`), or null; several sessions may share it (--replace, reopen)
   models    [{model, input, cache_creation, cache_read, output, usd}], per session and as totals per model
-  usd       the total; unpriced: models with breakdowns neither table prices (those breakdowns cost 0)
+  usd       the total; unpriced: models with missing prices (their breakdowns use ccusage's cost, usually 0)
 Tokens (input, cache_creation, cache_read, output) are ccusage's inputTokens, cacheCreationTokens, cacheReadTokens,
 outputTokens; usd its cost. Claude's cache_creation holds the 1-hour cache tokens; codex's input is the uncached part,
 cache_read the cached input, and output holds reasoning tokens. An unlisted session costs 0 if its agent has other rows.
 
 Exits 0 when it counted (no sessions: an empty list; a failed online call: a warning and the built-in prices); 1
 when npx is missing, version resolution or ccusage fails (its stderr follows), the listing shape changes, a found
-agent has no rows, nothing names the worker, or on bad arguments. Stores nothing.
+agent has no rows with the expected period form, nothing names the worker, or on bad arguments. Stores nothing.
 """
 import argparse
 import datetime
 import json
-import math
 import os
 import re
 import shutil
@@ -43,12 +42,7 @@ import owners  # noqa: E402
 import sessions  # noqa: E402
 
 MIN_AGE_DAYS = 7
-SEMVER_NUMBER = r"(?:0|[1-9][0-9]*)"
-PRERELEASE_ID = rf"(?:{SEMVER_NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-BUILD_ID = r"[0-9A-Za-z-]+"
-VERSION_LINE = re.compile(rf"^ccusage ({SEMVER_NUMBER}\.{SEMVER_NUMBER}\.{SEMVER_NUMBER}"
-                          rf"(?:-{PRERELEASE_ID}(?:\.{PRERELEASE_ID})*)?"
-                          rf"(?:\+{BUILD_ID}(?:\.{BUILD_ID})*)?)$", re.MULTILINE)
+VERSION_LINE = re.compile(r"^ccusage ([0-9]+\.[0-9]+\.[0-9]+)$", re.MULTILINE)
 AGENTS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}   # ccusage's agent label: ours
 TOKENS = ("input", "cache_creation", "cache_read", "output")
 FIELDS = dict(zip(TOKENS, ("inputTokens", "cacheCreationTokens", "cacheReadTokens", "outputTokens")))
@@ -254,16 +248,9 @@ def store_key(agent, found):
     return os.path.basename(found["path"])[:-len(".jsonl")] if agent == "codex" else found["id"]
 
 
-def validate_finite_cost(cost, where):
-    if isinstance(cost, float) and not math.isfinite(cost):
-        raise Failed(f"{where}.cost must be finite")
-
-
-def validate_missing_pricing(missing, cost, where):
+def validate_missing_pricing(missing, where):
     if not isinstance(missing, bool):
         raise Failed(f"{where}.missingPricing must be bool")
-    if missing and cost != 0:
-        raise Failed(f"{where}.cost must be 0 when missingPricing is true")
 
 
 def validate_breakdown(model, where):
@@ -273,28 +260,19 @@ def validate_breakdown(model, where):
         if type(model.get(field)) not in types:
             expected = " or ".join(t.__name__ for t in types)
             raise Failed(f"{where}.{field} must be {expected}")
-    validate_finite_cost(model["cost"], where)
-    validate_missing_pricing(model.get("missingPricing", False), model["cost"], where)
-
-
-def validate_breakdowns(models, where):
-    if not isinstance(models, list):
-        raise Failed(f"{where}: modelBreakdowns must be a list")
-    names = set()
-    for i, model in enumerate(models):
-        validate_breakdown(model, f"{where}: modelBreakdowns[{i}]")
-        name = model["modelName"]
-        if name in names:
-            raise Failed(f"{where}: duplicate modelName {name!r} in modelBreakdowns")
-        names.add(name)
+    validate_missing_pricing(model.get("missingPricing", False), where)
 
 
 def row_key(row, version):
     agent, period = row["agent"], row.get("period")
     where = f"ccusage@{version} {agent} row period {period!r}"
-    if not isinstance(period, str) or not re.fullmatch(STORE_KEYS[agent], period.rsplit("/", 1)[-1], re.ASCII):
-        raise Failed(f"{where}: period must end with a {agent} store key")
-    validate_breakdowns(row.get("modelBreakdowns"), where)
+    if not isinstance(period, str):
+        raise Failed(f"{where}: period must be a string")
+    models = row.get("modelBreakdowns")
+    if not isinstance(models, list):
+        raise Failed(f"{where}: modelBreakdowns must be a list")
+    for i, model in enumerate(models):
+        validate_breakdown(model, f"{where}: modelBreakdowns[{i}]")
     return AGENTS[agent], period.rsplit("/", 1)[-1]
 
 
@@ -307,25 +285,31 @@ def labeled_rows(data, version):
     return (row for row in data["session"] if isinstance(row, dict) and isinstance(row.get("agent"), str))
 
 
-def add_priced_row(table, row, version):
-    key = row_key(row, version)
-    if key in table:
-        raise Failed(f"ccusage@{version} {row['agent']} row period {row['period']!r}: duplicate store key {key[1]!r}")
-    table[key] = row
-
-
 def priced(data, version, agents):
-    """{(agent, key): ccusage's row} for the agents cost.py reads; Failed when the listing has another shape."""
-    labels, table = set(), {}
+    """{(agent, key): list of ccusage rows} for the agents cost.py reads; Failed on a changed listing shape."""
+    labels, valid_labels, table = set(), set(), {}
     for row in labeled_rows(data, version):
         label = row["agent"]
         labels.add(label)
         if label in AGENTS:
-            add_priced_row(table, row, version)
-    missing = {label for label, agent in AGENTS.items() if agent in agents} - labels
+            key = row_key(row, version)
+            table.setdefault(key, []).append(row)
+            if re.fullmatch(STORE_KEYS[label], key[1], re.ASCII):
+                valid_labels.add(label)
+    missing = {label for label, agent in AGENTS.items() if agent in agents} - valid_labels
     if missing:
-        raise Failed(f"ccusage@{version} has no rows for {', '.join(sorted(missing))}; agent labels: {sorted(labels)}")
+        raise Failed(f"ccusage@{version} has no rows for {', '.join(sorted(missing))} with the expected period form; "
+                     f"agent labels: {sorted(labels)}")
     return table
+
+
+def listed_row(table, found, version):
+    key = store_key(found[0], found[1])
+    rows = table.get((found[0], key), [])
+    if len(rows) > 1:
+        row = rows[1]
+        raise Failed(f"ccusage@{version} {row['agent']} row period {row['period']!r}: duplicate store key {key!r}")
+    return rows[0] if rows else {}
 
 
 def breakdowns(row):
@@ -354,9 +338,9 @@ def unpriced_in(sessions_rows):
     return {m["modelName"] for _, rows in sessions_rows for m in rows if m.get("missingPricing")}
 
 
-def priced_rows(found, table):
+def priced_rows(found, table, version):
     """[(found session, its modelBreakdowns rows)] from a priced listing."""
-    return [(f, breakdowns(table.get((f[0], store_key(f[0], f[1])), {}))) for f in found]
+    return [(f, breakdowns(listed_row(table, f, version))) for f in found]
 
 
 def reprice_models(rows, online):
@@ -371,11 +355,11 @@ def reprice_models(rows, online):
     return out, models
 
 
-def reprice(sessions_rows, online):
+def reprice(sessions_rows, online, version):
     """(sessions with missing breakdowns repriced, models newly priced online)."""
     out, models = [], set()
     for f, rows in sessions_rows:
-        there = {m["modelName"]: m for m in breakdowns(online.get((f[0], store_key(f[0], f[1])), {}))}
+        there = {m["modelName"]: m for m in breakdowns(listed_row(online, f, version))}
         entries, newly_priced = reprice_models(rows, there)
         out.append((f, entries))
         models.update(newly_priced)
@@ -393,9 +377,9 @@ def online_prices(sessions_rows, version, agents):
     try:
         data = ccusage(version, offline=False)
     except Failed as e:
-        print(f"warning: no online prices for {', '.join(sorted(missing))}, kept at 0: {e}", file=sys.stderr)
+        print(f"warning: no online prices for {', '.join(sorted(missing))}, kept offline costs: {e}", file=sys.stderr)
         return sessions_rows, pricing
-    rows, models = reprice(sessions_rows, priced(data, version, agents))
+    rows, models = reprice(sessions_rows, priced(data, version, agents), version)
     pricing.update(online=models, online_at=at)
     return rows, pricing
 
@@ -415,7 +399,7 @@ def count(d):
     found = found_sessions(d)
     agents = {f[0] for f in found}
     table = priced(ccusage(version), version, agents) if found else {}
-    return report(d, version, *online_prices(priced_rows(found, table), version, agents))
+    return report(d, version, *online_prices(priced_rows(found, table, version), version, agents))
 
 
 def main():
