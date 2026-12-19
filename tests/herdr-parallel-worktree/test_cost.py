@@ -72,8 +72,8 @@ class CostTest(unittest.TestCase):
         except OSError:
             return []
 
-    def assert_calls(self, *pricing):
-        version, *calls = self.calls()
+    def assert_calls(self, *pricing, start=0):
+        version, *calls = self.calls()[start:]
         self.assertEqual(version[0], "-y")
         self.assertRegex(version[1], r"^--before=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(version[2:], ["ccusage@latest", "--version"])
@@ -110,6 +110,31 @@ class CostTest(unittest.TestCase):
         self.env["FAKE_CCUSAGE_VERSION"] = "unexpected output"
         self.run_cost("--dir", self.dir, rc=1, stderr="printed no ccusage version")
         self.assert_calls()
+
+    def test_invalid_semver_fails_before_any_listing_call(self):
+        self.stores.claude_session(self.dir, S1, 1000)
+        self.listing(row("claude", S1))
+        for version in ("20.1.3-.", "20.1.3-", "20.1.3-rc..1", "20.1.3-rc.", "20.1.3+",
+                        "20.1.3+.build", "20.1.3+build..1", "20.1.3+build.", "020.1.3", "20.1.3-01",
+                        "20.1", "20.1.3-rc_1"):
+            with self.subTest(version=version):
+                start = len(self.calls())
+                self.env["FAKE_CCUSAGE_VERSION"] = f"ccusage {version}"
+                self.run_cost("--dir", self.dir, rc=1, stderr="printed no ccusage version")
+                self.assert_calls(start=start)
+
+    def test_valid_semver_is_used_for_both_listing_calls(self):
+        self.online_case()
+        self.listing(row("claude", S1, breakdown("new-model", (2, 0, 0, 2), 0.5)), online=True)
+        for version in ("20.1.3", "20.1.3-rc.1", "20.1.3+build.01", "20.1.3-0.01alpha+build-1.01"):
+            with self.subTest(version=version):
+                start = len(self.calls())
+                self.env["FAKE_CCUSAGE_VERSION"] = f"ccusage {version}"
+                out = self.run_cost("--dir", self.dir)
+                call = ["-y", f"ccusage@{version}", *CALL[2:]]
+                self.assert_calls(call, call[:-1], start=start)
+                self.assertEqual(out["ccusage"], version)
+                self.assertEqual(out["pricing"]["table"], f"ccusage {version} built-in")
 
     def test_every_session_of_the_directory_and_no_other(self):
         old, new, elsewhere, parent_id = S1, S2, S3, S4
@@ -224,6 +249,30 @@ class CostTest(unittest.TestCase):
         self.assertEqual(out["pricing"]["online"], ["new-model"])
         self.assertRegex(out["pricing"]["online_at"], r"^\d{4}-\d\d-\d\dT")
 
+    def test_online_reprices_only_missing_breakdowns_of_the_same_model(self):
+        self.stores.claude_session(self.dir, S1, 1000)
+        self.stores.claude_session(self.dir, S2, 2000)
+        self.listing(row("claude", S1, breakdown("opus", (1, 0, 0, 1), 1.0, missingPricing=False)),
+                     row("claude", S2, breakdown("opus", (2, 0, 0, 2), 0, missingPricing=True)))
+        self.listing(row("claude", S1, breakdown("opus", (7, 0, 0, 7), 7.0)),
+                     row("claude", S2, breakdown("opus", (3, 0, 0, 3), 2.0)), online=True)
+        out = self.run_cost("--dir", self.dir)
+        self.assert_calls(CALL, CALL[:-1])
+        self.assertEqual([(s["session"], s["models"][0]["input"], s["usd"]) for s in out["sessions"]],
+                         [(S1, 1, 1.0), (S2, 3, 2.0)])
+        self.assertEqual((out["usd"], out["pricing"]["online"], out["unpriced"]), (3.0, ["opus"], []))
+
+    def test_online_lists_a_model_even_if_some_breakdowns_remain_unpriced(self):
+        self.stores.claude_session(self.dir, S1, 1000)
+        self.stores.claude_session(self.dir, S2, 2000)
+        missing = breakdown("opus", (1, 0, 0, 1), 0.0, missingPricing=True)
+        self.listing(row("claude", S1, missing), row("claude", S2, missing))
+        self.listing(row("claude", S1, breakdown("opus", (1, 0, 0, 1), 2.0)),
+                     row("claude", S2, missing), online=True)
+        out = self.run_cost("--dir", self.dir)
+        self.assertEqual([(s["session"], s["usd"]) for s in out["sessions"]], [(S1, 2.0), (S2, 0)])
+        self.assertEqual((out["usd"], out["pricing"]["online"], out["unpriced"]), (2.0, ["opus"], ["opus"]))
+
     def test_a_failed_online_call_keeps_the_built_in_prices(self):
         self.online_case()
         self.env["FAKE_CCUSAGE_FAIL_ONLINE"] = "getaddrinfo ENOTFOUND"
@@ -252,9 +301,10 @@ class CostTest(unittest.TestCase):
         self.listing(text='{"sessions": []}')   # another shape must not read as $0
         self.assertIn("no `session` list", self.run_cost("--dir", self.dir, rc=1))
 
-    def assert_bad_row(self, bad, field):
-        self.listing(bad)
+    def assert_bad_listing(self, rows, field, *, online=False):
+        self.listing(*rows, online=online)
         err = self.run_cost("--dir", self.dir, rc=1, stderr=field)
+        bad = rows[-1]
         self.assertIn(f"ccusage@{VERSION}", err)
         self.assertIn(bad["agent"], err)
         self.assertIn(f"period {bad.get('period')!r}", err)
@@ -269,7 +319,7 @@ class CostTest(unittest.TestCase):
                         del bad[field]
                     else:
                         bad[field] = value
-                    self.assert_bad_row(bad, field)
+                    self.assert_bad_listing([bad], field)
 
     def test_required_breakdown_fields_missing_or_wrong_type(self):
         self.stores.claude_session(self.dir, S1, 1000)
@@ -284,13 +334,61 @@ class CostTest(unittest.TestCase):
                         del model[field]
                     else:
                         model[field] = value
-                    self.assert_bad_row(bad, field)
+                    self.assert_bad_listing([bad], field)
 
     def test_breakdown_must_be_an_object(self):
         self.stores.claude_session(self.dir, S1, 1000)
         bad = row("claude", S1)
         bad["modelBreakdowns"] = ["opus"]
-        self.assert_bad_row(bad, "modelBreakdowns[0] must be an object")
+        self.assert_bad_listing([bad], "modelBreakdowns[0] must be an object")
+
+    def test_missing_pricing_flag_must_be_bool_and_true_requires_zero_cost(self):
+        cases = (("false", 1, "missingPricing must be bool"), (None, 0, "missingPricing must be bool"),
+                 (1, 0, "missingPricing must be bool"), (True, 2, "cost must be 0 when missingPricing is true"),
+                 (True, -1, "cost must be 0 when missingPricing is true"))
+        for online in (False, True):
+            self.online_case()
+            for flag, usd, error in cases:
+                with self.subTest(online=online, flag=flag, usd=usd):
+                    bad = row("claude", S1, breakdown("new-model", (1, 2, 3, 4), usd, missingPricing=flag))
+                    self.assert_bad_listing([bad], error, online=online)
+
+    def test_missing_pricing_true_accepts_integer_and_float_zero(self):
+        self.stores.claude_session(self.dir, S1, 1000)
+        for usd in (0, 0.0):
+            with self.subTest(usd=usd):
+                model = breakdown("new-model", (1, 2, 3, 4), usd, missingPricing=True)
+                self.listing(row("claude", S1, model))
+                self.listing(row("claude", S1, model), online=True)
+                out = self.run_cost("--dir", self.dir)
+                self.assertEqual((out["usd"], out["unpriced"], out["pricing"]["online"]), (0, ["new-model"], []))
+
+    def test_cost_must_be_finite_in_both_listings(self):
+        bad = row("claude", S1, breakdown("new-model", (1, 2, 3, 4), 1.0))
+        template = json.dumps({"session": [bad]})
+        for online in (False, True):
+            self.online_case()
+            for value in ("1e309", "-1e309", "NaN", "Infinity", "-Infinity"):
+                with self.subTest(online=online, value=value):
+                    self.listing(text=template.replace('"cost": 1.0', f'"cost": {value}'), online=online)
+                    err = self.run_cost("--dir", self.dir, rc=1, stderr="cost must be finite")
+                    self.assertIn(f"ccusage@{VERSION} claude row period {S1!r}", err)
+
+    def test_duplicate_store_keys_in_either_listing_are_rejected(self):
+        first = row("claude", f"project1/{S1}", breakdown("new-model", (1, 2, 3, 4), 1.0))
+        second = row("claude", f"project2/{S1}", breakdown("new-model", (1, 2, 3, 4), 2.0))
+        for online in (False, True):
+            with self.subTest(online=online):
+                self.online_case()
+                self.assert_bad_listing([first, second], f"duplicate store key {S1!r}", online=online)
+
+    def test_duplicate_model_names_in_either_listing_are_rejected(self):
+        bad = row("claude", S1, breakdown("new-model", (1, 2, 3, 4), 1.0),
+                  breakdown("new-model", (1, 2, 3, 4), 2.0))
+        for online in (False, True):
+            with self.subTest(online=online):
+                self.online_case()
+                self.assert_bad_listing([bad], "duplicate modelName 'new-model'", online=online)
 
     def test_extra_keys_and_unpriced_model_are_accepted(self):
         self.stores.claude_session(self.dir, S1, 1000)
@@ -318,11 +416,11 @@ class CostTest(unittest.TestCase):
             ("antigravity", S1, ("not-a-uuid", f"rollout-2026-12-01T00-00-00-{S1}")),
         ):
             with self.subTest(agent=agent, period=good):
-                self.listing(row("claude", S1), row(agent, good))
+                self.listing(row("claude", S2), row(agent, good))
                 self.run_cost("--dir", self.dir)
             for period in wrong:
                 with self.subTest(agent=agent, period=period):
-                    self.assert_bad_row(row(agent, period), "period must end with")
+                    self.assert_bad_listing([row(agent, period)], "period must end with")
 
     def test_found_agent_must_have_a_listing_label_but_session_can_be_missing(self):
         self.stores.claude_session(self.dir, S1, 1000)
@@ -393,6 +491,8 @@ class CostTest(unittest.TestCase):
         self.assertIn("npx --before", cost.__doc__)
         self.assertIn("published at least 7 days before the run", cost.__doc__)
         self.assertIn("listing shape changes", cost.__doc__)
+        self.assertIn("An unlisted session costs 0 if its agent has other rows", cost.__doc__)
+        self.assertIn("a found\nagent has no rows", cost.__doc__)
 
 
 if __name__ == "__main__":
