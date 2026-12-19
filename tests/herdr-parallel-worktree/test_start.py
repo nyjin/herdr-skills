@@ -583,6 +583,13 @@ class StartTest(unittest.TestCase):
                                                    FAKE_HERDR_RENAME="name_taken"), capture_output=True, text=True)
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"its tab {old['tab']} was already closed", r.stderr)
+        bad = self.brief("gone")   # a brief that fails before anything is placed
+        with open(bad, "a") as f:
+            f.write("{{left}}\n")
+        r = subprocess.run([sys.executable, START, "--name", "gone", "--summary", "s", "--brief", bad, "--replace"],
+                           env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"its tab {self.registry()['gone']['tab']} was not closed", r.stderr)
 
     def test_every_key_step_3_reads_is_in_the_output(self):
         # every field SKILL.md step 3 reads from the output is one start.py prints, or a value it holds

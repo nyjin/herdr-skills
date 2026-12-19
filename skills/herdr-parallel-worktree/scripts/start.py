@@ -671,8 +671,8 @@ def roll_back(a, s, error):
     if s.made:
         print("Left in place: " + "; ".join(s.made) + ". Remove them before starting this worker again; cleanup "
               "lists the worktree.", file=sys.stderr)
-    if a.old_tab:
-        print(f"The worker it was to replace: its tab {a.old_tab['tab']} "
+    if a.replace:   # a failure before place_beside has not looked the tab up: it is still the recorded one
+        print(f"The worker it was to replace: its tab {(a.old_tab or tabs.get(a.name) or {}).get('tab')} "
               + ("was already closed, so its session no longer runs." if s.replaced_closed else "was not closed."),
               file=sys.stderr)
 
