@@ -270,16 +270,19 @@ def row_key(row, version):
     return AGENTS[agent], period.rsplit("/", 1)[-1]
 
 
-def priced(data, version, agents):
-    """{(agent, key): ccusage's row} for the agents cost.py reads; Failed when the listing has another shape."""
+def labeled_rows(data, version):
+    """The listing's rows with string agent labels; Failed when the listing has another shape."""
     if not isinstance(data, dict):
         raise Failed(f"ccusage@{version} printed {type(data).__name__}, not a JSON object")
     if not isinstance(data.get("session"), list):
         raise Failed(f"ccusage@{version} printed no `session` list: keys {sorted(data)}")
+    return (row for row in data["session"] if isinstance(row, dict) and isinstance(row.get("agent"), str))
+
+
+def priced(data, version, agents):
+    """{(agent, key): ccusage's row} for the agents cost.py reads; Failed when the listing has another shape."""
     labels, table = set(), {}
-    for row in data["session"]:
-        if not isinstance(row, dict) or not isinstance(row.get("agent"), str):
-            continue
+    for row in labeled_rows(data, version):
         label = row["agent"]
         labels.add(label)
         if label in AGENTS:
@@ -331,28 +334,29 @@ def reprice(sessions_rows, online, models):
 
 
 def online_prices(sessions_rows, version, agents):
-    """(rows, models priced online, the online call's time) for the models the built-in table lacks; the rows stay
-    when no online call is needed or the command fails to return JSON (a warning on stderr)."""
+    """(rows, pricing object), repricing models the built-in table lacks when the online command returns JSON.
+    Keeps the built-in rows and warns on stderr if the online command fails."""
+    pricing = {"table": f"ccusage {version} built-in", "online": [], "online_at": None}
     missing = unpriced_in(sessions_rows)
     if not missing:
-        return sessions_rows, [], None
+        return sessions_rows, pricing
     at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     try:
         data = ccusage(version, offline=False)
     except Failed as e:
         print(f"warning: no online prices for {', '.join(sorted(missing))}, kept at 0: {e}", file=sys.stderr)
-        return sessions_rows, [], None
+        return sessions_rows, pricing
     rows = reprice(sessions_rows, priced(data, version, agents), missing)
-    return rows, sorted(missing - unpriced_in(rows)), at
+    pricing.update(online=sorted(missing - unpriced_in(rows)), online_at=at)
+    return rows, pricing
 
 
-def report(d, version, sessions_rows, online, online_at):
+def report(d, version, sessions_rows, pricing):
     out = []
     for (agent, s, name), rows in sessions_rows:
         out.append({"name": name, "agent": agent, "session": s["id"], "models": [model_entry(m) for m in rows],
                     "usd": money(sum(m["cost"] for m in rows))})
-    return {"ccusage": version, "pricing": {"table": f"ccusage {version} built-in", "online": online,
-                                       "online_at": online_at},
+    return {"ccusage": version, "pricing": pricing,
             "dir": d, "sessions": out, "models": model_totals([m for s in out for m in s["models"]]),
             "usd": money(sum(s["usd"] for s in out)), "unpriced": sorted(unpriced_in(sessions_rows))}
 
