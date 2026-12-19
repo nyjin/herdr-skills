@@ -10,3 +10,5 @@ __pycache__/
 .codegraph/
 .superpowers/
 docs/**
+# skill-author / skill-eval work folders: authoring records and evaluation rounds, kept locally
+.skill-workbench/
