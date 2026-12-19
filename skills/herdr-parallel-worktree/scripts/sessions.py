@@ -190,7 +190,7 @@ def settings(d, agent=None):
 
 def judge(name, agent, status, d, herdr_session=None):
     """The entries for one agent (several when the agent is unknown and more than one store has a session)."""
-    if status in ("working", "blocked"):
+    if status in herdr_cli.LIVE:
         return [{"name": name, "agent": agent, "status": status, "dir": d}]
     entries = []
     if herdr_session and herdr_session.get("value"):

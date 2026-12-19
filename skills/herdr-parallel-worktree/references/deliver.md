@@ -17,6 +17,8 @@ For a separate task, find the worker with step 1. Replace it only when the entry
 - `herdr pane get <pane>` shows `focused: true`: the user is looking at its tab, and the replace closes it. Ask the user first.
 - `git -C <worktree> status --porcelain` lists changes: the fresh session finds them without their story. Name them in the new brief, or ask the user whether they go first.
 
+`start.py --replace` checks the first two itself: while the agent is `working` or `blocked`, its entry has `background: true` or its tab is `focused`, it exits 1 and says why, with the old tab left open. Add `--force-replace` only once the user agreed to replace it anyway.
+
 Note the worktree's `HEAD` (`git -C <worktree> rev-parse HEAD`): `start.py --replace` prints `base: null`, and that commit is the new task's `<base>` in SKILL.md step 5. Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
 
 ```bash

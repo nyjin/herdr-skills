@@ -5,14 +5,16 @@ Usage:
   start.py --name N --summary S --brief FILE [--agent A] [--model M] [--effort E] [--arg=X]...
            [--role R] [--outside PATH REASON]... [--then FILE] [--draft FILE]
            ( --root ROOT --branch B (--base C | --existing) [--path P] [--trust-repository] [--label L]
-           | --dir DIR | --tab-of WORKER | --replace )
+           | --dir DIR | --tab-of WORKER | --replace [--force-replace] )
 
 Modes: --root, a new worker in a new worktree, named in its brief (--base resolves in ROOT, the checkout it starts
 from; a base at the tip of ROOT's branch starts from that branch by name; a relative --path resolves against the main
 checkout; --label names herdr's workspace, default N); --dir, a worker without a worktree, working in DIR; --tab-of
 W, another tab in recorded worker W's worktree; --replace, a fresh tab in place of the recorded tab N. Only --root and
 --dir fire pre-start and post-start. A name a herdr agent has is refused (--replace takes its own), and --root also
-refuses a name whose brief names a worktree that still exists.
+refuses a name whose brief names a worktree that still exists. --replace refuses, and leaves the tab open, while the
+agent is working or blocked, its own background task runs (agents.json `background`) or the user is looking at its
+tab; --force-replace replaces it anyway, once the user agreed.
 
 Exit codes:
   0  started. JSON on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab, pane, home,
@@ -23,7 +25,8 @@ Exit codes:
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
   4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
   1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr. Nothing is
-     recorded; the message names what was left in place (worktree and branch, workspace, tab).
+     recorded; the message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
+     whether the tab it was to replace was already closed.
 """
 import argparse
 import json
@@ -128,7 +131,8 @@ def wait_for_marker(name):
 
 
 def recorded_tab(name):
-    """The agents.json entry for `name`, placed where herdr now has its pane (a reopen moves it)."""
+    """The agents.json entry for `name`, placed where herdr now has its pane (a reopen moves it), with `focused`:
+    whether the user is looking at that pane."""
     entry = tabs.get(name)
     if not entry:
         raise Failed(f"no tab named {name} is recorded in {tabs.registry_path()}")
@@ -137,16 +141,19 @@ def recorded_tab(name):
     pane = (info or {}).get("pane") or {}
     entry["tab"] = pane.get("tab_id") or entry.get("tab")
     entry["workspace"] = pane.get("workspace_id") or entry.get("workspace")
+    entry["focused"] = bool(pane.get("focused"))
     if not entry["workspace"]:
         raise Failed(f"cannot tell the workspace of {name}: its pane {entry.get('pane')} is gone")
     return entry
 
 
 def close_if_labelled(tab, name):
-    """Close the tab only while it carries the worker's label: after a herdr restart its id may name another tab."""
+    """Close the tab only while it carries the worker's label: after a herdr restart its id may name another tab.
+    Whether it was closed."""
     info, _ = herdr("tab", "get", tab)
     if ((info or {}).get("tab") or {}).get("label") == name:
-        herdr("tab", "close", tab)
+        return herdr("tab", "close", tab)[1] is None
+    return False
 
 
 def home_branch(home):
@@ -179,6 +186,9 @@ def parse(argv):
     p.add_argument("--path", help="the worktree path from the repository's convention")
     p.add_argument("--trust-repository", action="store_true", help="passed to herdr; only after the user checked")
     p.add_argument("--label", help="the label of a workspace herdr makes for the worktree (default: --name)")
+    p.add_argument("--force-replace", action="store_true",
+                   help="with --replace: replace the tab even while it works or the user looks at it; only after "
+                        "the user agreed")
     def usage_error(message):   # exit 2 means a dialog is open; a mistyped call is a plain failure
         p.print_usage(sys.stderr)
         print(f"start.py: error: {message}", file=sys.stderr)
@@ -189,10 +199,13 @@ def parse(argv):
         p.error("--root needs --branch and --base or --existing")
     if not a.root and any(getattr(a, k) for k in ROOT_ONLY):
         p.error("--branch, --base, --existing, --path, --trust-repository and --label go with --root only")
+    if a.force_replace and not a.replace:
+        p.error("--force-replace goes with --replace only")
     if a.dir:
         a.dir = os.path.abspath(a.dir)
     a.brief = os.path.abspath(a.brief)
     a.repository = None   # the main checkout of the worktree, known once it is placed (prepare_home)
+    a.old_tab = None   # the recorded tab --replace replaces, once placed (place_beside)
     return a
 
 
@@ -268,10 +281,33 @@ def check_worktree_mode(a, cfg):
     check_name_kept(a.name)
 
 
+def replace_blockers(status, entry, focused):
+    """Why a recorded worker must not be replaced (references/deliver.md, Same session or a fresh one): its agent's
+    turn runs or waits on a dialog, its own background task runs, or the user is looking at its tab."""
+    return ([f"its agent is {status}"] if status in herdr_cli.LIVE else []) \
+        + (["its own background task runs"] if entry.get("background") else []) \
+        + (["the user is looking at its tab"] if focused else [])
+
+
+def check_replaceable(a):
+    """Failed, leaving the tab open, when the worker --replace names may not be replaced now (--force-replace:
+    the user agreed)."""
+    entry = recorded_tab(a.name)
+    info, err = herdr("agent", "get", a.name)
+    if err and err != "agent_not_found":   # not found: its agent exited
+        raise Failed(f"cannot tell whether {a.name} is working (herdr: {err}); its tab {entry['tab']} was not closed")
+    blockers = replace_blockers(((info or {}).get("agent") or {}).get("agent_status"), tabs.get(a.name) or {},
+                                entry["focused"])
+    if blockers and not a.force_replace:
+        raise Failed(f"{a.name} is not replaced: {'; '.join(blockers)}, and its tab {entry['tab']} was not closed. "
+                     "Wait for its report, or ask the user; once they agree, --force-replace replaces it anyway.")
+
+
 def precheck(a, cfg):
     """Everything that can fail before anything is made."""
     check_name_and_brief(a)
     if a.replace:   # the one mode that takes a live name: its own
+        check_replaceable(a)
         return
     check_name_free(a.name)
     if a.tab_of:
@@ -403,10 +439,11 @@ def open_tab(a, s, reuse_root):
     return pane
 
 
-def close_replaced(a, pane):
+def close_replaced(a, s):
+    """Close the tab --replace replaces, only once the new tab exists; s.replaced_closed says whether it was."""
     old = a.old_tab.get("tab") if a.replace else None
-    if old and old != pane["tab"]:
-        close_if_labelled(old, a.name)   # only once the new tab exists
+    if old and old != s.pane["tab"]:
+        s.replaced_closed = close_if_labelled(old, a.name)
 
 
 def show_brief(pane, brief):
@@ -597,7 +634,7 @@ def start(a, s):
     pre_start(a, s)
     s.pane = open_tab(a, s, reuse_root=bool(a.root))
     s.made.append(f"tab {s.pane['tab']}")
-    close_replaced(a, s.pane)
+    close_replaced(a, s)
     show_brief(s.pane["pane"], a.brief)
     argv = agent_command(a, s)
     record_tab(a, s)
@@ -624,7 +661,7 @@ def take_back_trust(s):
 
 def roll_back(a, s, error):
     print(str(error), file=sys.stderr)
-    if s.tab_recorded:   # nothing is recorded on failure; --replace keeps the tab it was to replace
+    if s.tab_recorded:   # nothing is recorded on failure; --replace puts back the entry of the tab it replaced
         if s.old_entry:
             tabs.record(s.old_entry)
         else:
@@ -634,6 +671,10 @@ def roll_back(a, s, error):
     if s.made:
         print("Left in place: " + "; ".join(s.made) + ". Remove them before starting this worker again; cleanup "
               "lists the worktree.", file=sys.stderr)
+    if a.old_tab:
+        print(f"The worker it was to replace: its tab {a.old_tab['tab']} "
+              + ("was already closed, so its session no longer runs." if s.replaced_closed else "was not closed."),
+              file=sys.stderr)
 
 
 def report(a, s):
@@ -679,7 +720,7 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     # made: what exists once a later step fails
-    s = SimpleNamespace(made=[], trusted=False, tab_recorded=False, home=None, old_entry=None,
+    s = SimpleNamespace(made=[], trusted=False, tab_recorded=False, home=None, old_entry=None, replaced_closed=False,
                         steps={"pre-start": [], "post-start": []}, task_sent=True, failed_step=None, notice=None,
                         recorded=None, first_in_argv=False)
     try:

@@ -386,7 +386,7 @@ def herdr_agent(w):
     return next((a for a in there if w["name"] and a.get("name") == w["name"]), next(iter(there), None))
 
 
-LIVE = ("working", "blocked")
+LIVE = herdr_cli.LIVE
 
 
 def agents_in(wt, judged, agents):

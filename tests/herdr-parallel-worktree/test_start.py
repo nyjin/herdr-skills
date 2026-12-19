@@ -524,6 +524,66 @@ class StartTest(unittest.TestCase):
         self.assertEqual(self.registry()["p-impl"]["pane"], new["pane"])
         self.assertEqual(self.registry()["p-impl"]["model"], "fable")
 
+    def test_replace_blockers_boundaries(self):
+        # the rule references/deliver.md gives: a worker is not replaced while its agent's turn runs or waits on a
+        # dialog, while its own background task runs, or while the user looks at its tab
+        import start as start_py
+        for status in ("working", "blocked", "idle", "done", None):
+            for background in (True, False):
+                for focused in (True, False):
+                    with self.subTest(status=status, background=background, focused=focused):
+                        found = start_py.replace_blockers(status, {"background": background}, focused)
+                        self.assertEqual(len(found), (status in ("working", "blocked")) + background + focused)
+
+    def replace_again(self, name, *extra, expect=0, env=None):
+        """--replace the worker `name` started; the calls herdr got for it."""
+        before = len(fake_herdr.calls(self.fake))
+        out, _ = self.start(name, "--replace", *extra, worktree=False, expect=expect, env=env)
+        return out, fake_herdr.calls(self.fake)[before:]
+
+    def test_replace_keeps_a_busy_worker_unless_forced(self):
+        for why, env in (("its agent is working", {"FAKE_HERDR_AGENT_STATUS": "working"}),
+                         ("its agent is blocked", {"FAKE_HERDR_AGENT_STATUS": "blocked"}),
+                         ("the user is looking at its tab", {"FAKE_HERDR_FOCUSED": "1"}),
+                         ("its own background task runs", {"background": True})):
+            with self.subTest(why=why):
+                name = "busy-" + why.split()[-1]
+                old, _ = self.start(name)
+                if env.pop("background", None):
+                    path = os.path.join(self.data, "herdr-parallel-worktree", "agents.json")
+                    entries = self.registry()
+                    entries[name]["background"] = True
+                    with open(path, "w") as f:
+                        json.dump(entries, f)
+                r = subprocess.run([sys.executable, START, "--name", name, "--summary", "s", "--brief",
+                                    self.brief(name), "--replace"], env=dict(self.env, **env), capture_output=True,
+                                   text=True)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn(why, r.stderr)
+                self.assertIn(f"its tab {old['tab']} was not closed", r.stderr)
+                self.assertIn("--force-replace", r.stderr)
+                self.assertEqual(self.registry()[name]["pane"], old["pane"])
+                _, calls = self.replace_again(name, "--force-replace", env=env)
+                self.assertIn(["tab", "close", old["tab"]], calls)
+
+    def test_an_idle_worker_is_replaced(self):
+        old, _ = self.start("calm")
+        new, calls = self.replace_again("calm", env={"FAKE_HERDR_AGENT_STATUS": "idle"})
+        self.assertIn(["tab", "close", old["tab"]], calls)
+        _, calls = self.replace_again("calm", env={"FAKE_HERDR_AGENT_GET": "agent_not_found"})   # its agent exited
+        self.assertIn(["tab", "close", new["tab"]], calls)
+
+    def test_force_replace_goes_with_replace_only(self):
+        _, _ = self.start("f", "--force-replace", expect=1)
+
+    def test_a_replace_that_fails_says_the_old_tab_is_closed(self):
+        old, _ = self.start("gone")
+        r = subprocess.run([sys.executable, START, "--name", "gone", "--summary", "s", "--brief", self.brief("gone"),
+                            "--replace"], env=dict(self.env, FAKE_HERDR_AGENT_START="timeout",
+                                                   FAKE_HERDR_RENAME="name_taken"), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"its tab {old['tab']} was already closed", r.stderr)
+
     def test_every_key_step_3_reads_is_in_the_output(self):
         # every field SKILL.md step 3 reads from the output is one start.py prints, or a value it holds
         import re
