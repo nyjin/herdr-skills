@@ -24,6 +24,7 @@ class SessionsTest(unittest.TestCase):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.home = os.path.join(self.tmp, "home")
+        self.stores = session_stores.Stores(self.home)
         self.data = os.path.join(self.tmp, "data")
         self.fake = os.path.join(self.tmp, "fake")
         self.dir = os.path.join(self.tmp, "repo", ".worktrees", "w1")   # need not exist: a cleaned worker's
@@ -35,7 +36,7 @@ class SessionsTest(unittest.TestCase):
                         FAKE_HERDR_AGENTS="[]", PATH=os.path.join(self.tmp, "bin") + os.pathsep + os.environ["PATH"])
 
     def claude_session(self, sid, mtime, cwd=None):
-        session_stores.claude_session(self.home, cwd or self.dir, sid, mtime)
+        self.stores.claude_session(cwd or self.dir, sid, mtime)
 
     def herdr_agents(self, *agents):
         self.env["FAKE_HERDR_AGENTS"] = json.dumps(list(agents))
@@ -62,14 +63,14 @@ class SessionsTest(unittest.TestCase):
     def test_codex_store_matches_cwd(self):
         self.herdr_agents({"name": "w1", "agent": "codex", "agent_status": "done", "cwd": self.dir,
                            "agent_session": None})
-        session_stores.codex_rollout(self.home, "2026/12/11/rollout-a.jsonl", "mine", self.dir, 1000, [{"type": "x"}])
-        session_stores.codex_rollout(self.home, "2026/12/12/rollout-b.jsonl", "theirs", self.dir + "-other", 2000)
+        self.stores.codex_rollout("mine", self.dir, 1000, [{"type": "x"}])
+        self.stores.codex_rollout("theirs", self.dir + "-other", 2000)
         [e] = self.run_sessions("--name", "w1")
         self.assertEqual((e["session"]["id"], e["session"]["source"], e["resume"]),
                          ("mine", "store", "codex resume mine"))
 
     def agy_conversation(self, cid, workspace, mtime):
-        session_stores.agy_conversation(self.home, cid, workspace, mtime)
+        self.stores.agy_conversation(cid, workspace, mtime)
 
     def test_agy_store_by_dir_without_herdr_agent(self):
         self.agy_conversation("c1", self.dir, 1000)
@@ -113,10 +114,10 @@ class SessionsTest(unittest.TestCase):
     def test_settings_come_from_the_newest_session(self):
         sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
         import sessions
-        session_stores.claude_session(self.home, self.dir, "a", 1000, [
+        self.stores.claude_session(self.dir, "a", 1000, [
             {"type": "user"}, {"type": "assistant", "requestedModel": "opus", "effort": "high"},
             {"type": "assistant", "requestedModel": "opus", "effort": "medium"}])
-        session_stores.codex_rollout(self.home, "2026/12/15/rollout-x.jsonl", "c1", self.dir, 2000,
+        self.stores.codex_rollout("c1", self.dir, 2000,
                                      [{"type": "turn_context", "payload": {"model": "gpt-x", "effort": "high"}}])
         old = {k: os.environ.pop(k, None) for k in ("HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME")}
         os.environ["HOME"] = self.home

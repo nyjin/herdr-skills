@@ -44,6 +44,7 @@ class CostTest(unittest.TestCase):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.home = os.path.join(self.tmp, "home")
+        self.stores = session_stores.Stores(self.home)
         self.data = os.path.join(self.tmp, "data")
         self.ccusage = os.path.join(self.tmp, "ccusage")
         self.dir = os.path.join(self.tmp, "repo", ".worktrees", "w1")   # need not exist: a cleaned worker's
@@ -76,11 +77,11 @@ class CostTest(unittest.TestCase):
         return f"[{name}] Do the task. Read the brief at {brief} and follow it."
 
     def test_every_session_of_the_directory_and_no_other(self):
-        session_stores.claude_session(self.home, self.dir, "old", 1000)
-        session_stores.claude_session(self.home, self.dir, "new", 2000)
-        session_stores.claude_session(self.home, self.dir + "-other", "elsewhere", 3000)
-        parent = session_stores.claude_session(self.home, self.dir, "parent", 500)
-        session_stores.write_jsonl(self.home, os.path.join(parent[:-len(".jsonl")], "subagents", "agent-a.jsonl"),
+        self.stores.claude_session(self.dir, "old", 1000)
+        self.stores.claude_session(self.dir, "new", 2000)
+        self.stores.claude_session(self.dir + "-other", "elsewhere", 3000)
+        parent = self.stores.claude_session(self.dir, "parent", 500)
+        self.stores.write_jsonl(os.path.join(parent[:-len(".jsonl")], "subagents", "agent-a.jsonl"),
                                    [{"type": "user"}], 4000)
         self.listing(*(row("claude", sid, breakdown("opus", (1, 2, 3, 4), 1.0)) for sid in ("old", "new", "elsewhere")),
                      row("copilot", "old", breakdown("x", (1, 1, 1, 1), 9.0)))
@@ -93,8 +94,8 @@ class CostTest(unittest.TestCase):
 
     def test_a_shared_claude_project_folder_keeps_its_own_directory(self):
         mine, theirs = self.dir + "-x", self.dir + "_x"   # both map to the folder ...-w1-x
-        session_stores.claude_session(self.home, mine, "mine", 1000, [{"type": "user", "cwd": mine}])
-        session_stores.claude_session(self.home, theirs, "theirs", 2000, [{"type": "user", "cwd": theirs}])
+        self.stores.claude_session(mine, "mine", 1000, [{"type": "user", "cwd": mine}])
+        self.stores.claude_session(theirs, "theirs", 2000, [{"type": "user", "cwd": theirs}])
         self.listing()
         self.assertEqual([s["session"] for s in self.run_cost("--dir", mine)["sessions"]], ["mine"])
 
@@ -111,7 +112,7 @@ class CostTest(unittest.TestCase):
             "unnamed": [user("Fix the tests please."), user("[w1] Carry on.")],    # no line names a brief
         }
         for i, (sid, recs) in enumerate(lines.items()):
-            session_stores.claude_session(self.home, self.dir, sid, 1000 + i, recs)
+            self.stores.claude_session(self.dir, sid, 1000 + i, recs)
         self.listing()
         out = self.run_cost("--dir", self.dir)
         self.assertEqual({s["session"]: s["name"] for s in out["sessions"]},
@@ -119,8 +120,8 @@ class CostTest(unittest.TestCase):
 
     def test_several_sessions_under_one_name(self):
         brief = brief_files.write_brief(self.data, "w1", self.dir, "w1")
-        session_stores.claude_session(self.home, self.dir, "first", 1000, [user(self.task_line("w1", brief))])
-        session_stores.claude_session(self.home, self.dir, "replaced", 2000, [user(self.task_line("w1", brief))])
+        self.stores.claude_session(self.dir, "first", 1000, [user(self.task_line("w1", brief))])
+        self.stores.claude_session(self.dir, "replaced", 2000, [user(self.task_line("w1", brief))])
         self.listing(row("claude", "first", breakdown("opus", (1, 0, 0, 1), 0.5)),
                      row("claude", "replaced", breakdown("opus", (1, 0, 0, 1), 0.25)))
         out = self.run_cost("--dir", self.dir)
@@ -130,12 +131,12 @@ class CostTest(unittest.TestCase):
         task = {"type": "response_item", "payload": {"role": "user", "content": [
             {"type": "input_text", "text": "<environment_context>\n<cwd>x</cwd>"},
             {"type": "input_text", "text": self.task_line("w1", "/gone.md")}]}}
-        session_stores.codex_rollout(self.home, "2026/12/11/rollout-one.jsonl", "u1", self.dir, 1000, [task])
-        session_stores.codex_rollout(self.home, "2026/12/12/rollout-else.jsonl", "u2", self.dir + "-x", 2000)
+        self.stores.codex_rollout("u1", self.dir, 1000, [task])
+        self.stores.codex_rollout("u2", self.dir + "-x", 2000)
         sol = breakdown("gpt-a", (10, 0, 90, 7), 1.25)   # input uncached; reasoning sits inside output
         astra = breakdown("gpt-b", (5, 0, 5, 5), 0.0, missingPricing=True)
-        self.listing(row("codex", "2026/12/11/rollout-one", sol, astra),
-                     row("codex", "2026/12/12/rollout-else", sol))
+        self.listing(row("codex", "2026/12/01/rollout-u1", sol, astra),
+                     row("codex", "2026/12/01/rollout-u2", sol))
         out = self.run_cost("--dir", self.dir)
         [s] = out["sessions"]
         self.assertEqual((s["name"], s["agent"], s["session"], s["usd"]), ("w1", "codex", "u1", 1.25))
@@ -145,10 +146,10 @@ class CostTest(unittest.TestCase):
         self.assertEqual(out["unpriced"], ["gpt-b"])
 
     def test_totals_across_sessions_and_agents(self):
-        session_stores.claude_session(self.home, self.dir, "s1", 1000)
-        session_stores.claude_session(self.home, self.dir, "s2", 2000)
-        session_stores.claude_session(self.home, self.dir, "unlisted", 2500)
-        session_stores.agy_conversation(self.home, "c1", self.dir, 3000, inputs=[
+        self.stores.claude_session(self.dir, "s1", 1000)
+        self.stores.claude_session(self.dir, "s2", 2000)
+        self.stores.claude_session(self.dir, "unlisted", 2500)
+        self.stores.agy_conversation("c1", self.dir, 3000, inputs=[
             "Run the setup step.", self.task_line("w1-agy", "/gone.md"), "[other] Read the brief at /b.md"])
         self.listing(row("claude", "s1", breakdown("opus", (1, 10, 100, 1000), 1.25),
                          breakdown("fable", (2, 0, 0, 2), 2.0)),
@@ -166,21 +167,21 @@ class CostTest(unittest.TestCase):
         self.assertEqual((out["usd"], out["unpriced"]), (4.0, []))   # an unpriced model no session used
 
     def test_npx_missing(self):
-        session_stores.claude_session(self.home, self.dir, "s", 1000)
+        self.stores.claude_session(self.dir, "s", 1000)
         self.env["PATH"] = os.path.join(self.tmp, "empty")
         err = self.run_cost("--dir", self.dir, rc=1)
         self.assertIn("npx not found", err)
         self.assertIn("Node", err)
 
     def test_ccusage_fails(self):
-        session_stores.claude_session(self.home, self.dir, "s", 1000)
+        self.stores.claude_session(self.dir, "s", 1000)
         self.env["FAKE_CCUSAGE_FAIL"] = "boom: pricing table unreadable"
         err = self.run_cost("--dir", self.dir, rc=1)
         self.assertIn("exited 3", err)
         self.assertIn("boom: pricing table unreadable", err)
 
     def test_ccusage_prints_no_json(self):
-        session_stores.claude_session(self.home, self.dir, "s", 1000)
+        self.stores.claude_session(self.dir, "s", 1000)
         self.listing(text="Error: something went wrong")
         self.assertIn("printed no JSON", self.run_cost("--dir", self.dir, rc=1))
         self.listing(text='{"sessions": []}')   # another shape must not read as $0
@@ -195,14 +196,14 @@ class CostTest(unittest.TestCase):
         # no agents.json entry and no worktree left: the newest brief naming the worker gives the directory
         brief_files.write_brief(self.data, "w1", "/elsewhere", "w1", mtime=1, file="w1-old.md")
         brief_files.write_brief(self.data, "w1", self.dir, "w1", mtime=2)
-        session_stores.claude_session(self.home, self.dir, "s", 1000)
+        self.stores.claude_session(self.dir, "s", 1000)
         self.listing(row("claude", "s", breakdown("opus", (1, 0, 0, 1), 0.5)))
         out = self.run_cost("--name", "w1")
         self.assertEqual((out["dir"], [s["session"] for s in out["sessions"]], out["usd"]), (self.dir, ["s"], 0.5))
 
     def test_dir_worker_by_name(self):
         brief_files.write_brief(self.data, "w2", workdir=self.dir)
-        session_stores.claude_session(self.home, self.dir, "s", 1000)
+        self.stores.claude_session(self.dir, "s", 1000)
         self.listing()
         self.assertEqual(self.run_cost("--name", "w2")["dir"], self.dir)
 
