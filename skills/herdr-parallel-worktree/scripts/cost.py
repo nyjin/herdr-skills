@@ -133,7 +133,14 @@ def varint(data, i):
     raise ValueError("truncated varint")
 
 
-SKIP = {0: lambda data, i: varint(data, i)[1], 1: lambda data, i: i + 8, 5: lambda data, i: i + 4}
+def length_delimited(data, i, out):
+    size, i = varint(data, i)
+    out.append(data[i:i + size])
+    return i + size
+
+
+WIRE = {0: lambda data, i, out: varint(data, i)[1], 1: lambda data, i, out: i + 8, 2: length_delimited,
+        5: lambda data, i, out: i + 4}   # protobuf wire type: read past the value
 
 
 def proto_fields(data):
@@ -141,14 +148,9 @@ def proto_fields(data):
     i, out = 0, []
     while i < len(data):
         key, i = varint(data, i)
-        if key & 7 == 2:
-            size, i = varint(data, i)
-            out.append(data[i:i + size])
-            i += size
-        elif key & 7 in SKIP:
-            i = SKIP[key & 7](data, i)
-        else:
+        if key & 7 not in WIRE:
             raise ValueError("not a message")
+        i = WIRE[key & 7](data, i, out)
     if i != len(data):
         raise ValueError("overrun")
     return out
