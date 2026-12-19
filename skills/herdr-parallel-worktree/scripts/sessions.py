@@ -8,7 +8,8 @@ Usage:
 Prints a JSON list, one entry per agent judged. A working or blocked agent is {name, agent, status, dir}.
 Otherwise the entry adds session (null | {id, source: "herdr" | "store", updated_at}) and resume (the command that
 resumes it, or null). The session is herdr's when it reports one, else the newest for the directory in the store:
-  claude  $CLAUDE_CONFIG_DIR (else ~/.claude)/projects/<dir, every character outside [A-Za-z0-9] as "-">/<id>.jsonl
+  claude  $CLAUDE_CONFIG_DIR (else ~/.claude)/projects/<dir, every character outside [A-Za-z0-9] as "-">/<id>.jsonl,
+          unless the log's first cwd is another directory (w-1 and w_1 share a folder)
   codex   $CODEX_HOME (else ~/.codex)/sessions/**/rollout-*.jsonl whose session_meta cwd is the dir
   agy     ~/.gemini/antigravity-cli/conversations/<id>.db whose trajectory_metadata_blob holds the dir
 

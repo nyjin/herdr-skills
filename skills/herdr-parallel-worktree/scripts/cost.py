@@ -2,13 +2,13 @@
 """What the workers in one directory cost: every agent session that ran there, per session and model, when asked.
 
 Usage:
-  cost.py --name N      worker N's directory: agents.json's home, else its newest brief's Worktree or Working directory
+  cost.py --name N      worker N's directory: agents.json's home, else its brief's Worktree, else Working directory
   cost.py --dir PATH    the directory PATH
 Every worker of the directory counts (tabs beside it share it): add up the sessions by name for one of them.
-
-Sessions are every one sessions.py's store rules find for the directory. One call of `npx -y ccusage@20.1.3
-session --json --offline` prices them all: Node (npx on PATH) is the only prerequisite, the first run downloads
-ccusage, and the pinned version prices the same way every time. Nothing is stored.
+Sessions are every one sessions.py's store rules find there while the stores keep them (claude prunes logs after 30
+days by default; compressed codex rollouts, .jsonl.zst, are not read). One call of `npx -y ccusage@20.1.3 session
+--json --offline` prices them all: Node (npx on PATH) is the only prerequisite, the first run downloads ccusage, and
+the pinned version prices the same way every time. Nothing is stored.
 
 Prints JSON {ccusage (version), offline: true, dir, sessions, models, usd, unpriced}:
   sessions  [{name, agent, session, models, usd}], oldest first. name: the worker the session's first user line
@@ -18,8 +18,8 @@ Prints JSON {ccusage (version), offline: true, dir, sessions, models, usd, unpri
   usd       the total; unpriced: the models ccusage has no price for, counted as 0
 Tokens (input, cache_creation, cache_read, output) are ccusage's inputTokens, cacheCreationTokens,
 cacheReadTokens, outputTokens; usd its cost. For claude cache_creation holds the 1-hour cache tokens; for codex
-input is the uncached part, cache_read the cached input, and output holds the reasoning tokens.
-A session ccusage does not list has no models and usd 0.
+input is the uncached part, cache_read the cached input, and output holds the reasoning tokens. A session ccusage
+does not list has no models and usd 0.
 
 Exits 0 when it counted (no sessions: an empty list, no ccusage call); 1 when npx is missing, ccusage fails (its
 stderr follows), nothing names the worker, or on bad arguments.
@@ -205,11 +205,17 @@ def run_json(cmd):
         raise Failed(f"{' '.join(cmd)} failed: {e}") from e
     if p.returncode != 0:
         raise Failed(f"{' '.join(cmd)} exited {p.returncode}:\n{p.stderr.strip()}")
+    return json_object(" ".join(cmd), p.stdout)
+
+
+def json_object(what, text):
     try:
-        data = json.loads(p.stdout)
+        data = json.loads(text)
     except ValueError as e:
-        raise Failed(f"{' '.join(cmd)} printed no JSON: {e}") from e
-    return data if isinstance(data, dict) else {}
+        raise Failed(f"{what} printed no JSON: {e}") from e
+    if not isinstance(data, dict):
+        raise Failed(f"{what} printed {type(data).__name__}, not a JSON object")
+    return data
 
 
 def ccusage():
@@ -226,8 +232,10 @@ def store_key(agent, found):
 
 
 def priced(data):
-    """{(agent, key): ccusage's row} for the agents cost.py reads."""
-    rows = [r for r in data.get("session") or [] if isinstance(r, dict) and r.get("agent") in AGENTS]
+    """{(agent, key): ccusage's row} for the agents cost.py reads; Failed when the listing has another shape."""
+    if not isinstance(data.get("session"), list):
+        raise Failed(f"ccusage@{CCUSAGE} printed no `session` list: keys {sorted(data)}")
+    rows = [r for r in data["session"] if isinstance(r, dict) and r.get("agent") in AGENTS]
     return {(AGENTS[r["agent"]], str(r.get("period")).rsplit("/", 1)[-1]): r for r in rows}
 
 
