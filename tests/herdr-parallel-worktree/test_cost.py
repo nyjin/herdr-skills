@@ -183,6 +183,8 @@ class CostTest(unittest.TestCase):
         session_stores.claude_session(self.home, self.dir, "s", 1000)
         self.listing(text="Error: something went wrong")
         self.assertIn("printed no JSON", self.run_cost("--dir", self.dir, rc=1))
+        self.listing(text='{"sessions": []}')   # another shape must not read as $0
+        self.assertIn("no `session` list", self.run_cost("--dir", self.dir, rc=1))
 
     def test_no_sessions_is_an_empty_report(self):
         self.env["PATH"] = os.path.join(self.tmp, "empty")   # nothing to price: npx is not needed
