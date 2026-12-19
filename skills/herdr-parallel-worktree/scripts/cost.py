@@ -6,25 +6,26 @@ Usage:
   cost.py --dir PATH    the directory PATH
 Every worker of the directory counts (tabs beside it share it): add up the sessions by name for one of them.
 Sessions are every one sessions.py's store rules find there while the stores keep them (claude prunes logs after 30
-days by default; compressed codex rollouts, .jsonl.zst, are not read). One call of `npx -y ccusage@20.1.3 session
---json --offline` prices them all: Node (npx on PATH) is the only prerequisite, the first run downloads ccusage, and
-the pinned version prices the same way every time. Nothing is stored.
+days by default; compressed codex rollouts, .jsonl.zst, are not read). `npx -y ccusage@20.1.3 session --json
+--offline` prices them from the pinned version's built-in table (Node, npx on PATH, is the only prerequisite; the
+first run downloads ccusage). Only a model that table lacks is priced online, by one more call without --offline.
 
-Prints JSON {ccusage (version), offline: true, dir, sessions, models, usd, unpriced}:
+Prints JSON {ccusage (version), pricing, dir, sessions, models, usd, unpriced}:
+  pricing   {table: "ccusage <version> built-in", online: [models priced online], online_at: its time or null}
   sessions  [{name, agent, session, models, usd}], oldest first. name: the worker the session's first user line
             that names a brief points to (that brief's `- Worker:` line or `# [<name>]` title, else the line's
             `[<name>]`), or null; several sessions may share it (--replace, reopen)
   models    [{model, input, cache_creation, cache_read, output, usd}], per session and as totals per model
-  usd       the total; unpriced: the models ccusage has no price for, counted as 0
-Tokens (input, cache_creation, cache_read, output) are ccusage's inputTokens, cacheCreationTokens,
-cacheReadTokens, outputTokens; usd its cost. For claude cache_creation holds the 1-hour cache tokens; for codex
-input is the uncached part, cache_read the cached input, and output holds the reasoning tokens. A session ccusage
-does not list has no models and usd 0.
+  usd       the total; unpriced: the models neither table prices (counted as 0)
+Tokens (input, cache_creation, cache_read, output) are ccusage's inputTokens, cacheCreationTokens, cacheReadTokens,
+outputTokens; usd its cost. Claude's cache_creation holds the 1-hour cache tokens; codex's input is the uncached part,
+cache_read the cached input, and output holds the reasoning tokens. A session ccusage does not list costs 0.
 
-Exits 0 when it counted (no sessions: an empty list, no ccusage call); 1 when npx is missing, ccusage fails (its
-stderr follows), nothing names the worker, or on bad arguments.
+Exits 0 when it counted (no sessions: an empty list; a failed online call: a warning and the built-in prices); 1
+when npx is missing, ccusage fails (its stderr follows), nothing names the worker, or on bad arguments. Stores nothing.
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -220,12 +221,12 @@ def json_object(what, text):
     return data
 
 
-def ccusage():
-    """ccusage's JSON listing of every session it can price."""
+def ccusage(offline=True):
+    """ccusage's JSON listing of every session it can price, from its built-in table or (offline=False) online."""
     if not shutil.which("npx"):
         raise Failed("npx not found: cost.py runs ccusage through npx, so it needs Node on PATH (nothing else to "
                      "install)")
-    return run_json(["npx", "-y", f"ccusage@{CCUSAGE}", "session", "--json", "--offline"])
+    return run_json(["npx", "-y", f"ccusage@{CCUSAGE}", "session", "--json", *(["--offline"] if offline else [])])
 
 
 def store_key(agent, found):
@@ -263,20 +264,54 @@ def model_totals(rows):
     return [dict(t, usd=money(t["usd"])) for t in totals.values()]
 
 
-def session_entry(agent, found, name, table):
-    """The session's entry and the names of its unpriced models."""
-    row = table.get((agent, store_key(agent, found)), {})
-    models = breakdowns(row)
-    return {"name": name, "agent": agent, "session": found["id"], "models": [model_entry(m) for m in models],
-            "usd": money(row.get("totalCost"))}, {m.get("modelName") for m in models if m.get("missingPricing")}
+def unpriced_in(sessions_rows):
+    return {m.get("modelName") for _, rows in sessions_rows for m in rows if m.get("missingPricing")}
 
 
-def report(d, found, table):
-    entries = [session_entry(agent, s, name, table) for agent, s, name in found]
-    out = [e for e, _ in entries]
-    return {"ccusage": CCUSAGE, "offline": True, "dir": d, "sessions": out,
-            "models": model_totals([m for s in out for m in s["models"]]),
-            "usd": money(sum(s["usd"] for s in out)), "unpriced": sorted(set().union(*(u for _, u in entries)))}
+def priced_rows(found, table):
+    """[(found session, its modelBreakdowns rows)] from a priced listing."""
+    return [(f, breakdowns(table.get((f[0], store_key(f[0], f[1])), {}))) for f in found]
+
+
+def reprice(sessions_rows, online, models):
+    """The rows with each model of `models` taken from the online listing where it prices it."""
+    out = []
+    for f, rows in sessions_rows:
+        there = {m.get("modelName"): m for m in breakdowns(online.get((f[0], store_key(f[0], f[1])), {}))}
+        out.append((f, [there.get(m.get("modelName"), m) if m.get("modelName") in models else m for m in rows]))
+    return out
+
+
+def online_prices(sessions_rows):
+    """(rows, models priced online, the online call's time) for the models the built-in table lacks; the rows stay
+    when no online call is needed or it fails (a warning on stderr)."""
+    missing = unpriced_in(sessions_rows)
+    if not missing:
+        return sessions_rows, [], None
+    at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    try:
+        rows = reprice(sessions_rows, priced(ccusage(offline=False)), missing)
+    except Failed as e:
+        print(f"warning: no online prices for {', '.join(sorted(missing))}, kept at 0: {e}", file=sys.stderr)
+        return sessions_rows, [], None
+    return rows, sorted(missing - unpriced_in(rows)), at
+
+
+def report(d, sessions_rows, online, online_at):
+    out = []
+    for (agent, s, name), rows in sessions_rows:
+        out.append({"name": name, "agent": agent, "session": s["id"], "models": [model_entry(m) for m in rows],
+                    "usd": money(sum(m.get("cost") or 0 for m in rows))})
+    return {"ccusage": CCUSAGE, "pricing": {"table": f"ccusage {CCUSAGE} built-in", "online": online,
+                                            "online_at": online_at},
+            "dir": d, "sessions": out, "models": model_totals([m for s in out for m in s["models"]]),
+            "usd": money(sum(s["usd"] for s in out)), "unpriced": sorted(unpriced_in(sessions_rows))}
+
+
+def count(d):
+    found = found_sessions(d)
+    sessions_rows = priced_rows(found, priced(ccusage()) if found else {})
+    return report(d, *online_prices(sessions_rows))
 
 
 def main():
@@ -292,9 +327,7 @@ def main():
         d = os.path.abspath(a.dir) if a.dir is not None else worker_dir(a.name)
         if not d:
             raise Failed(f"nothing names worker {a.name}: no agents.json entry and no brief with its directory")
-        d = os.path.abspath(d)
-        found = found_sessions(d)
-        result = report(d, found, priced(ccusage()) if found else {})
+        result = count(os.path.abspath(d))
     except Failed as e:
         print(e, file=sys.stderr)
         sys.exit(1)

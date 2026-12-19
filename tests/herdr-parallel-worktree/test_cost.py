@@ -56,9 +56,10 @@ class CostTest(unittest.TestCase):
         self.env.update(HOME=self.home, HERDR_SKILLS_DATA_HOME=self.data, FAKE_CCUSAGE_DIR=self.ccusage,
                         PATH=self.bin)   # no real npx can be found
 
-    def listing(self, *rows, text=None):
-        """What the fake ccusage prints: rows of every agent, as one `session` list."""
-        with open(os.path.join(self.ccusage, "listing.json"), "w") as f:
+    def listing(self, *rows, text=None, online=False):
+        """What the fake ccusage prints (with --offline, or without it when `online`): rows of every agent, as one
+        `session` list."""
+        with open(os.path.join(self.ccusage, "listing-online.json" if online else "listing.json"), "w") as f:
             f.write(text if text is not None else json.dumps({"session": list(rows), "totals": {}}))
 
     def calls(self):
@@ -68,9 +69,11 @@ class CostTest(unittest.TestCase):
         except OSError:
             return []
 
-    def run_cost(self, *args, rc=0):
+    def run_cost(self, *args, rc=0, stderr=None):
         p = subprocess.run([sys.executable, COST_PY, *args], capture_output=True, text=True, env=self.env)
         self.assertEqual(p.returncode, rc, p.stderr)
+        if stderr is not None:
+            self.assertIn(stderr, p.stderr)
         return json.loads(p.stdout) if rc == 0 else p.stderr
 
     def task_line(self, name, brief):
@@ -89,7 +92,9 @@ class CostTest(unittest.TestCase):
         # oldest first, every session rather than the newest; a subagent log is its parent's; copilot is not ours
         self.assertEqual([(s["session"], s["usd"]) for s in out["sessions"]],
                          [("parent", 0), ("old", 1.0), ("new", 1.0)])
-        self.assertEqual((out["ccusage"], out["offline"], out["dir"], out["usd"]), (cost.CCUSAGE, True, self.dir, 2.0))
+        self.assertEqual((out["ccusage"], out["dir"], out["usd"]), (cost.CCUSAGE, self.dir, 2.0))
+        # every model in the built-in table: one call, nothing online
+        self.assertEqual(out["pricing"], {"table": f"ccusage {cost.CCUSAGE} built-in", "online": [], "online_at": None})
         self.assertEqual(self.calls(), [CALL])
 
     def test_a_shared_claude_project_folder_keeps_its_own_directory(self):
@@ -165,6 +170,32 @@ class CostTest(unittest.TestCase):
             {"model": "fable", "input": 2, "cache_creation": 0, "cache_read": 0, "output": 2, "usd": 2.0},
             {"model": "gemini", "input": 5, "cache_creation": 0, "cache_read": 50, "output": 5, "usd": 0.25}])
         self.assertEqual((out["usd"], out["unpriced"]), (4.0, []))   # an unpriced model no session used
+
+    def online_case(self):
+        """Session s used opus (in the built-in table) and new-model (not in it)."""
+        self.stores.claude_session(self.dir, "s", 1000)
+        self.listing(row("claude", "s", breakdown("opus", (1, 0, 0, 1), 1.0),
+                         breakdown("new-model", (2, 0, 0, 2), 0.0, missingPricing=True)))
+
+    def test_a_model_the_built_in_table_lacks_is_priced_online(self):
+        self.online_case()
+        self.listing(row("claude", "s", breakdown("opus", (1, 0, 0, 1), 7.0),       # online opus is not taken
+                         breakdown("new-model", (2, 0, 0, 2), 0.5)), online=True)
+        out = self.run_cost("--dir", self.dir)
+        self.assertEqual(self.calls(), [CALL, CALL[:-1]])
+        self.assertEqual([(m["model"], m["usd"]) for m in out["sessions"][0]["models"]],
+                         [("opus", 1.0), ("new-model", 0.5)])
+        self.assertEqual((out["sessions"][0]["usd"], out["usd"], out["unpriced"]), (1.5, 1.5, []))
+        self.assertEqual([(m["model"], m["usd"]) for m in out["models"]], [("opus", 1.0), ("new-model", 0.5)])
+        self.assertEqual(out["pricing"]["online"], ["new-model"])
+        self.assertRegex(out["pricing"]["online_at"], r"^\d{4}-\d\d-\d\dT")
+
+    def test_a_failed_online_call_keeps_the_built_in_prices(self):
+        self.online_case()
+        self.env["FAKE_CCUSAGE_FAIL_ONLINE"] = "getaddrinfo ENOTFOUND"
+        out = self.run_cost("--dir", self.dir, stderr="ENOTFOUND")
+        self.assertEqual((out["usd"], out["unpriced"]), (1.0, ["new-model"]))
+        self.assertEqual((out["pricing"]["online"], out["pricing"]["online_at"]), ([], None))
 
     def test_npx_missing(self):
         self.stores.claude_session(self.dir, "s", 1000)
