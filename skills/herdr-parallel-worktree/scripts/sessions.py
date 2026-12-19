@@ -70,18 +70,22 @@ def record(name):
     return tab.get("home") or brief.get("worktree"), tab.get("agent")
 
 
-def claude_store(d):
+def claude_sessions(d):
+    """Every claude session of directory d, newest first: {id, updated_at, path}."""
     base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     folders = {re.sub(r"[^A-Za-z0-9]", "-", p) for p in (d, real(d))}
-    paths = [f for x in folders for f in glob.glob(os.path.join(base, "projects", x, "*.jsonl")) if os.path.isfile(f)]
-    path = max(paths, key=os.path.getmtime, default=None)
-    return path and {"id": os.path.basename(path)[:-len(".jsonl")], "updated_at": iso(os.path.getmtime(path)),
-                     "path": path}
+    paths = {f for x in folders for f in glob.glob(os.path.join(base, "projects", x, "*.jsonl")) if os.path.isfile(f)}
+    for path in sorted(paths, key=os.path.getmtime, reverse=True):
+        yield {"id": os.path.basename(path)[:-len(".jsonl")], "updated_at": iso(os.path.getmtime(path)), "path": path}
 
 
-def codex_store(d):
-    base = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
-    files = glob.glob(os.path.join(base, "sessions", "**", "rollout-*.jsonl"), recursive=True)
+def codex_home():
+    return os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+
+
+def codex_sessions(d):
+    """Every codex session whose session_meta cwd is directory d, newest first: {id, updated_at, path}."""
+    files = glob.glob(os.path.join(codex_home(), "sessions", "**", "rollout-*.jsonl"), recursive=True)
     for path in sorted(files, key=os.path.getmtime, reverse=True):
         try:
             with open(path, encoding="utf-8") as f:
@@ -90,15 +94,19 @@ def codex_store(d):
         except (OSError, ValueError, AttributeError):
             continue
         if meta.get("type") == "session_meta" and payload.get("id") and same(payload.get("cwd"), d):
-            return {"id": payload["id"], "updated_at": iso(os.path.getmtime(path)), "path": path}
-    return None
+            yield {"id": payload["id"], "updated_at": iso(os.path.getmtime(path)), "path": path}
 
 
-def agy_store(d):
-    """The newest conversation whose metadata holds the directory (history.jsonl misses the -i instruction)."""
-    folder = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli", "conversations")
+def agy_home():
+    return os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli")
+
+
+def agy_sessions(d):
+    """Every agy conversation whose metadata holds directory d, newest first: {id, updated_at, path}
+    (history.jsonl misses the -i instruction)."""
     wants = [re.compile(re.escape(x.encode()) + rb"(?![A-Za-z0-9._~/-])") for x in {d, real(d)}]
-    for path in sorted(glob.glob(os.path.join(folder, "*.db")), key=os.path.getmtime, reverse=True):
+    paths = glob.glob(os.path.join(agy_home(), "conversations", "*.db"))
+    for path in sorted(paths, key=os.path.getmtime, reverse=True):
         try:
             db = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True)
             try:
@@ -108,11 +116,17 @@ def agy_store(d):
         except sqlite3.Error:
             continue
         if any(isinstance(r[0], bytes) and w.search(r[0]) for r in rows for w in wants):
-            return {"id": os.path.basename(path)[:-len(".db")], "updated_at": iso(os.path.getmtime(path))}
-    return None
+            yield {"id": os.path.basename(path)[:-len(".db")], "updated_at": iso(os.path.getmtime(path)), "path": path}
 
 
-STORES = {"claude": claude_store, "codex": codex_store, "agy": agy_store}
+SESSIONS = {"claude": claude_sessions, "codex": codex_sessions, "agy": agy_sessions}
+
+
+def newest(kind):
+    return lambda d: next(SESSIONS[kind](d), None)
+
+
+STORES = {kind: newest(kind) for kind in SESSIONS}
 
 
 def records(path):
