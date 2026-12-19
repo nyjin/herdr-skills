@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""What the workers in one directory cost: every agent session that ran there, per session and model, when asked.
+
+Usage:
+  cost.py --name N      worker N's directory: agents.json's home, else its brief's Worktree, else Working directory
+  cost.py --dir PATH    the directory PATH
+Every worker of the directory counts (tabs beside it share it): add up the sessions by name for one of them.
+Sessions are every one sessions.py's store rules find there while the stores keep them (claude prunes logs after 30
+days by default; compressed codex rollouts, .jsonl.zst, are not read). `npx -y ccusage@20.1.3 session --json
+--offline` prices them from the pinned version's built-in table (Node, npx on PATH, is the only prerequisite; the
+first run downloads ccusage). Only a model that table lacks is priced online, by one more call without --offline.
+
+Prints JSON {ccusage (version), pricing, dir, sessions, models, usd, unpriced}:
+  pricing   {table: "ccusage <version> built-in", online: [models priced online], online_at: its time or null}
+  sessions  [{name, agent, session, models, usd}], oldest first. name: the worker the session's first user line
+            that names a brief points to (that brief's `- Worker:` line or `# [<name>]` title, else the line's
+            `[<name>]`), or null; several sessions may share it (--replace, reopen)
+  models    [{model, input, cache_creation, cache_read, output, usd}], per session and as totals per model
+  usd       the total; unpriced: the models neither table prices (counted as 0)
+Tokens (input, cache_creation, cache_read, output) are ccusage's inputTokens, cacheCreationTokens, cacheReadTokens,
+outputTokens; usd its cost. Claude's cache_creation holds the 1-hour cache tokens; codex's input is the uncached part,
+cache_read the cached input, and output holds the reasoning tokens. A session ccusage does not list costs 0.
+
+Exits 0 when it counted (no sessions: an empty list; a failed online call: a warning and the built-in prices); 1
+when npx is missing, ccusage fails (its stderr follows), nothing names the worker, or on bad arguments. Stores nothing.
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import urllib.parse
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import owners  # noqa: E402
+import sessions  # noqa: E402
+
+CCUSAGE = "20.1.3"
+AGENTS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}   # ccusage's agent label: ours
+TOKENS = ("input", "cache_creation", "cache_read", "output")
+FIELDS = dict(zip(TOKENS, ("inputTokens", "cacheCreationTokens", "cacheReadTokens", "outputTokens")))
+WORKDIR_LINE = re.compile(r"^- Working directory: `(.+?)`")
+TASK_NAME = re.compile(r"^\[([^\]\s]+)\] ")
+BRIEF_PATH = re.compile(r"\b[Rr]ead (?:the brief at )?(/\S+?\.md)\b")
+AGY_USER_INPUT = 14   # the step_type of a user's input in an agy conversation
+
+
+class Failed(Exception):
+    pass
+
+
+def brief_lines(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().splitlines()
+    except (OSError, ValueError):
+        return []
+
+
+def brief_worker(lines):
+    """The worker a brief names: its `- Worker:` line, else its `# [<name>]` title, else None."""
+    worker = next((m.group(1) for m in map(owners.WORKER_LINE.match, owners.environment(lines)) if m), None)
+    title = next((m.group(1) for m in map(owners.TITLE.match, lines) if m), None)
+    return worker or title
+
+
+def workdir_dir(name):
+    """The `- Working directory:` of the newest brief naming worker `name` (a --dir worker), or None."""
+    folder = owners.briefs_dir()
+    try:
+        paths = [os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(".md")]
+    except OSError:
+        return None
+    for path in sorted(paths, key=os.path.getmtime, reverse=True):
+        lines = brief_lines(path)
+        found = next((m.group(1) for m in map(WORKDIR_LINE.match, owners.environment(lines)) if m), None)
+        if found and brief_worker(lines) == name:
+            return found
+    return None
+
+
+def worker_dir(name):
+    return sessions.record(name)[0] or workdir_dir(name)
+
+
+def name_of(line):
+    """The worker a user line names: the brief it points to, else its `[<name>]`; None when it names no brief."""
+    path = BRIEF_PATH.search(line)
+    if not path:
+        return None
+    bracket = TASK_NAME.match(line)
+    return brief_worker(brief_lines(path.group(1))) or (bracket.group(1) if bracket else None)
+
+
+def typed(text):
+    """Text the user typed, not context the agent injects (`<environment_context>`, `<command-name>`, ...)."""
+    return isinstance(text, str) and bool(text.strip()) and not text.lstrip().startswith("<")
+
+
+def claude_texts(rec):
+    """The text parts of a claude user record (none for a meta record or a tool result)."""
+    message = rec.get("message") if rec.get("type") == "user" and not rec.get("isMeta") else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return [content]
+    return [c.get("text") for c in content or [] if isinstance(c, dict) and c.get("type") == "text"]
+
+
+def codex_texts(rec):
+    """The input_text parts of a codex user message."""
+    payload = rec.get("payload") if rec.get("type") == "response_item" else None
+    if not isinstance(payload, dict) or payload.get("role") != "user":
+        return []
+    parts = payload.get("content") or []
+    return [c.get("text") for c in parts if isinstance(c, dict) and c.get("type") == "input_text"]
+
+
+def log_lines(path, texts):
+    return (t for rec in sessions.records(path) for t in texts(rec))
+
+
+def varint(data, i):
+    value = shift = 0
+    while i < len(data):
+        b = data[i]
+        value, shift, i = value | (b & 0x7F) << shift, shift + 7, i + 1
+        if not b & 0x80:
+            return value, i
+    raise ValueError("truncated varint")
+
+
+def length_delimited(data, i, out):
+    size, i = varint(data, i)
+    out.append(data[i:i + size])
+    return i + size
+
+
+WIRE = {0: lambda data, i, out: varint(data, i)[1], 1: lambda data, i, out: i + 8, 2: length_delimited,
+        5: lambda data, i, out: i + 4}   # protobuf wire type: read past the value
+
+
+def proto_fields(data):
+    """The length-delimited fields of a protobuf message, in order; ValueError when data is not one."""
+    i, out = 0, []
+    while i < len(data):
+        key, i = varint(data, i)
+        if key & 7 not in WIRE:
+            raise ValueError("not a message")
+        i = WIRE[key & 7](data, i, out)
+    if i != len(data):
+        raise ValueError("overrun")
+    return out
+
+
+def proto_texts(data):
+    """Every UTF-8 text in a protobuf message, nested ones included, in order."""
+    try:
+        fields = proto_fields(data)
+    except ValueError:
+        fields = []
+    for field in fields:
+        try:
+            yield field.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        yield from proto_texts(field)
+
+
+def agy_lines(path):
+    """The texts of an agy conversation's user inputs, in order (the -i instruction included)."""
+    try:
+        db = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True)
+        try:
+            rows = db.execute("SELECT step_payload FROM steps WHERE step_type = ? ORDER BY idx",
+                              (AGY_USER_INPUT,)).fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return
+    for (payload,) in rows:
+        if isinstance(payload, bytes):
+            yield from proto_texts(payload)
+
+
+def first_name(lines):
+    """The name of the first typed line that names a brief: start.py may send post-start prompts before it."""
+    return next((n for n in map(name_of, filter(typed, lines)) if n), None)
+
+
+def found_sessions(d):
+    """[(agent, store entry, name)] of every session in d, oldest first."""
+    out = [("claude", s, first_name(log_lines(s["path"], claude_texts))) for s in sessions.claude_sessions(d)]
+    out += [("codex", s, first_name(log_lines(s["path"], codex_texts))) for s in sessions.codex_sessions(d)]
+    out += [("agy", s, first_name(agy_lines(s["path"]))) for s in sessions.agy_sessions(d)]
+    return sorted(out, key=lambda x: (os.path.getmtime(x[1]["path"]), x[1]["path"]))
+
+
+def run_json(cmd):
+    """The JSON object cmd prints; Failed when it cannot run, exits non-zero (its stderr) or prints no JSON."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Failed(f"{' '.join(cmd)} failed: {e}") from e
+    if p.returncode != 0:
+        raise Failed(f"{' '.join(cmd)} exited {p.returncode}:\n{p.stderr.strip()}")
+    return json_object(" ".join(cmd), p.stdout)
+
+
+def json_object(what, text):
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise Failed(f"{what} printed no JSON: {e}") from e
+    if not isinstance(data, dict):
+        raise Failed(f"{what} printed {type(data).__name__}, not a JSON object")
+    return data
+
+
+def ccusage(offline=True):
+    """ccusage's JSON listing of every session it can price, from its built-in table or (offline=False) online."""
+    if not shutil.which("npx"):
+        raise Failed("npx not found: cost.py runs ccusage through npx, so it needs Node on PATH (nothing else to "
+                     "install)")
+    return run_json(["npx", "-y", f"ccusage@{CCUSAGE}", "session", "--json", *(["--offline"] if offline else [])])
+
+
+def store_key(agent, found):
+    """The last part of ccusage's period for a store session: the id, or for codex the rollout file's name."""
+    return os.path.basename(found["path"])[:-len(".jsonl")] if agent == "codex" else found["id"]
+
+
+def priced(data):
+    """{(agent, key): ccusage's row} for the agents cost.py reads; Failed when the listing has another shape."""
+    if not isinstance(data.get("session"), list):
+        raise Failed(f"ccusage@{CCUSAGE} printed no `session` list: keys {sorted(data)}")
+    rows = [r for r in data["session"] if isinstance(r, dict) and r.get("agent") in AGENTS]
+    return {(AGENTS[r["agent"]], str(r.get("period")).rsplit("/", 1)[-1]): r for r in rows}
+
+
+def breakdowns(row):
+    return [m for m in row.get("modelBreakdowns") or [] if isinstance(m, dict)]
+
+
+def model_entry(m):
+    tokens = {k: int(m.get(f) or 0) for k, f in FIELDS.items()}
+    return {"model": m.get("modelName"), **tokens, "usd": money(m.get("cost"))}
+
+
+def money(x):
+    return round(x or 0, 6)
+
+
+def model_totals(rows):
+    totals = {}
+    for m in rows:
+        t = totals.setdefault(m["model"], {"model": m["model"], **dict.fromkeys(TOKENS, 0), "usd": 0})
+        for k in [*TOKENS, "usd"]:
+            t[k] += m[k]
+    return [dict(t, usd=money(t["usd"])) for t in totals.values()]
+
+
+def unpriced_in(sessions_rows):
+    return {m.get("modelName") for _, rows in sessions_rows for m in rows if m.get("missingPricing")}
+
+
+def priced_rows(found, table):
+    """[(found session, its modelBreakdowns rows)] from a priced listing."""
+    return [(f, breakdowns(table.get((f[0], store_key(f[0], f[1])), {}))) for f in found]
+
+
+def reprice(sessions_rows, online, models):
+    """The rows with each model of `models` taken from the online listing where it prices it."""
+    out = []
+    for f, rows in sessions_rows:
+        there = {m.get("modelName"): m for m in breakdowns(online.get((f[0], store_key(f[0], f[1])), {}))}
+        out.append((f, [there.get(m.get("modelName"), m) if m.get("modelName") in models else m for m in rows]))
+    return out
+
+
+def online_prices(sessions_rows):
+    """(rows, models priced online, the online call's time) for the models the built-in table lacks; the rows stay
+    when no online call is needed or it fails (a warning on stderr)."""
+    missing = unpriced_in(sessions_rows)
+    if not missing:
+        return sessions_rows, [], None
+    at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    try:
+        rows = reprice(sessions_rows, priced(ccusage(offline=False)), missing)
+    except Failed as e:
+        print(f"warning: no online prices for {', '.join(sorted(missing))}, kept at 0: {e}", file=sys.stderr)
+        return sessions_rows, [], None
+    return rows, sorted(missing - unpriced_in(rows)), at
+
+
+def report(d, sessions_rows, online, online_at):
+    out = []
+    for (agent, s, name), rows in sessions_rows:
+        out.append({"name": name, "agent": agent, "session": s["id"], "models": [model_entry(m) for m in rows],
+                    "usd": money(sum(m.get("cost") or 0 for m in rows))})
+    return {"ccusage": CCUSAGE, "pricing": {"table": f"ccusage {CCUSAGE} built-in", "online": online,
+                                            "online_at": online_at},
+            "dir": d, "sessions": out, "models": model_totals([m for s in out for m in s["models"]]),
+            "usd": money(sum(s["usd"] for s in out)), "unpriced": sorted(unpriced_in(sessions_rows))}
+
+
+def count(d):
+    found = found_sessions(d)
+    sessions_rows = priced_rows(found, priced(ccusage()) if found else {})
+    return report(d, *online_prices(sessions_rows))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--name")
+    g.add_argument("--dir")
+    try:
+        a = p.parse_args()
+    except SystemExit as e:   # argparse exits 2 on bad arguments; this script's contract is 1
+        raise SystemExit(1 if e.code else 0) from e
+    try:
+        d = os.path.abspath(a.dir) if a.dir is not None else worker_dir(a.name)
+        if not d:
+            raise Failed(f"nothing names worker {a.name}: no agents.json entry and no brief with its directory")
+        result = count(os.path.abspath(d))
+    except Failed as e:
+        print(e, file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
