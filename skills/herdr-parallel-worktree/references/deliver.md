@@ -44,10 +44,10 @@ The follow-up holds the block's `goal`, its `steps`, and its `done:` (what was a
 
 ```bash
 BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-parallel-worktree/briefs"
-FOLLOWUP="$BRIEFS/<name>-followup-$(date +%Y%m%d-%H%M%S).md"
+echo "$BRIEFS/<name>-followup-$(date +%Y%m%d-%H%M%S).md"
 ```
 
-Write `$FOLLOWUP` with the Write tool, then finalize it like a brief: `python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"`, adding `--workdir "<its directory>"` for a worker without a worktree. Workers started by this skill can read `BRIEFS` without asking (claude in auto mode or bypassing, codex and agy as they are). Unless its reports are known to be live (`hooks_live: true` in its `DATA_DIR/agents.json` entry; a reopen leaves it `null` until its hooks report, and a dialog-held start too), add `--result-path "<its result_path>"`, so this turn's `## Result` or `## Question` also reaches the file `wait.py` watches.
+It prints the follow-up's path, `<follow-up>` below. Shell variables do not survive between Bash calls, so remember the path and put it directly into later commands. Write `<follow-up>` with the Write tool, then finalize it like a brief: `python3 "<skill directory>/scripts/finalize-brief.py" "<follow-up>"`, adding `--workdir "<its directory>"` for a worker without a worktree. Workers started by this skill can read `BRIEFS` without asking (claude in auto mode or bypassing, codex and agy as they are). Unless its reports are known to be live (`hooks_live: true` in its `DATA_DIR/agents.json` entry; a reopen leaves it `null` until its hooks report, and a dialog-held start too), add `--result-path "<its result_path>"`, so this turn's `## Result` or `## Question` also reaches the file `wait.py` watches.
 
 ## 3. Make sure its agent is running there
 
@@ -63,22 +63,17 @@ Check the entry against herdr, in this order:
 Giving a closed worker whose worktree is still there its place again, by SKILL.md step 1's rule:
 
 ```bash
-OUT="$(python3 "<skill directory>/scripts/place.py" reopen --root "$ROOT" --name <name> --worktree <worktree>)"
-W="$(printf '%s' "$OUT" | jq -r .workspace)"
-PLACEMENT="$(printf '%s' "$OUT" | jq -r .placement)"
-SINCE="$(printf '%s' "$OUT" | jq -r .since)"
-ROOT_TAB="$(printf '%s' "$OUT" | jq -r '.root_tab // empty')"
-ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"
+python3 "<skill directory>/scripts/place.py" reopen --root "$ROOT" --name <name> --worktree <worktree>
 ```
 
-Then reopen it with `references/reopen.md` step 3, which gives the worker a tab of its own. Nothing is recorded: the next `show` finds it there.
+It prints JSON whose `workspace`, `since`, `root_tab` and `root_pane` `references/reopen.md` step 3 needs. Shell variables do not survive between Bash calls, so remember these values and put them directly into later commands. Then reopen it with `references/reopen.md` step 3, which gives the worker a tab of its own. Nothing is recorded: the next `show` finds it there.
 
 A reopened worker keeps its conversation: in testing it remembered what it had done before and followed the follow-up.
 
 ## 4. Send it
 
 ```bash
-python3 "<skill directory>/scripts/send.py" --name <name> --file "$FOLLOWUP"
+python3 "<skill directory>/scripts/send.py" --name <name> --file "<follow-up>"
 python3 "<skill directory>/scripts/send.py" --name <name> --text '<the follow-up>'
 ```
 

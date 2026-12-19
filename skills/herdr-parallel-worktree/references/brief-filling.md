@@ -83,7 +83,7 @@ If you find one, remove it before the worker starts: replace that sentence in th
 A first brief is finalized by `start.py` (SKILL.md step 3), which runs `scripts/finalize-brief.py` with the worker's worktree and branch (or `--workdir`) and passes on its own `--role`, `--outside` and `--then`: give those options to `start.py`, not to a separate finalize run, or the Environment section `start.py` writes replaces them. A follow-up file (`references/deliver.md` step 2) is finalized by hand:
 
 ```bash
-python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"
+python3 "<skill directory>/scripts/finalize-brief.py" "<follow-up>"
 ```
 
 The script:
