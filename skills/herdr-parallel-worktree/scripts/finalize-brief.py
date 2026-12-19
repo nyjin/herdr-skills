@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Finalize a filled worker brief.
 
-Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--name NAME] [--workdir PATH]
-                         [--outside PATH REASON]... [--then FILE] [--agent claude|codex|agy] [--result-path PATH]
+Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--repository PATH] [--name NAME]
+                         [--workdir PATH] [--outside PATH REASON]... [--then FILE] [--agent claude|codex|agy]
+                         [--result-path PATH]
 
 Strips HTML comments outside code blocks, fails on {{...}} placeholders, [NEEDS CLARIFICATION markers and empty
 sections, writes the sections its options give (references/brief-filling.md), and ends the brief with the
@@ -121,9 +122,11 @@ def section(lines, title):
 
 
 def worktree_lines(args):
-    """The worktree line and, with --name, the worker line: the skill's record of whose worktree it is."""
+    """The worktree line, with --repository the repository line and with --name the worker line: the skill's record
+    of whose worktree it is, in which repository (scripts/hooks/owners.py reads them back)."""
     line = f"- Worktree: `{args.worktree}`" + (f" (branch `{args.branch}`)" if args.branch else "")
-    return [line] + ([f"- Worker: `{args.name}`"] if args.name else [])
+    return ([line] + ([f"- Repository: `{args.repository}`"] if args.repository else [])
+            + ([f"- Worker: `{args.name}`"] if args.name else []))
 
 
 def environment_block(args, kept_workdir=None):
@@ -149,6 +152,8 @@ def parse_args():
     ap.add_argument("--role", help="the worker's role, written to the Environment section")
     ap.add_argument("--worktree", metavar="PATH", help="the worker's worktree path")
     ap.add_argument("--branch", metavar="NAME", help="the worker's branch, written after the worktree path")
+    ap.add_argument("--repository", metavar="PATH",
+                    help="the main checkout of the worktree's repository, written below the worktree path")
     ap.add_argument("--name", metavar="NAME", help="the worker's name, written below the worktree path")
     ap.add_argument("--workdir", metavar="PATH",
                     help="for a worker without a worktree: the directory it works in; the closing paragraph then "
@@ -170,6 +175,9 @@ def main():
     if args.workdir and (args.worktree or args.branch):
         print(f"{path}: --workdir is for a worker without a worktree; it does not go with --worktree or --branch",
               file=sys.stderr)
+        return 1
+    if args.repository and not args.worktree:
+        print(f"{path}: --repository names the repository of a worktree; it goes with --worktree", file=sys.stderr)
         return 1
     for p, _ in args.outside or []:
         if not os.path.isabs(p):

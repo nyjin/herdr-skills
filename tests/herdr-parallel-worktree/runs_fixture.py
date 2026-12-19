@@ -125,6 +125,9 @@ class RunsCase(unittest.TestCase):
         return self.git("rev-parse", "HEAD", cwd=cwd)
 
     def brief(self, name, wt, branch, **kw):
+        """A brief as start.py finalizes it: its Repository line names this test's repository unless `repository`
+        says otherwise (None: a brief from before that line)."""
+        kw.setdefault("repository", self.repo)
         return brief_files.write_brief(self.data, name, wt, branch, **kw)
 
     def place(self, name, wt, placement, **where):
@@ -145,7 +148,7 @@ class RunsCase(unittest.TestCase):
         self.git("worktree", "add", "-q", "-b", name, wt, kw.pop("start", "main"), cwd=repo)
         where = {k: kw.pop(k) for k in ("workspace", "tab") if k in kw}
         if kw.pop("brief", True):
-            self.brief(name, wt, name, **kw)
+            self.brief(name, wt, name, **dict({"repository": repo}, **kw))
         self.place(name, wt, placement, **where)
         return wt
 

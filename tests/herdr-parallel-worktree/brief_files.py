@@ -1,5 +1,5 @@
 """Briefs as finalize-brief.py leaves them, for tests that need the skill's record of a worker: the brief's
-`- Worktree:` and `- Worker:` lines in `## Environment` (scripts/hooks/owners.py reads them)."""
+`- Worktree:`, `- Repository:` and `- Worker:` lines in `## Environment` (scripts/hooks/owners.py reads them)."""
 import os
 
 
@@ -8,20 +8,22 @@ def briefs_dir(data_home):
 
 
 def environment(name, where, opts):
-    """The Environment lines: a --dir worker's directory, else the worktree and branch `where` names, and the
-    Worker line unless `worker_line=False`."""
+    """The Environment lines: a --dir worker's directory, else the worktree and branch `where` names, the
+    Repository line when `repository` names one, and the Worker line unless `worker_line=False`."""
     if opts.get("workdir"):
         return [f"- Working directory: `{opts['workdir']}` (no worktree or branch of its own)"]
     worktree, branch = (list(where) + [None, None])[:2]
     if not worktree:
         return []
     line = f"- Worktree: `{worktree}`" + (f" (branch `{branch}`)" if branch else "")
-    return [line] + ([f"- Worker: `{name}`"] if opts.get("worker_line", True) else [])
+    repo = [f"- Repository: `{opts['repository']}`"] if opts.get("repository") else []
+    return [line] + repo + ([f"- Worker: `{name}`"] if opts.get("worker_line", True) else [])
 
 
 def write_brief(data_home, name, *where, **opts):
     """Write a finalized brief naming `where` (worktree, branch); returns its path. Options: `summary`;
     `worker_line=False` leaves out `- Worker:` (the title names the worker), `title=False` the `# [name]` title;
+    `repository` writes the main checkout the worktree belongs to (a brief from before that line has none);
     `workdir` writes a --dir worker's line instead of `Worktree:`; `folder` writes it elsewhere than the briefs
     folder, `file` names it; `mtime` (seconds) orders briefs."""
     folder = opts.get("folder") or briefs_dir(data_home)

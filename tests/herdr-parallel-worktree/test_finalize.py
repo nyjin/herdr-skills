@@ -67,11 +67,16 @@ class FinalizeTest(unittest.TestCase):
         sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
         import owners
         self.write("brief.md", BRIEF)
-        r = self.run_script("--worktree", "/w/a", "--branch", "b", "--name", "t-impl")
+        r = self.run_script("--worktree", "/w/a", "--branch", "b", "--name", "t-impl", "--repository", "/r")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("- Worktree: `/w/a` (branch `b`)\n- Worker: `t-impl`\n", self.read())
+        self.assertIn("- Worktree: `/w/a` (branch `b`)\n- Repository: `/r`\n- Worker: `t-impl`\n", self.read())
         got = owners.read_brief(self.brief)
-        self.assertEqual((got["name"], got["worktree"], got["branch"], got["summary"]), ("t-impl", "/w/a", "b", "x"))
+        self.assertEqual((got["name"], got["worktree"], got["branch"], got["repository"], got["summary"]),
+                         ("t-impl", "/w/a", "b", "/r", "x"))
+        # a brief from before the Repository line
+        self.write("brief.md", BRIEF)
+        self.run_script("--worktree", "/w/a", "--branch", "b")
+        self.assertIsNone(owners.read_brief(self.brief)["repository"])
         # a --workdir worker has no worktree, so no Worker line either
         self.write("brief.md", BRIEF)
         self.run_script("--workdir", "/d", "--name", "t")
@@ -219,6 +224,15 @@ class FinalizeTest(unittest.TestCase):
         for extra in (["--worktree", "/w/a"], ["--branch", "b"]):
             with self.subTest(extra=extra):
                 r = self.run_script("--workdir", "/w/eval", *extra)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(self.read(), BRIEF)
+
+    def test_repository_without_worktree_is_refused(self):
+        # the Repository line says which repository the worktree belongs to: without one it says nothing
+        self.write("brief.md", BRIEF)
+        for extra in ([], ["--workdir", "/w/eval"]):
+            with self.subTest(extra=extra):
+                r = self.run_script("--repository", "/r", *extra)
                 self.assertNotEqual(r.returncode, 0)
                 self.assertEqual(self.read(), BRIEF)
 

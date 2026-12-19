@@ -3,7 +3,8 @@
   ("none", None, worktree)      a linked worktree of the writer's repository (its worker: owner_name)
   None                          anything else (outside git, other repositories): out of scope
 A brief names a worktree by its `- Worktree:` line in `## Environment`, and counts while the branch on that line is
-the one checked out there. Nothing here raises: an unreadable brief is skipped, a failed git call is unknown, and the
+the one checked out there; its `- Repository:` line names the main checkout the worktree belongs to (a brief written
+before that line has none). Nothing here raises: an unreadable brief is skipped, a failed git call is unknown, and the
 hooks fail open on it.
 """
 import collections
@@ -20,6 +21,7 @@ Checkout = collections.namedtuple("Checkout", "git_dir common_dir top")   # abso
 
 
 WORKTREE_LINE = re.compile(r"^- Worktree: `(.+?)`(?: \(branch `(.+?)`\))?\s*$")
+REPOSITORY_LINE = re.compile(r"^- Repository: `(.+?)`\s*$")
 WORKER_LINE = re.compile(r"^- Worker: `(.+?)`\s*$")
 TITLE = re.compile(r"^# \[([^\]]+)\]\s*(.*?)\s*$")
 
@@ -48,8 +50,9 @@ def read_text(path, mention):
 
 
 def read_brief(path, mention=""):
-    """{path, name, summary, worktree, branch, mtime} of a brief whose Environment names a worktree, else None (also
-    when its text lacks `mention`). The name is its `- Worker:` line, else its `# [<name>]` title, else None."""
+    """{path, name, summary, worktree, branch, repository, mtime} of a brief whose Environment names a worktree, else
+    None (also when its text lacks `mention`). The name is its `- Worker:` line, else its `# [<name>]` title, else
+    None; the repository is its `- Repository:` line, else None."""
     text, mtime = read_text(path, mention)
     if mtime is None:
         return None
@@ -59,10 +62,11 @@ def read_brief(path, mention=""):
     if not found:
         return None
     worker = next((m.group(1) for m in map(WORKER_LINE.match, env) if m), None)
+    repository = next((m.group(1) for m in map(REPOSITORY_LINE.match, env) if m), None)
     title = next((m for m in map(TITLE.match, lines) if m), None)
     return {"path": path, "name": worker or (title.group(1) if title else None),
             "summary": (title.group(2) or None) if title else None,
-            "worktree": found.group(1), "branch": found.group(2), "mtime": mtime}
+            "worktree": found.group(1), "branch": found.group(2), "repository": repository, "mtime": mtime}
 
 
 def worktree_briefs(env=None, mention=""):
@@ -98,6 +102,11 @@ def main_name(briefs, env=None):
     named = list(dict.fromkeys(b["name"] for b in reversed(briefs) if b["name"]))
     modes = tab_modes(env) if named else {}
     return next((n for n in named if modes.get(n) != "tab-of"), named[0] if named else None)
+
+
+def herdr_worktrees(repo_name):
+    """The folder herdr puts a repository's worktrees in by default: ~/.herdr/worktrees/<repo>."""
+    return os.path.join(os.path.expanduser("~"), ".herdr", "worktrees", repo_name)
 
 
 def inside(path, top):

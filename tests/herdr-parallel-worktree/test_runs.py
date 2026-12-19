@@ -66,6 +66,28 @@ class RunsTest(runs_fixture.RunsCase):
         self.assertEqual(self.show("w"), [])
         self.assertEqual(self.scan()["workers"], [])
 
+    def test_a_cleaned_worker_of_another_repository_with_the_same_branch_is_not_this_ones(self):
+        # one ticket's branch in two repositories: the brief's Repository line says whose worker it is
+        other = self.make_repo("other")
+        self.git("branch", "w")
+        self.remove(self.worker("w", repo=other, placement=None), other)
+        self.assertEqual(self.show("w"), [])
+        [s] = self.runs("show", "--root", other, "--name", "w")
+        self.assertEqual((s["state"], s["root"]), ("cleaned", other))
+
+    def test_a_brief_from_before_the_repository_line_counts_where_the_repositorys_worktrees_go(self):
+        herdr_dir = os.path.join(self.tmp, ".herdr", "worktrees")   # HOME is self.tmp
+        for name, wt, counts in (
+                ("in-repo", os.path.join(self.repo, ".worktrees", "in-repo"), True),
+                ("herdr-default", os.path.join(herdr_dir, "repo", "herdr-default"), True),
+                ("beside", os.path.join(self.tmp, "repo-beside"), False),
+                ("other-herdr-dir", os.path.join(herdr_dir, "repo-b", "other-herdr-dir"), False)):
+            with self.subTest(worktree=wt):
+                self.git("worktree", "add", "-q", "-b", name, wt, "main")
+                self.brief(name, wt, name, repository=None)
+                self.remove(wt)
+                self.assertEqual([s["state"] for s in self.show(name)], ["cleaned"] if counts else [])
+
     def test_two_briefs_naming_one_worktree(self):
         wt = self.worker("p-impl", placement="tab", mtime=1)
         self.brief("p-rev", wt, "p-impl", mtime=2)                     # a --tab-of tab beside it

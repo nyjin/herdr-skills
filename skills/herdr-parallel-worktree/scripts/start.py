@@ -91,6 +91,7 @@ def finalize(brief, a, home, branch=None, workdir=False):
         args += ["--workdir", home]
     else:
         args += ["--worktree", home] + (["--branch", branch] if branch else []) + ["--name", a.name]
+        args += ["--repository", a.repository] if a.repository else []
     args += ["--role", a.role] if a.role else []
     for path, reason in a.outside or []:
         args += ["--outside", path, reason]
@@ -191,6 +192,7 @@ def parse(argv):
     if a.dir:
         a.dir = os.path.abspath(a.dir)
     a.brief = os.path.abspath(a.brief)
+    a.repository = None   # the main checkout of the worktree, known once it is placed (prepare_home)
     return a
 
 
@@ -355,6 +357,8 @@ def prepare_home(a, s):
     s.placed = place(a, s.start)
     s.mode = "tab-of" if a.tab_of else s.placed["mode"] if a.replace else "dir" if a.dir else "worktree"
     s.home = a.dir if a.dir else s.placed["worktree"]
+    if not a.dir:   # the brief names the worktree's repository: runs.py tells its workers from another's by it
+        a.repository = owners.main_checkout_of(s.home, lambda args: owners.git(args, timeout=60))
     if a.root:
         s.made.append(f"worktree {s.home} (branch {a.branch}{'' if a.existing else ', new'})")
         if s.placed.get("placement") == "workspace":

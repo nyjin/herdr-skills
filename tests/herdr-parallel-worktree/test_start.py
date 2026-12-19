@@ -112,7 +112,7 @@ class StartTest(unittest.TestCase):
         self.assertEqual((tab["agent"], tab["model"], tab["effort"], tab["mode"], tab["home"], tab["pane"]),
                          ("claude", "opus", "medium", "worktree", wt, out["pane"]))
         with open(brief) as f:
-            self.assertIn(f"- Worktree: `{wt}` (branch `b-a`)\n- Worker: `a`\n", f.read())
+            self.assertIn(f"- Worktree: `{wt}` (branch `b-a`)\n- Repository: `{self.repo}`\n- Worker: `a`\n", f.read())
         self.assertIn(f"HERDR_PW_HOME={wt}", self.calls("tab", "create")[0])
 
     def test_the_brief_shows_with_command_cat(self):
@@ -259,6 +259,8 @@ class StartTest(unittest.TestCase):
                               text=True).stdout.strip()
         self.assertEqual((run["worktree"], run["root"], run["base"], run["from_branch"]),
                          (os.path.join(self.repo, ".worktrees", "z"), self.repo, head, "side"))
+        with open(brief) as f:   # the brief names the repository by its main checkout, not the checkout it came from
+            self.assertIn(f"- Repository: `{self.repo}`\n", f.read())
 
     def test_dir_worker_is_not_in_runs(self):
         work = os.path.join(self.tmp, "work")
@@ -507,7 +509,9 @@ class StartTest(unittest.TestCase):
 
     def test_replace_opens_new_then_closes_old(self):
         old, _ = self.start("p-impl")
-        new, _ = self.start("p-impl", "--replace", "--model", "fable", worktree=False)
+        new, brief = self.start("p-impl", "--replace", "--model", "fable", worktree=False)
+        with open(brief) as f:
+            self.assertIn(f"- Repository: `{self.repo}`\n", f.read())
         self.assertNotEqual(new["pane"], old["pane"])
         self.assertEqual((new["workspace"], new["home"]), (old["workspace"], old["home"]))
         calls = fake_herdr.calls(self.fake)

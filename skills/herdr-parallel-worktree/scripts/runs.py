@@ -10,7 +10,9 @@ Usage:
                                           when herdr cannot say where an open one is
 
 A worker is a linked worktree that a brief directly in DATA_DIR/briefs names by its `- Worktree:` line, while the
-branch on that line is checked out there; once its directory is gone and the branch is still in ROOT, it is cleaned.
+branch on that line is checked out there; once its directory is gone and the branch is still in ROOT, it is cleaned,
+when the brief's `- Repository:` line names ROOT (a brief from before that line: when the worktree was inside ROOT or
+in herdr's default folder for ROOT's worktrees).
 --root may be any checkout of the repository, named by its main checkout; a bare repository exits 1. `placement`:
 "workspace" (herdr has the worktree open as a workspace), "tab" (tabs labelled with the worker's names, with a pane
 in the worktree) or null.
@@ -146,9 +148,20 @@ def open_workers(root, briefs):
     return workers, untracked
 
 
+def of_repository(root, brief):
+    """Whether the brief's worktree belongs to root's repository (its main checkout): the brief's Repository line
+    names root; a brief from before that line, when its worktree lies where root's worktrees go: inside root, or in
+    herdr's default folder for them. A branch name alone never says it: two repositories may share one."""
+    if brief["repository"]:
+        return os.path.realpath(brief["repository"]) == root
+    wt = os.path.realpath(brief["worktree"])
+    places = (root, os.path.realpath(owners.herdr_worktrees(os.path.basename(root))))
+    return any(owners.inside(wt, top) for top in places)
+
+
 def cleaned(root, brief):
-    """Whether the brief's worktree directory is gone while its branch is still in root."""
-    return bool(brief["branch"]) and not os.path.lexists(brief["worktree"]) \
+    """Whether the brief's worktree directory is gone while its branch is still in root, its repository."""
+    return bool(brief["branch"]) and not os.path.lexists(brief["worktree"]) and of_repository(root, brief) \
         and resolves(root, f"refs/heads/{brief['branch']}")
 
 
