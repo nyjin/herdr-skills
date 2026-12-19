@@ -39,10 +39,10 @@ class Stores:
         return self.write_jsonl(f".claude/projects/{folder}/{sid}.jsonl", lines or [{"type": "user"}], mtime)
 
     def codex_rollout(self, sid, cwd, mtime, lines=()):
-        """A codex rollout, sessions/2026/12/01/rollout-<sid>.jsonl, whose session_meta names id sid and directory
-        cwd."""
+        """A codex rollout whose session_meta names id sid and directory cwd."""
         meta = {"type": "session_meta", "payload": {"id": sid, "cwd": cwd}}
-        return self.write_jsonl(f".codex/sessions/2026/12/01/rollout-{sid}.jsonl", [meta, *lines], mtime)
+        return self.write_jsonl(f".codex/sessions/2026/12/01/rollout-2026-12-01T00-00-00-{sid}.jsonl",
+                                [meta, *lines], mtime)
 
     def agy_conversation(self, cid, workspace, mtime, inputs=()):
         """An agy conversation database whose trajectory metadata holds `workspace`, with `inputs` as its user input

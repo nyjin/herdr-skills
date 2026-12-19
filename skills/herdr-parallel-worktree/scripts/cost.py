@@ -6,23 +6,24 @@ Usage:
   cost.py --dir PATH    the directory PATH
 Every worker of the directory counts (tabs beside it share it): add up the sessions by name for one of them.
 Sessions are every one sessions.py's store rules find there while the stores keep them (claude prunes logs after 30
-days by default; compressed codex rollouts, .jsonl.zst, are not read). `npx -y ccusage@20.1.3 session --json
---offline` prices them from the pinned version's built-in table (Node, npx on PATH, is the only prerequisite; the
-first run downloads ccusage). Only a model that table lacks is priced online, by one more call without --offline.
+days by default; compressed codex rollouts, .jsonl.zst, are not read). Each run uses `npx --before` to resolve the
+newest ccusage published at least 7 days before the run (Node, npx on PATH, downloads ccusage as needed). That
+version's built-in table prices sessions with --offline; only missing model prices are taken without --offline.
 
 Prints JSON {ccusage (version), pricing, dir, sessions, models, usd, unpriced}:
-  pricing   {table: "ccusage <version> built-in", online: [models priced online], online_at: its time or null}
+  pricing   {table: "ccusage <version> built-in", online: [models with prices taken online], online_at: time or null}
   sessions  [{name, agent, session, models, usd}], oldest first. name: the worker the session's first user line
             that names a brief points to (that brief's `- Worker:` line or `# [<name>]` title, else the line's
             `[<name>]`), or null; several sessions may share it (--replace, reopen)
   models    [{model, input, cache_creation, cache_read, output, usd}], per session and as totals per model
-  usd       the total; unpriced: the models neither table prices (counted as 0)
+  usd       the total; unpriced: models with missing prices (their breakdowns use ccusage's cost, usually 0)
 Tokens (input, cache_creation, cache_read, output) are ccusage's inputTokens, cacheCreationTokens, cacheReadTokens,
-outputTokens; usd its cost. Claude's cache_creation holds the 1-hour cache tokens; codex's input is the uncached part,
-cache_read the cached input, and output holds the reasoning tokens. A session ccusage does not list costs 0.
+outputTokens; usd its cost. Claude's cache_creation holds 1-hour tokens; codex input is uncached, cache_read cached,
+output holds reasoning tokens. An unlisted session costs 0 only when its agent has a row of the expected period form.
 
-Exits 0 when it counted (no sessions: an empty list; a failed online call: a warning and the built-in prices); 1
-when npx is missing, ccusage fails (its stderr follows), nothing names the worker, or on bad arguments. Stores nothing.
+Exits 0 on a report (no sessions: empty list; failed online call: warning and built-in prices); 1 for missing npx,
+failed version resolution or ccusage (its stderr follows), a changed listing shape, a found agent with no row of the
+expected period form, an ambiguous session key or Claude filename, an unknown worker or bad arguments. Stores nothing.
 """
 import argparse
 import datetime
@@ -40,10 +41,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import owners  # noqa: E402
 import sessions  # noqa: E402
 
-CCUSAGE = "20.1.3"
+MIN_AGE_DAYS = 7
+VERSION_LINE = re.compile(r"^ccusage ([0-9]+\.[0-9]+\.[0-9]+)$", re.MULTILINE)
 AGENTS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}   # ccusage's agent label: ours
 TOKENS = ("input", "cache_creation", "cache_read", "output")
 FIELDS = dict(zip(TOKENS, ("inputTokens", "cacheCreationTokens", "cacheReadTokens", "outputTokens")))
+UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+STORE_KEYS = {"claude": UUID, "antigravity": UUID, "codex": rf"rollout-\d{{4}}-\d\d-\d\dT\d\d-\d\d-\d\d-{UUID}"}
+BREAKDOWN_TYPES = {"modelName": (str,), **dict.fromkeys(FIELDS.values(), (int,)), "cost": (int, float)}
 WORKDIR_LINE = re.compile(r"^- Working directory: `(.+?)`")
 TASK_NAME = re.compile(r"^\[([^\]\s]+)\] ")
 BRIEF_PATH = re.compile(r"\b[Rr]ead (?:the brief at )?(/\S+?\.md)\b")
@@ -200,33 +205,42 @@ def found_sessions(d):
     return sorted(out, key=lambda x: (os.path.getmtime(x[1]["path"]), x[1]["path"]))
 
 
-def run_json(cmd):
-    """The JSON object cmd prints; Failed when it cannot run, exits non-zero (its stderr) or prints no JSON."""
+def run_text(cmd):
+    """The command's stdout; Failed if it cannot run or exits non-zero (its stderr)."""
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Failed(f"{' '.join(cmd)} failed: {e}") from e
     if p.returncode != 0:
         raise Failed(f"{' '.join(cmd)} exited {p.returncode}:\n{p.stderr.strip()}")
-    return json_object(" ".join(cmd), p.stdout)
+    return p.stdout
 
 
-def json_object(what, text):
-    try:
-        data = json.loads(text)
-    except ValueError as e:
-        raise Failed(f"{what} printed no JSON: {e}") from e
-    if not isinstance(data, dict):
-        raise Failed(f"{what} printed {type(data).__name__}, not a JSON object")
-    return data
+def cutoff(now):
+    return (now.astimezone(datetime.timezone.utc) - datetime.timedelta(days=MIN_AGE_DAYS)).isoformat(
+        timespec="seconds").replace("+00:00", "Z")
 
 
-def ccusage(offline=True):
-    """ccusage's JSON listing of every session it can price, from its built-in table or (offline=False) online."""
+def resolve_version(now):
     if not shutil.which("npx"):
         raise Failed("npx not found: cost.py runs ccusage through npx, so it needs Node on PATH (nothing else to "
                      "install)")
-    return run_json(["npx", "-y", f"ccusage@{CCUSAGE}", "session", "--json", *(["--offline"] if offline else [])])
+    cmd = ["npx", "-y", f"--before={cutoff(now)}", "ccusage@latest", "--version"]
+    out = run_text(cmd)
+    match = VERSION_LINE.search(out.strip())
+    if not match:
+        raise Failed(f"{' '.join(cmd)} printed no ccusage version: {out.strip()!r}")
+    return match.group(1)
+
+
+def ccusage(version, offline=True):
+    """ccusage's JSON listing of every session it can price, from its built-in table or (offline=False) online."""
+    cmd = ["npx", "-y", f"ccusage@{version}", "session", "--json", *(["--offline"] if offline else [])]
+    out = run_text(cmd)
+    try:
+        return json.loads(out)
+    except ValueError as e:
+        raise Failed(f"{' '.join(cmd)} printed no JSON: {e}") from e
 
 
 def store_key(agent, found):
@@ -234,21 +248,96 @@ def store_key(agent, found):
     return os.path.basename(found["path"])[:-len(".jsonl")] if agent == "codex" else found["id"]
 
 
-def priced(data):
-    """{(agent, key): ccusage's row} for the agents cost.py reads; Failed when the listing has another shape."""
+def validate_missing_pricing(missing, where):
+    if not isinstance(missing, bool):
+        raise Failed(f"{where}.missingPricing must be bool")
+
+
+def validate_breakdown(model, where):
+    if not isinstance(model, dict):
+        raise Failed(f"{where} must be an object")
+    for field, types in BREAKDOWN_TYPES.items():
+        if type(model.get(field)) not in types:
+            expected = " or ".join(t.__name__ for t in types)
+            raise Failed(f"{where}.{field} must be {expected}")
+    validate_missing_pricing(model.get("missingPricing", False), where)
+
+
+def row_key(row, version):
+    agent, period = row["agent"], row.get("period")
+    where = f"ccusage@{version} {agent} row period {period!r}"
+    if not isinstance(period, str):
+        raise Failed(f"{where}: period must be a string")
+    models = row.get("modelBreakdowns")
+    if not isinstance(models, list):
+        raise Failed(f"{where}: modelBreakdowns must be a list")
+    for i, model in enumerate(models):
+        validate_breakdown(model, f"{where}: modelBreakdowns[{i}]")
+    return AGENTS[agent], period.rsplit("/", 1)[-1]
+
+
+def labeled_rows(data, version):
+    """The listing's rows with string agent labels; Failed when the listing has another shape."""
+    if not isinstance(data, dict):
+        raise Failed(f"ccusage@{version} printed {type(data).__name__}, not a JSON object")
     if not isinstance(data.get("session"), list):
-        raise Failed(f"ccusage@{CCUSAGE} printed no `session` list: keys {sorted(data)}")
-    rows = [r for r in data["session"] if isinstance(r, dict) and r.get("agent") in AGENTS]
-    return {(AGENTS[r["agent"]], str(r.get("period")).rsplit("/", 1)[-1]): r for r in rows}
+        raise Failed(f"ccusage@{version} printed no `session` list: keys {sorted(data)}")
+    return (row for row in data["session"] if isinstance(row, dict) and isinstance(row.get("agent"), str))
+
+
+def priced(data, version, agents):
+    """{(agent, key): list of ccusage rows} for the agents cost.py reads; Failed on a changed listing shape."""
+    labels, valid_labels, table = set(), set(), {}
+    for row in labeled_rows(data, version):
+        label = row["agent"]
+        labels.add(label)
+        if label in AGENTS:
+            key = row_key(row, version)
+            table.setdefault(key, []).append(row)
+            if re.fullmatch(STORE_KEYS[label], key[1], re.ASCII):
+                valid_labels.add(label)
+    missing = {label for label, agent in AGENTS.items() if agent in agents} - valid_labels
+    if missing:
+        raise Failed(f"ccusage@{version} has no rows for {', '.join(sorted(missing))} with the expected period form; "
+                     f"agent labels: {sorted(labels)}")
+    return table
+
+
+def has_claude_session(folder, filename):
+    # A case-insensitive file lookup can match a different ccusage period.
+    return os.path.isfile(os.path.join(folder, filename)) and filename in os.listdir(folder)
+
+
+def check_claude_key(path, key):
+    projects = os.path.dirname(os.path.dirname(path))
+    filename = f"{key}.jsonl"
+    try:
+        with os.scandir(projects) as entries:
+            folders = sorted(e.path for e in entries if has_claude_session(e.path, filename))
+    except OSError as e:
+        raise Failed(f"cannot check Claude session key {key!r} in {projects}: {e}") from e
+    if len(folders) > 1:
+        raise Failed(f"ambiguous Claude session key {key!r}: found in project folders {folders}")
+
+
+def listed_row(table, found, version):
+    key = store_key(found[0], found[1])
+    if found[0] == "claude":
+        check_claude_key(found[1]["path"], key)
+    rows = table.get((found[0], key), [])
+    if len(rows) > 1:
+        row = rows[1]
+        raise Failed(f"ccusage@{version} {row['agent']} row period {row['period']!r}: duplicate store key {key!r}")
+    return rows[0] if rows else {}
 
 
 def breakdowns(row):
-    return [m for m in row.get("modelBreakdowns") or [] if isinstance(m, dict)]
+    return row.get("modelBreakdowns", [])
 
 
 def model_entry(m):
-    tokens = {k: int(m.get(f) or 0) for k, f in FIELDS.items()}
-    return {"model": m.get("modelName"), **tokens, "usd": money(m.get("cost"))}
+    tokens = {k: m[f] for k, f in FIELDS.items()}
+    return {"model": m["modelName"], **tokens, "usd": money(m["cost"])}
 
 
 def money(x):
@@ -265,53 +354,71 @@ def model_totals(rows):
 
 
 def unpriced_in(sessions_rows):
-    return {m.get("modelName") for _, rows in sessions_rows for m in rows if m.get("missingPricing")}
+    return {m["modelName"] for _, rows in sessions_rows for m in rows if m.get("missingPricing")}
 
 
-def priced_rows(found, table):
+def priced_rows(found, table, version):
     """[(found session, its modelBreakdowns rows)] from a priced listing."""
-    return [(f, breakdowns(table.get((f[0], store_key(f[0], f[1])), {}))) for f in found]
+    return [(f, breakdowns(listed_row(table, f, version))) for f in found]
 
 
-def reprice(sessions_rows, online, models):
-    """The rows with each model of `models` taken from the online listing where it prices it."""
-    out = []
+def reprice_models(rows, online):
+    """(breakdowns, model names newly priced online) for one session."""
+    out, models = [], set()
+    for model in rows:
+        if model.get("missingPricing"):
+            model = online.get(model["modelName"], model)
+            if not model.get("missingPricing"):
+                models.add(model["modelName"])
+        out.append(model)
+    return out, models
+
+
+def reprice(sessions_rows, online, version):
+    """(sessions with missing breakdowns repriced, models newly priced online)."""
+    out, models = [], set()
     for f, rows in sessions_rows:
-        there = {m.get("modelName"): m for m in breakdowns(online.get((f[0], store_key(f[0], f[1])), {}))}
-        out.append((f, [there.get(m.get("modelName"), m) if m.get("modelName") in models else m for m in rows]))
-    return out
+        there = {m["modelName"]: m for m in breakdowns(listed_row(online, f, version))}
+        entries, newly_priced = reprice_models(rows, there)
+        out.append((f, entries))
+        models.update(newly_priced)
+    return out, sorted(models)
 
 
-def online_prices(sessions_rows):
-    """(rows, models priced online, the online call's time) for the models the built-in table lacks; the rows stay
-    when no online call is needed or it fails (a warning on stderr)."""
+def online_prices(sessions_rows, version, agents):
+    """(rows, pricing object), repricing models the built-in table lacks when the online command returns JSON.
+    Keeps the built-in rows and warns on stderr if the online command fails."""
+    pricing = {"table": f"ccusage {version} built-in", "online": [], "online_at": None}
     missing = unpriced_in(sessions_rows)
     if not missing:
-        return sessions_rows, [], None
+        return sessions_rows, pricing
     at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     try:
-        rows = reprice(sessions_rows, priced(ccusage(offline=False)), missing)
+        data = ccusage(version, offline=False)
     except Failed as e:
-        print(f"warning: no online prices for {', '.join(sorted(missing))}, kept at 0: {e}", file=sys.stderr)
-        return sessions_rows, [], None
-    return rows, sorted(missing - unpriced_in(rows)), at
+        print(f"warning: no online prices for {', '.join(sorted(missing))}, kept offline costs: {e}", file=sys.stderr)
+        return sessions_rows, pricing
+    rows, models = reprice(sessions_rows, priced(data, version, agents), version)
+    pricing.update(online=models, online_at=at)
+    return rows, pricing
 
 
-def report(d, sessions_rows, online, online_at):
+def report(d, version, sessions_rows, pricing):
     out = []
     for (agent, s, name), rows in sessions_rows:
         out.append({"name": name, "agent": agent, "session": s["id"], "models": [model_entry(m) for m in rows],
-                    "usd": money(sum(m.get("cost") or 0 for m in rows))})
-    return {"ccusage": CCUSAGE, "pricing": {"table": f"ccusage {CCUSAGE} built-in", "online": online,
-                                            "online_at": online_at},
+                    "usd": money(sum(m["cost"] for m in rows))})
+    return {"ccusage": version, "pricing": pricing,
             "dir": d, "sessions": out, "models": model_totals([m for s in out for m in s["models"]]),
             "usd": money(sum(s["usd"] for s in out)), "unpriced": sorted(unpriced_in(sessions_rows))}
 
 
 def count(d):
+    version = resolve_version(datetime.datetime.now(datetime.timezone.utc))
     found = found_sessions(d)
-    sessions_rows = priced_rows(found, priced(ccusage()) if found else {})
-    return report(d, *online_prices(sessions_rows))
+    agents = {f[0] for f in found}
+    table = priced(ccusage(version), version, agents) if found else {}
+    return report(d, version, *online_prices(priced_rows(found, table, version), version, agents))
 
 
 def main():
