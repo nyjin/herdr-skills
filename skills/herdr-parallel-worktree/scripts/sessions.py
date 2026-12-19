@@ -70,13 +70,26 @@ def record(name):
     return tab.get("home") or brief.get("worktree"), tab.get("agent")
 
 
+def newest_first(paths):
+    return sorted(paths, key=lambda p: (os.path.getmtime(p), p), reverse=True)
+
+
+def claude_cwd(path):
+    """The first cwd a claude session log records, or None."""
+    return next((rec["cwd"] for rec in records(path) if isinstance(rec.get("cwd"), str)), None)
+
+
 def claude_sessions(d):
-    """Every claude session of directory d, newest first: {id, updated_at, path}."""
+    """Every claude session of directory d, newest first: {id, updated_at, path}. The project folder name maps
+    several directories to one (w-1, w_1, w.1), so a log whose cwd names another is left out."""
     base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     folders = {re.sub(r"[^A-Za-z0-9]", "-", p) for p in (d, real(d))}
     paths = {f for x in folders for f in glob.glob(os.path.join(base, "projects", x, "*.jsonl")) if os.path.isfile(f)}
-    for path in sorted(paths, key=os.path.getmtime, reverse=True):
-        yield {"id": os.path.basename(path)[:-len(".jsonl")], "updated_at": iso(os.path.getmtime(path)), "path": path}
+    for path in newest_first(paths):
+        cwd = claude_cwd(path)
+        if cwd is None or same(cwd, d):
+            yield {"id": os.path.basename(path)[:-len(".jsonl")], "updated_at": iso(os.path.getmtime(path)),
+                   "path": path}
 
 
 def codex_home():
@@ -86,7 +99,7 @@ def codex_home():
 def codex_sessions(d):
     """Every codex session whose session_meta cwd is directory d, newest first: {id, updated_at, path}."""
     files = glob.glob(os.path.join(codex_home(), "sessions", "**", "rollout-*.jsonl"), recursive=True)
-    for path in sorted(files, key=os.path.getmtime, reverse=True):
+    for path in newest_first(files):
         try:
             with open(path, encoding="utf-8") as f:
                 meta = json.loads(f.readline())
@@ -106,7 +119,7 @@ def agy_sessions(d):
     (history.jsonl misses the -i instruction)."""
     wants = [re.compile(re.escape(x.encode()) + rb"(?![A-Za-z0-9._~/-])") for x in {d, real(d)}]
     paths = glob.glob(os.path.join(agy_home(), "conversations", "*.db"))
-    for path in sorted(paths, key=os.path.getmtime, reverse=True):
+    for path in newest_first(paths):
         try:
             db = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True)
             try:
@@ -131,7 +144,7 @@ STORES = {kind: newest(kind) for kind in SESSIONS}
 
 def records(path):
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:   # a log being written may end mid-character
             for line in f:
                 try:
                     rec = json.loads(line)
