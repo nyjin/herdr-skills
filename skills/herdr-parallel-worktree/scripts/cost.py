@@ -254,11 +254,12 @@ def store_key(agent, found):
     return os.path.basename(found["path"])[:-len(".jsonl")] if agent == "codex" else found["id"]
 
 
-def validate_price(model, where):
-    cost = model["cost"]
+def validate_finite_cost(cost, where):
     if isinstance(cost, float) and not math.isfinite(cost):
         raise Failed(f"{where}.cost must be finite")
-    missing = model.get("missingPricing", False)
+
+
+def validate_missing_pricing(missing, cost, where):
     if not isinstance(missing, bool):
         raise Failed(f"{where}.missingPricing must be bool")
     if missing and cost != 0:
@@ -272,7 +273,8 @@ def validate_breakdown(model, where):
         if type(model.get(field)) not in types:
             expected = " or ".join(t.__name__ for t in types)
             raise Failed(f"{where}.{field} must be {expected}")
-    validate_price(model, where)
+    validate_finite_cost(model["cost"], where)
+    validate_missing_pricing(model.get("missingPricing", False), model["cost"], where)
 
 
 def validate_breakdowns(models, where):
