@@ -18,12 +18,12 @@ Prints JSON {ccusage (version), pricing, dir, sessions, models, usd, unpriced}:
   models    [{model, input, cache_creation, cache_read, output, usd}], per session and as totals per model
   usd       the total; unpriced: models with missing prices (their breakdowns use ccusage's cost, usually 0)
 Tokens (input, cache_creation, cache_read, output) are ccusage's inputTokens, cacheCreationTokens, cacheReadTokens,
-outputTokens; usd its cost. Claude's cache_creation holds the 1-hour cache tokens; codex's input is the uncached part,
-cache_read the cached input, and output holds reasoning tokens. An unlisted session costs 0 if its agent has other rows.
+outputTokens; usd its cost. Claude's cache_creation holds 1-hour tokens; codex input is uncached, cache_read cached,
+output holds reasoning tokens. An unlisted session costs 0 only when its agent has a row of the expected period form.
 
-Exits 0 when it counted (no sessions: an empty list; a failed online call: a warning and the built-in prices); 1
-when npx is missing, version resolution or ccusage fails (its stderr follows), the listing shape changes, a found
-agent has no rows with the expected period form, nothing names the worker, or on bad arguments. Stores nothing.
+Exits 0 on a report (no sessions: empty list; failed online call: warning and built-in prices); 1 for missing npx,
+failed version resolution or ccusage (its stderr follows), a changed listing shape, a found agent with no row of the
+expected period form, an ambiguous session key or Claude filename, an unknown worker or bad arguments. Stores nothing.
 """
 import argparse
 import datetime
@@ -303,8 +303,27 @@ def priced(data, version, agents):
     return table
 
 
+def has_claude_session(folder, filename):
+    # A case-insensitive file lookup can match a different ccusage period.
+    return os.path.isfile(os.path.join(folder, filename)) and filename in os.listdir(folder)
+
+
+def check_claude_key(path, key):
+    projects = os.path.dirname(os.path.dirname(path))
+    filename = f"{key}.jsonl"
+    try:
+        with os.scandir(projects) as entries:
+            folders = sorted(e.path for e in entries if has_claude_session(e.path, filename))
+    except OSError as e:
+        raise Failed(f"cannot check Claude session key {key!r} in {projects}: {e}") from e
+    if len(folders) > 1:
+        raise Failed(f"ambiguous Claude session key {key!r}: found in project folders {folders}")
+
+
 def listed_row(table, found, version):
     key = store_key(found[0], found[1])
+    if found[0] == "claude":
+        check_claude_key(found[1]["path"], key)
     rows = table.get((found[0], key), [])
     if len(rows) > 1:
         row = rows[1]

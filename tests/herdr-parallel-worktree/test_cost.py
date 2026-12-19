@@ -368,6 +368,29 @@ class CostTest(unittest.TestCase):
         self.assert_calls(CALL, CALL[:-1])
         self.assertEqual((out["usd"], out["pricing"]["online"]), (0.5, ["new-model"]))
 
+    def test_ambiguous_claude_filename_fails_only_when_looked_up(self):
+        a, b, c = (os.path.join(self.tmp, f"proj{p}") for p in ("A", "B", "C"))
+        model = breakdown("claude-fable-5-2", (10, 20, 30, 40), 0.001886)
+        assistant = {"type": "assistant", "message": {"model": "claude-fable-5-2", "usage": {
+            "input_tokens": 10, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 30,
+            "output_tokens": 40}}}
+        key = "agent-abc123"
+        self.stores.claude_session(a, S1, 1000, [dict(assistant, cwd=a)])
+        b_path = self.stores.claude_session(b, key, 2000, [dict(user("Start"), cwd=b)])
+        c_path = self.stores.claude_session(c, key, 3000, [dict(assistant, cwd=c)])
+        self.listing(row("claude", S1, model), row("claude", key, model))
+        err = self.run_cost("--dir", b, rc=1, stderr=f"ambiguous Claude session key {key!r}")
+        self.assertIn(os.path.dirname(b_path), err)
+        self.assertIn(os.path.dirname(c_path), err)
+        self.assertEqual(self.run_cost("--dir", a)["usd"], 0.001886)
+        renamed = os.path.join(os.path.dirname(b_path), "agent-other.jsonl")
+        os.rename(b_path, renamed)
+        out = self.run_cost("--dir", b)
+        self.assertEqual((out["usd"], [(s["session"], s["usd"]) for s in out["sessions"]]), (0, [("agent-other", 0)]))
+        os.rename(renamed, os.path.join(os.path.dirname(b_path), f"{key.upper()}.jsonl"))
+        out = self.run_cost("--dir", b)
+        self.assertEqual((out["usd"], [s["session"] for s in out["sessions"]]), (0, [key.upper()]))
+
     def test_extra_keys_and_unpriced_model_are_accepted(self):
         self.stores.claude_session(self.dir, S1, 1000)
         model = breakdown("new-model", (1, 2, 3, 4), 0.0, cacheCreation1hTokens=2, tierBreakdowns=[],
@@ -466,9 +489,11 @@ class CostTest(unittest.TestCase):
                 self.assertRegex(cost.__doc__, rf"\b{key}\b")
         self.assertIn("npx --before", cost.__doc__)
         self.assertIn("published at least 7 days before the run", cost.__doc__)
-        self.assertIn("listing shape changes", cost.__doc__)
-        self.assertIn("An unlisted session costs 0 if its agent has other rows", cost.__doc__)
-        self.assertIn("a found\nagent has no rows", cost.__doc__)
+        self.assertIn("changed listing shape", cost.__doc__)
+        help_text = " ".join(cost.__doc__.split())
+        self.assertIn("An unlisted session costs 0 only when its agent has a row of the expected period form", help_text)
+        self.assertIn("a found agent with no row of the expected period form", help_text)
+        self.assertIn("an ambiguous session key or Claude filename", help_text)
 
 
 if __name__ == "__main__":
