@@ -45,6 +45,8 @@ BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-paralle
 python3 "<skill directory>/scripts/start.py" --replace --name <plan>-impl --summary '<description of the dispatch>' --brief "<brief>" --role "implementer of plan <plan>" --outside "$BRIEFS/<plan>" "shared review folder" --agent claude --model <model>
 ```
 
+Check `<plan>-impl` first as `deliver.md` does before a replace (its section "Same session or a fresh one"): never while it is `working` or `blocked` or its own background task runs (wait for its report), and ask the user while they look at its tab. `start.py --replace` refuses those cases itself (exit 1, the old tab left open); add `--force-replace` only once the user agreed. Its exit 1 says whether the old tab was already closed: tell the user which.
+
 It opens the new tab in the same workspace and worktree first, then closes the old one, so the workspace never loses its last tab (the old tab may be the workspace's first, and before the first review it is the only one), then starts the agent there. Nothing else moves: the worktree's briefs and herdr's tab are the worker. The old conversation is no longer on screen, but its report stays in `$BRIEFS/<plan>/` (and its transcript on disk).
 
 ## 3. Files

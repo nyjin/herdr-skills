@@ -75,6 +75,37 @@ def section(text, heading):
     return m.group(1) if m else ""
 
 
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})(\S*)")   # indented too: a block inside a list item
+ASSIGNED = re.compile(r"^\s*([A-Za-z_]\w*)=")
+READ = re.compile(r"\$\{?([A-Za-z_]\w*)")
+
+
+def shell_blocks(text):
+    """The text of each bash block of a Markdown text, in order."""
+    blocks, lines, mark = [], None, None
+    for line in text.splitlines():
+        m = FENCE.match(line)
+        if lines is None:
+            if m:
+                lines, mark = ([] if m.group(2) == "bash" else False), m.group(1)
+        elif m and m.group(1)[0] == mark[0] and len(m.group(1)) >= len(mark) and not m.group(2):
+            if lines is not False:
+                blocks.append("\n".join(lines))
+            lines = None
+        elif lines is not False:
+            lines.append(line)
+    return blocks
+
+
+def carried_variables(blocks):
+    """(variable, where) for each shell variable a block, given as (where, text), reads that another block assigns
+    and it does not: a variable does not survive between Bash calls, and each block is a call of its own."""
+    assigns = [{m.group(1) for m in map(ASSIGNED.match, text.splitlines()) if m} for _, text in blocks]
+    elsewhere = set().union(*assigns) if assigns else set()
+    return [(v, where) for (where, text), own in zip(blocks, assigns) for v in dict.fromkeys(READ.findall(text))
+            if v in elsewhere and v not in own]
+
+
 def schema_keys():
     return set(json.loads(read(SCHEMA))["properties"])
 
@@ -356,6 +387,25 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("Replace it only when the entry is `state: open` with `pane` set", choice)
         self.assertLess(read(DELIVER).index("## Same session or a fresh one"), read(DELIVER).index("## 1. "))
         self.assertIn("a separate task into a fresh one (`start.py --replace`)", read(SKILL_MD))
+
+    def test_carried_variables_boundaries(self):
+        def blocks(*bodies, fence="```bash", indent=""):
+            text = "".join(f"{indent}{fence}\n{indent}{b}\n{indent}```\n\ntext\n\n" for b in bodies)
+            return list(enumerate(shell_blocks(text)))
+        self.assertEqual(carried_variables(blocks('X="$(a)"\necho "$X"')), [])               # one block: allowed
+        self.assertEqual(carried_variables(blocks('X="$(a)"', 'b --x "$X"')), [("X", 1)])
+        self.assertEqual(carried_variables(blocks('X="$(a)"', 'b --x "${X}"')), [("X", 1)])
+        self.assertEqual(carried_variables(blocks('X=1', 'X=2\nb "$X"')), [])                  # set again: allowed
+        self.assertEqual(carried_variables(blocks('X=1', 'b "$X"', indent="  ")), [("X", 1)])  # in a list item
+        self.assertEqual(carried_variables(blocks('X=1', 'b "$X"', fence="```text")), [])     # not shell
+        self.assertEqual(carried_variables(blocks('b "$ROOT"')), [])                           # set by no block
+
+    def test_no_doc_block_reads_a_variable_another_block_set(self):
+        # SKILL.md: shell variables do not survive between Bash calls; a block prints what a later one needs
+        blocks = [(f"{os.path.basename(path)} block {i + 1}", text) for path in doc_paths()
+                  for i, text in enumerate(shell_blocks(read(path)))]
+        self.assertGreater(len(blocks), 20)
+        self.assertEqual(carried_variables(blocks), [])
 
     def test_finalize_options_documented(self):
         text = read(BRIEF_FILLING)

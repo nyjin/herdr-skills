@@ -3,6 +3,7 @@ import json
 import subprocess
 
 UNAVAILABLE = "herdr_unavailable"
+LIVE = ("working", "blocked")   # the agent_status of an agent whose turn runs, or waits on a dialog
 
 
 def reply(args, timeout=60):

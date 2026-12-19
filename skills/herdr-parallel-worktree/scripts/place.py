@@ -29,6 +29,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import herdr_cli  # noqa: E402
+import owners  # noqa: E402
 import spaces  # noqa: E402
 
 
@@ -90,7 +91,7 @@ def repo_name(root):
 
 def default_path(root, branch):
     """herdr's default worktree path: ~/.herdr/worktrees/<repo>/<branch, "/" as "-">."""
-    return os.path.join(os.path.expanduser("~"), ".herdr", "worktrees", repo_name(root), branch.replace("/", "-"))
+    return os.path.join(owners.herdr_worktrees(repo_name(root)), branch.replace("/", "-"))
 
 
 def prune_if_stale(root, path):

@@ -17,6 +17,8 @@ For a separate task, find the worker with step 1. Replace it only when the entry
 - `herdr pane get <pane>` shows `focused: true`: the user is looking at its tab, and the replace closes it. Ask the user first.
 - `git -C <worktree> status --porcelain` lists changes: the fresh session finds them without their story. Name them in the new brief, or ask the user whether they go first.
 
+`start.py --replace` checks the first two itself: while the agent is `working` or `blocked`, its entry has `background: true` or its tab is `focused`, it exits 1 and says why, with the old tab left open. Add `--force-replace` only once the user agreed to replace it anyway.
+
 Note the worktree's `HEAD` (`git -C <worktree> rev-parse HEAD`): `start.py --replace` prints `base: null`, and that commit is the new task's `<base>` in SKILL.md step 5. Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
 
 ```bash
@@ -36,7 +38,7 @@ Known limits:
 python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
 ```
 
-`ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`). Any checkout of it will do: `runs.py` names a repository by its main checkout and finds its workers from a linked worktree too. It prints the workers a brief gives that name, open ones first, newest first; take the first. Exit 1 means herdr could not be asked where it is: report what stderr says and stop. `[]`: if `herdr agent get <name>` finds a worker without a worktree that this skill started (SKILL.md, "A worker without a worktree"), it has none by design: skip step 3, and finalize the follow-up with `--workdir` in step 2. Otherwise tell the user that `<name>` is not a worker this skill started, and handle the block as `owner: none` only if they agree.
+`ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`). Any checkout of it will do: `runs.py` names a repository by its main checkout and finds its workers from a linked worktree too. It prints the workers a brief gives that name, open ones first, newest first; take the first. If its `worktree` lies inside another repository (a checkout of a repository other than `ROOT`, or herdr's worktree folder for one), stop and ask the user. Exit 1 means herdr could not be asked where it is: report what stderr says and stop. `[]`: if `herdr agent get <name>` finds a worker without a worktree that this skill started (SKILL.md, "A worker without a worktree"), it has none by design: skip step 3, and finalize the follow-up with `--workdir` in step 2. Otherwise tell the user that `<name>` is not a worker this skill started, and handle the block as `owner: none` only if they agree.
 
 ## 2. Write the follow-up
 
@@ -44,10 +46,10 @@ The follow-up holds the block's `goal`, its `steps`, and its `done:` (what was a
 
 ```bash
 BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-parallel-worktree/briefs"
-FOLLOWUP="$BRIEFS/<name>-followup-$(date +%Y%m%d-%H%M%S).md"
+echo "$BRIEFS/<name>-followup-$(date +%Y%m%d-%H%M%S).md"
 ```
 
-Write `$FOLLOWUP` with the Write tool, then finalize it like a brief: `python3 "<skill directory>/scripts/finalize-brief.py" "$FOLLOWUP"`, adding `--workdir "<its directory>"` for a worker without a worktree. Workers started by this skill can read `BRIEFS` without asking (claude in auto mode or bypassing, codex and agy as they are). Unless its reports are known to be live (`hooks_live: true` in its `DATA_DIR/agents.json` entry; a reopen leaves it `null` until its hooks report, and a dialog-held start too), add `--result-path "<its result_path>"`, so this turn's `## Result` or `## Question` also reaches the file `wait.py` watches.
+It prints the follow-up's path, `<follow-up>` below. Shell variables do not survive between Bash calls, so remember the path and put it directly into later commands. Write `<follow-up>` with the Write tool, then finalize it like a brief: `python3 "<skill directory>/scripts/finalize-brief.py" "<follow-up>"`, adding `--workdir "<its directory>"` for a worker without a worktree. Workers started by this skill can read `BRIEFS` without asking (claude in auto mode or bypassing, codex and agy as they are). Unless its reports are known to be live (`hooks_live: true` in its `DATA_DIR/agents.json` entry; a reopen leaves it `null` until its hooks report, and a dialog-held start too), add `--result-path "<its result_path>"`, so this turn's `## Result` or `## Question` also reaches the file `wait.py` watches.
 
 ## 3. Make sure its agent is running there
 
@@ -63,22 +65,17 @@ Check the entry against herdr, in this order:
 Giving a closed worker whose worktree is still there its place again, by SKILL.md step 1's rule:
 
 ```bash
-OUT="$(python3 "<skill directory>/scripts/place.py" reopen --root "$ROOT" --name <name> --worktree <worktree>)"
-W="$(printf '%s' "$OUT" | jq -r .workspace)"
-PLACEMENT="$(printf '%s' "$OUT" | jq -r .placement)"
-SINCE="$(printf '%s' "$OUT" | jq -r .since)"
-ROOT_TAB="$(printf '%s' "$OUT" | jq -r '.root_tab // empty')"
-ROOT_PANE="$(printf '%s' "$OUT" | jq -r '.root_pane // empty')"
+python3 "<skill directory>/scripts/place.py" reopen --root "$ROOT" --name <name> --worktree <worktree>
 ```
 
-Then reopen it with `references/reopen.md` step 3, which gives the worker a tab of its own. Nothing is recorded: the next `show` finds it there.
+It prints JSON whose `workspace`, `since`, `root_tab` and `root_pane` `references/reopen.md` step 3 needs. Shell variables do not survive between Bash calls, so remember these values and put them directly into later commands. Then reopen it with `references/reopen.md` step 3, which gives the worker a tab of its own. Nothing is recorded: the next `show` finds it there.
 
 A reopened worker keeps its conversation: in testing it remembered what it had done before and followed the follow-up.
 
 ## 4. Send it
 
 ```bash
-python3 "<skill directory>/scripts/send.py" --name <name> --file "$FOLLOWUP"
+python3 "<skill directory>/scripts/send.py" --name <name> --file "<follow-up>"
 python3 "<skill directory>/scripts/send.py" --name <name> --text '<the follow-up>'
 ```
 
