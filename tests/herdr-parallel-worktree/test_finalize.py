@@ -115,6 +115,8 @@ class FinalizeTest(unittest.TestCase):
         self.assertLess(env, role)
         self.assertLess(role, text.index("## Goal"))
         self.assertIn(route.role_worker("g-1"), text)
+        # agy's brief carries the shared worker role.
+        self.assertNotIn("require_escalated", text)
         self.assertIn(route.handoff(None), text)
         # a claude or codex worker gets its role from its SessionStart hook: no section
         r = self.run_script("--worktree", "/w/a", "--agent", "codex")
