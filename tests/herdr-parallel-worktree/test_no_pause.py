@@ -1,5 +1,5 @@
-"""Once this skill is in use, workers start without a question; what the user should know comes in the report after
-they start (the user's decision). Wording that asks for confirmation ("get the user's confirmation once", a step-0
+"""Workers start without a question by default; assumptions go in the brief and the report after they start.
+The explicit exceptions live in Deciding and stopping. Wording that asks for confirmation ("get the user's confirmation once", a step-0
 confirmation question) makes the main session stop with "shall I start the workers?". These checks pin the skill
 text so the pause does not creep back in.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
@@ -42,9 +42,14 @@ class NoPauseTest(unittest.TestCase):
     def test_the_rule_and_its_report_are_stated(self):
         with open(os.path.join(SKILL_DIR, "SKILL.md"), encoding="utf-8") as f:
             text = f.read()
-        self.assertIn("**Do not ask before starting.**", text)
-        self.assertIn("- Ask the user anything before the workers start", text)
+        self.assertIn("**Do not ask before starting**, except as Deciding and stopping says", text)
+        self.assertIn("- Ask the user anything before work starts but what Deciding and stopping sends to them", text)
         self.assertIn("report in one message", text)
+        deciding = section(text, "Deciding and stopping")
+        self.assertIn("write each into the brief as an assumption, and report it after the start", deciding)
+        self.assertIn("Only when the user's request or standing instructions say to ask open questions first", deciding)
+        self.assertIn("before starting the work it affects, and start the other work without waiting", deciding)
+        self.assertIn("**Always stop and ask first**", deciding)
 
     def test_step_5_routes_handoffs_without_asking(self):
         step5 = section(read(SKILL_MD), "5. Collect results")

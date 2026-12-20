@@ -1,9 +1,11 @@
 """Who owns a path, for herdr-parallel-worktree's hooks, and which worktrees the skill's briefs name:
   ("main-checkout", None, top)  the main checkout of the writer's own repository
-  ("none", None, worktree)      a linked worktree of the writer's repository (its worker: owner_name)
+  ("none", None, worktree)      a linked worktree of the writer's repository (its worker: owner_name; the main
+                                session's when no brief names it at all: named)
   None                          anything else (outside git, other repositories): out of scope
-A brief names a worktree by its `- Worktree:` line in `## Environment`, and counts while the branch on that line is
-the one checked out there; its `- Repository:` line names the main checkout the worktree belongs to (a brief written
+A brief names a worktree by its `- Worktree:` line in `## Environment`, and gives it its worker while the branch on
+that line is the one checked out there (when those give no name, owner_name falls back to every brief naming it);
+its `- Repository:` line names the main checkout the worktree belongs to (a brief written
 before that line has none). Nothing here raises: an unreadable brief is skipped, a failed git call is unknown, and the
 hooks fail open on it.
 """
@@ -229,8 +231,17 @@ def current_branch(top, git=git):
     return (out or "").strip() or None
 
 
+def named(top, env=None, realpath=os.path.realpath):
+    """Whether any brief's worktree line names the linked worktree `top`, whatever its branch or worker line."""
+    top = realpath(top)
+    return any(realpath(b["worktree"]) == top for b in worktree_briefs(env, os.path.basename(top)))
+
+
 def owner_name(top, env=None, git=git, realpath=os.path.realpath):
-    """The worker a linked worktree belongs to (main_name of its counted briefs), or None."""
+    """The worker a linked worktree belongs to: main_name of its counted briefs, else (they give no name: another
+    branch or a detached HEAD checked out) of every brief naming it; None when none of them gives a name."""
     top = realpath(top)
     briefs = [b for b in worktree_briefs(env, os.path.basename(top)) if realpath(b["worktree"]) == top]
-    return main_name(naming(briefs, top, current_branch(top, git), realpath), env) if briefs else None
+    if not briefs:
+        return None
+    return main_name(naming(briefs, top, current_branch(top, git), realpath), env) or main_name(briefs, env)

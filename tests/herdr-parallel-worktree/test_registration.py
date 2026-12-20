@@ -26,7 +26,6 @@ class RegistrationTest(unittest.TestCase):
         ("PreToolUse", "Bash"): "pre-tool-use",
         ("PreToolUse", "EnterWorktree|Agent|Task"): "pre-tool-use",
         ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit"): "pre-tool-use-write",
-        ("PostToolUse", "Skill"): "post-tool-use",
         ("SessionStart", None): "session-start",
     }
 
@@ -45,8 +44,7 @@ class RegistrationTest(unittest.TestCase):
             ("EnterWorktree|Agent|Task", None),
             ("Write|Edit|MultiEdit|NotebookEdit", None),
         ])
-        self.assertEqual([g["matcher"] for g in self.hooks["PostToolUse"]],
-                         ["Skill"])
+        self.assertNotIn("PostToolUse", self.hooks)
         self.assertNotIn("PostToolUseFailure", self.hooks)
         self.assertNotIn("UserPromptSubmit", self.hooks)
         # no matcher: every start (startup, resume, clear, compact) restates the role
@@ -99,6 +97,22 @@ class AgentHooksTest(unittest.TestCase):
     def cmd(self, script, agent, arg):
         return (f'[ -n "$HERDR_PW_WORKER" ] || exit 0; python3 -S "{self.SKILL}/scripts/hooks/{script}" '
                 f"--agent {agent} {arg}")
+
+    def test_on_removes_stale_skill_hook_and_keeps_unrelated_hooks(self):
+        ours = {"matcher": "Skill", "hooks": [{"type": "command",
+                 "command": GUARD + f'python3 -S "{self.SKILL}/scripts/hooks/route.py" post-tool-use'}]}
+        other = {"matcher": "Skill", "hooks": [{"type": "command", "command": "other"}]}
+        for groups in ([ours], [ours, other]):
+            with self.subTest(groups=groups):
+                with open(self.claude, "w") as f:
+                    json.dump({"hooks": {"PostToolUse": groups}}, f)
+                self.manage("on")
+                expected = manage.hook_entries(self.SKILL)
+                if other in groups:
+                    expected["PostToolUse"] = [other]
+                self.assertEqual(self.load(self.claude), {"hooks": expected})
+                self.manage("on")
+                self.assertEqual(self.load(self.claude), {"hooks": expected})
 
     def test_codex_entries(self):
         os.makedirs(os.path.dirname(self.codex))

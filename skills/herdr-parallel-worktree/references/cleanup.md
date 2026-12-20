@@ -64,9 +64,9 @@ Where the work stands never blocks cleanup: the branch and its commits stay, and
 
 | Blocker | Why |
 |---|---|
-| `working`, `blocked`; `<plan>-rev is working` (a dispatch plan's reviewer tab beside a tab worker) | never cut off a worker mid-task or while it waits for the user |
+| `working`, `blocked`; `<name>-rev is working` (a read-only worker beside a tab worker) | never cut off a worker mid-task or while it waits for the user |
 | `<name> is working in its worktree` | an agent the worker's own checks do not judge (another session's worker, one started by hand) is working or blocked with its directory inside the worktree; removing it pulls that directory away. Found in herdr's agent list by `cwd`; agents the worker's own checks already judge (its workspace, or its tabs) are not counted again. Named by its agent name, else its tab's label, else its pane |
-| `user is viewing its workspace`, `its tab` or `<plan>-rev` | the screen they are reading should not vanish |
+| `user is viewing its workspace`, `its tab` or `<name>-rev` | the screen they are reading should not vanish |
 | `3 uncommitted changes` | removing the worktree would lose them; git and herdr refuse anyway |
 | `git status failed` | its changes cannot be checked |
 | `herdr could not be queried (<code>)` | its status is unknown; a failure is never read as "closed" |
@@ -95,8 +95,8 @@ Under the heading **Cleanable workers**, in the user's language like the rest of
 
 Under the table, only when there are any:
 
-- For each cleanable worker with ignored files, one line with its number, name and `ignored.text`: `Deleted with it: 2 proj-101: 3 ignored files (18.4 KB): .superpowers/, .env, notes.md`.
-- One line naming the workers left out (not `cleanable`), in the same order, each with its blockers: `Left out: cli-run-impl (working), proj-7 (3 uncommitted changes)`. They stay visible this way: a worker with uncommitted changes cannot be cleaned up until they are committed, and hiding it would let it pile up unnoticed again.
+- For each cleanable worker with ignored files, one line with its number, name and `ignored.text`: `Deleted with it: 2 proj-101: 3 ignored files (18.4 KB): .cache/, .env, notes.md`.
+- One line naming the workers left out (not `cleanable`), in the same order, each with its blockers: `Left out: cli-run (working), proj-7 (3 uncommitted changes)`. They stay visible this way: a worker with uncommitted changes cannot be cleaned up until they are committed, and hiding it would let it pile up unnoticed again.
 - With `--root`, one line with `open_elsewhere`: "N open workers in other repositories; ask to clean up all workers to see them."
 - The untracked worktrees, one line each, as not this skill's to remove.
 - When any listed worker has ignored files, a last line: those files are deleted with the worktree.
@@ -105,7 +105,7 @@ When nothing is cleanable, say so in one line instead of the table, add the line
 
 Then let the user pick:
 
-- **One to four cleanable workers**: one multiple-choice question that allows several answers, one option per worker, plus "None" while there is room. A worker's option description says what goes with it when it has ignored files ("3 ignored files (18.4 KB) are deleted with it: .superpowers/, .env, notes.md"). With four there is none, so the question says that answering "none" keeps them all.
+- **One to four cleanable workers**: one multiple-choice question that allows several answers, one option per worker, plus "None" while there is room. A worker's option description says what goes with it when it has ignored files ("3 ignored files (18.4 KB) are deleted with it: .cache/, .env, notes.md"). With four there is none, so the question says that answering "none" keeps them all.
 - **More than four**: ask for the numbers ("1 4 7", or "none").
 
 "None" is always a valid answer. A worker that is not in the table cannot be picked; if the user names one, say what blocks it.
@@ -114,7 +114,7 @@ Then let the user pick:
 
 Map the numbers or options to the entries of the table that was shown, by `root` and `worktree` (a name can be `null`, and `start.py` refuses only a name a running agent has, so an old worker's name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `worktree`); for one that no longer is, report its blockers and leave it.
 
-First find its session for the report (section 4), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a dispatch plan's `<plan>-rev` works in its `<plan>-impl`'s worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` instead. With several entries, take the one whose `agent` is the scan entry's `agent`; when the scan has none, list them with their `updated_at` in the report:
+First find its session for the report (section 4), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a read-only worker such as `<name>-rev` works in its owner's worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` instead. With several entries, take the one whose `agent` is the scan entry's `agent`; when the scan has none, list them with their `updated_at` in the report:
 
 ```bash
 python3 "<skill directory>/scripts/sessions.py" --name <name>
@@ -133,7 +133,7 @@ Its `run` steps run in the worktree; a `prompt` step goes to the worker only whi
 python3 "<skill directory>/scripts/agy_trust.py" remove "<worktree from scan>"
 ```
 
-`remove_command` is `herdr worktree remove --workspace <id>` while the workspace is open. If the user already closed the workspace, the worktree has no workspace to remove it with, so it is `git -C <root> worktree remove <path>`. For a tab worker (`placement: tab`) it is `git -C <root> worktree remove <path> && herdr tab close <tab>`: herdr never opened that worktree, and only the worker's own tabs close, after the worktree is gone. A tab counts as the worker's only while it carries one of `names`, the label `worker-pane.py` gave it, and has a pane in the worktree; a tab with another label (ids reused after a herdr restart, or a tab the user took over) is neither judged nor closed. A dispatch plan's `<plan>-impl` placed as a tab has its reviewer tab `<plan>-rev` beside it in the same worktree (`references/dispatch.md`): the scan judges that tab too (the worker is left out while it is working, blocked or being viewed) and its `remove_command` closes it as well. Paths and ids in it are shell-quoted. All of them refuse to delete uncommitted changes.
+`remove_command` is `herdr worktree remove --workspace <id>` while the workspace is open. If the user already closed the workspace, the worktree has no workspace to remove it with, so it is `git -C <root> worktree remove <path>`. For a tab worker (`placement: tab`) it is `git -C <root> worktree remove <path> && herdr tab close <tab>`: herdr never opened that worktree, and only the worker's own tabs close, after the worktree is gone. A tab counts as the worker's only while it carries one of `names`, the label `worker-pane.py` gave it, and has a pane in the worktree; a tab with another label (ids reused after a herdr restart, or a tab the user took over) is neither judged nor closed. A worker placed as a tab may have read-only workers such as `<name>-rev` beside it in the same worktree (SKILL.md step 6): the scan judges that tab too (the worker is left out while it is working, blocked or being viewed) and its `remove_command` closes it as well. Paths and ids in it are shell-quoted. All of them refuse to delete uncommitted changes.
 
 A worker with `name: null` cannot be reached by name: skip `sessions.py` and `pre-cleanup` for it, say so in the report, and run its `remove_command` and the agy line as for any other.
 

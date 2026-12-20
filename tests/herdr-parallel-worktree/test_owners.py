@@ -189,14 +189,33 @@ class RealGitTest(unittest.TestCase):
         self.assertEqual(own(os.path.join(self.repo, "f.py")), ("main-checkout", None, main))
         self.assertIsNone(own(os.path.join(self.sep, "f.py")))   # another repository
 
-    def test_owner_name_is_the_counted_brief(self):
+    def test_owner_name_prefers_counted_brief_then_falls_back_to_all_naming_path(self):
         data = os.path.join(self.tmp, "data")
         env = {"HERDR_SKILLS_DATA_HOME": data}
         self.assertIsNone(owners.owner_name(self.wt, env))
+        self.assertFalse(owners.named(self.wt, env))
         brief_files.write_brief(data, "old", self.wt, "gone", mtime=1)     # a cleaned worker's, another branch
-        self.assertIsNone(owners.owner_name(self.wt, env))
+        self.assertEqual(owners.owner_name(self.wt, env), "old")
+        self.assertTrue(owners.named(self.real(self.wt), env))
         brief_files.write_brief(data, "w", self.wt, "w", mtime=2)          # unresolved path, branch checked out
         self.assertEqual(owners.owner_name(self.real(self.wt), env), "w")
+
+        brief_files.write_brief(data, "other", self.wt, "other", mtime=3)
+        self.assertEqual(owners.owner_name(self.wt, env), "w")
+        for branch in (None, "unrelated"):
+            with self.subTest(branch=branch):
+                git = lambda args, branch=branch: branch
+                self.assertEqual(owners.owner_name(self.wt, env, git=git), "other")
+                self.assertTrue(owners.named(self.wt, env))
+
+    def test_named_without_a_worker_or_branch_and_path_boundary(self):
+        with tempfile.TemporaryDirectory() as data:
+            env = {"HERDR_SKILLS_DATA_HOME": data}
+            brief_files.write_brief(data, "x", self.wt + "-other", "w")
+            self.assertFalse(owners.named(self.wt, env))
+            brief_files.write_brief(data, "x", self.wt, None, worker_line=False, title=False, file="unnamed.md")
+            self.assertTrue(owners.named(self.wt, env))
+            self.assertIsNone(owners.owner_name(self.wt, env))
 
 
 if __name__ == "__main__":

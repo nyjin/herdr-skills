@@ -1,6 +1,5 @@
 """The skill's own text stays in step with its code: the config layers (config.py) and SKILL.md's tables name
-exactly the keys and events of references/config.schema.json, SKILL.md points to the dispatch guide and names the
-`Skill` tool as the way a dispatching skill is loaded, brief-filling.md documents the finalize-brief.py options that
+exactly the keys and events of references/config.schema.json, SKILL.md points to the dispatch guide and defines owners and read-only workers, brief-filling.md documents the finalize-brief.py options that
 write a brief's Environment and On completion sections, every `runs.py`, `start.py`, `send.py`, `agents.py` and
 `config.py` call in the docs uses real subcommands and options, no doc records workers anywhere, cleanup.md explains
 every `work.state` that `runs.py scan` can report and runs pre-cleanup before removing, an agent started by hand
@@ -138,25 +137,43 @@ class SkillTextTest(unittest.TestCase):
     def test_skill_points_to_the_guide(self):
         self.assertTrue("references/dispatch.md" in read(SKILL_MD), "SKILL.md does not point to references/dispatch.md")
 
-    def test_hooks_section_names_the_skill_load_path(self):
+    def test_hooks_section_names_the_generic_dispatch_path(self):
         self.assertTrue(section(read(SKILL_MD), "Hooks"), "SKILL.md has no Hooks section")
-        self.assertIn("`Skill`", read(HOOKS_MD))
+        self.assertIn("first", read(HOOKS_MD))
+        self.assertIn("`Agent`", read(HOOKS_MD))
+        self.assertIn("dispatch", read(HOOKS_MD))
+        self.assertNotIn("`Skill`", read(HOOKS_MD))
+
+    def test_template_uses_owner_and_read_only_worker_terms(self):
+        workers = section(read(SKILL_MD), "Workers")
+        for phrase in ("**Owner**", "**Read-only worker**", "**Only the owner writes in its worktree.**",
+                       "no brief's `- Worktree:` line names its path", "**Worker folder**", "`--replace`", "`--tab-of`"):
+            self.assertIn(phrase, workers)
+        self.assertIn("Start a read-only worker only when", section(read(SKILL_MD), "6. Read-only workers"))
+        for path in doc_paths():
+            with self.subTest(path=path):
+                text = read(path).lower()
+                for old in ("superpowers", "<plan>-impl", "review tab"):
+                    self.assertNotIn(old, text)
 
     def test_documented_hook_events_match_the_registration(self):
         events = set(manage.hook_entries(SKILL_DIR))
         hooks_md = read(HOOKS_MD)
         docs = {p: read(p) for p in (SKILL_MD, os.path.join(REPO, "README.md"), os.path.join(REPO, "README.ko.md"))}
+        declared = re.search(r"registered by .*? for these events: ([^.]+)\.", hooks_md)
+        self.assertIsNotNone(declared)
+        self.assertEqual(set(re.split(r", | and ", declared.group(1))), events)
         for name in ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit"):
             with self.subTest(name=name):
-                self.assertEqual(name in hooks_md, name in events)
                 if name not in events:
                     for path, text in docs.items():
                         self.assertNotIn(name, text, path)
 
     def test_docs_place_workers_with_place_py(self):
-        for path in (SKILL_MD, *(os.path.join(REFS, f) for f in ("reopen.md", "deliver.md", "dispatch.md"))):
+        for path in (SKILL_MD, *(os.path.join(REFS, f) for f in ("reopen.md", "deliver.md"))):
             with self.subTest(doc=os.path.basename(path)):
                 self.assertIn("scripts/place.py", read(path))
+        self.assertIn("start.py", read(DISPATCH))
 
     def test_no_doc_lets_herdr_make_a_space(self):
         # `--cwd` lets herdr make a new top-level space for the repository; place.py decides the space instead
@@ -409,7 +426,7 @@ class SkillTextTest(unittest.TestCase):
 
     def test_finalize_options_documented(self):
         text = read(BRIEF_FILLING)
-        for opt in ("--outside", "--then", "--workdir"):
+        for opt in ("--outside", "--then", "--workdir", "--read-only"):
             with self.subTest(option=opt):
                 self.assertTrue(opt in text, f"brief-filling.md does not document {opt}")
 

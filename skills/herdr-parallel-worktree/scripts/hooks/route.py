@@ -7,8 +7,6 @@ Usage (from a hooks config):
                                   draft, stopped once per session). A detached checkout passes.
   route.py pre-tool-use-write     PreToolUse Write/Edit/MultiEdit/NotebookEdit: a subagent's or worker's write
                                   outside its own worktree, by the target's owner, in the writer's repository.
-  route.py post-tool-use          PostToolUse Skill in the main session: a dispatching skill gets a pointer to
-                                  the dispatch guide.
   route.py session-start          SessionStart: the session's role, orchestrator or worker <name>.
   route.py --agent codex|agy <pre-tool-use|session-start>
                                   The worker rules for a codex or agy worker's own session (DATA_DIR/agents.json),
@@ -16,9 +14,10 @@ Usage (from a hooks config):
                                   its record.
 
 Rule A: the main session hands task work to a worker (deny_task_work). Rule B: a worker or subagent stays in its
-own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours). HERDR_PW_WORKER marks a worker,
-`agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty: none), else the session's
-git top; owners come from git and the briefs (owners.py).
+own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours); a subagent of the main session may
+also write in the main checkout and in a linked worktree no brief names, both the main session's. HERDR_PW_WORKER
+marks a worker, `agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty: none), else
+the session's git top; owners come from git and the briefs (owners.py).
 
 Prints the hook's JSON answer or nothing, and always exits 0. Silent outside herdr (HERDR_ENV != 1), with "hooks":
 "off" in DATA_DIR/config.json, and on any unexpected error, so a broken hook never blocks the user's work.
@@ -29,9 +28,8 @@ import sys
 # The write hook fires on every edit: the main session's own returns here, before any import
 # (tests/herdr-parallel-worktree/hook_cost.py).
 NON_MAIN_ARGS = ("pre-tool-use-write",)
-ALL_ARGS = ("pre-tool-use", "post-tool-use", "session-start") + NON_MAIN_ARGS
-EVENT_OF_ARG = {"pre-tool-use": "PreToolUse", "pre-tool-use-write": "PreToolUse", "post-tool-use": "PostToolUse",
-                "session-start": "SessionStart"}
+ALL_ARGS = ("pre-tool-use", "session-start") + NON_MAIN_ARGS
+EVENT_OF_ARG = {"pre-tool-use": "PreToolUse", "pre-tool-use-write": "PreToolUse", "session-start": "SessionStart"}
 _RAW = None
 if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in NON_MAIN_ARGS:
     _RAW = sys.stdin.buffer.read()
@@ -49,8 +47,6 @@ import tabs  # noqa: E402  (owners.py puts scripts/ on the path)
 
 SKILL = "herdr-parallel-worktree"
 WORKER_VAR = "HERDR_PW_WORKER"
-SKILL_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-GUIDE = os.path.join(SKILL_DIR, "references", "dispatch.md")
 READ_ONLY_AGENTS = ("Explore", "Plan", "claude-code-guide", "web-fetch")   # searches and questions: never a tab
 
 
@@ -127,14 +123,6 @@ def role_worker(name):
             "pane: it is the user's conversation. A step your brief tells you to take, such as sending a re-review "
             "request to another tab, is yours to take. If your brief asks for something this rules out, say so in "
             "your `## Result` instead of doing it.")
-
-
-DISPATCH_SKILLS = ("superpowers:subagent-driven-development", "superpowers:dispatching-parallel-agents")
-
-
-def note_dispatch_skill(skill):
-    return (f"Inside herdr, {skill} hands each task to an agent; here each of those agents runs as a herdr tab the "
-            f"user can watch. Before the first dispatch, read {GUIDE}.")
 
 
 # `git [global options] worktree add` in command position, optionally behind VAR=value; matched on code_only().
@@ -341,7 +329,7 @@ def writer_seat(env, cwd):
     return env.get(HOME_VAR) or cwd
 
 
-def write_target(event, env, probe, main_of, name_of):
+def write_target(event, env, probe, main_of, name_of, named=owners.named):
     """Rule B for a subagent's or worker's write, by the target's owner (owners.owner_of)."""
     who = actor(event, env)
     args = event.get("tool_input") or {}
@@ -364,6 +352,8 @@ def write_target(event, env, probe, main_of, name_of):
     if own is None or own[2] == home or (who == "sub" and own[0] == "main-checkout"):
         return None                              # out of scope, home, or the main session's home
     if own[0] == "none":                         # looked up only now: a deny names the worker whose worktree it is
+        if who == "sub" and not named(own[2], env):
+            return None                          # a linked worktree no brief names: the main session's, as its checkout
         name = name_of(own[2], env)
         own = ("worker", name, own[2]) if name else own
     return deny(deny_not_yours(own, who == "worker", main))
@@ -375,13 +365,6 @@ def decide(event, env, probe=owners.probe, main_of=owners.main_checkout_of, refs
     args = event.get("tool_input") or {}
     who = actor(event, env)
     cwd = event.get("cwd") or os.getcwd()
-    if hook == "PostToolUse":
-        if tool == "Skill" and who == "main":
-            skill = args.get("skill")
-            if isinstance(skill, str) and skill in DISPATCH_SKILLS:
-                return {"hookSpecificOutput": {"hookEventName": "PostToolUse",
-                                               "additionalContext": note_dispatch_skill(skill)}}
-        return None
     if hook == "SessionStart":
         if who not in ("main", "worker"):
             return None                          # a subagent's own start, should one ever reach here

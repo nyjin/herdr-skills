@@ -4,7 +4,7 @@ Default worker brief template for herdr-parallel-worktree.
 - How to fill it: the skill's references/brief-filling.md.
 - Guidance written as HTML comments is for filling only and is stripped from the final brief.
 - Reserved placeholders: {{name}} {{summary}}
-- The closing paragraph (commit, result report, no push) is always appended by the skill. Do not write it here.
+- The line on subagents and the closing paragraph (commit, result report, no push) are always appended by the skill. Do not write them here.
 - Section titles and content may be in any language.
 -->
 # [{{name}}] {{summary}}

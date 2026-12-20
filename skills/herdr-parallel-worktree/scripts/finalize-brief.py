@@ -3,11 +3,12 @@
 
 Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--repository PATH] [--name NAME]
                          [--workdir PATH] [--outside PATH REASON]... [--then FILE] [--agent claude|codex|agy]
-                         [--result-path PATH]
+                         [--result-path PATH] [--read-only]
 
 Strips HTML comments outside code blocks, fails on {{...}} placeholders, [NEEDS CLARIFICATION markers and empty
 sections, writes the sections its options give (references/brief-filling.md), and ends the brief with the
-closing paragraph once (the no-commit one for --workdir). On success it rewrites the file and prints its path; on
+line on subagents and the closing paragraph once (the no-commit one for --workdir, the read-only one for
+--read-only). On success it rewrites the file and prints its path; on
 failure it leaves the file untouched, prints the reasons to stderr and exits 1.
 """
 import argparse
@@ -29,8 +30,15 @@ NO_BRANCH_TAIL = (
     "test results and open issues. You have no branch of your own: do not commit, and change no file git tracks. "
     + QUESTION + EXACT + LAST
 )
+READ_ONLY_TAIL = (
+    "When the work is done, end your final response with a `## Result` heading that covers what you did, "
+    "test results and open issues. You are a read-only worker: do not commit, and write only in the owner's worker "
+    "folder your brief gives. " + QUESTION + EXACT + LAST
+)
+SUBAGENTS = ("Use subagents for your own task as you need (searches, helpers), but start none to review, verify or "
+             "evaluate your work unless a step of this brief asks for that review.")
 # every closing paragraph a rerun replaces, those without QUESTION or EXACT included
-TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL)
+TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
               for q in ("", QUESTION) for e in ("", EXACT))
 RESULT_LINE = "Also write your `## Result` or `## Question` section, as it stands, to "
 ROLE = "## Worker role"
@@ -166,99 +174,143 @@ def parse_args():
                     help="agy: write the Worker role section (agy's SessionStart adds no context); others remove it")
     ap.add_argument("--result-path", metavar="PATH",
                     help="where the worker also writes its ## Result or ## Question section itself")
+    ap.add_argument("--read-only", action="store_true",
+                    help="for a read-only worker beside an owner: the closing paragraph tells it not to commit and "
+                         "to write only in the owner's folder (pass it again on later runs)")
     return ap.parse_args()
 
 
-def main():
-    args = parse_args()
+def closing_paragraph(args, lines):
+    """The options decide; without them, the brief's Environment does (a rerun of a --workdir brief)."""
+    if args.read_only:
+        return READ_ONLY_TAIL
+    if args.workdir or args.worktree or args.branch:
+        return NO_BRANCH_TAIL if args.workdir else TAIL
+    return NO_BRANCH_TAIL if any(l.startswith(WORKDIR_LINE) for l in section(lines, "## Environment")) else TAIL
+
+
+class BriefError(ValueError):
+    """A brief could not be finalized; the message is printed to stderr."""
+
+
+def validate_options(args):
     path = args.brief
     if args.workdir and (args.worktree or args.branch):
-        print(f"{path}: --workdir is for a worker without a worktree; it does not go with --worktree or --branch",
-              file=sys.stderr)
-        return 1
+        raise BriefError(f"{path}: --workdir is for a worker without a worktree; it does not go with --worktree or --branch")
     if args.repository and not args.worktree:
-        print(f"{path}: --repository names the repository of a worktree; it goes with --worktree", file=sys.stderr)
-        return 1
+        raise BriefError(f"{path}: --repository names the repository of a worktree; it goes with --worktree")
     for p, _ in args.outside or []:
         if not os.path.isabs(p):
-            print(f"{path}: --outside path must be absolute: {p}", file=sys.stderr)
-            return 1
-    then = None
-    if args.then:
-        try:
-            with open(args.then, encoding="utf-8") as f:
-                then = f.read().rstrip("\n")
-        except OSError as e:
-            print(f"{args.then}: cannot read --then file: {e.strerror}", file=sys.stderr)
-            return 1
-        if not then.strip():
-            print(f"{args.then}: --then file is empty", file=sys.stderr)
-            return 1
+            raise BriefError(f"{path}: --outside path must be absolute: {p}")
+
+
+def read_text(path, description):
     try:
         with open(path, encoding="utf-8") as f:
-            text = f.read()
+            return f.read()
     except OSError as e:
-        print(f"{path}: cannot read brief: {e.strerror}", file=sys.stderr)
-        return 1
+        raise BriefError(f"{path}: cannot read {description}: {e.strerror}") from e
+
+
+def read_completion(path):
+    if not path:
+        return None
+    then = read_text(path, "--then file").rstrip("\n")
+    if not then.strip():
+        raise BriefError(f"{path}: --then file is empty")
+    return then
+
+
+def worker_role(args, lines):
+    if args.agent != "agy":
+        return None
+    title = next((m.group(1) for l in lines if (m := TITLE.match(l))), None)
+    if not title:
+        raise BriefError(f'{args.brief}: --agent agy needs the title "# [<name>] ..." to name the worker')
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
+    import route
+    return [ROLE, "", route.role_worker(title), "",
+            "A HERDR-HANDOFF block has this format (end your `## Result` with it, filled in):", "",
+            "```text", route.handoff(None), "```"]
+
+
+def replace_environment(args, lines):
+    kept = next((l for l in section(lines, "## Environment") if l.startswith(WORKDIR_LINE)), None)
+    env = environment_block(args, kept)
+    if not env:
+        return
+    drop_section(lines, "## Environment")
+    at = next((i + 1 for i, l in enumerate(lines) if l.startswith("# ")), 0)
+    lines[at:at] = ([""] if at else []) + env + [""]
+
+
+def insert_role(lines, role):
+    if not role:
+        return
+    at = next((i for i, l in enumerate(lines) if l == "## Environment"), None)
+    if at is not None:
+        at = next((k for k in range(at + 1, len(lines)) if re.match(r"^#{1,2}\s", lines[k])), len(lines))
+    else:
+        at = next((i + 1 for i, l in enumerate(lines) if l.startswith("# ")), 0)
+    lines[at:at] = [""] + role + [""]
+
+
+def replace_sections(args, lines, then):
+    role = worker_role(args, lines)
+    if args.agent:
+        drop_section(lines, ROLE)
+    replace_environment(args, lines)
+    insert_role(lines, role)
+    if then is not None:
+        drop_section(lines, "## On completion")
+        lines += ["", "## On completion", "", then]
+
+
+def brief_content(args, text):
+    """Remove earlier closing lines and keep the result-file line for the new ending."""
     try:
         body = strip_comments(text)
     except ValueError as e:
-        print(f"{path}: {e}", file=sys.stderr)
-        return 1
-    body = "\n".join(l for l in body.splitlines() if l.strip() not in TAILS)
+        raise BriefError(f"{args.brief}: {e}") from e
+    body = "\n".join(l for l in body.splitlines() if l.strip() not in TAILS and l.strip() != SUBAGENTS)
     lines = body.splitlines()
     result_line = next((l for l in lines if l.startswith(RESULT_LINE)), None)
     lines = [l for l in lines if not l.startswith(RESULT_LINE)]
     if args.result_path:
         result_line = f"{RESULT_LINE}{args.result_path}."
-    role = None
-    if args.agent == "agy":
-        title = next((m.group(1) for l in lines if (m := TITLE.match(l))), None)
-        if not title:
-            print(f'{path}: --agent agy needs the title "# [<name>] ..." to name the worker', file=sys.stderr)
-            return 1
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
-        import route
-        role = [ROLE, "", route.role_worker(title), "",
-                "A HERDR-HANDOFF block has this format (end your `## Result` with it, filled in):", "",
-                "```text", route.handoff(None), "```"]
-    if args.agent:
-        drop_section(lines, ROLE)
-    kept = next((l for l in section(lines, "## Environment") if l.startswith(WORKDIR_LINE)), None)
-    env = environment_block(args, kept)
-    if env:
-        drop_section(lines, "## Environment")
-        at = next((i + 1 for i, l in enumerate(lines) if l.startswith("# ")), 0)
-        lines[at:at] = ([""] if at else []) + env + [""]
-    if role:
-        at = next((i for i, l in enumerate(lines) if l == "## Environment"), None)
-        if at is not None:
-            at = next((k for k in range(at + 1, len(lines)) if re.match(r"^#{1,2}\s", lines[k])), len(lines))
-        else:
-            at = next((i + 1 for i, l in enumerate(lines) if l.startswith("# ")), 0)
-        lines[at:at] = [""] + role + [""]
-    if then is not None:
-        drop_section(lines, "## On completion")
-        lines += ["", "## On completion", "", then]
+    return lines, result_line
+
+
+def finalize_text(args, text, then):
+    lines, result_line = brief_content(args, text)
+    replace_sections(args, lines, then)
     body = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     problems = check(body)
     if problems:
-        print(f"{path}: not finalized", file=sys.stderr)
-        for p in problems:
-            print(f"  - {p}", file=sys.stderr)
-        return 1
-    # The options decide; without them, the brief's own Environment section does (a rerun of a --workdir brief).
-    if args.workdir or args.worktree or args.branch:
-        tail = NO_BRANCH_TAIL if args.workdir else TAIL
-    else:
-        tail = NO_BRANCH_TAIL if any(l.startswith(WORKDIR_LINE) for l in section(lines, "## Environment")) else TAIL
+        raise BriefError(f"{args.brief}: not finalized\n" + "\n".join(f"  - {p}" for p in problems))
+    tail = closing_paragraph(args, lines)
+    return body + ("\n\n" + result_line if result_line else "") + "\n\n" + SUBAGENTS + "\n\n" + tail + "\n"
+
+
+def write_brief(path, body):
     try:
         with open(path, "w", encoding="utf-8") as f:
-            f.write(body + ("\n\n" + result_line if result_line else "") + "\n\n" + tail + "\n")
+            f.write(body)
     except OSError as e:
-        print(f"{path}: cannot write brief: {e.strerror}", file=sys.stderr)
+        raise BriefError(f"{path}: cannot write brief: {e.strerror}") from e
+
+
+def main():
+    args = parse_args()
+    try:
+        validate_options(args)
+        then = read_completion(args.then)
+        text = read_text(args.brief, "brief")
+        write_brief(args.brief, finalize_text(args, text, then))
+    except BriefError as e:
+        print(e, file=sys.stderr)
         return 1
-    print(path)
+    print(args.brief)
     return 0
 
 

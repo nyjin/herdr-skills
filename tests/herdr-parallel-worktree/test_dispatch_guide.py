@@ -1,6 +1,5 @@
-"""The guide the dispatch hooks point to (references/dispatch.md): it exists where route.GUIDE says, names the
-contract (tab names, shared folder, finalize-brief options, pull-based waiting), shows only
-one tab-to-tab send (fix -> re-review), and every finalize-brief option it uses exists.
+"""The dispatch guide maps another skill's agents to owners and read-only workers, with the same session and
+worker-folder rules as SKILL.md. It routes follow-ups through deliver.md and documents real finalize-brief options.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import importlib.util
@@ -23,7 +22,7 @@ FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 # A line that runs `herdr agent prompt`: indentation, an inline-code backtick or a shell `$ ` may come first
 SEND = re.compile(r"^[\s`$]*herdr agent prompt\b")
 OPTION = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
-FINALIZE_OPTIONS = ("--role", "--outside", "--then")   # --worktree and --branch: start.py writes them
+FINALIZE_OPTIONS = ("--role", "--outside")   # --worktree and --branch: start.py writes them
 
 
 def read_guide():
@@ -44,29 +43,17 @@ def fenced_lines(text):
     return out
 
 
-def commands(lines):
-    """Join backslash-continued lines into whole commands."""
-    out, cur = [], ""
-    for line in lines:
-        if line.rstrip().endswith("\\"):
-            cur += line.rstrip()[:-1] + " "
-        else:
-            out.append(cur + line)
-            cur = ""
-    if cur:
-        out.append(cur)
-    return out
-
-
 class DispatchGuideTest(unittest.TestCase):
-    def test_guide_is_where_the_hooks_point(self):
-        self.assertEqual(os.path.realpath(route.GUIDE), os.path.realpath(GUIDE))
-        self.assertTrue(os.path.isfile(route.GUIDE), route.GUIDE)
+    def test_guide_is_where_the_skill_points(self):
+        self.assertTrue(os.path.isfile(GUIDE), GUIDE)
+        with open(os.path.join(SKILL_DIR, "SKILL.md"), encoding="utf-8") as f:
+            self.assertIn("references/dispatch.md", f.read())
 
     def test_names_the_contract(self):
         text = read_guide()
-        for word in ("<plan>-impl", "<plan>-rev", "$BRIEFS/<plan>/", "finalize-brief.py", "--outside", "--then",
-                     "--role", "wait.py", "run_in_background"):
+        for word in ("orchestrator", "owner", "read-only worker", "<name>", "<name>-<suffix>",
+                     "worker folder", "owner's first brief", "finalize-brief.py", "--outside", "--role",
+                     "start.py --replace --name <name>", "deliver.md", "wait.py", "in the background"):
             with self.subTest(word=word):
                 self.assertIn(word, text)
 
@@ -79,13 +66,12 @@ class DispatchGuideTest(unittest.TestCase):
                 self.assertIn(f"`{kind}`", text, path)
         self.assertNotIn("research)", read_guide())
 
-    def test_only_one_direct_hop(self):
-        # Prose may name `herdr agent prompt` (never send to the orchestrator's pane); code shows only the hop
-        sends = [l for l in fenced_lines(read_guide()) if SEND.match(l)]
-        self.assertTrue(sends, "the fix -> re-review send is missing from the guide's code")
-        for line in sends:
-            with self.subTest(line=line.strip()):
-                self.assertIn("Re-review request", line)
+    def test_follows_dispatching_skills_steps_and_routes_followups(self):
+        text = read_guide()
+        self.assertIn("That skill's steps stay its own, its reviews and limits included", text)
+        self.assertIn("a follow-up into that worker's session (`deliver.md` steps 2, 4 and 5)", text)
+        self.assertIn("Never send anything to the orchestrator's pane", text)
+        self.assertEqual([l for l in fenced_lines(text) if SEND.match(l)], [])
 
     def test_finalize_options_in_the_guide_exist(self):
         text = read_guide()
@@ -96,10 +82,7 @@ class DispatchGuideTest(unittest.TestCase):
             with self.subTest(option=opt):
                 self.assertIn(opt, text)
                 self.assertIn(opt, offered)
-        used = {o for c in commands(fenced_lines(text)) if "finalize-brief.py" in c
-                for o in OPTION.findall(c.split("finalize-brief.py", 1)[1])}
-        self.assertTrue(used, "no finalize-brief.py command in the guide")
-        self.assertEqual(used - offered, set(), "finalize-brief.py options the script does not have")
+        self.assertIn("A follow-up is finalized with `finalize-brief.py` (`deliver.md` step 2)", text)
 
 
 if __name__ == "__main__":

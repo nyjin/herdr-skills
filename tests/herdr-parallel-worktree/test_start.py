@@ -10,7 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from skill_paths import SKILL_DIR
+from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, SUBAGENTS, TAIL
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
@@ -86,10 +88,19 @@ class StartTest(unittest.TestCase):
         with open(path) as f:
             return json.load(f)
 
+    def assert_closing(self, brief, tail):
+        with open(brief) as f:
+            text = f.read()
+        self.assertTrue(text.endswith(SUBAGENTS + "\n\n" + tail + "\n"), text)
+        self.assertEqual(text.count(SUBAGENTS), 1)
+        for candidate in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL):
+            self.assertEqual(text.count(candidate), int(candidate == tail))
+
     def test_worktree_worker_starts_and_is_recorded(self):
         self.config({"agents": {"claude": {"model": "opus", "effort": "medium"}}})
         out, brief = self.start("a")
         wt = os.path.join(self.repo, ".worktrees", "a")
+        self.assert_closing(brief, TAIL)
         self.assertEqual((out["mode"], out["home"], out["branch"], out["status"]), ("worktree", wt, "b-a", "working"))
         cfg = {"agents": {"claude": {"args": ["--permission-mode", "auto"], "model": "opus", "effort": "medium"}}}
         line = f"[a] Task a. Read the brief at {brief} and follow it."
@@ -171,7 +182,8 @@ class StartTest(unittest.TestCase):
         os.makedirs(work)
         self.config({"events": {"pre-start": [{"run": "echo \"$HERDR_PW_BRANCH\" >> fired"}]}})
         self.start("d", "--dir", work, worktree=False)
-        self.start("d", "--replace", worktree=False)
+        _, brief = self.start("d", "--replace", worktree=False)
+        self.assert_closing(brief, NO_BRANCH_TAIL)
         with open(os.path.join(work, "fired")) as f:
             self.assertEqual(f.read().splitlines(), ["main"])
 
@@ -269,8 +281,7 @@ class StartTest(unittest.TestCase):
         self.assertEqual((out["mode"], out["home"], out["placement"]), ("dir", work, "tab"))
         self.assertEqual(self.runs("d"), [])
         self.assertEqual(self.registry()["d"]["mode"], "dir")
-        with open(brief) as f:
-            self.assertIn("do not commit", f.read())
+        self.assert_closing(brief, NO_BRANCH_TAIL)
 
     def test_a_tab_beside_a_dir_worker_names_no_worktree(self):
         # the --dir worker works in a linked worktree the user made: no brief may claim it for cleanup
@@ -278,6 +289,7 @@ class StartTest(unittest.TestCase):
         subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", "-b", "own", own], env=self.env, check=True)
         self.start("d", "--dir", own, worktree=False)
         out, brief = self.start("drev", "--tab-of", "d", worktree=False)
+        self.assert_closing(brief, READ_ONLY_TAIL)
         self.assertEqual((out["mode"], out["home"]), ("tab-of", own))
         with open(brief) as f:
             text = f.read()
@@ -286,6 +298,7 @@ class StartTest(unittest.TestCase):
         self.assertFalse(any(v.startswith("HERDR_PW_HOME") for v in self.calls("tab", "create")[-1]))
         self.assertEqual(self.runs("drev") + self.runs("d"), [])
         out, brief = self.start("drev", "--replace", worktree=False)    # its own entry says tab-of, with no root
+        self.assert_closing(brief, READ_ONLY_TAIL)
         with open(brief) as f:
             self.assertNotIn("- Worktree:", f.read())
         self.assertFalse(any(v.startswith("HERDR_PW_HOME") for v in self.calls("tab", "create")[-1]))
@@ -382,7 +395,7 @@ class StartTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("finalize", os.path.join(SCRIPTS, "finalize-brief.py"))
         finalize = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(finalize)
-        for tail in (finalize.TAIL, finalize.NO_BRANCH_TAIL):
+        for tail in (finalize.TAIL, finalize.NO_BRANCH_TAIL, finalize.READ_ONLY_TAIL):
             self.assertTrue(tail.endswith(start.LAST_LINE), tail)
 
     def test_agy_trust_added_once_and_other_keys_kept(self):
@@ -428,6 +441,7 @@ class StartTest(unittest.TestCase):
         impl, _ = self.start("p-impl")
         before = self.runs("p-impl")
         rev, brief = self.start("p-rev", "--tab-of", "p-impl", worktree=False)
+        self.assert_closing(brief, READ_ONLY_TAIL)
         self.assertEqual((rev["mode"], rev["workspace"], rev["home"], rev["branch"]),
                          ("tab-of", impl["workspace"], impl["home"], "b-p-impl"))
         self.assertEqual(self.calls("tab", "create")[-1][self.calls("tab", "create")[-1].index("--workspace") + 1],
@@ -441,12 +455,13 @@ class StartTest(unittest.TestCase):
             self.assertIn(f"- Worktree: `{impl['home']}` (branch `b-p-impl`)", f.read())
         self.assertIn("HERDR_PW_HOME=", self.calls("tab", "create")[-1])   # empty: not its worktree
 
-    def test_a_replaced_reviewer_tab_keeps_its_empty_home_whatever_the_worktree_holds(self):
-        # mid-rebase the implementer's worktree is on no branch: the reviewer still gets no worktree of its own
+    def test_a_replaced_read_only_worker_keeps_its_empty_home_whatever_the_worktree_holds(self):
+        # mid-rebase the owner's worktree is on no branch: the read-only worker still gets no worktree of its own
         impl, _ = self.start("p-impl")
         self.start("p-rev", "--tab-of", "p-impl", worktree=False)
         subprocess.run(["git", "-C", impl["home"], "checkout", "-q", "--detach"], env=self.env, check=True)
         out, brief = self.start("p-rev", "--replace", worktree=False)
+        self.assert_closing(brief, READ_ONLY_TAIL)
         self.assertIn("HERDR_PW_HOME=", self.calls("tab", "create")[-1])
         with open(brief) as f:
             self.assertIn(f"- Worktree: `{impl['home']}`", f.read())
@@ -510,6 +525,7 @@ class StartTest(unittest.TestCase):
     def test_replace_opens_new_then_closes_old(self):
         old, _ = self.start("p-impl")
         new, brief = self.start("p-impl", "--replace", "--model", "fable", worktree=False)
+        self.assert_closing(brief, TAIL)
         with open(brief) as f:
             self.assertIn(f"- Repository: `{self.repo}`\n", f.read())
         self.assertNotEqual(new["pane"], old["pane"])
