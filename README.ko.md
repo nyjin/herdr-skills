@@ -56,8 +56,8 @@ npx skills add nyjin/herdr-skills -s herdr-parallel-worktree -a claude-code -g
 훅은 스킬이 제때 쓰이게 하며, herdr 안에서만 동작합니다.
 
 - 세션이 시작할 때 그 세션의 역할(메인 세션인지 작업자인지)을 알려 줍니다.
-- 메인 세션이 작업을 서브에이전트나 직접 만든 worktree로 넘기려 하면 막고, 작업자로 띄우게 합니다. 이 세션 자체를 worktree로 옮기는 `EnterWorktree`는 막지 않습니다.
-- 작업자나 서브에이전트가 남의 worktree를 고치려 하면 막습니다. 그 일은 `HERDR-HANDOFF` 블록으로 메인 세션에 돌아오고, 메인 세션은 그 worktree의 작업자에게 넘깁니다.
+- 메인 세션이 저장소의 main checkout에서 처음으로 작업을 서브에이전트에게 넘기면, 그 위임을 한 번 막고 스킬로 안내해 작업자로 띄우게 합니다. linked worktree에서 넘기는 위임은 막지 않습니다. worktree로 격리한 서브에이전트와 브랜치를 만드는 `git worktree add`도 막습니다. 이 세션 자체를 worktree로 옮기는 `EnterWorktree`는 막지 않습니다.
+- 작업자나 서브에이전트가 남의 worktree를 고치려 하면 막습니다. 그 일은 그 worktree의 주인을 적은 `HERDR-HANDOFF` 블록으로 메인 세션에 돌아오고, 메인 세션은 주인에 따라 처리합니다.
 
 훅은 `~/.claude/settings.json`에 등록해야 동작하므로 설치 직후에는 꺼져 있습니다. Claude에게 이렇게 말하면 됩니다.
 

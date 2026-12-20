@@ -56,8 +56,8 @@ If you installed the old Claude Code plugin (`herdr-skills@herdr-skills`), remov
 The hooks make sure the skill is used when it should be. They act only inside herdr.
 
 - When a session starts, they tell it its role (the main session or a worker).
-- When the main session tries to hand work to a subagent or to a worktree it creates itself, they stop it and have it start a worker instead. `EnterWorktree`, which moves this session itself into a worktree, is not stopped.
-- When a worker or subagent tries to edit another worker's worktree, they stop it. That work comes back to the main session as a `HERDR-HANDOFF` block, and the main session hands it to that worktree's worker.
+- When the main session, in the repository's main checkout, first hands a task to a subagent, they stop that dispatch once and point it to the skill, so the task runs as a worker. A dispatch from a linked worktree is not stopped. They also stop a worktree-isolated subagent and a `git worktree add` that creates a branch. `EnterWorktree`, which moves this session itself into a worktree, is not stopped.
+- When a worker or subagent tries to edit another worker's worktree, they stop it. That work comes back to the main session as a `HERDR-HANDOFF` block that names the worktree's owner, and the main session routes it by that owner.
 
 The hooks only act once registered in `~/.claude/settings.json`, so they are off after installing. Tell Claude:
 
