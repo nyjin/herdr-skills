@@ -3,11 +3,12 @@
 
 Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--repository PATH] [--name NAME]
                          [--workdir PATH] [--outside PATH REASON]... [--then FILE] [--agent claude|codex|agy]
-                         [--result-path PATH]
+                         [--result-path PATH] [--read-only]
 
 Strips HTML comments outside code blocks, fails on {{...}} placeholders, [NEEDS CLARIFICATION markers and empty
 sections, writes the sections its options give (references/brief-filling.md), and ends the brief with the
-closing paragraph once (the no-commit one for --workdir). On success it rewrites the file and prints its path; on
+line on subagents and the closing paragraph once (the no-commit one for --workdir, the read-only one for
+--read-only). On success it rewrites the file and prints its path; on
 failure it leaves the file untouched, prints the reasons to stderr and exits 1.
 """
 import argparse
@@ -29,8 +30,15 @@ NO_BRANCH_TAIL = (
     "test results and open issues. You have no branch of your own: do not commit, and change no file git tracks. "
     + QUESTION + EXACT + LAST
 )
+READ_ONLY_TAIL = (
+    "When the work is done, end your final response with a `## Result` heading that covers what you did, "
+    "test results and open issues. You are a read-only worker: do not commit, and write only in the owner's worker "
+    "folder your brief gives. " + QUESTION + EXACT + LAST
+)
+SUBAGENTS = ("Use subagents for your own task as you need (searches, helpers), but start none to review, verify or "
+             "evaluate your work unless a step of this brief asks for that review.")
 # every closing paragraph a rerun replaces, those without QUESTION or EXACT included
-TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL)
+TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
               for q in ("", QUESTION) for e in ("", EXACT))
 RESULT_LINE = "Also write your `## Result` or `## Question` section, as it stands, to "
 ROLE = "## Worker role"
@@ -166,6 +174,9 @@ def parse_args():
                     help="agy: write the Worker role section (agy's SessionStart adds no context); others remove it")
     ap.add_argument("--result-path", metavar="PATH",
                     help="where the worker also writes its ## Result or ## Question section itself")
+    ap.add_argument("--read-only", action="store_true",
+                    help="for a read-only worker beside an owner: the closing paragraph tells it not to commit and "
+                         "to write only in the owner's folder (pass it again on later runs)")
     return ap.parse_args()
 
 
@@ -205,7 +216,7 @@ def main():
     except ValueError as e:
         print(f"{path}: {e}", file=sys.stderr)
         return 1
-    body = "\n".join(l for l in body.splitlines() if l.strip() not in TAILS)
+    body = "\n".join(l for l in body.splitlines() if l.strip() not in TAILS and l.strip() != SUBAGENTS)
     lines = body.splitlines()
     result_line = next((l for l in lines if l.startswith(RESULT_LINE)), None)
     lines = [l for l in lines if not l.startswith(RESULT_LINE)]
@@ -248,13 +259,15 @@ def main():
             print(f"  - {p}", file=sys.stderr)
         return 1
     # The options decide; without them, the brief's own Environment section does (a rerun of a --workdir brief).
-    if args.workdir or args.worktree or args.branch:
+    if args.read_only:
+        tail = READ_ONLY_TAIL
+    elif args.workdir or args.worktree or args.branch:
         tail = NO_BRANCH_TAIL if args.workdir else TAIL
     else:
         tail = NO_BRANCH_TAIL if any(l.startswith(WORKDIR_LINE) for l in section(lines, "## Environment")) else TAIL
     try:
         with open(path, "w", encoding="utf-8") as f:
-            f.write(body + ("\n\n" + result_line if result_line else "") + "\n\n" + tail + "\n")
+            f.write(body + ("\n\n" + result_line if result_line else "") + "\n\n" + SUBAGENTS + "\n\n" + tail + "\n")
     except OSError as e:
         print(f"{path}: cannot write brief: {e.strerror}", file=sys.stderr)
         return 1

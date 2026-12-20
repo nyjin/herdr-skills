@@ -55,7 +55,9 @@ def fake_refs(repo, name):
 def decide_fake(e, env, names=None):
     """decide() in the fake layout: /r is the main checkout of every fake worktree; `names` gives the worker whose
     briefs name a worktree."""
-    return route.decide(e, env, fake_probe, main_of=lambda p: "/r", name_of=lambda top, env: (names or {}).get(top))
+    return route.write_target(e, env, fake_probe, main_of=lambda p: "/r",
+                              name_of=lambda top, env: (names or {}).get(top),
+                              named=lambda top, env: top in (names or {}))
 
 
 # The two guard messages: rule A for the main session, rule B for a worker or a
@@ -111,7 +113,7 @@ class CreationTest(unittest.TestCase):
         return route.decide(event(tool, sub=sub, **args), env, fake_probe, refs=fake_refs)
 
     def test_main_enter_worktree_is_allowed(self):
-        # Claude Code makes the worktree as usual; the PostToolUse hook then shows it in the herdr sidebar
+        # Claude Code makes the worktree as usual
         self.assertIsNone(self.decide("EnterWorktree", {}, False, MAIN_ENV))
         self.assertIsNone(self.decide("EnterWorktree", {"name": "beta"}, False, MAIN_ENV))
 
@@ -324,12 +326,16 @@ from unittest import mock
 
 
 class WriteRuleTest(unittest.TestCase):
-    def test_sub_write_into_other_worktree_is_denied(self):
+    def test_sub_write_into_named_worktree_is_denied_and_unnamed_passes(self):
         for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("MultiEdit", "file_path"),
                           ("NotebookEdit", "notebook_path")):
             with self.subTest(tool=tool):
-                out = route.decide(event(tool, sub=True, **{key: "/w/b/f.py"}), MAIN_ENV, fake_probe)
-                self.assertEqual(reason(out), not_yours_sub(("none", None, "/w/b"), "/r"))
+                e = event(tool, sub=True, **{key: "/w/b/f.py"})
+                self.assertIsNone(decide_fake(e, MAIN_ENV))
+                self.assertEqual(reason(decide_fake(e, MAIN_ENV, {"/w/b": None})),
+                                 not_yours_sub(("none", None, "/w/b"), "/r"))
+                self.assertEqual(reason(decide_fake(e, MAIN_ENV, {"/w/b": "b"})),
+                                 not_yours_sub(("worker", "b", "/w/b"), "/r"))
 
     def test_sub_bash_is_not_read_for_write_targets(self):
         # Bash is not read for write targets: only creating a worktree is judged before a command runs
@@ -386,14 +392,21 @@ class GitProbeTest(unittest.TestCase):
         wt_real = os.path.realpath(self.wt)
         out = route.decide(event("Write", sub=True, cwd=os.path.realpath(self.repo),
                                  file_path=os.path.join(self.wt, "f.py")), MAIN_ENV)
-        self.assertEqual(reason(out), not_yours_sub(("none", None, wt_real), os.path.realpath(self.repo)))
+        self.assertIsNone(out)
         self.assertIsNone(route.decide(event("Write", sub=True, cwd=wt_real,
                                              file_path=os.path.join(self.wt, "f.py")), MAIN_ENV))
 
     def test_new_file_in_missing_dir_of_other_worktree(self):
         path = os.path.join(self.wt, "new", "deeper", "f.py")
         out = route.decide(event("Write", sub=True, cwd=self.repo, file_path=path), MAIN_ENV)
-        self.assertEqual(reason(out), not_yours_sub(("none", None, os.path.realpath(self.wt)), os.path.realpath(self.repo)))
+        self.assertIsNone(out)
+        with tempfile.TemporaryDirectory() as data:
+            import brief_files
+            brief_files.write_brief(data, "probe", self.wt, "probe")
+            out = route.decide(event("Write", sub=True, cwd=self.repo, file_path=path),
+                               dict(MAIN_ENV, HERDR_SKILLS_DATA_HOME=data))
+            self.assertEqual(reason(out), not_yours_sub(("worker", "probe", os.path.realpath(self.wt)),
+                                                        os.path.realpath(self.repo)))
 
     def test_worker_write_into_real_main_checkout(self):
         out = route.decide(event("Write", cwd=self.wt, file_path=os.path.join(self.repo, "f.py")), WORKER_ENV)
@@ -533,14 +546,13 @@ class ParsingFixTest(unittest.TestCase):
 
 
 class PostToolUseTest(unittest.TestCase):
-    """Only Skill gets a PostToolUse answer. An Agent/Task call, which a registration made for it still sends,
-    gets nothing, block in the reply or not: the block's own first line tells the main session what to do."""
+    """No PostToolUse answer, even with a handoff block: the block routes itself."""
 
     DONE = {"status": "completed", "prompt": "fix it", "handbackReport": {"text": "done\n\nHERDR-HANDOFF\nowner: none"}}
     ASYNC = {"isAsync": True, "status": "async_launched", "agentId": "a17c", "description": "probe"}
 
     def test_agent_and_other_tools_get_nothing(self):
-        for tool in ("Agent", "Task", "Bash", "EnterWorktree", "ExitWorktree"):
+        for tool in ("Agent", "Task", "Bash", "EnterWorktree", "ExitWorktree", "Skill"):
             for resp in (self.DONE, self.ASYNC):
                 for sub, env in ((False, MAIN_ENV), (True, MAIN_ENV), (False, WORKER_ENV)):
                     with self.subTest(tool=tool, resp=resp.get("status"), sub=sub, env=bool(env.get("HERDR_PW_WORKER"))):
@@ -598,7 +610,7 @@ class EntryPointTest(unittest.TestCase):
         self.assertEqual(self.run_route("pre-tool-use", payload, {"HERDR_ENV": "1"}, self.data), "")
 
     def test_agent_registration_gets_nothing(self):
-        # a registration for Agent/Task sends them to post-tool-use; they get no note
+        # a stale registration for Agent/Task gets no note
         e = event("Agent", hook="PostToolUse", prompt="x")
         e["tool_response"] = {"status": "completed", "handbackReport": {"text": "HERDR-HANDOFF\nowner: none"}}
         self.assertEqual(self.run_route("post-tool-use", _json.dumps(e), {"HERDR_ENV": "1"}, self.data), "")
@@ -776,7 +788,7 @@ class RuleMatrixTest(unittest.TestCase):
         "Bash worktree add": ("TASK_WORK", "SUB", "WORKER", "SUB"),
         "EnterWorktree": (None, "SUB", "WORKER", "SUB"),        # the main session's EnterWorktree goes through
         "Agent worktree": ("TASK_WORK", "SUB", "WORKER", "SUB"),
-        "Write": (None, "SUB", "WORKER_WRITE", "SUB"),
+        "Write": (None, None, "WORKER_WRITE", "SUB"),
         "Bash cd": (None, None, None, None),   # Bash is not read for write targets
         "PostToolUse Agent": (None, None, None, None),   # a handoff in a reply gets no note
     }
@@ -842,7 +854,7 @@ class WriteOwnerMatrixTest(unittest.TestCase):
         table = {
             "main":       {"home": None, "worker": None, "main": None, "none": None, "out": None},
             "sub":        {"home": None, "worker": sub_deny(self.WORKER), "main": None,
-                           "none": sub_deny(self.NONE), "out": None},
+                           "none": None, "out": None},
             "worker":     {"home": None, "worker": wk_deny(self.WORKER), "main": wk_deny(self.MAIN_CO),
                            "none": wk_deny(self.NONE), "out": None},
             "worker-sub": {"home": None, "worker": sub_deny(self.WORKER), "main": sub_deny(self.MAIN_CO),
@@ -925,7 +937,8 @@ class EarlyExitTest(unittest.TestCase):
 class RemovedArgsTest(unittest.TestCase):
     """A registration naming an argument route.py does not have exits silently."""
     def test_removed_arguments_exit_silently(self):
-        cases = {"post-tool-use-bash": _json.dumps(event("Bash", sub=True, hook="PostToolUse", command="ls")),
+        cases = {"post-tool-use": _json.dumps(event("Skill", hook="PostToolUse", skill="other:dispatch")),
+                 "post-tool-use-bash": _json.dumps(event("Bash", sub=True, hook="PostToolUse", command="ls")),
                  "post-tool-use-failure": _json.dumps(event("Bash", sub=True, hook="PostToolUseFailure", command="ls")),
                  "user-prompt-submit": _json.dumps({"hook_event_name": "UserPromptSubmit",
                                                     "prompt": "/superpowers:subagent-driven-development"})}
@@ -969,10 +982,31 @@ class NestedWorktreeTest(unittest.TestCase):
                            self.main_env)
         self.assertEqual(reason(out), not_yours_sub(("worker", "a", self.wa), self.repo))
 
-    def test_r4_nested_unrecorded_worktree_is_owner_none(self):
+    def test_r4_nested_unrecorded_worktree_belongs_to_orchestrator(self):
         out = route.decide(event("Edit", sub=True, cwd=self.repo, file_path=os.path.join(self.wb, "x", "f.py")),
                            self.main_env)
-        self.assertEqual(reason(out), not_yours_sub(("none", None, self.wb), self.repo))
+        self.assertIsNone(out)
+        worker = dict(self.main_env, HERDR_PW_WORKER="a")
+        out = route.decide(event("Edit", cwd=self.wa, file_path=os.path.join(self.wb, "f.py")), worker)
+        self.assertEqual(reason(out), not_yours_worker(("none", None, self.wb), self.repo))
+
+    def test_named_worktree_stays_protected_off_its_branch(self):
+        path = os.path.join(self.wa, "f.py")
+        for checkout in (["--detach"], ["-b", "other"]):
+            subprocess.run(["git", "-C", self.wa, "checkout", "-q", *checkout], check=True)
+            try:
+                for sub, cwd, env, worker in (
+                    (True, self.repo, self.main_env, False),
+                    (False, self.wb, dict(self.main_env, HERDR_PW_WORKER="b"), True),
+                    (False, self.wa, dict(self.main_env, HERDR_PW_WORKER="a-rev", HERDR_PW_HOME=""), True),
+                ):
+                    with self.subTest(checkout=checkout, worker=worker, cwd=cwd):
+                        out = route.decide(event("Write", sub=sub, cwd=cwd, file_path=path), env)
+                        self.assertEqual(reason(out), not_yours(("worker", "a", self.wa), worker, self.repo))
+                        self.assertIn("(owner: worker a)", reason(out))
+                        self.assertIn("\nowner: a\n", reason(out))
+            finally:
+                subprocess.run(["git", "-C", self.wa, "checkout", "-q", "a"], check=True)
 
     def test_r4_plain_home_write_still_allowed(self):
         self.assertIsNone(route.decide(event("Write", sub=True, cwd=self.repo,
@@ -1063,29 +1097,16 @@ class FirstDispatchTest(unittest.TestCase):
         self.assertFalse(store.seen("s"))
 
 
-class SkillNoteTest(unittest.TestCase):
-    SDD = "superpowers:subagent-driven-development"
-
-    def load(self, skill):
-        return route.decide(event("Skill", hook="PostToolUse", skill=skill), MAIN_ENV, fake_probe)
-
-    def test_skill_tool_load_adds_note(self):
-        out = self.load(self.SDD)
-        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "PostToolUse")
-        self.assertEqual(out["hookSpecificOutput"]["additionalContext"], route.note_dispatch_skill(self.SDD))
-        self.assertIn(route.GUIDE, out["hookSpecificOutput"]["additionalContext"])
-        self.assertEqual(route.note_dispatch_skill(self.SDD),
-                         f"Inside herdr, {self.SDD} hands each task to an agent; here each of those agents runs as "
-                         f"a herdr tab the user can watch. Before the first dispatch, read {route.GUIDE}.")
-
-    def test_other_skill_gets_nothing(self):
-        self.assertIsNone(self.load("superpowers:brainstorming"))
-
-    def test_worker_and_subagent_get_nothing(self):
-        e = event("Skill", hook="PostToolUse", skill=self.SDD)
-        self.assertIsNone(route.decide(e, WORKER_ENV, fake_probe))
-        e = event("Skill", sub=True, hook="PostToolUse", skill=self.SDD)
-        self.assertIsNone(route.decide(e, MAIN_ENV, fake_probe))
+class RemovedSkillNoteTest(unittest.TestCase):
+    def test_no_skill_specific_routing(self):
+        for name in ("DISPATCH_SKILLS", "GUIDE", "note_dispatch_skill"):
+            self.assertFalse(hasattr(route, name), name)
+        self.assertNotIn("post-tool-use", route.ALL_ARGS)
+        for skill in ("other:dispatch", "superpowers:subagent-driven-development"):
+            for sub, env in ((False, MAIN_ENV), (True, MAIN_ENV), (False, WORKER_ENV)):
+                with self.subTest(skill=skill, sub=sub, env=env):
+                    self.assertIsNone(route.decide(event("Skill", sub=sub, hook="PostToolUse", skill=skill),
+                                                   env, fake_probe))
 
     def test_read_config_never_raises(self):
         self.assertEqual(route.read_config(MAIN_ENV), {})

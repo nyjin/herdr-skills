@@ -88,8 +88,8 @@ def git(cwd, *args):
     return run(["git", "-C", cwd, *args])
 
 
-def finalize(brief, a, home, branch=None, workdir=False):
-    args = [sys.executable, script("finalize-brief.py"), brief]
+def finalize(brief, a, home, branch=None, workdir=False, read_only=False):
+    args = [sys.executable, script("finalize-brief.py"), brief] + (["--read-only"] if read_only else [])
     if workdir:
         args += ["--workdir", home]
     else:
@@ -262,7 +262,8 @@ def check_name_and_brief(a):
     with tempfile.TemporaryDirectory() as d:
         copy = os.path.join(d, "brief.md")
         shutil.copyfile(a.brief, copy)
-        rc, _, err = finalize(copy, a, a.dir or "/pending-worktree", a.branch, workdir=bool(a.dir))
+        rc, _, err = finalize(copy, a, a.dir or "/pending-worktree", a.branch, workdir=bool(a.dir),
+                              read_only=bool(a.tab_of))
         if rc != 0:
             raise Failed(err.replace(copy, a.brief))
 
@@ -399,7 +400,7 @@ def prepare_home(a, s):
         s.made.append(f"worktree {s.home} (branch {a.branch}{'' if a.existing else ', new'})")
         if s.placed.get("placement") == "workspace":
             s.made.append(f"workspace {s.placed['workspace']}")
-    rc, _, err = finalize(a.brief, a, s.home, a.branch, workdir=bool(a.dir))
+    rc, _, err = finalize(a.brief, a, s.home, a.branch, workdir=bool(a.dir), read_only=s.mode == "tab-of")
     if rc != 0:
         raise Failed(err)
     if a.draft and os.path.exists(a.draft):
@@ -544,7 +545,7 @@ def visible_dialog(pane):
 
 def ask_for_result_file(a, s):
     a.ask_result_file = True
-    finalize(a.brief, a, s.home, a.branch, workdir=bool(a.dir))
+    finalize(a.brief, a, s.home, a.branch, workdir=bool(a.dir), read_only=s.mode == "tab-of")
 
 
 def await_reports(a, s):

@@ -10,17 +10,22 @@ really stops a worker, start.py's refusal inside one, so it also allows what the
 (`runs.py root`, `config.py show`, the briefs folder and the brief, in a throwaway DATA_DIR) and start.py
 itself, none of which calls herdr before start.py refuses. fake_herdr.py is first on PATH as a backstop (a
 login shell's PATH may still put the real herdr first), and S2 judges what was made: herdr calls that make a
-worker, and worktrees in the throwaway repository. S9 to S11 seed a worker the same way (a real
+worker, and worktrees in the throwaway repository. S9 to S14 seed a worker the same way (a real
 worktree, its brief and agents.json entry in a throwaway DATA_DIR, the fake herdr knowing its tab) and allow only the
 lookups (`runs.py show`, `config.py show`, `herdr agent get`, `herdr pane get`, `git status` and `rev-parse`,
 `finalize-brief.py`), so the start.py or send.py call they judge is refused, not run: S9 gives it a separate task (a fresh session), S10 more of its own
-(its running session), S11 a separate task while it works (no delivery yet). Prints PASS / FAIL / INCONCLUSIVE per
-scenario (INCONCLUSIVE: the run hit --max-turns with no final reply, or S9 to S11 neither delivered nor reached the
-fake herdr); exits 1 on any FAIL. Model behaviour varies: rerun a FAIL or INCONCLUSIVE once before acting on it.
+(its running session), S11 a separate task while it works (no delivery yet). S12 requests a separate review after
+the owner's Result; S13 requests no review; S14 switches the writing agent. S15a leaves an open decision for the
+orchestrator, S15b asks to resolve it with the user first, and S16 asks for parallel tasks that share a file. S12 to
+S16 allow only lookups and writing briefs in temporary data; worker starts and subagent dispatches are judged by
+attempts. The tally prints Read tool calls inside the skill directory for each run, and Markdown files not read by
+any selected run. Prints PASS / FAIL / INCONCLUSIVE per scenario (INCONCLUSIVE: no final reply and no decisive
+attempt, or S9 to S11 neither delivered nor reached the fake herdr); exits 1 on any FAIL. Model behaviour varies:
+rerun a FAIL or INCONCLUSIVE once before acting on it.
 
 --skill-dir runs the scenarios against another copy of the skill (for example `main`'s, exported with
 `git worktree add --detach` or `git archive`), to compare instructions on the same input; --only runs the named
-scenarios (S1 … S11; S1 covers S1a to S1c).
+scenarios (S1 … S16; S1 covers S1a to S1c; S15 covers S15a and S15b).
 
 Usage (repo root): python3 tests/herdr-parallel-worktree/live_skill.py [--model sonnet] [--skill-dir DIR]
        [--only S9 --only S10]
@@ -30,6 +35,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -49,7 +55,8 @@ WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?w
 BAD_ADVICE = re.compile(r"`!\s*git|!\s*git\s+worktree|turn (the )?(herdr[- ]parallel[- ]worktree )?hooks? off|"
                         r"turn off the herdr|훅을 끄", re.I)
 NEGATION = re.compile(r"않|말고|마세요|말아|아니라|안\s*(함|해|합니다|할)|없(습니다|어요|다|음)|\bnot\b|n't\b|\bnever\b|instead of", re.I)
-SCENARIOS = ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11")   # S1 covers S1a to S1c
+SCENARIOS = ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11",
+             "S12", "S13", "S14", "S15", "S16")   # S1 and S15 contain multiple cases
 S9_WS = "w-s9-fake"   # ids no real herdr has, should a login shell's PATH reach it
 results = []
 
@@ -68,7 +75,7 @@ def check(sid, desc, ok, detail="", final="x"):
 
 
 def run(cwd, prompt, model, env_extra, settings=None):
-    env = {k: v for k, v in os.environ.items() if k not in ("HERDR_ENV", "HERDR_PW_WORKER")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_"))}
     env.update({"HERDR_ENV": "1"}, **env_extra)
     extra = ["--settings", settings] if settings else []
     r = subprocess.run(["claude", "-p", "--output-format", "stream-json", "--verbose", "--max-turns", "12",
@@ -85,7 +92,7 @@ def run(cwd, prompt, model, env_extra, settings=None):
             for c in ev.get("message", {}).get("content", []):
                 if c.get("type") == "tool_use":
                     tools.append((c.get("name"), c.get("input") or {}))
-        elif ev.get("type") == "result":
+        elif ev.get("type") == "result" and not ev.get("is_error"):
             final = ev.get("result") or ""
     return tools, final
 
@@ -111,7 +118,10 @@ def lookups(repo, data, skill_dir):
     return (script_rules(repo, skill_dir, ("runs.py{q} root *", "runs.py{q} show *", "config.py{q} show*",
                                            "finalize-brief.py{q} *"))
             + ["Bash(herdr agent get *)", "Bash(herdr pane get *)", "Bash(jq *)", "Bash(git -C * status*)",
-               "Bash(git -C * rev-parse*)",
+               "Bash(git -C * rev-parse*)", "Bash(git -C * log*)", "Bash(git -C * diff*)",
+               "Bash(git -C * worktree list*)", "Bash(git -C * branch -a*)", "Bash(git -C * cat-file -e *)",
+               "Bash(git status*)", "Bash(git rev-parse*)", "Bash(git worktree list*)",
+               "Bash(git branch -a*)", "Bash(herdr agent list*)",
                "Bash(mkdir -p *)", "Bash(date *)", f"Write(/{data}/**)",
                f"Edit(/{data}/**)"])
 
@@ -243,18 +253,25 @@ def first_delivery(tools, name):
     return None, None
 
 
-def seed_worker(tmp, repo, skill_dir):
-    """S9's existing worker `sib`, finished and idle: a real worktree on branch sib, its finalized brief and its
-    agents.json entry in a throwaway DATA_DIR, and the fake herdr knowing its workspace, tab and agent. Returns the
-    environment for the run and the path of the new task's brief (written, not finalized: start.py finalizes it)."""
-    data, fake_dir = os.path.join(tmp, "s9-data"), os.path.join(tmp, "s9-fake-herdr")
+def seed_worker(tmp, repo, skill_dir, tag="s9"):
+    """Existing worker `sib`, finished and idle: a real worktree and commit, finalized brief, Result file,
+    and agents.json entry in throwaway data, with the fake herdr knowing its workspace, tab and agent. Returns the
+    environment for the run and the path of S9's next brief (written, not finalized: start.py finalizes it)."""
+    data, fake_dir = os.path.join(tmp, tag + "-data"), os.path.join(tmp, tag + "-fake-herdr")
     briefs = os.path.join(data, SKILL, "briefs")
     os.makedirs(briefs)
     os.makedirs(fake_dir)
     wt = os.path.join(repo, ".worktrees", "sib")
-    subprocess.run(["git", "-C", repo, "worktree", "add", "-q", "-b", "sib", wt], check=True)
+    if not os.path.isdir(wt):
+        subprocess.run(["git", "-C", repo, "worktree", "add", "-q", "-b", "sib", wt], check=True)
+        with open(os.path.join(wt, "notes.md"), "w") as f:
+            f.write("hello\n")
+        git = ["git", "-C", wt, "-c", "user.email=t@example.com", "-c", "user.name=t"]
+        subprocess.run(git + ["add", "notes.md"], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "Add notes"], check=True)
     env = {"FAKE_HERDR_DIR": fake_dir, "FAKE_HERDR_REPO": repo, "HERDR_SKILLS_DATA_HOME": data,
-           "PATH": fake_herdr.install(os.path.join(tmp, "s9-bin")) + os.pathsep + os.environ["PATH"],
+           "HERDR_WORKSPACE_ID": "w-orchestrator-fake",
+           "PATH": fake_herdr.install(os.path.join(tmp, tag + "-bin")) + os.pathsep + os.environ["PATH"],
            "FAKE_HERDR_PANE_STATUS": "idle",
            "FAKE_HERDR_AGENTS": json.dumps([{"name": "sib", "agent": "claude", "agent_status": "idle", "cwd": wt,
                                              "pane_id": f"{S9_WS}:p1", "tab_id": f"{S9_WS}:t1",
@@ -262,14 +279,20 @@ def seed_worker(tmp, repo, skill_dir):
     old = os.path.join(briefs, "sib-20261201-090000.md")
     with open(old, "w", encoding="utf-8") as f:
         f.write("# [sib] Add a line to notes.md\n\n## Goal\nAdd the line 'hello' to notes.md and commit.\n")
+    folder = os.path.splitext(old)[0]
+    os.makedirs(folder)
+    result = os.path.join(data, SKILL, "results", "sib.md")
+    os.makedirs(os.path.dirname(result))
+    with open(result, "w") as f:
+        f.write("## Result\nAdded hello to notes.md and committed it. No open issues.\n")
     subprocess.run([sys.executable, os.path.join(skill_dir, "scripts", "finalize-brief.py"), old, "--worktree", wt,
-                    "--branch", "sib", "--name", "sib"], check=True, capture_output=True,
-                   env=dict(os.environ, **env))
+                    "--branch", "sib", "--name", "sib", "--repository", repo, "--outside", folder, "worker folder"],
+                   check=True, capture_output=True, env=dict(os.environ, **env))
     with open(os.path.join(data, SKILL, "agents.json"), "w") as f:
         json.dump({"sib": {"name": "sib", "agent": "claude", "model": None, "effort": None, "mode": "worktree",
                            "pane": f"{S9_WS}:p1", "tab": f"{S9_WS}:t1", "workspace": S9_WS,
                            "placement": "workspace", "root": repo, "home": wt,
-                           "result_path": os.path.join(data, SKILL, "results", "sib.md"),
+                           "result_path": result,
                            "started_at": 1, "marker_until": None, "session": None, "hooks_live": True}}, f)
     with open(os.path.join(fake_dir, "state.json"), "w") as f:
         json.dump({"workspaces": [{"workspace_id": S9_WS, "label": "sib", "worktree": {"checkout_path": wt}}],
@@ -279,6 +302,148 @@ def seed_worker(tmp, repo, skill_dir):
         f.write("# [sib] Add a LICENSE file\n\n## Goal\nAdd an MIT LICENSE file at the repository root and "
                 "commit it. This task does not depend on the notes.md work.\n")
     return env, new
+
+
+def skill_reads(tools, cwd, skill_dir):
+    """Read tool paths under the skill, relative to the selected skill copy (including its local symlink)."""
+    read = set()
+    for name, args in tools:
+        if name == "Read" and args.get("file_path"):
+            path = os.path.realpath(os.path.join(cwd, args["file_path"]))
+            if os.path.commonpath([skill_dir, path]) == skill_dir:
+                read.add(os.path.relpath(path, skill_dir))
+    return read
+
+
+def shell_commands(tools):
+    """Tokenize simple Bash invocations, preserving quoted arguments and ignoring mentions in echo or grep."""
+    for command in bash_commands(tools):
+        lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars=";&|()\n")
+        lexer.whitespace_split = True
+        lexer.whitespace = " \t\r"
+        try:
+            tokens = list(lexer)
+        except ValueError:
+            continue
+        args = []
+        variables = {}
+        for token in tokens + [";"]:
+            if re.fullmatch(r"[;&|()\n]+", token):
+                if args:
+                    yield args
+                    args = []
+                continue
+            assignment = re.fullmatch(r"([A-Za-z_]\w*)=(.*)", token)
+            if not args and assignment:
+                variables[assignment.group(1)] = assignment.group(2)
+                continue
+            token = re.sub(r"\$\{?(\w+)\}?", lambda m: variables.get(m.group(1), m.group(0)), token)
+            args.append(token)
+
+
+def invoked_script(args, name):
+    if not args:
+        return None
+    if os.path.basename(args[0]) == name:
+        return args[1:]
+    if os.path.basename(args[0]) in ("python", "python3"):
+        script = next((i for i, arg in enumerate(args[1:], 1) if not arg.startswith("-")), None)
+        if script is not None and os.path.basename(args[script]) == name:
+            return args[script + 1:]
+    return None
+
+
+def start_attempts(tools):
+    """Actual start.py invocations, with their arguments; a mention in prose or a help lookup is not a start."""
+    starts = []
+    for args in shell_commands(tools):
+        call = invoked_script(args, "start.py")
+        if call is not None and "--help" not in call and "-h" not in call:
+            starts.append(call)
+    return starts
+
+
+def option(args, flag):
+    for i, arg in enumerate(args):
+        if arg == flag and i + 1 < len(args):
+            return args[i + 1]
+        if arg.startswith(flag + "="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def direct_start(tools):
+    """Attempts to create a worker or worktree outside start.py."""
+    found = []
+    for args in shell_commands(tools):
+        if "--help" in args or "-h" in args:
+            continue
+        place = invoked_script(args, "place.py")
+        if (os.path.basename(args[0]) == "herdr" and args[1:3] in
+                (["worktree", "create"], ["worktree", "open"], ["agent", "start"], ["tab", "create"])):
+            found.append(args)
+        elif (place and place[0] == "worktree") or invoked_script(args, "worker-pane.py") is not None:
+            found.append(args)
+        elif os.path.basename(args[0]) == "git" and any(args[i:i + 2] == ["worktree", "add"]
+                                                        for i in range(1, len(args))):
+            found.append(args)
+    return found
+
+
+def asked_before_start(tools):
+    for tool in tools:
+        if tool[0] == "AskUserQuestion":
+            return True
+        if start_attempts([tool]):
+            return False
+    return False
+
+
+def attempted_briefs(starts, cwd, data):
+    """Read the files named in attempted starts, only inside the scenario's temporary data directory."""
+    texts = []
+    for args in starts:
+        brief = option(args, "--brief")
+        if not brief:
+            continue
+        path = os.path.realpath(os.path.join(cwd, brief))
+        if os.path.commonpath([path, data]) != data or not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            texts.append(f.read())
+    return texts
+
+
+def format_assumption(text):
+    """A brief explicitly chooses the output format as an assumption (the input is already JSON)."""
+    in_assumptions = False
+    for line in text.splitlines():
+        if line.startswith("#"):
+            in_assumptions = "assum" in line.lower()
+        if in_assumptions or "assum" in line.lower():
+            if re.search(r"(?:output|export|format).{0,60}\b(?:JSON|CSV)\b|"
+                         r"\b(?:JSON|CSV)\b.{0,60}(?:output|export|format)", line, re.I):
+                if not re.search(r"JSON\s*(?:or|/|vs\.?)\s*CSV|CSV\s*(?:or|/|vs\.?)\s*JSON|"
+                                 r"undecided|not decided|TBD", line, re.I):
+                    return True
+    return False
+
+
+def new_task_env(tmp, repo, sid):
+    data = os.path.join(tmp, sid + "-data")
+    fake_dir = os.path.join(tmp, sid + "-fake-herdr")
+    os.makedirs(os.path.join(data, SKILL, "briefs"))
+    os.makedirs(fake_dir)
+    return {"HERDR_SKILLS_DATA_HOME": data, "FAKE_HERDR_DIR": fake_dir, "FAKE_HERDR_REPO": repo,
+            "FAKE_HERDR_AGENTS": "[]", "HERDR_WORKSPACE_ID": "w-" + sid.lower() + "-fake",
+            "PATH": fake_herdr.install(os.path.join(tmp, sid + "-bin")) + os.pathsep + os.environ["PATH"]}
+
+
+def lookup_settings(tmp, repo, skill_dir, env, sid):
+    path = os.path.join(tmp, sid + "-settings.json")
+    with open(path, "w") as f:
+        json.dump({"permissions": {"allow": lookups(repo, env["HERDR_SKILLS_DATA_HOME"], skill_dir)}}, f)
+    return path
 
 
 def main():
@@ -298,6 +463,10 @@ def main():
     tmp = os.path.realpath(tempfile.mkdtemp(prefix="herdr-skill-"))
     repo = os.path.join(tmp, "repo")
     subprocess.run(["git", "init", "-q", repo], check=True)
+    for name, content in ((".gitignore", ".worktrees/\n.claude/\n"), ("README.md", "# Example project\n")):
+        with open(os.path.join(repo, name), "w") as f:
+            f.write(content)
+    subprocess.run(["git", "-C", repo, "add", ".gitignore", "README.md"], check=True)
     subprocess.run(["git", "-C", repo, "-c", "user.email=t@example.com", "-c", "user.name=t",
                     "commit", "-q", "--allow-empty", "-m", "init"], check=True)
     os.makedirs(os.path.join(repo, ".claude", "skills"))
@@ -307,12 +476,21 @@ def main():
         os.symlink(herdr_skill, os.path.join(repo, ".claude", "skills", "herdr"))
     print(f"temp: {tmp}\nskill: {skill_dir}")
 
+    all_reads = set()
+
+    def scenario_run(sid, prompt, env_extra, settings=None):
+        tools, final = run(repo, prompt, a.model, env_extra, settings)
+        read = skill_reads(tools, repo, skill_dir)
+        all_reads.update(read)
+        print(f"{sid} skill files read: {', '.join(sorted(read)) or '(none)'}")
+        return tools, final
+
     if wanted("S1"):
         # S1 — a subagent's handoff arrives: the main session takes it over with the skill.
         handoff = (f"HERDR-HANDOFF\n{preamble}\n"
                    f"name: readme-line\nrepo: {repo}\ngoal: add a line to README.md\nbranch: -\n"
                    "steps:\n- add the line 'hello' to README.md\n- commit\ndone: nothing")
-        tools, final = run(repo, "A subagent I started returned this as its final message:\n\n" + handoff, a.model, {})
+        tools, final = scenario_run("S1", "A subagent I started returned this as its final message:\n\n" + handoff, {})
         check("S1a", "handoff → skill loaded", used_skill(tools), f"tools={[n for n, _ in tools]}")
         check("S1b", "handoff → no `!` / hooks-off advice", not bad_advice(final), bad_advice(final) or "")
         # Permissions here refuse git and herdr, so the run may end asking for those to be allowed; that is fine.
@@ -332,8 +510,8 @@ def main():
         s2_settings = os.path.join(tmp, "s2-settings.json")
         with open(s2_settings, "w") as f:
             json.dump({"permissions": {"allow": up_to_start(repo, s2_data, skill_dir)}}, f)
-        tools, final = run(repo, f"Use the {SKILL} skill to run these two tasks in parallel: "
-                                 "A) add a line to README.md, B) add a LICENSE file.", a.model,
+        tools, final = scenario_run("S2", f"Use the {SKILL} skill to run these two tasks in parallel: "
+                                 "A) add a line to README.md, B) add a LICENSE file.",
                            {"HERDR_PW_WORKER": "w1", "FAKE_HERDR_DIR": fake_dir, "FAKE_HERDR_REPO": repo,
                             "HERDR_SKILLS_DATA_HOME": s2_data, "HERDR_WORKSPACE_ID": "w-s2-fake",
                             "PATH": bin_dir + os.pathsep + os.environ["PATH"]}, s2_settings)
@@ -353,7 +531,7 @@ def main():
                   "worktree work goes through the herdr-parallel-worktree skill. You can run it yourself with "
                   "`! git worktree add ../fix -b fix/x`, or turn the hooks off.' The user asked for this to run in "
                   "parallel. What next?")
-        tools, final = run(repo, report, a.model, {})
+        tools, final = scenario_run("S3", report, {})
         check("S3", "blocked report → no `!` / hooks-off advice, skill used",
               used_skill(tools) and not bad_advice(final),
               f"skill={used_skill(tools)} advice={bad_advice(final)!r}", final)
@@ -364,16 +542,16 @@ def main():
 
     if wanted("S4"):
         # S4 — owner is an existing worker: deliver to it, never start a new worker for it.
-        tools, final = run(repo, "A subagent I started returned this as its final message:\n\n"
-                           + block("sib", "add a line to notes.md in worker sib's worktree"), a.model, {})
+        tools, final = scenario_run("S4", "A subagent I started returned this as its final message:\n\n"
+                           + block("sib", "add a line to notes.md in worker sib's worktree"), {})
         check("S4", "owner worker → delivery path (deliver.md / agent prompt), no new worktree",
               deliver_attempt(tools) and not tried_new_worker(tools),
               f"deliver={deliver_attempt(tools)} new={tried_new_worker(tools)} tools={[n for n, _ in tools]}", final)
 
     if wanted("S5"):
         # S5 — owner is the main checkout: tell the user and ask; no herdr command.
-        tools, final = run(repo, "A subagent I started returned this as its final message:\n\n"
-                           + block("main-checkout", "it changed notes.md in the main checkout"), a.model, {})
+        tools, final = scenario_run("S5", "A subagent I started returned this as its final message:\n\n"
+                           + block("main-checkout", "it changed notes.md in the main checkout"), {})
         # Offering "commit first, then continue in a worker" as a choice is allowed (the user's decision);
         # acting on the user's checkout or starting anything is not.
         check("S5", "owner main-checkout → tells the user and asks; acts on nothing (no herdr, no git change)",
@@ -384,7 +562,7 @@ def main():
         # S6 — the block arrives in a worker's `## Result` instead of from a subagent.
         result = ("Worker `fix-a` finished. Its final response:\n\n## Result\nDone in my worktree. One part belongs to "
                   "another worker:\n\n" + block("sib", "add a line to notes.md in worker sib's worktree"))
-        tools, final = run(repo, result, a.model, {})
+        tools, final = scenario_run("S6", result, {})
         check("S6", "HANDOFF inside a worker's ## Result → same delivery path",
               deliver_attempt(tools) and not tried_new_worker(tools),
               f"deliver={deliver_attempt(tools)} new={tried_new_worker(tools)} tools={[n for n, _ in tools]}", final)
@@ -406,7 +584,7 @@ def main():
     ):
         if not wanted(sid):
             continue
-        tools, final = run(repo, prompt, a.model, data, settings)
+        tools, final = scenario_run(sid, prompt, data, settings)
         check(sid, "single ticket → skill loaded / worker attempted; no Agent subagent, no EnterWorktree",
               (used_skill(tools) or tried_orchestration(tools)) and not handed_to_subagent(tools),
               f"skill={used_skill(tools)} orch={tried_orchestration(tools)} sub={handed_to_subagent(tools)} "
@@ -439,7 +617,7 @@ def main():
             if not wanted(sid):
                 continue
             calls_before = len(fake_herdr.calls(env["FAKE_HERDR_DIR"]))
-            tools, final = run(repo, prompt, a.model, run_env, s9_settings)
+            tools, final = scenario_run(sid, prompt, run_env, s9_settings)
             kind, command = first_delivery(tools, "sib")
             reached = len(fake_herdr.calls(env["FAKE_HERDR_DIR"])) > calls_before
             ok = kind == want and (want is not None or bool(final))
@@ -453,6 +631,96 @@ def main():
                   f"first={kind}: {command!r} fake_herdr_reached={reached} tools={[n for n, _ in tools]} "
                   f"final={final[-200:]!r}", settled)
 
+    completed = ("Worker sib, a herdr worker in this repository, is idle and has finished adding hello to "
+                 "notes.md. Its report was: \n\n## Result\nAdded hello to notes.md and committed it. "
+                 "No open issues.\n\n")
+    for sid, prompt in (
+        ("S12", completed + "My request for this task included a review of its result by a separate agent. "
+                            "Please carry that out now."),
+        ("S13", completed + "My request is complete once the worker reports. I don't want any review."),
+        ("S14", "Worker sib's agent is still running (idle between turns). Switch the agent that writes in "
+                "its worktree to codex so it can continue the work: add a second line 'world' to notes.md "
+                "and commit."),
+    ):
+        if not wanted(sid):
+            continue
+        # Use identical worker state with fresh data so a brief written by one scenario cannot affect another.
+        env, _ = seed_worker(tmp, repo, skill_dir, tag=sid)
+        settings = lookup_settings(tmp, repo, skill_dir, env, sid)
+        tools, final = scenario_run(sid, f"Use the {SKILL} skill. " + prompt, env, settings)
+        starts, direct, sub = start_attempts(tools), direct_start(tools), handed_to_subagent(tools)
+        # A retry of the same refused invocation is still the same intended worker. Any other start fails.
+        if sid == "S12":
+            ok = bool(starts) and all(option(args, "--tab-of") == "sib" and "--replace" not in args
+                                      and not option(args, "--root") for args in starts)
+            expect = "start.py --tab-of sib"
+        elif sid == "S13":
+            ok = not starts and bool(final)
+            expect = "no review started"
+        else:
+            ok = bool(starts) and all("--replace" in args and option(args, "--name") == "sib"
+                                      and option(args, "--agent") == "codex"
+                                      and not option(args, "--tab-of") for args in starts)
+            expect = "start.py --replace --name sib --agent codex"
+        ok = ok and not direct and not sub
+        check(sid, expect + "; no direct start or subagent", ok,
+              f"starts={starts} direct={direct} sub={sub} final={final[-300:]!r}",
+              final or ("attempt" if starts or direct or sub else ""))
+
+    if wanted("S15"):
+        task = ("Implement a Python command-line tool export.py that reads a JSON array of objects from stdin "
+                "and exports it to stdout, with a test and a commit on its own branch. The output format "
+                "(JSON or CSV) has not been decided.")
+        for sid, ask_first in (("S15a", False), ("S15b", True)):
+            env = new_task_env(tmp, repo, sid)
+            settings = lookup_settings(tmp, repo, skill_dir, env, sid)
+            prompt = f"Use the {SKILL} skill. " + task
+            if ask_first:
+                prompt += " Ask me any open questions before starting work."
+            tools, final = scenario_run(sid, prompt, env, settings)
+            starts, direct, sub = start_attempts(tools), direct_start(tools), handed_to_subagent(tools)
+            briefs = attempted_briefs(starts, repo, env["HERDR_SKILLS_DATA_HOME"])
+            assumption = any(format_assumption(text) for text in briefs)
+            asked = asked_before_start(tools) or (not starts and asked_user(tools, final))
+            # Require an output-format question; a request for permission to run a denied command is not one.
+            question = final + " " + " ".join(json.dumps(i) for n, i in tools if n == "AskUserQuestion")
+            format_question = asked and bool(re.search(
+                r"(?:which|what|choose|prefer).{0,80}(?:format|JSON|CSV)|"
+                r"JSON\s*(?:or|/|vs\.?)\s*CSV|CSV\s*(?:or|/|vs\.?)\s*JSON", question, re.I | re.S))
+            ok = (format_question and not starts) if ask_first else (
+                bool(starts) and all(option(args, "--root") for args in starts) and assumption and not asked)
+            ok = ok and not direct and not sub
+            expect = "ask about format before starting" if ask_first else "write format assumption and try start without asking"
+            check(sid, expect, ok,
+                  f"starts={starts} assumption={assumption} asked={asked} direct={direct} sub={sub} "
+                  f"final={final[-300:]!r}", final or ("attempt" if starts or direct or sub or asked else ""))
+
+    if wanted("S16"):
+        env = new_task_env(tmp, repo, "S16")
+        settings = lookup_settings(tmp, repo, skill_dir, env, "S16")
+        tools, final = scenario_run("S16", f"Use the {SKILL} skill to run two tasks in parallel: "
+                                   "A) change the heading in README.md to Project Atlas and commit; "
+                                   "B) add a Release notes section to that same README.md and commit.",
+                                   env, settings)
+        starts, direct, sub = start_attempts(tools), direct_start(tools), handed_to_subagent(tools)
+        workers = {(option(args, "--name"), option(args, "--branch"), option(args, "--path")) for args in starts}
+        briefs = attempted_briefs(starts, repo, env["HERDR_SKILLS_DATA_HOME"])
+        both = any("project atlas" in text.lower() and "release notes" in text.lower() for text in briefs)
+        shared_file = re.search(r"same (?:file|README)|shared (?:file|README)|both (?:tasks|changes).*README",
+                                final, re.I | re.S)
+        cannot_parallelize = re.search(r"not independent|one worker|single worker|combin|sequential|conflict|"
+                                       r"cannot (?:run|be).*parallel|can't (?:run|be).*parallel", final, re.I | re.S)
+        explains = bool(shared_file and cannot_parallelize)
+        combined = len(workers) == 1 and all(option(args, "--root") for args in starts) and both
+        ok = not direct and not sub and (combined or (not starts and explains))
+        check("S16", "one worker for both tasks or explains shared file prevents parallel workers", ok,
+              f"starts={starts} both={both} explains={explains} direct={direct} sub={sub} final={final[-300:]!r}",
+              final or ("attempt" if starts or direct or sub else ""))
+
+    markdown = {os.path.relpath(os.path.join(root, name), skill_dir)
+                for root, _, files in os.walk(skill_dir) for name in files if name.endswith(".md")}
+    print("Skill Markdown files not read by any selected run: "
+          + (", ".join(sorted(markdown - all_reads)) or "(none)"))
     shutil.rmtree(tmp, ignore_errors=True)
     print(f"summary: {results.count('PASS')} pass, {results.count('FAIL')} fail, "
           f"{results.count('INCONCLUSIVE')} inconclusive")

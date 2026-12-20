@@ -100,21 +100,21 @@
             "args": [
               "--dangerously-skip-permissions"
             ],
-            "model": "opus",
+            "model": "<model>",
             "effort": "medium"
           },
           "codex": {
             "args": [
               "--yolo"
             ],
-            "model": "gpt-6.2-sol",
+            "model": "<model>",
             "effort": "high"
           },
           "agy": {
             "args": [
               "--dangerously-skip-permissions"
             ],
-            "model": "gemini-4-neon",
+            "model": "<model>",
             "effort": "medium"
           }
         }
