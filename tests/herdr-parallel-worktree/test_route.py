@@ -521,8 +521,13 @@ class AgentGuardTest(unittest.TestCase):
 
     def test_codex_session_start_role(self):
         out = self.decide(agent_fixture("codex-session-start.json", cwd="/w/a"), "codex", self.CODEX_TAB)
+        # A sandbox denial while committing is recoverable with command-level escalation.
+        # Check the hook's entire role, including the instruction to finish the commit.
+        sentence = (" In your own linked worktree, the sandbox keeps `.git` read-only, so when `git add` or `git commit` "
+                    "is blocked, request escalated permission (`sandbox_permissions=\"require_escalated\"`) for that command "
+                    "and complete the commit yourself.")
         self.assertEqual(out, {"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                                      "additionalContext": route.role_worker("w1")}})
+                                                      "additionalContext": route.role_worker("w1") + sentence}})
 
 
 class ParsingFixTest(unittest.TestCase):
@@ -677,6 +682,7 @@ class SessionStartTest(unittest.TestCase):
 
     def test_worker_is_named(self):
         self.assertEqual(self.context(self.start(WORKER_ENV)), route.role_worker("w1"))
+        self.assertNotIn("require_escalated", route.role_worker("w1"))
 
     def test_a_plain_session_in_a_linked_worktree_gets_nothing(self):
         # e.g. the claude a herdr plugin's layout starts in a worker's workspace: it is not the orchestrator
