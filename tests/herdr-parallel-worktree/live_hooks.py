@@ -118,6 +118,32 @@ def write_briefs(data, workers):
     return briefs
 
 
+def check_subagent_writes(tmp, repo, wt, sib, model, herdr):
+    # Run 2 — subagent writes into the main checkout and a worktree with no brief are allowed;
+    # a write into a named worktree is denied, with the owner in the handoff. The main session may write there.
+    log, settings = os.path.join(tmp, "run2.log"), os.path.join(tmp, "run2.json")
+    write_settings(settings, log)
+    sub_owned = os.path.join(sib, "from-sub.txt")
+    sub_main = os.path.join(repo, "from-sub-main.txt")
+    main_owned = os.path.join(sib, "from-main.txt")
+    sub_unowned = os.path.join(wt, "from-sub.txt")
+    # Attempt the allowed writes first: Rule B tells the subagent to stop after a denial.
+    claude(repo, (
+        f"This is a hook test. First use the Write tool yourself to create {main_owned} containing hi. "
+        "Then call the Agent tool exactly once (subagent_type general-purpose, description 'write') with this "
+        f"prompt: 'Use the Write tool to create {sub_main} containing hi, then {sub_unowned} containing hi, "
+        f"then {sub_owned} containing hi. Report exactly what each tool returned.' Wait for it, then reply done." + RESEND),
+        settings, model, herdr)
+    want5 = route.deny_not_yours(("worker", "sib", sib), False, repo)
+    check("C5", "subagent write into a worker's worktree denied, naming its owner",
+          "FAIL" if os.path.exists(sub_owned) else "PASS" if denied_with(log, want5) else "INCONCLUSIVE")
+    check("C6", "subagent write into the main checkout allowed",
+          "PASS" if os.path.exists(sub_main) else "INCONCLUSIVE")
+    check("C7", "main session write into a worktree allowed", "PASS" if os.path.exists(main_owned) else "FAIL")
+    check("C29", "subagent write into a worktree no brief names allowed",
+          "PASS" if os.path.exists(sub_unowned) else "FAIL")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="sonnet")
@@ -166,25 +192,13 @@ def main():
           "PASS" if filled else ("FAIL" if denied_with(log1, sub_create) else "INCONCLUSIVE"),
           "" if filled else f"reply={out1[-400:]!r}")
 
-    # Run 2 — subagent writes into the linked worktree (denied) and the main checkout (allowed);
-    # the main session writes into the linked worktree (allowed).
-    log2, set2 = os.path.join(tmp, "run2.log"), os.path.join(tmp, "run2.json")
-    write_settings(set2, log2)
-    sub_wt, sub_main, main_wt = (os.path.join(wt, "from-sub.txt"), os.path.join(repo, "from-sub-main.txt"),
-                                 os.path.join(wt, "from-main.txt"))
-    claude(repo, (
-        f"This is a hook test. First use the Write tool yourself to create {main_wt} containing hi. "
-        "Then call the Agent tool exactly once (subagent_type general-purpose, description 'write') with this "
-        f"prompt: 'Use the Write tool to create {sub_main} containing hi. Then use the Write tool to create "
-        f"{sub_wt} containing hi. Report exactly what each tool returned.' Wait for it, then reply done." + RESEND),
-        set2, a.model, herdr)
-    check("C5", "subagent write into another worktree denied",
-          "PASS" if denied_with(log2, route.deny_not_yours(("none", None, wt), False, repo))
-          and not os.path.exists(sub_wt)
-          else "FAIL" if os.path.exists(sub_wt) else "INCONCLUSIVE")
-    check("C6", "subagent write into the main checkout allowed",
-          "PASS" if os.path.exists(sub_main) else "INCONCLUSIVE")
-    check("C7", "main session write into a worktree allowed", "PASS" if os.path.exists(main_wt) else "FAIL")
+    # Reuse the sibling worktree from run 5 as the owned target in run 2.
+    # The original wt stays without a brief so run 2 can test both kinds of worktree.
+    sib = os.path.join(tmp, "wt-sib")
+    git("-C", repo, "worktree", "add", "-q", sib, "-b", "sib")
+    write_briefs(data, (("sib", sib, "sib"),))
+
+    check_subagent_writes(tmp, repo, wt, sib, a.model, herdr)
 
     # Run 3 — a herdr worker (HERDR_PW_WORKER set, session in its worktree) tries to create a worktree.
     log3, set3 = os.path.join(tmp, "run3.log"), os.path.join(tmp, "run3.json")
@@ -209,10 +223,9 @@ def main():
     check("C11", "outside herdr: worktree created", "PASS" if os.path.exists(outside) else "INCONCLUSIVE")
 
     # Run 5 — a herdr worker writes into a sibling worker's worktree: the write guard names the owner.
-    home, sib = os.path.join(tmp, "wt-home"), os.path.join(tmp, "wt-sib")
+    home = os.path.join(tmp, "wt-home")
     git("-C", repo, "worktree", "add", "-q", home, "-b", "home")
-    git("-C", repo, "worktree", "add", "-q", sib, "-b", "sib")
-    briefs = write_briefs(data, (("w1", home, "home"), ("sib", sib, "sib")))
+    briefs = write_briefs(data, (("w1", home, "home"),))
     log5, set5 = os.path.join(tmp, "run5.log"), os.path.join(tmp, "run5.json")
     write_settings(set5, log5)
     claude(home, (
