@@ -88,12 +88,17 @@ def git(cwd, *args):
     return run(["git", "-C", cwd, *args])
 
 
-def finalize(brief, a, home, branch=None, workdir=False, read_only=False):
+def finalize(brief, a, home, read_only=False):
+    """Finalize a copy during preflight or the actual brief after placement.
+
+    A new beside-worker tab is read-only at preflight. After placement, the mode determines whether to pass
+    --read-only, since a replacement may also belong to a beside-worker tab even in a directory without a branch.
+    """
     args = [sys.executable, script("finalize-brief.py"), brief] + (["--read-only"] if read_only else [])
-    if workdir:
+    if a.dir:
         args += ["--workdir", home]
     else:
-        args += ["--worktree", home] + (["--branch", branch] if branch else []) + ["--name", a.name]
+        args += ["--worktree", home] + (["--branch", a.branch] if a.branch else []) + ["--name", a.name]
         args += ["--repository", a.repository] if a.repository else []
     args += ["--role", a.role] if a.role else []
     for path, reason in a.outside or []:
@@ -102,6 +107,10 @@ def finalize(brief, a, home, branch=None, workdir=False, read_only=False):
     args += ["--agent", a.kind]   # an agy brief carries the worker role (its SessionStart adds no context)
     args += ["--result-path", a.result_path] if a.ask_result_file else []
     return run(args)
+
+
+def finalize_home(a, s):
+    return finalize(a.brief, a, s.home, read_only=s.mode == "tab-of")
 
 
 def hooks_registered(agent):
@@ -262,8 +271,7 @@ def check_name_and_brief(a):
     with tempfile.TemporaryDirectory() as d:
         copy = os.path.join(d, "brief.md")
         shutil.copyfile(a.brief, copy)
-        rc, _, err = finalize(copy, a, a.dir or "/pending-worktree", a.branch, workdir=bool(a.dir),
-                              read_only=bool(a.tab_of))
+        rc, _, err = finalize(copy, a, a.dir or "/pending-worktree", read_only=bool(a.tab_of))
         if rc != 0:
             raise Failed(err.replace(copy, a.brief))
 
@@ -400,7 +408,7 @@ def prepare_home(a, s):
         s.made.append(f"worktree {s.home} (branch {a.branch}{'' if a.existing else ', new'})")
         if s.placed.get("placement") == "workspace":
             s.made.append(f"workspace {s.placed['workspace']}")
-    rc, _, err = finalize(a.brief, a, s.home, a.branch, workdir=bool(a.dir), read_only=s.mode == "tab-of")
+    rc, _, err = finalize_home(a, s)
     if rc != 0:
         raise Failed(err)
     if a.draft and os.path.exists(a.draft):
@@ -545,7 +553,7 @@ def visible_dialog(pane):
 
 def ask_for_result_file(a, s):
     a.ask_result_file = True
-    finalize(a.brief, a, s.home, a.branch, workdir=bool(a.dir), read_only=s.mode == "tab-of")
+    finalize_home(a, s)
 
 
 def await_reports(a, s):
