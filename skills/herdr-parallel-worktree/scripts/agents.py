@@ -8,7 +8,7 @@ Usage:
                              reports: claude's --settings, and a fresh start marker window in its agents.json entry.
                              --arg replaces the configured args. An invalid config exits 1.
 
-No agent gets --add-dir, although the brief lives outside the worktree. claude asks whether to trust an added
+This script adds no --add-dir for the brief outside the worktree. claude asks whether to trust an added
 folder (bypassing does not skip it) and herdr reports that dialog as `idle`; in auto mode claude reads the brief
 anyway. codex --approve-for-me reads it too. For agy the added folder becomes its first workspace, not the worktree.
 

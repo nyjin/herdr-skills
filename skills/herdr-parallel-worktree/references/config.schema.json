@@ -44,7 +44,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "Arguments passed as-is to this agent after `herdr agent start ... --`. Replaces the earlier layers' list as a whole."
+              "description": "Arguments passed to this agent after `herdr agent start ... --`. Replaces the earlier layers' list as a whole. start.py adds the Git common directory with --add-dir for a sandboxed owner unless already present."
             },
             "model": {
               "type": [
