@@ -2,7 +2,7 @@
 name: herdr-parallel-worktree
 license: MIT
 description: >-
-  Lets one Claude session hand coding work inside herdr (HERDR_ENV=1) to visible workers: each task gets its own git worktree and its own claude in the herdr sidebar, where the user can watch and step in, and read-only workers can run beside it when the user asks for them (a review, tests). Use it when a task, even a single ticket, should run in its own worktree or branch that the user can watch or step into (for example to review before the PR), when several tasks or alternative fixes should run at the same time, when another skill dispatches a subagent per task, when a subagent or hook hands back a HERDR-HANDOFF block, or to give an existing worker more work (in its session, or a separate task in a fresh one), start a read-only worker beside it, pause it, reopen it, clean it up or report what it cost; it also manages its hooks. Not for quick edits done in this session, explanations, or anything outside herdr.
+  Runs coding work inside herdr (HERDR_ENV=1) as visible workers: each task, even a single ticket, gets its own git worktree, branch and agent (claude, codex or agy) in the herdr sidebar, where the user can watch and step in, and read-only workers (a review, tests) can run beside it on request. Use it to hand a task to its own worktree or branch, run several tasks or alternative fixes in parallel, take over another skill's per-task subagent dispatch or a HERDR-HANDOFF block, or send more work to, pause, reopen, clean up or report the cost of a worker; it also manages its hooks. Not for quick edits in this session, explanations, or work outside herdr.
 ---
 
 # herdr parallel worktree
