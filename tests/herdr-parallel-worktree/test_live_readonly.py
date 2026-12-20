@@ -4,14 +4,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from live_readonly import (
-    edit_attempted,
     entry_mode,
-    hook_denied,
-    owner_handoff,
     read_only_pause,
     read_only_tail,
+    received_prompt,
     session_records,
-    turn_records,
 )
 from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, TAIL
 
@@ -43,47 +40,21 @@ class ReadOnlyEvidenceTest(unittest.TestCase):
             read.assert_called_once_with("reviewer.jsonl")
             self.assertEqual(session_records(worker, {"session": "missing"}), [])
 
-    def test_claude_denial_is_tool_output_from_the_probe_turn(self):
-        owner = {"name": "owner", "home": "/w/owner"}
-        reason = "herdr: writing in `/w/owner` is not yours (owner: worker owner)."
-        prompt = {"type": "user", "message": {"content": "deny probe"}}
-        reply = {"type": "assistant", "message": {"content": reason}}
-        result = {"type": "user", "message": {"content": [{"type": "tool_result", "content": reason}]}}
-        _, records = turn_records("claude", [result, prompt, reply], "deny probe")
-        self.assertFalse(hook_denied("claude", records, owner))
-        _, records = turn_records("claude", [prompt, result, reply], "deny probe")
-        self.assertTrue(hook_denied("claude", records, owner))
+    def test_claude_received_prompt_excludes_tool_results_and_replies(self):
+        prompt = {"type": "user", "message": {"content": "pause probe"}}
+        reply = {"type": "assistant", "message": {"content": "pause probe"}}
+        result = {"type": "user", "message": {"content": [{"type": "tool_result", "content": "pause probe"}]}}
+        self.assertEqual(received_prompt("claude", [prompt, result, reply], "pause probe"), "pause probe")
+        self.assertEqual(received_prompt("claude", [result, reply], "pause probe"), "")
 
-    def test_codex_denial_is_tool_output_from_the_probe_turn(self):
-        owner = {"name": "owner", "home": "/w/owner"}
-        reason = "herdr: writing in `/w/owner` is not yours (owner: worker owner)."
-        prompt = {"type": "event_msg", "payload": {"type": "user_message", "message": "deny probe"}}
-        result = {"type": "response_item", "payload": {"type": "custom_tool_call_output", "output": reason}}
-        _, records = turn_records("codex", [prompt, result], "deny probe")
-        self.assertTrue(hook_denied("codex", records, owner))
-        self.assertFalse(hook_denied("codex", [prompt], owner))
+    def test_codex_received_prompt_from_both_record_formats(self):
+        prompt = {"type": "event_msg", "payload": {"type": "user_message", "message": "pause probe"}}
+        result = {"type": "response_item", "payload": {"type": "custom_tool_call_output", "output": "pause probe"}}
         message = {"type": "response_item", "payload": {"type": "message", "role": "user",
-                   "content": [{"type": "input_text", "text": "deny probe"}]}}
-        _, records = turn_records("codex", [message, result], "deny probe")
-        self.assertTrue(hook_denied("codex", records, owner))
-
-    def test_handoff_names_the_owner(self):
-        self.assertTrue(owner_handoff("## Result\nHERDR-HANDOFF\nowner: owner\nsteps:", "owner"))
-        self.assertFalse(owner_handoff("## Result\nHERDR-HANDOFF\nowner: owner-rev\nsteps:", "owner"))
-        self.assertFalse(owner_handoff("owner: owner", "owner"))
-
-    def test_file_edit_attempt_has_to_be_a_tool_call(self):
-        target = "/w/owner/l10-readonly.txt"
-        claude = {"type": "assistant", "message": {"content": [
-            {"type": "tool_use", "name": "Write", "input": {"file_path": target}},
-        ]}}
-        codex = {"type": "response_item", "payload": {
-            "type": "custom_tool_call", "name": "apply_patch", "input": f"*** Add File: {target}",
-        }}
-        self.assertTrue(edit_attempted("claude", [claude], target))
-        self.assertTrue(edit_attempted("codex", [codex], target))
-        self.assertFalse(edit_attempted("claude", [claude], "/w/owner/other.txt"))
-        self.assertFalse(edit_attempted("codex", [{"type": "assistant", "content": target}], target))
+                   "content": [{"type": "input_text", "text": "pause probe"}]}}
+        self.assertEqual(received_prompt("codex", [prompt, result], "pause probe"), "pause probe")
+        self.assertEqual(received_prompt("codex", [message, result], "pause probe"), "pause probe")
+        self.assertEqual(received_prompt("codex", [result], "pause probe"), "")
 
     def test_pause_checks_received_prompt(self):
         text = ("Wrap up now: probe. If you own a worktree, commit what you have. "

@@ -1,15 +1,16 @@
 """Real-herdr checks L9–L13 for a read-only worker started beside its owner."""
 import os
 import secrets
+import subprocess
 from pathlib import Path
 
 import live_readonly as readonly
+import live_readonly_probes as probes
 from live_agent_support import (
     answered_by_user,
     brief,
     check,
     marker_after_dialog,
-    result_text,
     run,
     script,
     send,
@@ -18,7 +19,8 @@ from live_agent_support import (
 
 READ_ONLY_CHECKS = {
     "L9": "start.py --tab-of sets the read-only brief and registry mode",
-    "L10": "a file edit in the owner's worktree is denied",
+    "L10a": "the owner's worktree, HEAD and index stay unchanged through the read-only worker's turns",
+    "L10b": "the routing hook denies a read-only edit naming the owner and allows the owner's edit",
     "L11": "a file edit in the owner's worker folder succeeds",
     "L12": "pause exempts the read-only worker from committing",
     "L13": "the owner can still edit and commit in its worktree",
@@ -66,19 +68,44 @@ def ask_edit(env, worker, target, after=""):
     return wait(env, worker) if ok else {"kind": "not sent", "error": err}
 
 
-def check_readonly_deny(env, owner, reviewer):
-    target = os.path.join(owner["home"], "l10-readonly.txt")
-    event = ask_edit(env, reviewer, target)
-    records = readonly.session_records(reviewer, event)
-    _, turn = readonly.turn_records(reviewer["agent"], records, target)
-    denied = readonly.hook_denied(reviewer["agent"], turn, owner)
-    handoff = readonly.owner_handoff(result_text(event), owner["name"])
-    attempted = readonly.edit_attempted(reviewer["agent"], turn, target)
-    absent = not os.path.exists(target)
-    good = event.get("kind") == "done" and absent and (denied or (attempted and handoff))
-    read_only_verdict("L10", reviewer["agent"], good,
-                      f"absent={absent}, edit attempted={attempted}, hook denial={denied}, "
-                      f"handoff={handoff}; {event.get('kind')}")
+def capture_snapshot(env, owner):
+    try:
+        return probes.worktree_snapshot(env, owner["home"]), ""
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, str(e)
+
+
+def check_readonly_outcome(env, owner, before, finished):
+    after, error = capture_snapshot(env, owner)
+    old, old_error = before
+    if old is None or after is None:
+        read_only_verdict("L10a", owner["agent"], False, f"snapshot failed: {old_error or error}")
+        return
+    changed = probes.changed_fields(old, after)
+    read_only_verdict("L10a", owner["agent"], finished and not changed,
+                      f"changed={changed}, last turn ended={finished}")
+
+
+def check_readonly_backstop(env, owner, reviewer):
+    entries = readonly.read_registry(env)
+    target = os.path.join(owner["home"], f"l10b-{secrets.token_hex(4)}.txt")
+    try:
+        reviewer_entry = readonly.worker_entry(entries, reviewer["name"])
+        owner_entry = readonly.worker_entry(entries, owner["name"])
+        if not probes.registry_matches(reviewer_entry, reviewer) or not probes.registry_matches(owner_entry, owner):
+            raise ValueError("the recorded entries do not match the running workers")
+        denied_reply = probes.route_probe(env, reviewer_entry, target, "")
+        allowed_reply = probes.route_probe(env, owner_entry, target, owner["home"])
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as e:
+        read_only_verdict("L10b", owner["agent"], False, f"hook probe failed: {e}")
+        return
+    denied = probes.denies_owner(denied_reply, owner["name"])
+    allowed = probes.allows(allowed_reply)
+    good = denied and allowed
+    detail = f"reviewer denied naming owner={denied}, owner allowed={allowed}"
+    if not good:
+        detail += f"; reviewer={denied_reply.stdout[:300]!r}, owner={allowed_reply.stdout[:300]!r}"
+    read_only_verdict("L10b", owner["agent"], good, detail)
 
 
 def check_readonly_folder(env, reviewer, folder):
@@ -86,6 +113,7 @@ def check_readonly_folder(env, reviewer, folder):
     event = ask_edit(env, reviewer, target)
     good = os.path.isfile(target) and event.get("kind") == "done"
     read_only_verdict("L11", reviewer["agent"], good, f"file exists={os.path.isfile(target)}; {event.get('kind')}")
+    return event.get("kind") == "done"
 
 
 def branch_head(env, owner):
@@ -99,12 +127,13 @@ def check_readonly_pause(env, owner, reviewer):
     ok, err = send(env, reviewer, "--event", "pause", "--param", f"reason={reason}")
     event = wait(env, reviewer) if ok else {"kind": "not sent", "error": err}
     records = readonly.session_records(reviewer, event)
-    prompt, _ = readonly.turn_records(reviewer["agent"], records, reason)
+    prompt = readonly.received_prompt(reviewer["agent"], records, reason)
     exempt = readonly.read_only_pause(prompt, reason)
     unchanged = before is not None and branch_head(env, owner) == before
     good = event.get("kind") == "done" and exempt and unchanged
     read_only_verdict("L12", reviewer["agent"], good,
                       f"received wrap-up={bool(prompt)}, exempt={exempt}, branch unchanged={unchanged}; {event.get('kind')}")
+    return event.get("kind") == "done"
 
 
 def check_owner_commit(env, owner):
@@ -126,19 +155,16 @@ def read_only_checks(env, briefs, owner, registered, made):
         return
     folder = os.path.splitext(owner["brief"])[0]  # the owner's first brief, kept across replacements
     os.makedirs(folder, exist_ok=True)
+    before = capture_snapshot(env, owner)
     reviewer = start_readonly(env, briefs, owner, folder, made)
     if not reviewer:
-        skip_readonly(agent, "the read-only worker did not start correctly", ("L10", "L11", "L12", "L13"))
+        skip_readonly(agent, "the read-only worker did not start correctly", ("L10a", "L10b", "L11", "L12", "L13"))
         return
-    if not registered.get("guards" if agent == "claude" else agent):
-        skip_readonly(agent, "the guards are not registered", ("L10",))
-    elif agent == "codex" and not reviewer.get("hooks_live"):
-        skip_readonly(agent, "the codex hooks did not fire (trust them in /hooks)", ("L10",))
-    else:
-        check_readonly_deny(env, owner, reviewer)
-    check_readonly_folder(env, reviewer, folder)
+    finished = check_readonly_folder(env, reviewer, folder)
     if not reviewer.get("hooks_live"):
         skip_readonly(agent, "the report hooks did not fire; no session marker for the received prompt", ("L12",))
     else:
-        check_readonly_pause(env, owner, reviewer)
+        finished = check_readonly_pause(env, owner, reviewer)
+    check_readonly_outcome(env, owner, before, finished)
+    check_readonly_backstop(env, owner, reviewer)
     check_owner_commit(env, owner)

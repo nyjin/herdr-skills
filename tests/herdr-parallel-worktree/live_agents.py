@@ -19,7 +19,10 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
   L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after cleanup's agy_trust.py remove
   L8  (claude) a turn ending while its own background task runs gives no event until a later turn ends
   L9  (claude, codex) start.py --tab-of starts a read-only worker with the read-only brief tail and registry mode
-  L10 (claude, codex) a read-only worker's file edit in the owner's worktree is denied
+  L10a (claude, codex) the owner's porcelain status, HEAD, index and file contents stay unchanged from before
+       the read-only worker starts to after its last turn (L12)
+  L10b (claude, codex) a direct PreToolUse probe of route.py with the read-only worker's real registry entry denies
+       an edit naming the owner; the same probe with the owner's entry allows it
   L11 (claude, codex) the read-only worker can write in the owner's worker folder
   L12 (claude, codex) the received pause prompt exempts the read-only worker from committing; the branch is unchanged
   L13 (claude, codex) the owner can still edit and commit in its worktree

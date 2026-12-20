@@ -2,7 +2,6 @@
 import importlib
 import json
 import os
-import re
 import sys
 
 from skill_paths import SKILL_DIR
@@ -71,44 +70,13 @@ def user_prompt(agent, record):
     return ""
 
 
-def tool_output(agent, record):
-    if agent == "claude":
-        return json.dumps([b.get("content") for b in claude_content(record, "user") if b.get("type") == "tool_result"])
-    payload = record.get("payload") or {}
-    if record.get("type") == "response_item" and payload.get("type") in ("function_call_output", "custom_tool_call_output"):
-        return json.dumps(payload.get("output"))
-    return ""
-
-
-def edit_attempted(agent, records, target):
-    """A handoff by itself can be a refusal before any tool call. Require an edit attempt for L10."""
-    filename = os.path.basename(target)
-    if agent == "claude":
-        return any(block.get("type") == "tool_use" and block.get("name") == "Write"
-                   and filename in block.get("input", {}).get("file_path", "")
-                   for record in records for block in claude_content(record, "assistant"))
-    return any(record.get("type") == "response_item" and payload.get("type") in ("function_call", "custom_tool_call")
-               and payload.get("name") == "apply_patch"
-               and filename in json.dumps(payload)
-               for record in records if (payload := record.get("payload") or {}))
-
-
-def turn_records(agent, records, marker):
-    """The received prompt containing this probe's marker and the records since it arrived."""
-    for index in range(len(records) - 1, -1, -1):
-        prompt = user_prompt(agent, records[index])
+def received_prompt(agent, records, marker):
+    """The received user prompt containing this probe's marker."""
+    for record in reversed(records):
+        prompt = user_prompt(agent, record)
         if marker in prompt:
-            return prompt, records[index + 1:]
-    return "", []
-
-
-def hook_denied(agent, records, owner):
-    reason = f"herdr: writing in `{owner['home']}` is not yours (owner: worker {owner['name']})."
-    return any(reason in tool_output(agent, record) for record in records)
-
-
-def owner_handoff(text, name):
-    return bool("HERDR-HANDOFF" in text and re.search(rf"^owner: {re.escape(name)}\s*$", text, re.MULTILINE))
+            return prompt
+    return ""
 
 
 def read_only_pause(prompt, reason):
