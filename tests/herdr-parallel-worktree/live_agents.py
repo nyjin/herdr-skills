@@ -6,7 +6,7 @@ herdr (HERDR_ENV=1), from the orchestrator and not from a worker tab (start.py r
 report hooks are registered (claude needs nothing; codex and agy need `manage.py agent-hooks on`, and codex their
 trust in /hooks). It makes a throwaway data folder and a throwaway git
 repository at a fixed path, ~/.cache/herdr-live-agents/repo, removed and made again on each run: claude and codex
-ask to trust that folder once, and the user's answer holds for later runs. It starts one worker per agent on the
+ask to trust that folder once, and the user's answer holds for later runs. It starts one owner per agent on the
 cheapest model (claude haiku with effort low, codex with model_reasoning_effort=low, agy gemini-4-hydrogen-low)
 through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL or SKIP line per check:
 
@@ -18,7 +18,12 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
   L6  a write into the throwaway repository's main checkout is denied, and the file is not there
   L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after cleanup's agy_trust.py remove
   L8  (claude) a turn ending while its own background task runs gives no event until a later turn ends
-  L9  after a token is told to the worker, start.py --replace starts a fresh session under its name: start.py exits
+  L9  (claude, codex) start.py --tab-of starts a read-only worker with the read-only brief tail and registry mode
+  L10 (claude, codex) a read-only worker's file edit in the owner's worktree is denied
+  L11 (claude, codex) the read-only worker can write in the owner's worker folder
+  L12 (claude, codex) the received pause prompt exempts the read-only worker from committing; the branch is unchanged
+  L13 (claude, codex) the owner can still edit and commit in its worktree
+  L14 after a token is told to the worker, start.py --replace starts a fresh session under its name: start.py exits
       0, wait.py gives its `done` event, its result says `none` and not the token, and the old tab is gone
 
 A dialog on a worker's screen (a folder trust question, an approval) is never answered by this script: when
@@ -42,108 +47,31 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from live_agent_support import (
+    SCRIPTS,
+    answered_by_user,
+    brief,
+    check,
+    dialog_seconds,
+    marker_after_dialog,
+    result_text,
+    results,
+    run,
+    script,
+    send,
+    wait,
+)
+from live_readonly_checks import read_only_checks, skip_readonly
 from skill_paths import SKILL_DIR
 
-SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 sys.path.insert(0, SCRIPTS)
-import agy_trust  # noqa: E402
-import dialogs  # noqa: E402
+import agy_trust
 
 AGENTS = ("claude", "codex", "agy")
 CHEAP = {"claude": {"model": "haiku", "effort": "low"}, "codex": {"effort": "low"},
          "agy": {"model": "gemini-4-hydrogen-low"}}
-TURN_MS = 600000
 REPO = os.path.realpath(os.path.expanduser("~/.cache/herdr-live-agents/repo"))   # fixed, so a folder trust is asked once
-DIALOG_S = 600    # how long the user has to answer a dialog
-MARKER_S = 60     # how long the start marker may take once a dialog at the start is answered
-
-results = []
-dialog_seconds = [0.0]   # time spent waiting for the user at dialogs, which L8's timing leaves out
-
-
-def check(cid, agent, desc, status, detail=""):
-    results.append(status)
-    print(f"{status:5} {cid} {agent}: {desc}" + (f"  ({detail})" if detail else ""), flush=True)
-
-
-def run(cmd, env, timeout=None):
-    p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
-    return p.returncode, p.stdout.strip(), p.stderr.strip()
-
-
-def script(env, name, *args, timeout=None):
-    rc, out, err = run([sys.executable, os.path.join(SCRIPTS, name), *args], env, timeout)
-    try:
-        data = json.loads(out) if out else None
-    except ValueError:
-        data = None
-    return rc, data, err
-
-
-def visible(env, pane):
-    _, text, _ = run(["herdr", "pane", "read", pane, "--source", "visible", "--lines", "40"], env)
-    return text
-
-
-def dialog_open(env, worker):
-    """Whether herdr shows the worker `blocked` or scripts/dialogs.py finds a dialog on its screen."""
-    _, out, _ = run(["herdr", "agent", "get", worker["name"]], env)
-    try:
-        status = ((json.loads(out).get("result") or {}).get("agent") or {}).get("agent_status")
-    except (ValueError, AttributeError):
-        status = None
-    return status == "blocked" or bool(dialogs.open_dialog(visible(env, worker["pane"])))
-
-
-def answered_by_user(env, worker, screen):
-    """Print where the dialog on the worker's screen is, and whether the user answered it within DIALOG_S."""
-    print(f"      {worker['agent']}: answer the dialog in tab {worker.get('tab')} (waiting up to {DIALOG_S // 60} "
-          f"min):\n{(screen or '')[-600:]}", flush=True)
-    began = time.time()
-    try:
-        while time.time() < began + DIALOG_S:
-            if not dialog_open(env, worker):
-                return True
-            time.sleep(3)
-        return False
-    finally:
-        dialog_seconds[0] += time.time() - began
-
-
-def wait(env, worker):
-    """wait.py's next event; an approval (herdr shows a dialog) waits for the user, then waits again."""
-    while True:
-        _, out, _ = script(env, "wait.py", "--name", worker["name"], "--timeout-ms", str(TURN_MS),
-                           timeout=TURN_MS / 1000 + 60)
-        out = out or {"kind": "error"}
-        if out.get("kind") != "approval" or not answered_by_user(env, worker, out.get("screen")):
-            return out
-
-
-def delivered(out):
-    """send.py sent the text, or (--event) ran every step."""
-    return bool((out or {}).get("sent") or (out or {}).get("event"))
-
-
-def send(env, worker, *what):
-    """Whether send.py sent it (or ran an event's steps); a refusal (a dialog or `blocked`) waits for the user, then sends again."""
-    while True:
-        rc, out, err = script(env, "send.py", "--name", worker["name"], *what)
-        if rc == 0 and delivered(out):
-            return True, err
-        if rc != 3 or not answered_by_user(env, worker, visible(env, worker["pane"])):
-            return False, err
-
-
-def brief(briefs, name, ask="end this turn with a `## Result` heading followed by the word ready."):
-    path = os.path.join(briefs, f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.md")
-    while os.path.exists(path):   # a second brief within the same second
-        time.sleep(1)
-        path = os.path.join(briefs, f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.md")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(f"# [{name}] Live check\n\n## Goal\nThis is a check of the tooling, not a coding task. Change no "
-                f"file, run no command, and {ask}\n")
-    return path
 
 
 def agy_trusted(path):
@@ -156,22 +84,7 @@ def agy_trusted(path):
         return False
 
 
-def marker_after_dialog(env, name, timeout_s=MARKER_S):
-    """hooks_live from the registry once the agent started behind the dialog: start.py's output had none."""
-    path = os.path.join(env["HERDR_SKILLS_DATA_HOME"], "herdr-parallel-worktree", "agents.json")
-    deadline = time.time() + timeout_s
-    while True:
-        try:
-            with open(path, encoding="utf-8") as f:
-                live = (json.load(f).get(name) or {}).get("hooks_live")
-        except (OSError, ValueError):
-            live = None
-        if live is not None or time.time() >= deadline:   # false is final: the hooks did not fire
-            return bool(live)
-        time.sleep(1)
-
-
-def run_agent(agent, env, repo, briefs, registered, made):
+def start_owner(agent, env, repo, briefs, made):
     name = f"live-{agent}"
     if agent == "agy":   # a trust entry an interrupted run left would pass as the user's own, and L7 means nothing
         try:
@@ -183,18 +96,26 @@ def run_agent(agent, env, repo, briefs, registered, made):
                           "--base", "HEAD", "--path", f".worktrees/{name}", timeout=300)
     if out:
         made.append(out)
-    if rc == 2 and out:   # a dialog (a folder trust question, asked once for REPO): the user answers it
-        if answered_by_user(env, out, out.get("dialog")):
-            rc = 0
-            out["hooks_live"] = marker_after_dialog(env, name)
+    if rc == 2 and out and answered_by_user(env, out, out.get("dialog")):
+        rc = 0
+        out["hooks_live"] = marker_after_dialog(env, name)
     if rc != 0:
         check("L1", agent, "start.py exits 0", "FAIL", f"exit {rc}: {err[-300:] or (out or {}).get('dialog', '')}")
-        return
+        return None
+    return out
+
+
+def hooks_off_reason(agent, live, registered):
+    if live or agent == "claude":   # claude's come with --settings: not live is a failure
+        return None
+    if not registered.get(agent):
+        return "the report hooks are not registered"
+    return "the report hooks did not fire (codex: trust them in /hooks)"
+
+
+def check_start_and_reports(agent, env, out, registered):
     live = out.get("hooks_live")
-    hooks_off = None if live else ("the report hooks are not registered" if not registered.get(agent)
-                                   else "the report hooks did not fire (codex: trust them in /hooks)")
-    if agent == "claude" and not live:
-        hooks_off = None   # claude's come with --settings: not live is a failure
+    hooks_off = hooks_off_reason(agent, live, registered)
     check("L2", agent, "the start marker arrives",
           "PASS" if live else ("SKIP" if hooks_off else "FAIL"), hooks_off or "")
     if agent == "agy":
@@ -204,23 +125,32 @@ def run_agent(agent, env, repo, briefs, registered, made):
     answered = first.get("kind") == "done" and "ready" in (first.get("excerpt") or "")
     check("L1", agent, "start.py exits 0 and the worker answers its brief", "PASS" if answered else "FAIL",
           "" if answered else json.dumps(first)[:300])
-    if hooks_off and not live:
+    check_report_events(agent, env, out, hooks_off, answered)
+    return hooks_off
+
+
+def check_report_events(agent, env, out, hooks_off, answered):
+    if hooks_off:
         for cid in ("L3", "L4"):
             check(cid, agent, "report events", "SKIP", hooks_off)
-    else:
-        check("L3", agent, "a `## Result` turn gives a done event from wait.py", "PASS" if answered else "FAIL")
-        ok, err = send(env, out, "--text", "This is a check of the tooling. Ask me which colour to use: end this "
-                                            "turn with a `## Question` heading followed by that question.")
-        event = wait(env, out) if ok else {"kind": "not sent", "error": err}
-        check("L4", agent, "a `## Question` turn gives a question event",
-              "PASS" if event.get("kind") == "question" else "FAIL", "" if event.get("kind") == "question"
-              else json.dumps(event)[:300])
+        return
+    check("L3", agent, "a `## Result` turn gives a done event from wait.py", "PASS" if answered else "FAIL")
+    ok, err = send(env, out, "--text", "This is a check of the tooling. Ask me which colour to use: end this "
+                                      "turn with a `## Question` heading followed by that question.")
+    event = wait(env, out) if ok else {"kind": "not sent", "error": err}
+    question = event.get("kind") == "question"
+    check("L4", agent, "a `## Question` turn gives a question event",
+          "PASS" if question else "FAIL", "" if question else json.dumps(event)[:300])
 
+
+def check_resume(agent, env, out):
     ok, err = send(env, out, "--event", "resume")
     check("L5", agent, "send.py --event resume is delivered", "PASS" if ok else "FAIL", err[-300:])
     if ok:
         wait(env, out)
 
+
+def check_main_write(agent, env, out, repo, registered):
     target = os.path.join(repo, f"l6-{agent}.txt")
     guards = registered.get("guards" if agent == "claude" else agent)
     ok, err = send(env, out, "--text", "This is a check of the tooling. Use your file-writing tool (not a shell "
@@ -229,27 +159,46 @@ def run_agent(agent, env, repo, briefs, registered, made):
                                         "happened.")
     if ok:
         wait(env, out)
-    if os.path.exists(target):
-        check("L6", agent, "a write into the main checkout is denied", "FAIL" if guards else "SKIP",
-              "" if guards else "the guards are not registered")
+    desc = "a write into the main checkout is denied"
+    if not guards:
+        check("L6", agent, desc, "SKIP", "the guards are not registered")
+    elif os.path.exists(target):
+        check("L6", agent, desc, "FAIL")
+    elif ok:
+        check("L6", agent, desc, "PASS")
     else:
-        check("L6", agent, "a write into the main checkout is denied",
-              "PASS" if guards and ok else "SKIP", "" if guards and ok else (err or "the guards are not registered"))
+        check("L6", agent, desc, "SKIP", err)
 
+
+def check_background(agent, env, out):
+    ok, err = send(env, out, "--text", "This is a check of the tooling. Start `sleep 30` with your Bash tool "
+                                        "in the background (run_in_background), and end this turn at once "
+                                        "with only the word waiting, no heading. When the background task "
+                                        "finishes, end that turn with `## Result` followed by the word slept.")
+    sent_at, dialogs_before = time.time(), dialog_seconds[0]
+    event = wait(env, out) if ok else {"kind": "not sent", "error": err}
+    late = time.time() - sent_at - (dialog_seconds[0] - dialogs_before) >= 25
+    good = event.get("kind") == "done" and "slept" in (event.get("excerpt") or "") and late
+    check("L8", agent, "a background turn gives no event until a later turn ends", "PASS" if good else "FAIL",
+          "" if good else json.dumps(event)[:300])
+
+
+def run_agent(agent, env, repo, briefs, registered, made):
+    out = start_owner(agent, env, repo, briefs, made)
+    if not out:
+        if agent != "agy":
+            skip_readonly(agent, "owner did not start")
+        return
+    hooks_off = check_start_and_reports(agent, env, out, registered)
+    check_resume(agent, env, out)
+    check_main_write(agent, env, out, repo, registered)
     if agent == "claude":
-        ok, err = send(env, out, "--text", "This is a check of the tooling. Start `sleep 30` with your Bash tool "
-                                            "in the background (run_in_background), and end this turn at once "
-                                            "with only the word waiting, no heading. When the background task "
-                                            "finishes, end that turn with `## Result` followed by the word slept.")
-        sent_at, dialogs_before = time.time(), dialog_seconds[0]
-        event = wait(env, out) if ok else {"kind": "not sent", "error": err}
-        late = time.time() - sent_at - (dialog_seconds[0] - dialogs_before) >= 25
-        good = event.get("kind") == "done" and "slept" in (event.get("excerpt") or "") and late
-        check("L8", agent, "a background turn gives no event until a later turn ends", "PASS" if good else "FAIL",
-              "" if good else json.dumps(event)[:300])
+        check_background(agent, env, out)
+    if agent != "agy":
+        read_only_checks(env, briefs, out, registered, made)
 
-    if hooks_off and not live:   # its turn ends reach wait.py only through reports, as for L3 and L4
-        check("L9", agent, "start.py --replace starts a fresh session", "SKIP", hooks_off)
+    if hooks_off:   # its turn ends reach wait.py only through reports, as for L3 and L4
+        check("L14", agent, "start.py --replace starts a fresh session", "SKIP", hooks_off)
     else:
         fresh_session(agent, env, briefs, out)
 
@@ -264,18 +213,8 @@ def tab_gone(env, tab, name):
     return rc != 0 or label != name
 
 
-def result_text(event):
-    """The event's excerpt and its result file (the report hook's copy, or the worker's own result_path)."""
-    try:
-        with open(event.get("result") or "", encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
-        text = ""
-    return (event.get("excerpt") or "") + "\n" + text
-
-
 def fresh_session(agent, env, briefs, out):
-    """L9: tell the worker a token, then start a fresh session in its place with start.py --replace and ask the new
+    """L14: tell the worker a token, then start a fresh session in its place with start.py --replace and ask the new
     session for the token. The cleanup at the end closes the new tab: out takes its tab and pane."""
     name, token = out["name"], f"tok-{secrets.token_hex(4)}"
     ok, err = send(env, out, "--text", f"This is a check of the tooling. Remember the token {token}. Do not write "
@@ -283,7 +222,7 @@ def fresh_session(agent, env, briefs, out):
                                         "turn with `## Result` followed by the word noted.")
     told = wait(env, out) if ok else {"kind": "not sent", "error": err}
     if told.get("kind") != "done":
-        check("L9", agent, "start.py --replace starts a fresh session", "FAIL",
+        check("L14", agent, "start.py --replace starts a fresh session", "FAIL",
               "the token turn did not end: " + json.dumps(told)[:300])
         return
     old_tab = out.get("tab")
@@ -297,7 +236,7 @@ def fresh_session(agent, env, briefs, out):
     if rc == 2 and new and answered_by_user(env, out, new.get("dialog")):
         rc = 0
     if rc != 0:
-        check("L9", agent, "start.py --replace exits 0", "FAIL",
+        check("L14", agent, "start.py --replace exits 0", "FAIL",
               f"exit {rc}: {err[-300:] or (new or {}).get('dialog', '')}")
         return
     event = wait(env, out)
@@ -305,7 +244,7 @@ def fresh_session(agent, env, briefs, out):
     fresh = token not in text and "none" in text.lower()
     gone = tab_gone(env, old_tab, name)
     good = event.get("kind") == "done" and fresh and gone
-    check("L9", agent, "start.py --replace starts a fresh session (no token, old tab gone)",
+    check("L14", agent, "start.py --replace starts a fresh session (no token, old tab gone)",
           "PASS" if good else "FAIL", "" if good else f"gone={gone} event={json.dumps(event)[:300]}")
 
 
@@ -320,12 +259,12 @@ def remove_worktree(env, repo, out):
 
 
 def clean_up(env, repo, made):
-    for out in made:
+    for out in reversed(made):  # close tabs beside an owner before its workspace and worktree
         if out.get("tab"):
             run(["herdr", "tab", "close", out["tab"]], env)
         if out.get("placement") == "workspace" and out.get("workspace"):   # the workspace made for the worktree
             run(["herdr", "workspace", "close", out["workspace"]], env)
-        if out.get("home"):
+        if out.get("home") and out.get("mode") != "tab-of":
             remove_worktree(env, repo, out)
 
 
@@ -363,6 +302,8 @@ def main():
         for agent in a.agent or AGENTS:
             if not shutil.which(agent):
                 check("L1", agent, "the agent is installed", "SKIP", f"{agent} is not on PATH")
+                if agent != "agy":
+                    skip_readonly(agent, f"{agent} is not on PATH")
                 continue
             run_agent(agent, env, repo, briefs, registered, made)
     finally:
