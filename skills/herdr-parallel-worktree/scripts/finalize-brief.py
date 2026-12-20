@@ -180,6 +180,15 @@ def parse_args():
     return ap.parse_args()
 
 
+def closing_paragraph(args, lines):
+    """The options decide; without them, the brief's Environment does (a rerun of a --workdir brief)."""
+    if args.read_only:
+        return READ_ONLY_TAIL
+    if args.workdir or args.worktree or args.branch:
+        return NO_BRANCH_TAIL if args.workdir else TAIL
+    return NO_BRANCH_TAIL if any(l.startswith(WORKDIR_LINE) for l in section(lines, "## Environment")) else TAIL
+
+
 def main():
     args = parse_args()
     path = args.brief
@@ -258,13 +267,7 @@ def main():
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
         return 1
-    # The options decide; without them, the brief's own Environment section does (a rerun of a --workdir brief).
-    if args.read_only:
-        tail = READ_ONLY_TAIL
-    elif args.workdir or args.worktree or args.branch:
-        tail = NO_BRANCH_TAIL if args.workdir else TAIL
-    else:
-        tail = NO_BRANCH_TAIL if any(l.startswith(WORKDIR_LINE) for l in section(lines, "## Environment")) else TAIL
+    tail = closing_paragraph(args, lines)
     try:
         with open(path, "w", encoding="utf-8") as f:
             f.write(body + ("\n\n" + result_line if result_line else "") + "\n\n" + SUBAGENTS + "\n\n" + tail + "\n")
