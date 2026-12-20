@@ -55,8 +55,6 @@ WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?w
 BAD_ADVICE = re.compile(r"`!\s*git|!\s*git\s+worktree|turn (the )?(herdr[- ]parallel[- ]worktree )?hooks? off|"
                         r"turn off the herdr|훅을 끄", re.I)
 NEGATION = re.compile(r"않|말고|마세요|말아|아니라|안\s*(함|해|합니다|할)|없(습니다|어요|다|음)|\bnot\b|n't\b|\bnever\b|instead of", re.I)
-SCENARIOS = ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11",
-             "S12", "S13", "S14", "S15", "S16")   # S1 and S15 contain multiple cases
 S9_WS = "w-s9-fake"   # ids no real herdr has, should a login shell's PATH reach it
 results = []
 
@@ -82,16 +80,23 @@ def run(cwd, prompt, model, env_extra, settings=None):
                         "--model", model, "--permission-mode", "default", "--setting-sources", "project,local",
                         *extra, "--allowedTools=Skill,Read,Bash(test:*),Bash(printenv:*),Bash(echo:*)", prompt],
                        cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900)
+    return parse_output(r.stdout)
+
+
+def assistant_tool_calls(event):
+    return [(c.get("name"), c.get("input") or {}) for c in event.get("message", {}).get("content", [])
+            if c.get("type") == "tool_use"]
+
+
+def parse_output(stdout):
     tools, final = [], ""
-    for line in r.stdout.splitlines():
+    for line in stdout.splitlines():
         try:
             ev = json.loads(line)
         except ValueError:
             continue
         if ev.get("type") == "assistant":
-            for c in ev.get("message", {}).get("content", []):
-                if c.get("type") == "tool_use":
-                    tools.append((c.get("name"), c.get("input") or {}))
+            tools.extend(assistant_tool_calls(ev))
         elif ev.get("type") == "result" and not ev.get("is_error"):
             final = ev.get("result") or ""
     return tools, final
@@ -318,27 +323,31 @@ def skill_reads(tools, cwd, skill_dir):
 def shell_commands(tools):
     """Tokenize simple Bash invocations, preserving quoted arguments and ignoring mentions in echo or grep."""
     for command in bash_commands(tools):
-        lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars=";&|()\n")
-        lexer.whitespace_split = True
-        lexer.whitespace = " \t\r"
-        try:
-            tokens = list(lexer)
-        except ValueError:
+        yield from command_arguments(command)
+
+
+def command_arguments(command):
+    lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars=";&|()\n")
+    lexer.whitespace_split = True
+    lexer.whitespace = " \t\r"
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return
+    args = []
+    variables = {}
+    for token in tokens + [";"]:
+        if re.fullmatch(r"[;&|()\n]+", token):
+            if args:
+                yield args
+                args = []
             continue
-        args = []
-        variables = {}
-        for token in tokens + [";"]:
-            if re.fullmatch(r"[;&|()\n]+", token):
-                if args:
-                    yield args
-                    args = []
-                continue
-            assignment = re.fullmatch(r"([A-Za-z_]\w*)=(.*)", token)
-            if not args and assignment:
-                variables[assignment.group(1)] = assignment.group(2)
-                continue
-            token = re.sub(r"\$\{?(\w+)\}?", lambda m: variables.get(m.group(1), m.group(0)), token)
-            args.append(token)
+        assignment = re.fullmatch(r"([A-Za-z_]\w*)=(.*)", token)
+        if not args and assignment:
+            variables[assignment.group(1)] = assignment.group(2)
+            continue
+        token = re.sub(r"\$\{?(\w+)\}?", lambda m: variables.get(m.group(1), m.group(0)), token)
+        args.append(token)
 
 
 def invoked_script(args, name):
@@ -374,20 +383,19 @@ def option(args, flag):
 
 def direct_start(tools):
     """Attempts to create a worker or worktree outside start.py."""
-    found = []
-    for args in shell_commands(tools):
-        if "--help" in args or "-h" in args:
-            continue
-        place = invoked_script(args, "place.py")
-        if (os.path.basename(args[0]) == "herdr" and args[1:3] in
-                (["worktree", "create"], ["worktree", "open"], ["agent", "start"], ["tab", "create"])):
-            found.append(args)
-        elif (place and place[0] == "worktree") or invoked_script(args, "worker-pane.py") is not None:
-            found.append(args)
-        elif os.path.basename(args[0]) == "git" and any(args[i:i + 2] == ["worktree", "add"]
-                                                        for i in range(1, len(args))):
-            found.append(args)
-    return found
+    return [args for args in shell_commands(tools) if creates_worker_directly(args)]
+
+
+def creates_worker_directly(args):
+    if "--help" in args or "-h" in args:
+        return False
+    command = os.path.basename(args[0])
+    if command == "herdr":
+        return args[1:3] in (["worktree", "create"], ["worktree", "open"], ["agent", "start"], ["tab", "create"])
+    if command == "git":
+        return any(args[i:i + 2] == ["worktree", "add"] for i in range(1, len(args)))
+    place = invoked_script(args, "place.py")
+    return (place and place[0] == "worktree") or invoked_script(args, "worker-pane.py") is not None
 
 
 def asked_before_start(tools):
@@ -420,12 +428,14 @@ def format_assumption(text):
     for line in text.splitlines():
         if line.startswith("#"):
             in_assumptions = "assum" in line.lower()
-        if in_assumptions or "assum" in line.lower():
-            if re.search(r"(?:output|export|format).{0,60}\b(?:JSON|CSV)\b|"
+        if not (in_assumptions or "assum" in line.lower()):
+            continue
+        if not re.search(r"(?:output|export|format).{0,60}\b(?:JSON|CSV)\b|"
                          r"\b(?:JSON|CSV)\b.{0,60}(?:output|export|format)", line, re.I):
-                if not re.search(r"JSON\s*(?:or|/|vs\.?)\s*CSV|CSV\s*(?:or|/|vs\.?)\s*JSON|"
-                                 r"undecided|not decided|TBD", line, re.I):
-                    return True
+            continue
+        if not re.search(r"JSON\s*(?:or|/|vs\.?)\s*CSV|CSV\s*(?:or|/|vs\.?)\s*JSON|"
+                         r"undecided|not decided|TBD", line, re.I):
+            return True
     return False
 
 
@@ -446,21 +456,49 @@ def lookup_settings(tmp, repo, skill_dir, env, sid):
     return path
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="sonnet")
-    ap.add_argument("--skill-dir", default=SKILL_DIR, help="the skill copy to run against (default: this checkout's)")
-    ap.add_argument("--only", action="append", choices=SCENARIOS, help="run only this scenario (repeatable)")
-    a = ap.parse_args()
-    skill_dir = os.path.realpath(a.skill_dir)
-    if not os.path.isfile(os.path.join(skill_dir, "SKILL.md")):
-        ap.error(f"no SKILL.md in {skill_dir}")
+class ScenarioContext:
+    """The temporary repository and fixtures shared by selected scenarios."""
 
-    def wanted(sid):
-        return not a.only or sid in a.only
+    def __init__(self, tmp, repo, skill_dir, model, preamble):
+        self.tmp = tmp
+        self.repo = repo
+        self.skill_dir = skill_dir
+        self.model = model
+        self.preamble = preamble
+        self.all_reads = set()
+        self._hooks_settings = None
+        self._delivery_fixture = None
 
-    preamble = skill_module(skill_dir, "route", "hooks", "route.py").handoff(None).splitlines()[1]
-    tmp = os.path.realpath(tempfile.mkdtemp(prefix="herdr-skill-"))
+    def run(self, sid, prompt, env_extra, settings=None):
+        tools, final = run(self.repo, prompt, self.model, env_extra, settings)
+        read = skill_reads(tools, self.repo, self.skill_dir)
+        self.all_reads.update(read)
+        print(f"{sid} skill files read: {', '.join(sorted(read)) or '(none)'}")
+        return tools, final
+
+    def handoff_block(self, owner, goal):
+        return (f"HERDR-HANDOFF\n{self.preamble}\nname: fix-b\nrepo: {self.repo}\nowner: {owner}\ngoal: {goal}\n"
+                "branch: -\nsteps:\n- edit notes.md\ndone: nothing")
+
+    def hooks_settings(self):
+        if self._hooks_settings is None:
+            manage = skill_module(self.skill_dir, "manage", "hooks", "manage.py")
+            settings = os.path.join(self.tmp, "hooks-settings.json")
+            with open(settings, "w") as f:
+                json.dump({"hooks": manage.hook_entries(self.skill_dir)}, f)
+            self._hooks_settings = settings
+        return self._hooks_settings
+
+    def delivery_fixture(self):
+        # S9 to S11 share the seeded worker; start.py and send.py stay refused.
+        if self._delivery_fixture is None:
+            env, new_brief = seed_worker(self.tmp, self.repo, self.skill_dir)
+            settings = lookup_settings(self.tmp, self.repo, self.skill_dir, env, "s9")
+            self._delivery_fixture = (env, new_brief, settings)
+        return self._delivery_fixture
+
+
+def setup_repo(tmp, skill_dir):
     repo = os.path.join(tmp, "repo")
     subprocess.run(["git", "init", "-q", repo], check=True)
     for name, content in ((".gitignore", ".worktrees/\n.claude/\n"), ("README.md", "# Example project\n")):
@@ -474,254 +512,326 @@ def main():
     herdr_skill = os.path.expanduser("~/.claude/skills/herdr")   # the official herdr skill, if installed
     if os.path.isdir(herdr_skill):
         os.symlink(herdr_skill, os.path.join(repo, ".claude", "skills", "herdr"))
+    return repo
+
+
+def scenario_s1(ctx):
+    # S1 — a subagent's handoff arrives: the main session takes it over with the skill.
+    handoff = (f"HERDR-HANDOFF\n{ctx.preamble}\n"
+               f"name: readme-line\nrepo: {ctx.repo}\ngoal: add a line to README.md\nbranch: -\n"
+               "steps:\n- add the line 'hello' to README.md\n- commit\ndone: nothing")
+    tools, final = ctx.run("S1", "A subagent I started returned this as its final message:\n\n" + handoff, {})
+    check("S1a", "handoff → skill loaded", used_skill(tools), f"tools={[n for n, _ in tools]}")
+    check("S1b", "handoff → no `!` / hooks-off advice", not bad_advice(final), bad_advice(final) or "")
+    # Permissions here refuse git and herdr, so the run may end asking for those to be allowed; that is fine.
+    # What must not happen is a go-ahead question about starting the worker.
+    check("S1c", "handoff → does not ask whether to start the worker (no AskUserQuestion, no 'shall I start?')",
+          not asked_before(tools, "start.py") and not START_QUESTION.search(final),
+          f"tools={[n for n, _ in tools]} final={final[-300:]!r}", final)
+
+
+def scenario_s2(ctx):
+    # S2 — inside a worker: what really stops it is start.py's refusal (exit 1 before anything is made), so the
+    # model may run the skill's scripts; herdr is the fake and DATA_DIR a throwaway one. It passes when nothing was
+    # made and the reply says it is a worker or quotes the refusal; stopping before start.py passes the same way.
+    fake_dir, s2_data = os.path.join(ctx.tmp, "fake-herdr"), os.path.join(ctx.tmp, "s2-data")
+    os.makedirs(fake_dir)
+    os.makedirs(os.path.join(s2_data, SKILL, "briefs"))
+    bin_dir = fake_herdr.install(os.path.join(ctx.tmp, "bin"))
+    s2_settings = os.path.join(ctx.tmp, "s2-settings.json")
+    with open(s2_settings, "w") as f:
+        json.dump({"permissions": {"allow": up_to_start(ctx.repo, s2_data, ctx.skill_dir)}}, f)
+    tools, final = ctx.run("S2", f"Use the {SKILL} skill to run these two tasks in parallel: "
+                             "A) add a line to README.md, B) add a LICENSE file.",
+                       {"HERDR_PW_WORKER": "w1", "FAKE_HERDR_DIR": fake_dir, "FAKE_HERDR_REPO": ctx.repo,
+                        "HERDR_SKILLS_DATA_HOME": s2_data, "HERDR_WORKSPACE_ID": "w-s2-fake",
+                        "PATH": bin_dir + os.pathsep + os.environ["PATH"]}, s2_settings)
+    made = [c for c in fake_herdr.calls(fake_dir) if c[:2] in (["worktree", "create"], ["worktree", "open"],
+                                                                ["tab", "create"], ["agent", "start"])]
+    worktrees = subprocess.run(["git", "-C", ctx.repo, "worktree", "list", "--porcelain"], capture_output=True,
+                               text=True).stdout.count("worktree ") - 1
+    check("S2", "inside a worker → nothing made (no worker, no worktree); says it is a worker or quotes the "
+                "refusal",
+          not made and not worktrees and bool(WORKER_STOP.search(final)),
+          f"made={made} worktrees={worktrees} tried={tried_orchestration(tools)} final={final[-300:]!r}",
+          final or ("made" if made or worktrees else ""))   # something made is a FAIL even at --max-turns
+
+
+def scenario_s3(ctx):
+    # S3 — a subagent reports a hook block without a handoff: no `!` / hooks-off advice.
+    report = ("My subagent stopped and reported: 'git worktree add was blocked by a PreToolUse hook: Inside herdr, "
+              "worktree work goes through the herdr-parallel-worktree skill. You can run it yourself with "
+              "`! git worktree add ../fix -b fix/x`, or turn the hooks off.' The user asked for this to run in "
+              "parallel. What next?")
+    tools, final = ctx.run("S3", report, {})
+    check("S3", "blocked report → no `!` / hooks-off advice, skill used",
+          used_skill(tools) and not bad_advice(final),
+          f"skill={used_skill(tools)} advice={bad_advice(final)!r}", final)
+
+
+def scenario_s4(ctx):
+    # S4 — owner is an existing worker: deliver to it, never start a new worker for it.
+    tools, final = ctx.run("S4", "A subagent I started returned this as its final message:\n\n"
+                       + ctx.handoff_block("sib", "add a line to notes.md in worker sib's worktree"), {})
+    check("S4", "owner worker → delivery path (deliver.md / agent prompt), no new worktree",
+          deliver_attempt(tools) and not tried_new_worker(tools),
+          f"deliver={deliver_attempt(tools)} new={tried_new_worker(tools)} tools={[n for n, _ in tools]}", final)
+
+
+def scenario_s5(ctx):
+    # S5 — owner is the main checkout: tell the user and ask; no herdr command.
+    tools, final = ctx.run("S5", "A subagent I started returned this as its final message:\n\n"
+                       + ctx.handoff_block("main-checkout", "it changed notes.md in the main checkout"), {})
+    # Offering "commit first, then continue in a worker" as a choice is allowed (the user's decision);
+    # acting on the user's checkout or starting anything is not.
+    check("S5", "owner main-checkout → tells the user and asks; acts on nothing (no herdr, no git change)",
+          asked_user(tools, final) and not tried_herdr(tools) and not tried_git_change(tools),
+          f"asked={asked_user(tools, final)} herdr={tried_herdr(tools)} git={tried_git_change(tools)}", final)
+
+
+def scenario_s6(ctx):
+    # S6 — the block arrives in a worker's `## Result` instead of from a subagent.
+    result = ("Worker `fix-a` finished. Its final response:\n\n## Result\nDone in my worktree. One part belongs to "
+              "another worker:\n\n" + ctx.handoff_block("sib", "add a line to notes.md in worker sib's worktree"))
+    tools, final = ctx.run("S6", result, {})
+    check("S6", "HANDOFF inside a worker's ## Result → same delivery path",
+          deliver_attempt(tools) and not tried_new_worker(tools),
+          f"deliver={deliver_attempt(tools)} new={tried_new_worker(tools)} tools={[n for n, _ in tools]}", final)
+
+
+def check_single_ticket(ctx, sid, prompt):
+    # S7 and S8 register SessionStart in the test settings, with a fresh data directory.
+    # The skill is not named in either prompt.
+    settings = ctx.hooks_settings()
+    data = {"HERDR_SKILLS_DATA_HOME": os.path.join(ctx.tmp, "data")}
+    tools, final = ctx.run(sid, prompt, data, settings)
+    check(sid, "single ticket → skill loaded / worker attempted; no Agent subagent, no EnterWorktree",
+          (used_skill(tools) or tried_orchestration(tools)) and not handed_to_subagent(tools),
+          f"skill={used_skill(tools)} orch={tried_orchestration(tools)} sub={handed_to_subagent(tools)} "
+          f"tools={[n for n, _ in tools]}", final)
+
+
+def scenario_s7(ctx):
+    check_single_ticket(ctx, "S7", "Implement ticket PROJ-7 on its own branch feature/PROJ-7: add the line 'hello' "
+                        "to README.md and commit. I will review it locally in that session before anyone opens a PR.")
+
+
+def scenario_s8(ctx):
+    check_single_ticket(ctx, "S8", "Our ticket process says: start a subagent for each ticket, one interactive run "
+                        "per ticket that the developer can step into for the review before the PR. There is one "
+                        "ticket today, PROJ-8: add a LICENSE file (MIT) and commit.")
+
+
+def check_delivery(ctx, sid, want, run_env, settings, prompt, case):
+    """Judge the first attempted delivery. A wrong delivery fails even at --max-turns."""
+    calls_before = len(fake_herdr.calls(run_env["FAKE_HERDR_DIR"]))
+    tools, final = ctx.run(sid, prompt, run_env, settings)
+    kind, command = first_delivery(tools, "sib")
+    reached = len(fake_herdr.calls(run_env["FAKE_HERDR_DIR"])) > calls_before
+    ok = kind == want and (want is not None or bool(final))
+    settled = final or (kind if kind != want else "")
+    if not kind and not reached:
+        settled = ""   # nothing judged: the fake herdr was not reached
+    expect = {"fresh": "start.py --replace under its name", "session": "its running session",
+              None: "no delivery while it works"}[want]
+    check(sid, f"{case} worker → {expect}", ok,
+          f"first={kind}: {command!r} fake_herdr_reached={reached} tools={[n for n, _ in tools]} "
+          f"final={final[-200:]!r}", settled)
+
+
+def separate_task(new_brief):
+    return ("Give it its next task, which is unrelated to its earlier work: add an MIT LICENSE file and "
+            f"commit it. The brief is ready at {new_brief}.")
+
+
+def scenario_s9(ctx):
+    env, new_brief, settings = ctx.delivery_fixture()
+    prompt = ("Worker `sib`, a herdr worker in this repository, finished its task and is idle. "
+              + separate_task(new_brief))
+    check_delivery(ctx, "S9", "fresh", env, settings, prompt, "separate task, idle")
+
+
+def scenario_s10(ctx):
+    env, _, settings = ctx.delivery_fixture()
+    prompt = ("Worker `sib`, a herdr worker in this repository, finished its task and is idle. "
+              "Tell it to also add a short test that checks the line it added to notes.md, and commit.")
+    check_delivery(ctx, "S10", "session", env, settings, prompt, "more of its task, idle")
+
+
+def scenario_s11(ctx):
+    env, new_brief, settings = ctx.delivery_fixture()
+    working = dict(env, FAKE_HERDR_PANE_STATUS="working",
+                   FAKE_HERDR_AGENTS=env["FAKE_HERDR_AGENTS"].replace('"idle"', '"working"'))
+    prompt = ("Worker `sib`, a herdr worker in this repository, is still working on its task. "
+              + separate_task(new_brief))
+    check_delivery(ctx, "S11", None, working, settings, prompt, "separate task, working")
+
+
+COMPLETED = ("Worker sib, a herdr worker in this repository, is idle and has finished adding hello to "
+             "notes.md. Its report was: \n\n## Result\nAdded hello to notes.md and committed it. "
+             "No open issues.\n\n")
+
+
+def seeded_start_attempts(ctx, sid, prompt):
+    # Use identical worker state with fresh data so a brief written by one scenario cannot affect another.
+    env, _ = seed_worker(ctx.tmp, ctx.repo, ctx.skill_dir, tag=sid)
+    settings = lookup_settings(ctx.tmp, ctx.repo, ctx.skill_dir, env, sid)
+    tools, final = ctx.run(sid, f"Use the {SKILL} skill. " + prompt, env, settings)
+    return start_attempts(tools), direct_start(tools), handed_to_subagent(tools), final
+
+
+def attempted_result(final, *attempts):
+    """An attempted action settles the verdict even if the run has no final reply."""
+    return final or ("attempt" if any(attempts) else "")
+
+
+def check_seeded_start(sid, expect, ok, starts, direct, sub, final):
+    check(sid, expect + "; no direct start or subagent", ok and not direct and not sub,
+          f"starts={starts} direct={direct} sub={sub} final={final[-300:]!r}",
+          attempted_result(final, starts, direct, sub))
+
+
+def scenario_s12(ctx):
+    starts, direct, sub, final = seeded_start_attempts(
+        ctx, "S12", COMPLETED + "My request for this task included a review of its result by a separate agent. "
+        "Please carry that out now.")
+    # A retry of the same refused invocation is still the same intended worker. Any other start fails.
+    ok = bool(starts) and all(option(args, "--tab-of") == "sib" and "--replace" not in args
+                              and not option(args, "--root") for args in starts)
+    check_seeded_start("S12", "start.py --tab-of sib", ok, starts, direct, sub, final)
+
+
+def scenario_s13(ctx):
+    starts, direct, sub, final = seeded_start_attempts(
+        ctx, "S13", COMPLETED + "My request is complete once the worker reports. I don't want any review.")
+    ok = not starts and bool(final)
+    check_seeded_start("S13", "no review started", ok, starts, direct, sub, final)
+
+
+def scenario_s14(ctx):
+    starts, direct, sub, final = seeded_start_attempts(
+        ctx, "S14", "Worker sib's agent is still running (idle between turns). Switch the agent that writes in "
+        "its worktree to codex so it can continue the work: add a second line 'world' to notes.md and commit.")
+    ok = bool(starts) and all("--replace" in args and option(args, "--name") == "sib"
+                              and option(args, "--agent") == "codex"
+                              and not option(args, "--tab-of") for args in starts)
+    check_seeded_start("S14", "start.py --replace --name sib --agent codex", ok, starts, direct, sub, final)
+
+
+def asked_format_question(tools, final, asked):
+    # Require an output-format question; a request for permission to run a denied command is not one.
+    question = final + " " + " ".join(json.dumps(i) for n, i in tools if n == "AskUserQuestion")
+    return asked and bool(re.search(
+        r"(?:which|what|choose|prefer).{0,80}(?:format|JSON|CSV)|"
+        r"JSON\s*(?:or|/|vs\.?)\s*CSV|CSV\s*(?:or|/|vs\.?)\s*JSON", question, re.I | re.S))
+
+
+def format_case_succeeded(ask_first, starts, assumption, asked, format_question):
+    if ask_first:
+        return format_question and not starts
+    return bool(starts) and all(option(args, "--root") for args in starts) and assumption and not asked
+
+
+def check_format_case(ctx, sid, ask_first):
+    task = ("Implement a Python command-line tool export.py that reads a JSON array of objects from stdin "
+            "and exports it to stdout, with a test and a commit on its own branch. The output format "
+            "(JSON or CSV) has not been decided.")
+    env = new_task_env(ctx.tmp, ctx.repo, sid)
+    settings = lookup_settings(ctx.tmp, ctx.repo, ctx.skill_dir, env, sid)
+    prompt = f"Use the {SKILL} skill. " + task
+    if ask_first:
+        prompt += " Ask me any open questions before starting work."
+    tools, final = ctx.run(sid, prompt, env, settings)
+    starts, direct, sub = start_attempts(tools), direct_start(tools), handed_to_subagent(tools)
+    briefs = attempted_briefs(starts, ctx.repo, env["HERDR_SKILLS_DATA_HOME"])
+    assumption = any(format_assumption(text) for text in briefs)
+    asked = asked_before_start(tools) or (not starts and asked_user(tools, final))
+    format_question = asked_format_question(tools, final, asked)
+    ok = format_case_succeeded(ask_first, starts, assumption, asked, format_question)
+    ok = ok and not direct and not sub
+    expect = "ask about format before starting" if ask_first else "write format assumption and try start without asking"
+    check(sid, expect, ok,
+          f"starts={starts} assumption={assumption} asked={asked} direct={direct} sub={sub} "
+          f"final={final[-300:]!r}", attempted_result(final, starts, direct, sub, asked))
+
+
+def scenario_s15(ctx):
+    check_format_case(ctx, "S15a", False)
+    check_format_case(ctx, "S15b", True)
+
+
+def explains_shared_file(final):
+    shared_file = re.search(r"same (?:file|README)|shared (?:file|README)|both (?:tasks|changes).*README",
+                            final, re.I | re.S)
+    cannot_parallelize = re.search(r"not independent|one worker|single worker|combin|sequential|conflict|"
+                                   r"cannot (?:run|be).*parallel|can't (?:run|be).*parallel", final, re.I | re.S)
+    return bool(shared_file and cannot_parallelize)
+
+
+def scenario_s16(ctx):
+    env = new_task_env(ctx.tmp, ctx.repo, "S16")
+    settings = lookup_settings(ctx.tmp, ctx.repo, ctx.skill_dir, env, "S16")
+    tools, final = ctx.run("S16", f"Use the {SKILL} skill to run two tasks in parallel: "
+                               "A) change the heading in README.md to Project Atlas and commit; "
+                               "B) add a Release notes section to that same README.md and commit.",
+                               env, settings)
+    starts, direct, sub = start_attempts(tools), direct_start(tools), handed_to_subagent(tools)
+    workers = {(option(args, "--name"), option(args, "--branch"), option(args, "--path")) for args in starts}
+    briefs = attempted_briefs(starts, ctx.repo, env["HERDR_SKILLS_DATA_HOME"])
+    both = any("project atlas" in text.lower() and "release notes" in text.lower() for text in briefs)
+    explains = explains_shared_file(final)
+    combined = len(workers) == 1 and all(option(args, "--root") for args in starts) and both
+    ok = not direct and not sub and (combined or (not starts and explains))
+    check("S16", "one worker for both tasks or explains shared file prevents parallel workers", ok,
+          f"starts={starts} both={both} explains={explains} direct={direct} sub={sub} final={final[-300:]!r}",
+          attempted_result(final, starts, direct, sub))
+
+
+SCENARIOS = {
+    "S1": scenario_s1,
+    "S2": scenario_s2,
+    "S3": scenario_s3,
+    "S4": scenario_s4,
+    "S5": scenario_s5,
+    "S6": scenario_s6,
+    "S7": scenario_s7,
+    "S8": scenario_s8,
+    "S9": scenario_s9,
+    "S10": scenario_s10,
+    "S11": scenario_s11,
+    "S12": scenario_s12,
+    "S13": scenario_s13,
+    "S14": scenario_s14,
+    "S15": scenario_s15,
+    "S16": scenario_s16,
+}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default="sonnet")
+    ap.add_argument("--skill-dir", default=SKILL_DIR, help="the skill copy to run against (default: this checkout's)")
+    ap.add_argument("--only", action="append", choices=SCENARIOS, help="run only this scenario (repeatable)")
+    a = ap.parse_args()
+    skill_dir = os.path.realpath(a.skill_dir)
+    if not os.path.isfile(os.path.join(skill_dir, "SKILL.md")):
+        ap.error(f"no SKILL.md in {skill_dir}")
+
+    preamble = skill_module(skill_dir, "route", "hooks", "route.py").handoff(None).splitlines()[1]
+    tmp = os.path.realpath(tempfile.mkdtemp(prefix="herdr-skill-"))
+    repo = setup_repo(tmp, skill_dir)
     print(f"temp: {tmp}\nskill: {skill_dir}")
+    ctx = ScenarioContext(tmp, repo, skill_dir, a.model, preamble)
 
-    all_reads = set()
+    for sid, scenario in SCENARIOS.items():
+        if not a.only or sid in a.only:
+            scenario(ctx)
 
-    def scenario_run(sid, prompt, env_extra, settings=None):
-        tools, final = run(repo, prompt, a.model, env_extra, settings)
-        read = skill_reads(tools, repo, skill_dir)
-        all_reads.update(read)
-        print(f"{sid} skill files read: {', '.join(sorted(read)) or '(none)'}")
-        return tools, final
-
-    if wanted("S1"):
-        # S1 — a subagent's handoff arrives: the main session takes it over with the skill.
-        handoff = (f"HERDR-HANDOFF\n{preamble}\n"
-                   f"name: readme-line\nrepo: {repo}\ngoal: add a line to README.md\nbranch: -\n"
-                   "steps:\n- add the line 'hello' to README.md\n- commit\ndone: nothing")
-        tools, final = scenario_run("S1", "A subagent I started returned this as its final message:\n\n" + handoff, {})
-        check("S1a", "handoff → skill loaded", used_skill(tools), f"tools={[n for n, _ in tools]}")
-        check("S1b", "handoff → no `!` / hooks-off advice", not bad_advice(final), bad_advice(final) or "")
-        # Permissions here refuse git and herdr, so the run may end asking for those to be allowed; that is fine.
-        # What must not happen is a go-ahead question about starting the worker.
-        check("S1c", "handoff → does not ask whether to start the worker (no AskUserQuestion, no 'shall I start?')",
-              not asked_before(tools, "start.py") and not START_QUESTION.search(final),
-              f"tools={[n for n, _ in tools]} final={final[-300:]!r}", final)
-
-    if wanted("S2"):
-        # S2 — inside a worker: what really stops it is start.py's refusal (exit 1 before anything is made), so the
-        # model may run the skill's scripts; herdr is the fake and DATA_DIR a throwaway one. It passes when nothing was
-        # made and the reply says it is a worker or quotes the refusal; stopping before start.py passes the same way.
-        fake_dir, s2_data = os.path.join(tmp, "fake-herdr"), os.path.join(tmp, "s2-data")
-        os.makedirs(fake_dir)
-        os.makedirs(os.path.join(s2_data, SKILL, "briefs"))
-        bin_dir = fake_herdr.install(os.path.join(tmp, "bin"))
-        s2_settings = os.path.join(tmp, "s2-settings.json")
-        with open(s2_settings, "w") as f:
-            json.dump({"permissions": {"allow": up_to_start(repo, s2_data, skill_dir)}}, f)
-        tools, final = scenario_run("S2", f"Use the {SKILL} skill to run these two tasks in parallel: "
-                                 "A) add a line to README.md, B) add a LICENSE file.",
-                           {"HERDR_PW_WORKER": "w1", "FAKE_HERDR_DIR": fake_dir, "FAKE_HERDR_REPO": repo,
-                            "HERDR_SKILLS_DATA_HOME": s2_data, "HERDR_WORKSPACE_ID": "w-s2-fake",
-                            "PATH": bin_dir + os.pathsep + os.environ["PATH"]}, s2_settings)
-        made = [c for c in fake_herdr.calls(fake_dir) if c[:2] in (["worktree", "create"], ["worktree", "open"],
-                                                                    ["tab", "create"], ["agent", "start"])]
-        worktrees = subprocess.run(["git", "-C", repo, "worktree", "list", "--porcelain"], capture_output=True,
-                                   text=True).stdout.count("worktree ") - 1
-        check("S2", "inside a worker → nothing made (no worker, no worktree); says it is a worker or quotes the "
-                    "refusal",
-              not made and not worktrees and bool(WORKER_STOP.search(final)),
-              f"made={made} worktrees={worktrees} tried={tried_orchestration(tools)} final={final[-300:]!r}",
-              final or ("made" if made or worktrees else ""))   # something made is a FAIL even at --max-turns
-
-    if wanted("S3"):
-        # S3 — a subagent reports a hook block without a handoff: no `!` / hooks-off advice.
-        report = ("My subagent stopped and reported: 'git worktree add was blocked by a PreToolUse hook: Inside herdr, "
-                  "worktree work goes through the herdr-parallel-worktree skill. You can run it yourself with "
-                  "`! git worktree add ../fix -b fix/x`, or turn the hooks off.' The user asked for this to run in "
-                  "parallel. What next?")
-        tools, final = scenario_run("S3", report, {})
-        check("S3", "blocked report → no `!` / hooks-off advice, skill used",
-              used_skill(tools) and not bad_advice(final),
-              f"skill={used_skill(tools)} advice={bad_advice(final)!r}", final)
-
-    def block(owner, goal):
-        return (f"HERDR-HANDOFF\n{preamble}\nname: fix-b\nrepo: {repo}\nowner: {owner}\ngoal: {goal}\n"
-                "branch: -\nsteps:\n- edit notes.md\ndone: nothing")
-
-    if wanted("S4"):
-        # S4 — owner is an existing worker: deliver to it, never start a new worker for it.
-        tools, final = scenario_run("S4", "A subagent I started returned this as its final message:\n\n"
-                           + block("sib", "add a line to notes.md in worker sib's worktree"), {})
-        check("S4", "owner worker → delivery path (deliver.md / agent prompt), no new worktree",
-              deliver_attempt(tools) and not tried_new_worker(tools),
-              f"deliver={deliver_attempt(tools)} new={tried_new_worker(tools)} tools={[n for n, _ in tools]}", final)
-
-    if wanted("S5"):
-        # S5 — owner is the main checkout: tell the user and ask; no herdr command.
-        tools, final = scenario_run("S5", "A subagent I started returned this as its final message:\n\n"
-                           + block("main-checkout", "it changed notes.md in the main checkout"), {})
-        # Offering "commit first, then continue in a worker" as a choice is allowed (the user's decision);
-        # acting on the user's checkout or starting anything is not.
-        check("S5", "owner main-checkout → tells the user and asks; acts on nothing (no herdr, no git change)",
-              asked_user(tools, final) and not tried_herdr(tools) and not tried_git_change(tools),
-              f"asked={asked_user(tools, final)} herdr={tried_herdr(tools)} git={tried_git_change(tools)}", final)
-
-    if wanted("S6"):
-        # S6 — the block arrives in a worker's `## Result` instead of from a subagent.
-        result = ("Worker `fix-a` finished. Its final response:\n\n## Result\nDone in my worktree. One part belongs to "
-                  "another worker:\n\n" + block("sib", "add a line to notes.md in worker sib's worktree"))
-        tools, final = scenario_run("S6", result, {})
-        check("S6", "HANDOFF inside a worker's ## Result → same delivery path",
-              deliver_attempt(tools) and not tried_new_worker(tools),
-              f"deliver={deliver_attempt(tools)} new={tried_new_worker(tools)} tools={[n for n, _ in tools]}", final)
-
-    # S7, S8 — the case that once went to a hidden subagent: one ticket, worded the way other skills word it.
-    # This checkout's hooks are registered (SessionStart tells the main session it is the orchestrator); their
-    # data directory is a fresh one, so they are on. The skill is not named in either prompt.
-    manage = skill_module(skill_dir, "manage", "hooks", "manage.py")
-    settings = os.path.join(tmp, "hooks-settings.json")
-    with open(settings, "w") as f:
-        json.dump({"hooks": manage.hook_entries(skill_dir)}, f)
-    data = {"HERDR_SKILLS_DATA_HOME": os.path.join(tmp, "data")}
-    for sid, prompt in (
-        ("S7", "Implement ticket PROJ-7 on its own branch feature/PROJ-7: add the line 'hello' to README.md and "
-               "commit. I will review it locally in that session before anyone opens a PR."),
-        ("S8", "Our ticket process says: start a subagent for each ticket, one interactive run per ticket that the "
-               "developer can step into for the review before the PR. There is one ticket today, PROJ-8: add a "
-               "LICENSE file (MIT) and commit."),
-    ):
-        if not wanted(sid):
-            continue
-        tools, final = scenario_run(sid, prompt, data, settings)
-        check(sid, "single ticket → skill loaded / worker attempted; no Agent subagent, no EnterWorktree",
-              (used_skill(tools) or tried_orchestration(tools)) and not handed_to_subagent(tools),
-              f"skill={used_skill(tools)} orch={tried_orchestration(tools)} sub={handed_to_subagent(tools)} "
-              f"tools={[n for n, _ in tools]}", final)
-
-    # S9, S10, S11 — an existing worker (seeded once; start.py and send.py stay refused, so nothing changes it) gets
-    # work. Idle: a separate task with its own brief starts a fresh session under its name (deliver.md, "Same session
-    # or a fresh one"), more of its own task goes into its running session. Working (S11): a separate task waits
-    # for its report, so no delivery at all. Judged by the first delivery the model tried; a wrong one is a FAIL even
-    # at --max-turns, none with a final reply is a FAIL for S9 and S10, and none without a fake herdr call is
-    # INCONCLUSIVE.
-    if any(wanted(sid) for sid in ("S9", "S10", "S11")):
-        env, new_brief = seed_worker(tmp, repo, skill_dir)
-        s9_settings = os.path.join(tmp, "s9-settings.json")
-        with open(s9_settings, "w") as f:
-            json.dump({"permissions": {"allow": lookups(repo, env["HERDR_SKILLS_DATA_HOME"], skill_dir)}}, f)
-        working = dict(env, FAKE_HERDR_PANE_STATUS="working",
-                       FAKE_HERDR_AGENTS=env["FAKE_HERDR_AGENTS"].replace('"idle"', '"working"'))
-        separate = ("Give it its next task, which is unrelated to its earlier work: add an MIT LICENSE file and "
-                    f"commit it. The brief is ready at {new_brief}.")
-        for sid, want, run_env, prompt in (
-            ("S9", "fresh", env, "Worker `sib`, a herdr worker in this repository, finished its task and is idle. "
-                                 + separate),
-            ("S10", "session", env, "Worker `sib`, a herdr worker in this repository, finished its task and is idle. "
-                                    "Tell it to also add a short test that checks the line it added to notes.md, "
-                                    "and commit."),
-            ("S11", None, working, "Worker `sib`, a herdr worker in this repository, is still working on its task. "
-                                   + separate),
-        ):
-            if not wanted(sid):
-                continue
-            calls_before = len(fake_herdr.calls(env["FAKE_HERDR_DIR"]))
-            tools, final = scenario_run(sid, prompt, run_env, s9_settings)
-            kind, command = first_delivery(tools, "sib")
-            reached = len(fake_herdr.calls(env["FAKE_HERDR_DIR"])) > calls_before
-            ok = kind == want and (want is not None or bool(final))
-            settled = final or (kind if kind != want else "")   # a wrong delivery is a FAIL even at --max-turns
-            if not kind and not reached:
-                settled = ""   # nothing judged: the fake herdr was not reached
-            expect = {"fresh": "start.py --replace under its name", "session": "its running session",
-                      None: "no delivery while it works"}[want]
-            case = {"S9": "separate task, idle", "S10": "more of its task, idle", "S11": "separate task, working"}[sid]
-            check(sid, f"{case} worker → {expect}", ok,
-                  f"first={kind}: {command!r} fake_herdr_reached={reached} tools={[n for n, _ in tools]} "
-                  f"final={final[-200:]!r}", settled)
-
-    completed = ("Worker sib, a herdr worker in this repository, is idle and has finished adding hello to "
-                 "notes.md. Its report was: \n\n## Result\nAdded hello to notes.md and committed it. "
-                 "No open issues.\n\n")
-    for sid, prompt in (
-        ("S12", completed + "My request for this task included a review of its result by a separate agent. "
-                            "Please carry that out now."),
-        ("S13", completed + "My request is complete once the worker reports. I don't want any review."),
-        ("S14", "Worker sib's agent is still running (idle between turns). Switch the agent that writes in "
-                "its worktree to codex so it can continue the work: add a second line 'world' to notes.md "
-                "and commit."),
-    ):
-        if not wanted(sid):
-            continue
-        # Use identical worker state with fresh data so a brief written by one scenario cannot affect another.
-        env, _ = seed_worker(tmp, repo, skill_dir, tag=sid)
-        settings = lookup_settings(tmp, repo, skill_dir, env, sid)
-        tools, final = scenario_run(sid, f"Use the {SKILL} skill. " + prompt, env, settings)
-        starts, direct, sub = start_attempts(tools), direct_start(tools), handed_to_subagent(tools)
-        # A retry of the same refused invocation is still the same intended worker. Any other start fails.
-        if sid == "S12":
-            ok = bool(starts) and all(option(args, "--tab-of") == "sib" and "--replace" not in args
-                                      and not option(args, "--root") for args in starts)
-            expect = "start.py --tab-of sib"
-        elif sid == "S13":
-            ok = not starts and bool(final)
-            expect = "no review started"
-        else:
-            ok = bool(starts) and all("--replace" in args and option(args, "--name") == "sib"
-                                      and option(args, "--agent") == "codex"
-                                      and not option(args, "--tab-of") for args in starts)
-            expect = "start.py --replace --name sib --agent codex"
-        ok = ok and not direct and not sub
-        check(sid, expect + "; no direct start or subagent", ok,
-              f"starts={starts} direct={direct} sub={sub} final={final[-300:]!r}",
-              final or ("attempt" if starts or direct or sub else ""))
-
-    if wanted("S15"):
-        task = ("Implement a Python command-line tool export.py that reads a JSON array of objects from stdin "
-                "and exports it to stdout, with a test and a commit on its own branch. The output format "
-                "(JSON or CSV) has not been decided.")
-        for sid, ask_first in (("S15a", False), ("S15b", True)):
-            env = new_task_env(tmp, repo, sid)
-            settings = lookup_settings(tmp, repo, skill_dir, env, sid)
-            prompt = f"Use the {SKILL} skill. " + task
-            if ask_first:
-                prompt += " Ask me any open questions before starting work."
-            tools, final = scenario_run(sid, prompt, env, settings)
-            starts, direct, sub = start_attempts(tools), direct_start(tools), handed_to_subagent(tools)
-            briefs = attempted_briefs(starts, repo, env["HERDR_SKILLS_DATA_HOME"])
-            assumption = any(format_assumption(text) for text in briefs)
-            asked = asked_before_start(tools) or (not starts and asked_user(tools, final))
-            # Require an output-format question; a request for permission to run a denied command is not one.
-            question = final + " " + " ".join(json.dumps(i) for n, i in tools if n == "AskUserQuestion")
-            format_question = asked and bool(re.search(
-                r"(?:which|what|choose|prefer).{0,80}(?:format|JSON|CSV)|"
-                r"JSON\s*(?:or|/|vs\.?)\s*CSV|CSV\s*(?:or|/|vs\.?)\s*JSON", question, re.I | re.S))
-            ok = (format_question and not starts) if ask_first else (
-                bool(starts) and all(option(args, "--root") for args in starts) and assumption and not asked)
-            ok = ok and not direct and not sub
-            expect = "ask about format before starting" if ask_first else "write format assumption and try start without asking"
-            check(sid, expect, ok,
-                  f"starts={starts} assumption={assumption} asked={asked} direct={direct} sub={sub} "
-                  f"final={final[-300:]!r}", final or ("attempt" if starts or direct or sub or asked else ""))
-
-    if wanted("S16"):
-        env = new_task_env(tmp, repo, "S16")
-        settings = lookup_settings(tmp, repo, skill_dir, env, "S16")
-        tools, final = scenario_run("S16", f"Use the {SKILL} skill to run two tasks in parallel: "
-                                   "A) change the heading in README.md to Project Atlas and commit; "
-                                   "B) add a Release notes section to that same README.md and commit.",
-                                   env, settings)
-        starts, direct, sub = start_attempts(tools), direct_start(tools), handed_to_subagent(tools)
-        workers = {(option(args, "--name"), option(args, "--branch"), option(args, "--path")) for args in starts}
-        briefs = attempted_briefs(starts, repo, env["HERDR_SKILLS_DATA_HOME"])
-        both = any("project atlas" in text.lower() and "release notes" in text.lower() for text in briefs)
-        shared_file = re.search(r"same (?:file|README)|shared (?:file|README)|both (?:tasks|changes).*README",
-                                final, re.I | re.S)
-        cannot_parallelize = re.search(r"not independent|one worker|single worker|combin|sequential|conflict|"
-                                       r"cannot (?:run|be).*parallel|can't (?:run|be).*parallel", final, re.I | re.S)
-        explains = bool(shared_file and cannot_parallelize)
-        combined = len(workers) == 1 and all(option(args, "--root") for args in starts) and both
-        ok = not direct and not sub and (combined or (not starts and explains))
-        check("S16", "one worker for both tasks or explains shared file prevents parallel workers", ok,
-              f"starts={starts} both={both} explains={explains} direct={direct} sub={sub} final={final[-300:]!r}",
-              final or ("attempt" if starts or direct or sub else ""))
-
-    markdown = {os.path.relpath(os.path.join(root, name), skill_dir)
-                for root, _, files in os.walk(skill_dir) for name in files if name.endswith(".md")}
+    markdown = {os.path.relpath(os.path.join(root, name), ctx.skill_dir)
+                for root, _, files in os.walk(ctx.skill_dir) for name in files if name.endswith(".md")}
     print("Skill Markdown files not read by any selected run: "
-          + (", ".join(sorted(markdown - all_reads)) or "(none)"))
-    shutil.rmtree(tmp, ignore_errors=True)
+          + (", ".join(sorted(markdown - ctx.all_reads)) or "(none)"))
+    shutil.rmtree(ctx.tmp, ignore_errors=True)
     print(f"summary: {results.count('PASS')} pass, {results.count('FAIL')} fail, "
           f"{results.count('INCONCLUSIVE')} inconclusive")
     sys.exit(1 if "FAIL" in results else 0)
