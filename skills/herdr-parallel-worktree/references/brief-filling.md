@@ -33,9 +33,9 @@ The template's HTML comments are guidance for filling each section; read and fol
 
 ### Example
 
-Request: "Implement PROJ-101 and PROJ-102 in parallel worktrees. Read each Jira ticket, analyze the code, implement, and add an entry to CHANGELOG.md before committing. Commit messages as `feat: [ticket] summary`."
+Request: "Implement PROJ-101 in its own worktree. Read the Jira ticket, analyze the code, implement, and add an entry to CHANGELOG.md before committing. Commit messages as `feat: [ticket] summary`."
 
-The `proj-101` brief, before finalizing (the `proj-102` brief differs only in the ticket key):
+The `proj-101` brief, before finalizing:
 
 ```markdown
 # [proj-101] Implement PROJ-101

@@ -60,7 +60,7 @@ Events, each an ordered list of steps: a command (`{"run": "npm ci"}`, `sh -c` i
 | `resume` | `send.py --event resume` | on demand | `run`, `prompt` | reported (exit 1) |
 | `pre-cleanup` | `send.py --event pre-cleanup` (`references/cleanup.md` section 3) | before the worktree is removed | `run`; `prompt` only while the worker's agent runs, else skipped | the worktree is kept |
 
-The built-in `wrap-up` (`pause`) tells the worker to finish the task in progress, start nothing new, commit, and end with a `## Result` that says where to pick up (`reason`); `check-progress` (`resume`) tells it to check where the run stands and carry on.
+The built-in `wrap-up` (`pause`) tells the worker to finish the task in progress, start nothing new, commit if it owns a worktree, and end with a `## Result` that says where to pick up (`reason`); `check-progress` (`resume`) tells it to check where the run stands and carry on.
 
 Every key is optional. The skill runs on the defaults without asking anything, so it works the same however it was installed or driven; the user changes settings only when they want to. The worker brief template is the skill's `assets/brief-template.md`; how to fill it is in `references/brief-filling.md`. What a user wants in every brief goes into their request.
 
@@ -238,7 +238,7 @@ Read the report's `result` file: the worker's final reply, with its `## Result`.
 
 When a task finishes, report it in a table row: `name | branch | commits | change summary | tests | open issues`. A plan's next task then starts in a fresh owner session (`references/deliver.md`, "Same session or a fresh one").
 
-**Parallel branches.** Before reporting branches that ran in parallel as ready, check them for conflicts without a checkout, in the order they would be merged (the user's order, else the order you list them in), each against the result of the ones before it (git 2.38 or later; with an older git, report that the check could not run). `<target branch>` is the branch the workers started from, unless the user names another:
+**Parallel branches.** Before reporting branches that ran in parallel as ready, check them for conflicts without a checkout, in the order they would be merged (the order the tasks were given, unless the user names another), each against the result of the ones before it (git 2.38 or later; with an older git, report that the check could not run). `<target branch>` is the branch the workers started from, unless the user names another:
 
 ```bash
 git -C "$ROOT" merge-tree --write-tree <target branch> <first branch>    # prints the merged tree; exit 1: a conflict
