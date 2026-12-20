@@ -105,7 +105,7 @@ ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree/
 
 | 키 | 기본값 | 정하는 것 |
 |---|---|---|
-| `agents` | claude `--permission-mode auto`, codex `--approve-for-me`, agy 없음 | 에이전트별 인자, 모델, effort. 기본 인자는 안전 확인을 건너뛰지 않습니다. 샌드박스를 쓰는 codex 소유 작업자가 커밋할 수 있도록 `start.py`가 필요할 때 Git 공통 디렉터리를 `--add-dir`로 추가합니다 |
+| `agents` | claude `--permission-mode auto`, codex `--approve-for-me`, agy 없음 | 에이전트별 인자, 모델, effort. 기본 인자는 안전 확인을 건너뛰지 않습니다 |
 | `defaultAgent` | `claude` | 따로 말하지 않을 때 작업자가 쓰는 에이전트 |
 | `hooks` | `on` | 훅 동작 여부. 모든 저장소 파일에만 둡니다 |
 | `events` | `pause`, `resume`의 내장 단계 | 작업자의 시점(`pre-start`, `post-start`, `pause`, `resume`, `pre-cleanup`)마다 실행할 명령이나 보낼 프롬프트 |

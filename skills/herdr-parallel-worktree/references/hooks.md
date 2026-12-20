@@ -30,6 +30,8 @@ Every worker reports the end of each turn to the orchestrator through `report.py
 
 A codex or agy worker is held to the same worker rules as a claude worker: it creates no worktree and starts no worker, and writes nowhere another session works. `route.py --agent codex|agy` reads that agent's hook input (codex `Bash` and `apply_patch`, whose `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` lines name the paths; agy `run_command`, `write_file` and `edit_file`), judges it with the same rules, and answers in that agent's format. Only the worker rules apply: the orchestrator is a claude session. agy's hook `cwd` is the first workspace it was given, so an agy worker's home is its `HERDR_PW_HOME`, else its `agents.json` entry's `home`, never `cwd`; the prompt text in its hook input is never read. A codex worker learns its role from its `SessionStart` hook, as a claude worker does; agy's `SessionStart` cannot add context, so an agy worker's brief carries the role (`finalize-brief.py --agent agy`). These hooks are a guardrail, not a sandbox.
 
+A codex owner in a linked worktree requests escalated permission for `git add` or `git commit` when the sandbox blocks access to `.git`.
+
 Their entries live in each agent's user-level file, registered once, when that agent is first used as a worker; tell the user before it edits the file:
 
 ```bash

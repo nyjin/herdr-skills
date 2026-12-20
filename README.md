@@ -105,7 +105,7 @@ ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree/
 
 | Key | Default | What it sets |
 |---|---|---|
-| `agents` | claude `--permission-mode auto`, codex `--approve-for-me`, agy none | Arguments, model and effort per agent. The default arguments skip no safety check. For a sandboxed codex owner, `start.py` adds the Git common directory with `--add-dir` when needed so it can commit |
+| `agents` | claude `--permission-mode auto`, codex `--approve-for-me`, agy none | Arguments, model and effort per agent. The default arguments skip no safety check |
 | `defaultAgent` | `claude` | The agent a worker runs when you name none |
 | `hooks` | `on` | Whether the hooks act. Only in the every-repository file |
 | `events` | built-in steps for `pause` and `resume` | Commands to run or prompts to send at a worker's moments (`pre-start`, `post-start`, `pause`, `resume`, `pre-cleanup`) |

@@ -44,7 +44,7 @@ One schema (`references/config.schema.json`), read from three layers and merged 
 
 | Key | Default | Purpose |
 |----|----|------|
-| `agents` | claude `["--permission-mode", "auto"]`, codex `["--approve-for-me"]`, agy `[]` | Per agent (`claude`, `codex`, `agy`): `args` passed to it, and optional `model` and `effort`. Without `model` or `effort` the agent uses its own default. Merged key by key; a later layer's `model` or `effort` wins, and its `args` replace the earlier list as a whole. `start.py` adds the Git common directory with `--add-dir` for a sandboxed codex owner unless already present |
+| `agents` | claude `["--permission-mode", "auto"]`, codex `["--approve-for-me"]`, agy `[]` | Per agent (`claude`, `codex`, `agy`): `args` passed to it, and optional `model` and `effort`. Without `model` or `effort` the agent uses its own default. Merged key by key; a later layer's `model` or `effort` wins, and its `args` replace the earlier list as a whole |
 | `defaultAgent` | `"claude"` | The agent a worker runs when you name none; the later layer wins |
 | `hooks` | `"on"` | `"on"` or `"off"`: whether the routing hooks act (see Hooks below). User layer only |
 | `events` | `pause`: `wrap-up`; `resume`: `check-progress` | Steps run at a worker's moments (below). Appended in layer order; a step with the `name` of an earlier layer's step replaces it in place, and `{"name": …, "skip": true}` removes it. Within one layer's event a name is used once, a skip's included |

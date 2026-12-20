@@ -113,7 +113,16 @@ ROLE_MAIN = (
 )
 
 
-def role_worker(name):
+# Codex protects the Git common directory from sandboxed shell writes in linked worktrees.
+# The automatic reviewer on --approve-for-me can approve an escalation for the blocked command.
+ROLE_WORKER_SUFFIX = {
+    "codex": (" In your own linked worktree, the sandbox keeps `.git` read-only, so when `git add` or `git commit` "
+              "is blocked, request escalated permission (`sandbox_permissions=\"require_escalated\"`) for that command "
+              "and complete the commit yourself.")
+}
+
+
+def role_worker(name, agent=None):
     return (f"You are herdr worker `{name}`. Your brief says where you work and what you may touch outside it. "
             "Do not start workers or create worktrees: herdr runs you in a tab, and nested workers break it. "
             "Do not write where another session works (another worker's worktree, a main checkout outside the "
@@ -122,7 +131,7 @@ def role_worker(name):
             "`## Result`, as a HERDR-HANDOFF block when it is code work. Never send anything to the orchestrator's "
             "pane: it is the user's conversation. A step your brief tells you to take, such as sending a re-review "
             "request to another tab, is yours to take. If your brief asks for something this rules out, say so in "
-            "your `## Result` instead of doing it.")
+            "your `## Result` instead of doing it.") + ROLE_WORKER_SUFFIX.get(agent, "")
 
 
 # `git [global options] worktree add` in command position, optionally behind VAR=value; matched on code_only().
@@ -438,7 +447,7 @@ def decide_agent(event, agent, env, tab, probe=owners.probe, main_of=owners.main
         return None                              # another run that inherited the worker's environment
     hook = event.get("hook_event_name") or event.get("hookEventName")
     if hook == "SessionStart":
-        return ({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": role_worker(name)}}
+        return ({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": role_worker(name, agent)}}
                 if agent == "codex" else None)
     if hook != "PreToolUse":
         return None

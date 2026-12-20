@@ -46,7 +46,6 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "hooks"))
 import agents  # noqa: E402
 import agy_trust  # noqa: E402
-import codex_args
 import config  # noqa: E402
 import dialogs  # noqa: E402
 import herdr_cli  # noqa: E402
@@ -487,9 +486,7 @@ def agent_command(a, s):
     """The agent's argv, its first prompt from first_line."""
     line = first_line(a, s)
     settings = agents.claude_settings(a.name) if s.agent == "claude" else None
-    # Only the worktree owner needs write access to Git metadata; a read-only tab has an empty own_worktree.
-    args = codex_args.worker_args(s.agent, s.cfg, a.arg, own_worktree(a, s))
-    return agents.agent_argv(s.agent, s.cfg, line, model=s.model, effort=s.effort, args=args, settings=settings)
+    return agents.agent_argv(s.agent, s.cfg, line, model=s.model, effort=s.effort, args=a.arg, settings=settings)
 
 
 def record_tab(a, s):
@@ -737,7 +734,7 @@ def main(argv=None):
                         recorded=None, first_in_argv=False)
     try:
         start(a, s)
-    except (Failed, codex_args.GitDirectoryError) as e:
+    except Failed as e:
         if s.recorded:   # the worker runs and is recorded: what stopped start.py is reported, nothing undone
             return report_stop(a, s, e)
         roll_back(a, s, e)
