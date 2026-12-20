@@ -204,7 +204,7 @@ class RealGitTest(unittest.TestCase):
         self.assertEqual(owners.owner_name(self.wt, env), "w")
         for branch in (None, "unrelated"):
             with self.subTest(branch=branch):
-                git = lambda args: branch
+                git = lambda args, branch=branch: branch
                 self.assertEqual(owners.owner_name(self.wt, env, git=git), "other")
                 self.assertTrue(owners.named(self.wt, env))
 

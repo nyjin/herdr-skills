@@ -10,7 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from skill_paths import SKILL_DIR
+from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, SUBAGENTS, TAIL
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
@@ -18,7 +20,6 @@ START = os.path.join(SCRIPTS, "start.py")
 RUNS = os.path.join(SCRIPTS, "runs.py")
 sys.path.insert(0, HERE)
 sys.path.insert(0, SCRIPTS)
-from test_finalize import TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL, SUBAGENTS
 import agents  # noqa: E402
 import fake_herdr  # noqa: E402
 
