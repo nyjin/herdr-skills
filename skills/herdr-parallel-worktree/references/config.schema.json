@@ -141,11 +141,11 @@
     },
     "events": {
       "type": "object",
-      "description": "Steps run at a worker's moments. Each event's steps are appended in layer order; a step with the name of an earlier layer's step replaces it in place, and {\"name\": ..., \"skip\": true} removes it. Built in: pause runs wrap-up (assets/wrap-up.md), resume runs check-progress (assets/continue.md). Within one layer's event, a step name is used once.",
+      "description": "Steps run at a worker's moments. Each event's steps are appended in layer order; a step with the name of an earlier layer's step replaces it in place, and {\"name\": ..., \"skip\": true} removes it. Within one layer's event, a step name is used once.",
       "properties": {
         "pre-start": {
           "type": "array",
-          "description": "start.py, and the reopen procedure once it recreated a cleaned worker's worktree (send.py --event pre-start): the worktree exists, the agent is not started. run steps only; a failing step leaves the agent unstarted.",
+          "description": "start.py, including a cleaned worker reopened with --existing: the worktree exists, the agent is not started. run steps only; a failing step leaves the agent unstarted.",
           "items": {
             "allOf": [
               {
@@ -177,26 +177,12 @@
           },
           "description": "start.py: the agent runs, before its task. A failing step holds the task back."
         },
-        "pause": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/step"
-          },
-          "description": "send.py --event pause, on demand."
-        },
-        "resume": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/step"
-          },
-          "description": "send.py --event resume, on demand."
-        },
         "pre-cleanup": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/step"
           },
-          "description": "send.py --event pre-cleanup, before the worktree is removed. A prompt step is skipped while the worker's agent does not run; a failing step keeps the worktree."
+          "description": "runs.py clean, before the worktree is removed. A prompt step is skipped while the worker's agent does not run; a failing step keeps the worktree."
         }
       },
       "additionalProperties": false
@@ -211,7 +197,7 @@
   "definitions": {
     "step": {
       "type": "object",
-      "description": "A command (run: sh -c in the worker's worktree or directory, with HERDR_PW_WORKER, HERDR_PW_BRANCH, HERDR_PW_ROOT and HERDR_PW_AGENT set) or something sent to the worker (prompt, or prompt_file read from the layer's folder; {{key}} filled from send.py --param). With skip: true and a name, it removes the earlier step of that name.",
+      "description": "A command (run: sh -c in the worker's worktree or directory, with HERDR_PW_WORKER, HERDR_PW_BRANCH, HERDR_PW_ROOT and HERDR_PW_AGENT set) or something sent to the worker (prompt, or prompt_file read from the layer's folder). With skip: true and a name, it removes the earlier step of that name.",
       "properties": {
         "name": {
           "type": "string",

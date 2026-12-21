@@ -236,8 +236,8 @@ def set_up_agent(a, s):
     """Load the config; settle the agent, its model and effort, the result path, and whether its hooks report."""
     try:
         s.cfg = config.load(config_root(a))
-        for event in ("pre-start", "post-start"):   # a left-over {{...}} fails before anything is made
-            steps.prepare(event, events_of(a, s, event), {})
+        for event in ("pre-start", "post-start"):   # read prompt files before anything is made
+            steps.prepare(event, events_of(a, s, event))
     except (config.ConfigError, steps.StepFailed) as e:
         raise Failed(str(e)) from e
     s.agent = a.kind = a.agent or s.cfg["defaultAgent"]
@@ -481,7 +481,7 @@ def events_of(a, s, event):
 def first_line(a, s):
     """The agent's first prompt: the task line, or with post-start steps the first one when it is a prompt."""
     s.task_line = line_of(f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it.")
-    post = steps.prepare("post-start", events_of(a, s, "post-start"), {})
+    post = steps.prepare("post-start", events_of(a, s, "post-start"))
     if not post:
         return s.task_line
     s.first_in_argv = post[0][1] == "prompt" and line_of(post[0][2]) == post[0][2]   # one line: herdr types it
@@ -598,7 +598,7 @@ def pre_start(a, s):
 
 def not_run(post, first_in_argv):
     """The post-start steps as a dialog leaves them: none ran, but a first prompt that went out with the start."""
-    prepared = steps.prepare("post-start", post, {})
+    prepared = steps.prepare("post-start", post)
     return [{"name": steps.label("post-start", st, prepared[:i]), "kind": kind,
              "result": "sent with the start" if i == 0 and first_in_argv else "not run"}
             for i, (st, kind, _) in enumerate(prepared)]

@@ -1,0 +1,111 @@
+"""Cleanup with disposable repositories, fake herdr and isolated settings."""
+import json
+import os
+import subprocess
+import sys
+
+from runs_fixture import RUNS_PY, RunsCase
+
+
+class CleanTest(RunsCase):
+    def clean(self, wt, expected=0, **env):
+        env = dict(self.env, TABS=json.dumps(self.tabs), OPEN_WS=json.dumps(self.open_ws), **env)
+        result = subprocess.run([sys.executable, RUNS_PY, "clean", "--root", self.repo, "--worktree", wt],
+                                env=env, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, expected, result.stderr or result.stdout)
+        return json.loads(result.stdout)
+
+    def data_file(self, name, content):
+        folder = os.path.join(self.data, "herdr-parallel-worktree")
+        os.makedirs(folder, exist_ok=True)
+        self.write(folder, name, json.dumps(content))
+
+    def events(self, steps):
+        self.data_file("config.json", {"events": {"pre-cleanup": steps}})
+
+    def test_missing_clues_and_skipped_prompt_do_not_stop_cleanup(self):
+        wt = self.worker(placement="tab")
+        self.events([{"prompt": "Agent only"}, {"run": "test \"$HERDR_PW_BRANCH\" = w"}])
+        out = self.clean(wt)
+        self.assertEqual((out["agent"], out["session"], out["resume"]), (None, None, None))
+        self.assertEqual([s["result"] for s in out["steps"]], ["skipped", "ok"])
+        self.assertTrue(out["removed"])
+        self.assertFalse(os.path.exists(wt))
+        self.assertEqual(self.called("tab", "close"), [["tab", "close", "w1:t5"]])
+        self.assertEqual(self.show("w")[0]["state"], "cleaned")
+
+    def test_failure_in_step_keeps_worktree_and_clues(self):
+        wt = self.worker()
+        self.data_file("agents.json", {"w": {"mode": "worktree", "home": wt, "agent": "codex", "session": "s1"}})
+        self.events([{"name": "first", "run": "echo failed >&2; exit 9"}, {"run": "touch forbidden"}])
+        out = self.clean(wt, expected=1)
+        self.assertEqual((out["agent"], out["session"], out["resume"]), ("codex", "s1", "codex resume s1"))
+        self.assertEqual(out["failures"][0]["stage"], "pre-cleanup")
+        self.assertIn("exit 9: failed", out["steps"][0]["error"])
+        self.assertFalse(out["removed"])
+        self.assertTrue(os.path.isdir(wt))
+        self.assertFalse(os.path.exists(os.path.join(wt, "forbidden")))
+        self.assertEqual(self.called("worktree", "remove"), [])
+
+    def test_cleanup_waits_for_prompt_and_runs_steps_in_order(self):
+        wt = self.worker(placement="tab")
+        agent = {"name": "w", "agent": "claude", "cwd": wt, "pane_id": "w1:p5", "agent_status": "idle",
+                 "agent_session": {"value": "session-1"}}
+        self.events([{"prompt": "Close the service."}, {"run": "test -f \"$HERDR_SKILLS_DATA_HOME/herdr-parallel-worktree/events/seen/w-turn.json\""}])
+        out = self.clean(wt, AGENTS=json.dumps([agent]))
+        self.assertEqual([s["result"] for s in out["steps"]], ["ok", "ok"])
+        self.assertEqual(out["session"], "session-1")
+        self.assertEqual(out["resume"], "claude --resume session-1")
+        self.assertEqual(self.called("agent", "prompt"), [["agent", "prompt", "w", "Close the service."]])
+
+    def test_question_fails_prompt_and_keeps_worktree(self):
+        wt = self.worker(placement="tab")
+        agent = {"name": "w", "agent": "claude", "cwd": wt, "pane_id": "w1:p5", "agent_status": "idle"}
+        self.events([{"prompt": "Close service."}, {"run": "touch after"}])
+        out = self.clean(wt, expected=1, AGENTS=json.dumps([agent]), TURN_KIND="question")
+        self.assertIn("step response", out["steps"][0]["error"])
+        self.assertEqual(len(out["steps"]), 1)
+        self.assertFalse(os.path.exists(os.path.join(wt, "after")))
+
+    def test_failure_after_removal_reports_trust_error(self):
+        wt = self.worker()
+        self.write(self.tmp, "agy-settings.json", "invalid")
+        out = self.clean(wt, expected=3)
+        self.assertTrue(out["removed"])
+        self.assertFalse(os.path.exists(wt))
+        self.assertEqual(out["failures"][0]["stage"], "agy-trust")
+        self.assertIsNone(out["agy_trust_removed"])
+
+    def test_remove_failure_keeps_worktree_and_trust(self):
+        wt = self.worker()
+        self.write(self.tmp, "agy-settings.json", json.dumps({"trustedWorkspaces": [wt]}))
+        out = self.clean(wt, expected=1, REMOVE_FAIL="1")
+        self.assertFalse(out["removed"])
+        self.assertEqual(out["failures"][0]["stage"], "remove")
+        self.assertTrue(os.path.isdir(wt))
+        with open(self.env["HERDR_PW_AGY_SETTINGS"]) as f:
+            self.assertEqual(json.load(f)["trustedWorkspaces"], [wt])
+
+    def test_tab_close_failure_is_reported_and_trust_removed(self):
+        wt = self.worker(placement="tab")
+        self.write(self.tmp, "agy-settings.json", json.dumps({"trustedWorkspaces": [wt]}))
+        out = self.clean(wt, expected=3, TAB_CLOSE_FAIL="1")
+        self.assertTrue(out["removed"])
+        self.assertTrue(out["agy_trust_removed"])
+        self.assertEqual(out["failures"][0]["stage"], "remove")
+
+    def test_recheck_blocks_a_dirty_worktree(self):
+        wt = self.worker(placement="tab")
+        self.events([{"run": "touch dirty"}])
+        out = self.clean(wt, expected=1)
+        self.assertEqual(out["failures"][0]["stage"], "check")
+        self.assertTrue(os.path.isdir(wt))
+
+    def test_companion_tabs_go_with_owner(self):
+        wt = self.worker(placement="tab")
+        self.brief("reviewer", wt, "w")
+        self.data_file("agents.json", {"w": {"mode": "worktree"}, "reviewer": {"mode": "tab-of"}})
+        self.place("reviewer", wt, "tab", tab="w1:t6")
+        out = self.clean(wt)
+        self.assertEqual(out["name"], "w")
+        self.assertEqual(self.called("tab", "close"), [["tab", "close", "w1:t5"], ["tab", "close", "w1:t6"]])

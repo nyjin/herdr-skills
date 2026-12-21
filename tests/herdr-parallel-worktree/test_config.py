@@ -67,7 +67,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg["agents"]["claude"], {"args": ["--permission-mode", "auto"], "model": None,
                                                    "effort": None})
         self.assertEqual((cfg["defaultAgent"], cfg["hooks"]), ("claude", "on"))
-        self.assertEqual([s["name"] for s in cfg["events"]["pause"]], ["wrap-up"])
+        self.assertEqual(cfg["events"], {"pre-start": [], "post-start": [], "pre-cleanup": []})
         # no user file: the built-in layer alone gives the same, and nothing is written
         os.remove(os.path.join(self.data, "config.json"))
         self.assertEqual(config.load(self.repo)["agents"], cfg["agents"])
@@ -99,16 +99,15 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual([s["run"] for s in config.load(self.repo)["events"]["pre-start"]], ["make deps", "npm ci"])
 
     def test_same_name_replaces_in_place(self):
-        self.user({"events": {"pause": [{"run": "date"}]}})
-        self.repository({"events": {"pause": [{"name": "wrap-up", "prompt": "Stop: {{reason}}"}]}})
-        steps = config.load(self.repo)["events"]["pause"]
-        self.assertEqual([(s["name"], s.get("prompt")) for s in steps], [("wrap-up", "Stop: {{reason}}"),
-                                                                         (None, None)])
+        self.user({"events": {"pre-cleanup": [{"name": "stop", "prompt": "Stop"}, {"run": "date"}]}})
+        self.repository({"events": {"pre-cleanup": [{"name": "stop", "prompt": "Stop now"}]}})
+        steps = config.load(self.repo)["events"]["pre-cleanup"]
+        self.assertEqual([(s["name"], s.get("prompt")) for s in steps], [("stop", "Stop now"), (None, None)])
 
     def test_skip_removes_a_step(self):
-        # a skip names the step it removes; it needs no run or prompt of its own
-        self.repository({"events": {"resume": [{"name": "check-progress", "skip": True}]}})
-        self.assertEqual(config.load(self.repo)["events"]["resume"], [])
+        self.user({"events": {"post-start": [{"name": "check", "run": "date"}]}})
+        self.repository({"events": {"post-start": [{"name": "check", "skip": True}]}})
+        self.assertEqual(config.load(self.repo)["events"]["post-start"], [])
 
     def test_hooks_only_in_the_user_layer(self):
         self.user({"hooks": "off"})
@@ -126,25 +125,25 @@ class ConfigTest(unittest.TestCase):
             config.load(self.repo)
 
     def test_prompt_file_resolves_against_its_layer_folder(self):
-        self.repository({"events": {"pause": [{"name": "wrap-up", "prompt_file": "mine.md"}]}})
-        builtin = config.load(None)["events"]["pause"][0]["prompt_file"]
-        self.assertEqual(builtin, os.path.join(SKILL_DIR, "assets", "wrap-up.md"))
-        mine = config.load(self.repo)["events"]["pause"][0]["prompt_file"]
-        self.assertEqual(mine, os.path.join(os.path.dirname(config.repo_config_path(self.repo)), "mine.md"))
+        self.user({"events": {"post-start": [{"prompt_file": "user.md"}]}})
+        self.repository({"events": {"post-start": [{"prompt_file": "mine.md"}]}})
+        user, mine = config.load(self.repo)["events"]["post-start"]
+        self.assertEqual(user["prompt_file"], os.path.join(self.data, "user.md"))
+        self.assertEqual(mine["prompt_file"], os.path.join(os.path.dirname(config.repo_config_path(self.repo)), "mine.md"))
 
     def test_step_shape_and_event_names_are_checked(self):
         for bad, words in (({"pre-start": [{"prompt": "x"}]}, "pre-start allows run"),
                            ({"later": [{"run": "x"}]}, "unknown event later"),
-                           ({"pause": [{"run": "x", "prompt": "y"}]}, "exactly one of"),
-                           ({"pause": [{"skip": True}]}, "skip needs a name")):
+                           ({"pre-cleanup": [{"run": "x", "prompt": "y"}]}, "exactly one of"),
+                           ({"pre-cleanup": [{"skip": True}]}, "skip needs a name")):
             with self.subTest(events=bad):
                 self.user({"events": bad})
                 with self.assertRaisesRegex(config.ConfigError, words):
                     config.load(self.repo)
 
     def test_a_step_name_twice_in_one_layers_event_is_an_error(self):
-        path = self.repository({"events": {"pause": [{"name": "x", "run": "a"}, {"name": "x", "skip": True}]}})
-        with self.assertRaisesRegex(config.ConfigError, r"events\.pause: step name x appears twice") as e:
+        path = self.repository({"events": {"pre-cleanup": [{"name": "x", "run": "a"}, {"name": "x", "skip": True}]}})
+        with self.assertRaisesRegex(config.ConfigError, r"events\.pre-cleanup: step name x appears twice") as e:
             config.load(self.repo)
         self.assertIn(path, str(e.exception))
 
