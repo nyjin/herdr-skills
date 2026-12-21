@@ -17,7 +17,52 @@ in herdr's default folder for ROOT's worktrees).
 "workspace" (herdr has the worktree open as a workspace), "tab" (tabs labelled with the worker's names, with a pane
 in the worktree) or null.
 
-Output is JSON on stdout; errors go to stderr with exit code 1.
+scan:
+  --all scans every repository known from briefs naming existing worktrees. --fetch runs git fetch --all --prune
+  for each scanned repository before checking merge and push status. Without it remote-tracking refs may be stale;
+  a failed fetch leaves the scan using the refs available locally.
+  workers is sorted by agent_status (done, working, idle, then all others), oldest created_at first within each
+  group. Each entry has:
+    name (null for an unnamed worker), names (all brief names for the worktree), branch, root (main checkout),
+    summary (brief title, or null), worktree, created_at, last_activity (last commit's date, or created_at when
+    work.state is no_commits or unknown), workspace, pane, placement, tab, companions (other named tabs),
+    agent_status (herdr status, e.g. idle, done, working, blocked, or null), focused (bool),
+    agent (kind from herdr, else the agents.json entry for this worktree, or null),
+    work: {state, into, text, commits, pushed}; cleanable (bool), blockers (list of strings),
+    ignored: {files, bytes, paths, caches, text}, or null if git cannot tell;
+    remove_command (shell command, or null when herdr cannot be queried).
+  Work state describes integration, never blocks cleanup:
+    no_commits: no commits since the recorded base
+    merged: branch is an ancestor of the target
+    same_patches: equivalent patches in the target (cherry-pick or rebase)
+    same_content: all files changed since the base match the target (squash merge)
+    pushed: origin/<branch> has every commit but the work has not landed
+    not_merged: work has not landed or been pushed; commits counts what the target lacks
+    unknown: repository/branch missing or commits cannot be counted
+  work.into is the landing target or null; work.text is the display text. The base and from_branch come from the
+  branch's creation reflog entry when available. If the starting branch cannot be named, use the default branch
+  (origin/HEAD's local counterpart, main, or master); when the creation entry is gone (reflogs commonly expire
+  after 90 days), use the merge-base with that branch unless it equals the tip. Targets are from_branch and
+  origin/from_branch, when present.
+  Blockers: working, blocked, "<name> is working/blocked", "user is viewing its workspace",
+  "user is viewing its tab", "user is viewing <name>", "<n> uncommitted change(s)", "git status failed",
+  "herdr could not be queried (<code>)", and "<name> is working/blocked in its worktree" for an otherwise unjudged
+  live agent whose cwd or foreground_cwd is inside the worktree (name, else tab label, else pane id).
+  ignored.paths are git's entries (directories end in /); ignored.files and bytes exclude caches, and ignored.text
+  is the display text or null for zero files. Cache names: .venv, venv, node_modules, __pycache__, .pytest_cache,
+  .mypy_cache, .ruff_cache, .tox, .nox, .cache, .gradle, .next, .turbo, .parcel-cache, .eggs, .DS_Store;
+  suffixes .pyc, .pyo, .egg-info. Build outputs are counted. ignored.caches lists cache entries found while scanning.
+  remove_command uses herdr worktree remove --workspace for an open workspace, otherwise git worktree remove,
+  followed by herdr tab close for the worker's own and companion tabs (matching brief names with panes inside
+  the worktree). open_elsewhere counts open workers in known repositories outside the scan.
+  untracked_worktrees entries are {root, path, branch} for linked worktrees no brief names.
+
+show:
+  Each entry has name, names, root, branch, worktree, state (open or cleaned), brief (path), summary, base,
+  from_branch, created_at, workspace, pane, placement, agent, model and effort. --name matches any of names and
+  enables session-store settings lookup when the worker's own agent is not running. Unknown values are null.
+
+Output is JSON on stdout; command errors go to stderr with exit code 1, invalid CLI arguments exit 2.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
@@ -608,8 +653,8 @@ def main():
     s = sub.add_parser("scan")
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--root")
-    g.add_argument("--all", action="store_true")
-    s.add_argument("--fetch", action="store_true")
+    g.add_argument("--all", action="store_true", help="scan every repository known from existing worker worktrees")
+    s.add_argument("--fetch", action="store_true", help="fetch and prune remote refs before checking merge and push status")
     s = sub.add_parser("show"); s.add_argument("--root", required=True); s.add_argument("--name")
     a = p.parse_args()
     {"root": cmd_root, "scan": cmd_scan, "show": cmd_show}[a.cmd](a)

@@ -7,6 +7,11 @@ Usage:
 What ends the wait, checked every --poll-ms:
 - The oldest unseen turn-end event of a named worker (DATA_DIR/events/): {name, agent, kind: done | question |
   stopped, time, result, excerpt, session, context_tokens, reason}, moved to events/seen/.
+  done: the reply contains a line reading exactly ## Result (surrounding whitespace is ignored).
+  question: likewise ## Question; the last such heading decides when both appear.
+  stopped: neither heading, or a stop failure. reason is null for an ordinary turn end, the agent's error or
+  error_type (e.g. API error or usage limit; fallback "stop failure") on a stop failure, or agy's terminationReason
+  and/or error when provided.
   An event from before the tab started, or a `stopped` one while the user views the pane, is moved without waking.
 - For a worker whose report hooks are not live, its result_path when written since it started or was last
   returned: an event of the same shape.

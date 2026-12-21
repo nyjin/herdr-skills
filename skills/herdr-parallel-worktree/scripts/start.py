@@ -10,11 +10,21 @@ Usage:
 Modes: --root, a new worker in a new worktree, named in its brief (--base resolves in ROOT, the checkout it starts
 from; a base at the tip of ROOT's branch starts from that branch by name; a relative --path resolves against the main
 checkout; --label names herdr's workspace, default N); --dir, a worker without a worktree, working in DIR; --tab-of
-W, another tab in recorded worker W's worktree; --replace, a fresh tab in place of the recorded tab N. Only --root and
+W, another tab in recorded worker W's worktree; --replace, a fresh tab in place of the recorded tab N (base: null). Only --root and
 --dir fire pre-start and post-start. A name a herdr agent has is refused (--replace takes its own), and --root also
 refuses a name whose brief names a worktree that still exists. --replace refuses, and leaves the tab open, while the
 agent is working or blocked, its own background task runs (agents.json `background`) or the user is looking at its
-tab; --force-replace replaces it anyway, once the user agreed.
+tab; --force-replace replaces it anyway, once the user agreed. An absent agents.json entry fails with
+"no tab named <name> is recorded in <registry path>".
+
+DATA_DIR/agents.json (DATA_DIR = ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree)
+is a JSON object keyed by worker name. Each entry records name, agent, model, effort, mode (worktree, dir, tab-of),
+pane, tab, workspace, placement, root (source checkout), home (worktree or directory), started_at and marker_until
+(milliseconds), session (the agent's session id, null until reported), hooks_live (true when the report hook
+takes the start marker, false when reports are unavailable, null while awaiting the marker), and result_path
+(the file the worker writes when hooks are unavailable). Entries first created by a reopen may omit placement
+and other start-only fields. Optional wait/report state: reported, quiet, background
+(true while the worker's own background task runs), gone_told, approval_told, result_seen (mtime in milliseconds).
 
 Exit codes:
   0  started. JSON on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab, pane, home,
@@ -179,9 +189,10 @@ def parse(argv):
     p.add_argument("--model")
     p.add_argument("--effort")
     p.add_argument("--arg", action="append", help="replaces the agent's configured args; write --arg=VALUE")
-    p.add_argument("--role")
-    p.add_argument("--outside", nargs=2, action="append", metavar=("PATH", "REASON"))
-    p.add_argument("--then", metavar="FILE")
+    p.add_argument("--role", help="the worker's role, written to the brief's Environment section")
+    p.add_argument("--outside", nargs=2, action="append", metavar=("PATH", "REASON"),
+                   help="absolute path outside the worktree the brief allows the worker to write in, and why (repeatable)")
+    p.add_argument("--then", metavar="FILE", help="file whose contents become the brief's On completion section, for work after committing")
     p.add_argument("--draft", metavar="FILE", help="a draft to delete once the brief is finalized")
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--root", help="worktree mode: the checkout the worker starts from")
@@ -291,7 +302,7 @@ def check_worktree_mode(a, cfg):
 
 
 def replace_blockers(status, entry, focused):
-    """Why a recorded worker must not be replaced (references/deliver.md, Same session or a fresh one): its agent's
+    """Why a recorded worker must not be replaced (references/deliver.md, "Same session or a fresh one"): its agent's
     turn runs or waits on a dialog, its own background task runs, or the user is looking at its tab."""
     return ([f"its agent is {status}"] if status in herdr_cli.LIVE else []) \
         + (["its own background task runs"] if entry.get("background") else []) \

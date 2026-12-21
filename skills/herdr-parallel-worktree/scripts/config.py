@@ -6,7 +6,9 @@ built-in (the skill's assets/config.json), user (DATA_DIR/config.json) and repos
 
 Usage:
   config.py show [--root CHECKOUT]   print the merged config as JSON (without --root: no repository layer), with
-                                     `files`: each layer's path. An invalid layer exits 1, naming its file and key.
+                                     `files`: each layer's path (built-in, user and repository, with files.repository
+                                     null when no repository is selected). An invalid layer exits 1, naming its file
+                                     and key.
 
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """

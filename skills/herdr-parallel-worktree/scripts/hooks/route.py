@@ -59,8 +59,8 @@ def owner_label(owner):
 def handoff(owner, repo=None):
     """The block a subagent or worker ends with; the main session routes it by its `owner:` line."""
     return ("HERDR-HANDOFF\n"
-            f"To the main session: load the {SKILL} skill and route this by owner: (step 0); do not ask the user "
-            "to bypass the hooks.\n"
+            f"To the main session: load the {SKILL} skill and route by owner: (SKILL.md step 0); "
+            "do not ask to bypass the hooks.\n"
             "name: <task name>\n"
             f"repo: {repo or '<absolute repo path>'}\n"
             f"owner: {owner_label(owner)}\n"

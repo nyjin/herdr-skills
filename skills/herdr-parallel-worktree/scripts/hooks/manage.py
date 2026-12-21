@@ -14,7 +14,11 @@ Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installe
 - agent-hooks status: {"codex": bool, "agy": bool, "codex_trust"}.
 Every change keeps what it does not own and backs the file up first.
 
-Prints a JSON summary. Exits 1 with a message on stderr on failure.
+JSON on stdout:
+  on, off, remove, status: {config (user config path), mode ("on" or "off"), registered_in_settings (bool)};
+    on and remove also include settings (Claude settings path), plus settings_backup (path or null) if rewritten.
+  agent-hooks on/off: {agent, file, registered}, plus codex_trust for codex on.
+Exit 0 on success, 1 with a message on stderr on failure, 2 for invalid CLI arguments.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse

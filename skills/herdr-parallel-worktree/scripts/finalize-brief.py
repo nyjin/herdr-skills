@@ -5,11 +5,20 @@ Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [
                          [--workdir PATH] [--outside PATH REASON]... [--then FILE] [--agent claude|codex|agy]
                          [--result-path PATH] [--read-only]
 
-Strips HTML comments outside code blocks, fails on {{...}} placeholders, [NEEDS CLARIFICATION markers and empty
-sections, writes the sections its options give (references/brief-filling.md), and ends the brief with the
-line on subagents and the closing paragraph once (the no-commit one for --workdir, the read-only one for
---read-only). On success it rewrites the file and prints its path; on
-failure it leaves the file untouched, prints the reasons to stderr and exits 1.
+Strips HTML comments outside code blocks and writes the sections its options give (references/brief-filling.md).
+Rejects remaining {{...}} placeholders, [NEEDS CLARIFICATION markers and empty sections, naming the lines to fix.
+Ends the brief with the optional result-file line, the instruction on subagents (no review, verification or
+evaluation subagents unless the brief asks for that review), and one closing paragraph: commit work on the branch,
+report under a line reading exactly ## Result or ## Question, and do not push or open a pull request. For --workdir
+the closing paragraph forbids commits and changes to git-tracked files; for --read-only it forbids commits and
+limits writes to the owner's worker folder.
+
+--then FILE supplies the On completion section before the closing lines. Keep heading lines at levels 1 and 2
+out of FILE: a rerun replaces sections by heading.
+
+Exit 0: rewrites the file, prints its path on stdout.
+Exit 1: stderr explains the failure; validation failures leave the file unchanged.
+Exit 2: invalid CLI arguments.
 """
 import argparse
 import os
@@ -155,7 +164,8 @@ def environment_block(args, kept_workdir=None):
 
 
 def parse_args():
-    ap = argparse.ArgumentParser(prog="finalize-brief.py", description=__doc__.strip().split("\n")[0])
+    ap = argparse.ArgumentParser(prog="finalize-brief.py", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("brief", metavar="BRIEF", help="the filled brief file (rewritten in place)")
     ap.add_argument("--role", help="the worker's role, written to the Environment section")
     ap.add_argument("--worktree", metavar="PATH", help="the worker's worktree path")

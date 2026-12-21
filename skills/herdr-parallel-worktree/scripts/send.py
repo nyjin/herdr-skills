@@ -18,7 +18,12 @@ is not running there. pre-start (run steps only) is for a worktree the reopen pr
 "steps": [{name, kind, result: ok | skipped | failed, error, reason, dialog}], "failed": the failed step's name or
 null}; the first failure ends the event.
 
-Exit codes: 0 sent, or every step ran; 3 refused (a prompt step's too); 1 a step failed or any other failure.
+Exit codes:
+  0  sent, or every step completed (including skipped steps).
+  3  refused (a prompt step's too), with JSON describing the refusal.
+  1  with JSON on stdout: an event step failed; "failed" names it and that step's "error" says why.
+     With nothing on stdout: nothing was sent or no event step ran; stderr says why.
+  2  invalid CLI arguments.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
