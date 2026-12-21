@@ -207,11 +207,6 @@ class PlaceTest(unittest.TestCase):
         self.plan(source="w7", fail=["worktree create"])
         self.assertIn("server_unavailable", self.new(ok=False))
 
-    def test_trust_repository_is_passed_only_when_asked(self):
-        self.plan(source="w7")
-        self.new("--trust-repository")
-        self.assertIn("--trust-repository", self.creates()[0])
-
     def test_reopen_tab_opens_nothing(self):
         wt = os.path.join(self.tmp, "wt")
         os.makedirs(wt)

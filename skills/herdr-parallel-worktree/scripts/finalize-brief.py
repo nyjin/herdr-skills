@@ -2,8 +2,8 @@
 """Finalize a filled worker brief.
 
 Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--repository PATH] [--name NAME]
-                         [--workdir PATH] [--outside PATH REASON]... [--then FILE] [--agent claude|codex|agy]
-                         [--result-path PATH] [--read-only]
+                         [--workdir PATH] [--outside PATH REASON]... [--agent claude|codex|agy]
+                         [--result-path PATH] [--read-only] [--mode MODE]
 
 Strips HTML comments outside code blocks and writes the sections its options give (references/brief-filling.md).
 Rejects remaining {{...}} placeholders, [NEEDS CLARIFICATION markers and empty sections, naming the lines to fix.
@@ -13,8 +13,8 @@ report under a line reading exactly ## Result or ## Question, and do not push or
 the closing paragraph forbids commits and changes to git-tracked files; for --read-only it forbids commits and
 limits writes to the owner's worker folder.
 
---then FILE supplies the On completion section before the closing lines. Keep heading lines at levels 1 and 2
-out of FILE: a rerun replaces sections by heading.
+--mode worktree|tab-of|dir selects the closing paragraph directly, without rewriting the Environment section.
+It is used for follow-ups by send.py.
 
 Exit 0: rewrites the file, prints its path on stdout.
 Exit 1: stderr explains the failure; validation failures leave the file unchanged.
@@ -178,8 +178,6 @@ def parse_args():
                          "tells it not to commit (kept on later runs)")
     ap.add_argument("--outside", nargs=2, action="append", metavar=("PATH", "REASON"),
                     help="an absolute path outside the worktree the worker may use, and why (repeatable)")
-    ap.add_argument("--then", metavar="FILE",
-                    help="file whose content becomes the On completion section, placed before the closing paragraph")
     ap.add_argument("--agent", choices=("claude", "codex", "agy"),
                     help="agy: write the Worker role section (agy's SessionStart adds no context); others remove it")
     ap.add_argument("--result-path", metavar="PATH",
@@ -187,11 +185,14 @@ def parse_args():
     ap.add_argument("--read-only", action="store_true",
                     help="for a read-only worker beside an owner: the closing paragraph tells it not to commit and "
                          "to write only in the owner's folder (pass it again on later runs)")
+    ap.add_argument("--mode", choices=("worktree", "tab-of", "dir"), help="select the closing paragraph")
     return ap.parse_args()
 
 
 def closing_paragraph(args, lines):
     """The options decide; without them, the brief's Environment does (a rerun of a --workdir brief)."""
+    if args.mode:
+        return {"worktree": TAIL, "tab-of": READ_ONLY_TAIL, "dir": NO_BRANCH_TAIL}[args.mode]
     if args.read_only:
         return READ_ONLY_TAIL
     if args.workdir or args.worktree or args.branch:
@@ -220,15 +221,6 @@ def read_text(path, description):
             return f.read()
     except OSError as e:
         raise BriefError(f"{path}: cannot read {description}: {e.strerror}") from e
-
-
-def read_completion(path):
-    if not path:
-        return None
-    then = read_text(path, "--then file").rstrip("\n")
-    if not then.strip():
-        raise BriefError(f"{path}: --then file is empty")
-    return then
 
 
 def worker_role(args, lines):
@@ -265,15 +257,13 @@ def insert_role(lines, role):
     lines[at:at] = [""] + role + [""]
 
 
-def replace_sections(args, lines, then):
+def replace_sections(args, lines):
     role = worker_role(args, lines)
     if args.agent:
         drop_section(lines, ROLE)
-    replace_environment(args, lines)
+    if not args.mode:
+        replace_environment(args, lines)
     insert_role(lines, role)
-    if then is not None:
-        drop_section(lines, "## On completion")
-        lines += ["", "## On completion", "", then]
 
 
 def brief_content(args, text):
@@ -291,9 +281,9 @@ def brief_content(args, text):
     return lines, result_line
 
 
-def finalize_text(args, text, then):
+def finalize_text(args, text):
     lines, result_line = brief_content(args, text)
-    replace_sections(args, lines, then)
+    replace_sections(args, lines)
     body = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     problems = check(body)
     if problems:
@@ -314,9 +304,8 @@ def main():
     args = parse_args()
     try:
         validate_options(args)
-        then = read_completion(args.then)
         text = read_text(args.brief, "brief")
-        write_brief(args.brief, finalize_text(args, text, then))
+        write_brief(args.brief, finalize_text(args, text))
     except BriefError as e:
         print(e, file=sys.stderr)
         return 1

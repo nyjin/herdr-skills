@@ -127,6 +127,40 @@ class StartTest(unittest.TestCase):
             self.assertIn(f"- Worktree: `{wt}` (branch `b-a`)\n- Repository: `{self.repo}`\n- Worker: `a`\n", f.read())
         self.assertIn(f"HERDR_PW_HOME={wt}", self.calls("tab", "create")[0])
 
+    def test_existing_branch_reopens_cleaned_worker_with_fresh_session_and_steps(self):
+        first, old_brief = self.start("reopen", env={"FAKE_HERDR_SESSION_START": "old"})
+        subprocess.run(["git", "-C", self.repo, "worktree", "remove", first["home"]], env=self.env, check=True)
+        # The old name disappears from herdr, while its brief and registry entry remain.
+        os.remove(os.path.join(self.fake, "state.json"))
+        self.config({"events": {"pre-start": [{"run": "test \"$HERDR_PW_BRANCH\" = b-reopen"}],
+                                "post-start": [{"prompt": "Prepare the worktree."}]}})
+        new_brief = os.path.join(self.briefs, "reopen-2.md")
+        with open(new_brief, "w") as f:
+            f.write(BRIEF.format(name="reopen") + f"See {old_brief}.\n")
+        env = dict(self.env, FAKE_HERDR_SESSION_START="new", FAKE_HERDR_TURN_END="ok")
+        result = subprocess.run([sys.executable, START, "--name", "reopen", "--summary", "Fresh task",
+                                 "--brief", new_brief, "--root", self.repo, "--branch", "b-reopen",
+                                 "--existing", "--path", first["home"]], env=env, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout)
+        self.assertEqual(out["home"], first["home"])
+        self.assertEqual([x["result"] for x in out["steps"]["pre-start"]], ["ok"])
+        self.assertEqual([x["result"] for x in out["steps"]["post-start"]], ["ok"])
+        self.assertEqual(self.registry()["reopen"]["session"], "new")
+        self.assertNotIn("--resume", self.calls("agent", "start")[-1])
+        self.assertNotIn("--base", self.calls("worktree", "create")[-1])
+        self.assertTrue(os.path.isfile(old_brief))
+
+    def test_herdr_repository_trust_refusal_is_reported(self):
+        brief = self.brief("untrusted")
+        env = dict(self.env, FAKE_HERDR_CREATE_ERROR="repository ownership is untrusted")
+        result = subprocess.run([sys.executable, START, "--name", "untrusted", "--summary", "Task",
+                                 "--brief", brief, "--root", self.repo, "--branch", "b-untrusted",
+                                 "--base", "HEAD"], env=env, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("repository ownership is untrusted", result.stderr)
+        self.assertEqual(self.calls("agent", "start"), [])
+
     def test_the_brief_shows_with_command_cat(self):
         # typed into the worker's interactive shell, where an alias such as cat=bat would change what shows
         out, brief = self.start("a")

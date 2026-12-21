@@ -3,7 +3,7 @@
 
 Usage:
   place.py where --dir DIR
-  place.py worktree --root ROOT --name N --branch B (--base SHA | --existing) [--path P] [--trust-repository]
+  place.py worktree --root ROOT --name N --branch B (--base SHA | --existing) [--path P]
   place.py reopen --root ROOT --name N --worktree WT
 
 The space comes from scripts/hooks/spaces.py; with none, the worker is a tab in $HERDR_WORKSPACE_ID. herdr never
@@ -17,7 +17,7 @@ Prints JSON: {"placement": "workspace"|"tab", "space", "why", "root_tab", "root_
 worker's tab goes), "worktree" and "since" (ms, just before herdr or git acted) for worktree and reopen.
 "root_tab"/"root_pane" name a workspace herdr just made, else null. Exits 1 with the reason on stderr, and nothing
 overwritten, on an existing branch with --base (a missing one with --existing), an occupied path, or a failed git
-or herdr call.
+or herdr call (including an untrusted repository). Exits 0 on success, 2 for invalid arguments.
 """
 import argparse
 import json
@@ -142,7 +142,7 @@ def cmd_worktree(a):
         args = ["worktree", "create", "--workspace", space, "--branch", a.branch]
         args += ["--base", a.base] if a.base else []
         args += ["--path", path] if path else []
-        args += ["--label", a.name, "--no-focus"] + (["--trust-repository"] if a.trust_repository else [])
+        args += ["--label", a.name, "--no-focus"]
         since = now_ms()
         made = herdr_or_die(args)
         workspace = (made.get("workspace") or {}).get("workspace_id")
@@ -197,7 +197,6 @@ def main():
     how.add_argument("--base", help="create the branch from this commit")
     how.add_argument("--existing", action="store_true", help="check out an existing branch (reopen)")
     s.add_argument("--path", help="the worktree path from the repository's convention (relative: to ROOT)")
-    s.add_argument("--trust-repository", action="store_true", help="passed to herdr; only after the user checked")
     s = sub.add_parser("reopen", help="give an existing worktree back its place")
     s.add_argument("--root", required=True)
     s.add_argument("--name", required=True)

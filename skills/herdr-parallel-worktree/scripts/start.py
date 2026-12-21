@@ -3,13 +3,14 @@
 
 Usage:
   start.py --name N --summary S --brief FILE [--agent A] [--model M] [--effort E] [--arg=X]...
-           [--role R] [--outside PATH REASON]... [--then FILE] [--draft FILE]
-           ( --root ROOT --branch B (--base C | --existing) [--path P] [--trust-repository] [--label L]
+           [--role R] [--outside PATH REASON]... [--draft FILE]
+           ( --root ROOT --branch B (--base C | --existing) [--path P] [--label L]
            | --dir DIR | --tab-of WORKER | --replace [--force-replace] )
 
 Modes: --root, a new worker in a new worktree, named in its brief (--base resolves in ROOT, the checkout it starts
-from; a base at the tip of ROOT's branch starts from that branch by name; a relative --path resolves against the main
-checkout; --label names herdr's workspace, default N); --dir, a worker without a worktree, working in DIR; --tab-of
+from; --existing starts a fresh session on an existing branch, including a cleaned worker under its old name;
+pre-start and post-start run as for any new worker; a base at the tip of ROOT's branch starts from that branch
+by name; a relative --path resolves against the main checkout; --label names herdr's workspace, default N); --dir, a worker without a worktree, working in DIR; --tab-of
 W, another tab in recorded worker W's worktree; --replace, a fresh tab in place of the recorded tab N (base: null). Only --root and
 --dir fire pre-start and post-start. A name a herdr agent has is refused (--replace takes its own), and --root also
 refuses a name whose brief names a worktree that still exists. --replace refuses, and leaves the tab open, while the
@@ -34,8 +35,8 @@ Exit codes:
      error), task_sent and, when false, task_line; result_line_sent; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
   4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
-  1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr. Nothing is
-     recorded; the message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
+  1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr (including herdr's
+     reason if it refuses an untrusted repository). Nothing is recorded; the message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
      whether the tab it was to replace was already closed.
 """
 import argparse
@@ -70,7 +71,7 @@ MARKER_MS = 15000          # how long start.py waits for the start marker
 MARKER_WINDOW_MS = 20000   # how long after the start a SessionStart counts as the worker's own
 DIALOG_WINDOW_MS = 600000  # the same, when a dialog holds the start until the user answers it
 STEP_WAIT_MS = 600000   # how long a post-start prompt step's turn may take
-ROOT_ONLY = ("branch", "base", "existing", "path", "trust_repository", "label")
+ROOT_ONLY = ("branch", "base", "existing", "path", "label")
 
 
 class Failed(Exception):
@@ -113,7 +114,6 @@ def finalize(brief, a, home, read_only=False):
     args += ["--role", a.role] if a.role else []
     for path, reason in a.outside or []:
         args += ["--outside", path, reason]
-    args += ["--then", a.then] if a.then else []
     args += ["--agent", a.kind]   # an agy brief carries the worker role (its SessionStart adds no context)
     args += ["--result-path", a.result_path] if a.ask_result_file else []
     return run(args)
@@ -192,7 +192,6 @@ def parse(argv):
     p.add_argument("--role", help="the worker's role, written to the brief's Environment section")
     p.add_argument("--outside", nargs=2, action="append", metavar=("PATH", "REASON"),
                    help="absolute path outside the worktree the brief allows the worker to write in, and why (repeatable)")
-    p.add_argument("--then", metavar="FILE", help="file whose contents become the brief's On completion section, for work after committing")
     p.add_argument("--draft", metavar="FILE", help="a draft to delete once the brief is finalized")
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--root", help="worktree mode: the checkout the worker starts from")
@@ -204,7 +203,6 @@ def parse(argv):
     base.add_argument("--base", help="the commit the new branch starts from (HEAD: ROOT's HEAD)")
     base.add_argument("--existing", action="store_true", help="check out an existing branch")
     p.add_argument("--path", help="the worktree path from the repository's convention")
-    p.add_argument("--trust-repository", action="store_true", help="passed to herdr; only after the user checked")
     p.add_argument("--label", help="the label of a workspace herdr makes for the worktree (default: --name)")
     p.add_argument("--force-replace", action="store_true",
                    help="with --replace: replace the tab even while it works or the user looks at it; only after "
@@ -218,7 +216,7 @@ def parse(argv):
     if a.root and not (a.branch and (a.base or a.existing)):
         p.error("--root needs --branch and --base or --existing")
     if not a.root and any(getattr(a, k) for k in ROOT_ONLY):
-        p.error("--branch, --base, --existing, --path, --trust-repository and --label go with --root only")
+        p.error("--branch, --base, --existing, --path and --label go with --root only")
     if a.force_replace and not a.replace:
         p.error("--force-replace goes with --replace only")
     if a.dir:
@@ -381,7 +379,6 @@ def place_args(a, start):
     args = ["worktree", "--root", a.root, "--name", a.label or a.name, "--branch", a.branch]
     args += ["--existing"] if a.existing else ["--base", start]
     args += ["--path", a.path] if a.path else []
-    args += ["--trust-repository"] if a.trust_repository else []
     return args
 
 

@@ -141,11 +141,13 @@ def main():
     # The skill's worker start (steps 1-5). The worktree is a real one, so `git -C <worktree>` works afterwards;
     # no agent runs: every worker "finishes" at once with an empty result.
     if args[:2] == ["worktree", "create"]:
+        if message := os.environ.get("FAKE_HERDR_CREATE_ERROR"):
+            reply({"error": {"code": "git_failed", "message": message}}, 1)
         repo = opt("--cwd") or os.environ.get("FAKE_HERDR_REPO") or os.getcwd()
         branch = opt("--branch") or f"fake-{len(state['workspaces']) + 1}"
         path = opt("--path") or os.path.join(d, "worktrees", branch.replace("/", "-"))
-        r = subprocess.run(["git", "-C", repo, "worktree", "add", "-q", "-b", branch, path, opt("--base") or "HEAD"],
-                           capture_output=True, text=True)
+        add = ["-b", branch, path, opt("--base")] if opt("--base") else [path, branch]
+        r = subprocess.run(["git", "-C", repo, "worktree", "add", "-q", *add], capture_output=True, text=True)
         if r.returncode != 0:
             reply({"error": {"code": "git_failed", "message": r.stderr.strip()}}, 1)
         wid = f"wf{len(state['workspaces']) + 1}"
