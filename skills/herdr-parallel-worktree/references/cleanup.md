@@ -47,7 +47,7 @@ Under the heading **Cleanable workers**, in the user's language like the rest of
 
 Under the table, only when there are any:
 
-- For each cleanable worker with ignored files, one line with its number, name and `ignored.text`: `Deleted with it: 2 proj-101: 3 ignored files (18.4 KB): .cache/, .env, notes.md`.
+- For each cleanable worker with ignored files, one line with its number, name and `ignored.text`: `Deleted with it: 2 proj-101: 2 ignored files (18.4 KB): .env, notes.md`.
 - One line naming the workers left out (not `cleanable`), in the same order, each with its blockers: `Left out: cli-run (working), proj-7 (3 uncommitted changes)`. They stay visible this way: a worker with uncommitted changes cannot be cleaned up until they are committed, and hiding it would let it pile up unnoticed again.
 - With `--root`, one line with `open_elsewhere`: "N open workers in other repositories; ask to clean up all workers to see them."
 - The `untracked_worktrees`, one line each, as not this skill's to remove: only show them, never remove them.
@@ -57,7 +57,7 @@ When nothing is cleanable, say so in one line instead of the table, add the line
 
 Then let the user pick:
 
-- **One to four cleanable workers**: one multiple-choice question that allows several answers, one option per worker, plus "None" while there is room. A worker's option description says what goes with it when it has ignored files ("3 ignored files (18.4 KB) are deleted with it: .cache/, .env, notes.md"). With four there is none, so the question says that answering "none" keeps them all.
+- **One to four cleanable workers**: one multiple-choice question that allows several answers, one option per worker, plus "None" while there is room. A worker's option description says what goes with it when it has ignored files ("2 ignored files (18.4 KB) are deleted with it: .env, notes.md"). With four there is none, so the question says that answering "none" keeps them all.
 - **More than four**: ask for the numbers ("1 4 7", or "none").
 
 "None" is always a valid answer. A worker that is not in the table cannot be picked; if the user names one, say what blocks it.

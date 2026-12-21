@@ -74,7 +74,8 @@ class SkillTextTest(unittest.TestCase):
     def test_template_uses_owner_and_read_only_worker_terms(self):
         workers = section(read(SKILL_MD), "Workers")
         for phrase in ("**Owner**", "**Read-only worker**", "**Only the owner writes in its worktree.**",
-                       "no brief's `- Worktree:` line names its path", "**Worker folder**", "`--replace`", "`--tab-of`"):
+                       "no brief's `- Worktree:` line names its path", "**Worker folder**", "`--replace`", "`--tab-of`",
+                       "new work starts a fresh session in a new tab under the same name, which closes the old one"):
             self.assertIn(phrase, workers)
         self.assertIn("Start a read-only worker only when", section(read(SKILL_MD), "6. Read-only workers"))
         for path in doc_paths():
@@ -89,7 +90,7 @@ class SkillTextTest(unittest.TestCase):
         docs = {p: read(p) for p in (SKILL_MD, os.path.join(REPO, "README.md"), os.path.join(REPO, "README.ko.md"))}
         guards = re.search(r"scripts/hooks/route.py`, for (\w+) and (\w+)", hooks_md)
         self.assertIsNotNone(guards)
-        self.assertIn("`UserPromptSubmit`", hooks_md)
+        self.assertIn("(`UserPromptSubmit` for claude; `scripts/hooks/prompt.py`)", hooks_md)
         self.assertEqual(set(guards.groups()) | {"UserPromptSubmit"}, events)
         for name in ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit"):
             with self.subTest(name=name):
@@ -138,10 +139,15 @@ class SkillTextTest(unittest.TestCase):
         sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
         import agents
         hooks_md = read(HOOKS_MD)
-        events = {e for agent in ("codex", "agy") for e in manage.agent_hook_entries(agent, SKILL_DIR)}
+        for agent in ("codex", "agy"):
+            with self.subTest(agent=agent):
+                registration = re.search(rf"^- {agent}: (.+)$", hooks_md, re.MULTILINE)
+                self.assertIsNotNone(registration)
+                events = set(re.findall(r"`([A-Z][A-Za-z]+)`", registration[1]))
+                self.assertEqual(events, set(manage.agent_hook_entries(agent, SKILL_DIR)))
         with (tempfile.TemporaryDirectory() as d, patch.dict(os.environ, HERDR_SKILLS_DATA_HOME=d),
               open(agents.claude_settings("x")) as f):
-            events |= set(json.load(f)["hooks"])
+            events = set(json.load(f)["hooks"])
         for event in sorted(events):
             with self.subTest(event=event):
                 self.assertIn(f"`{event}`", hooks_md)
@@ -260,6 +266,7 @@ class SkillTextTest(unittest.TestCase):
                        "changes no file git tracks and never commits", "HERDR_PW_WORKER=<name>",
                        "Never start such a session with a bare `herdr tab create`",
                        "Its name must differ from every running worker's",
+                       "step 4's wait without names covers it",
                        "`start.py --replace` starts a fresh session", "When the user asks to clean it up, close its tab"):
             self.assertIn(phrase, without)
         template = read(BRIEF_TEMPLATE)
