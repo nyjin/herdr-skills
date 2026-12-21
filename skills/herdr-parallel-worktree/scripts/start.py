@@ -124,10 +124,10 @@ def finalize_home(a, s):
 
 
 def hooks_registered(agent):
-    """claude gets its report hooks through --settings; codex and agy only once `manage.py agent-hooks` ran."""
+    """claude gets its report hooks through --settings; codex and agy only once `manage.py on` ran."""
     if agent == "claude":
         return True
-    rc, out, _ = run([sys.executable, os.path.join(HERE, "hooks", "manage.py"), "agent-hooks", "status",
+    rc, out, _ = run([sys.executable, os.path.join(HERE, "hooks", "manage.py"), "status",
                       "--skill-dir", os.path.dirname(HERE)])
     try:
         return rc == 0 and bool(json.loads(out).get(agent))

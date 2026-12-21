@@ -70,7 +70,7 @@ class RegistrationTest(unittest.TestCase):
 
 
 class AgentHooksTest(unittest.TestCase):
-    """manage.py agent-hooks registers codex's and agy's report hooks and guards in their user-level files."""
+    """manage.py on registers codex's and agy's report hooks and guards in their user-level files."""
 
     SKILL = "/home/u/.claude/skills/herdr-parallel-worktree"
 
@@ -82,11 +82,21 @@ class AgentHooksTest(unittest.TestCase):
         self.claude = os.path.join(self.tmp, "claude-settings.json")
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
         self.env = dict(env, HERDR_SKILLS_DATA_HOME=os.path.join(self.tmp, "data"), HERDR_PW_CODEX_HOOKS=self.codex,
-                        HERDR_PW_AGY_HOOKS=self.agy, HERDR_PW_CLAUDE_SETTINGS=self.claude)
+                        HERDR_PW_AGY_HOOKS=self.agy, HERDR_PW_CLAUDE_SETTINGS=self.claude,
+                        PATH=os.path.join(self.tmp, "bin"))
+        os.makedirs(self.env["PATH"])
+
+    def install(self, *agents):
+        for agent in agents:
+            path = os.path.join(self.env["PATH"], agent)
+            # Executable presence is enough; the command is never run.
+            if not os.path.isdir(path):
+                open(path, "a").close()
+                os.chmod(path, 0o755)
 
     def manage(self, *args):
         r = subprocess.run([sys.executable, os.path.join(SKILL_DIR, "scripts", "hooks", "manage.py"), *args,
-                            "--skill-dir", self.SKILL], env=self.env, capture_output=True, text=True)
+                            "--skill-dir", self.SKILL], env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
@@ -118,7 +128,8 @@ class AgentHooksTest(unittest.TestCase):
         os.makedirs(os.path.dirname(self.codex))
         with open(self.codex, "w") as f:
             json.dump({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}, "x": 1}, f)
-        self.manage("agent-hooks", "on", "--agent", "codex")
+        self.install("codex")
+        self.manage("on")
         data = self.load(self.codex)
         c = lambda *a: {"type": "command", "command": self.cmd(*a)}   # noqa: E731
         self.assertEqual(data, {"x": 1, "hooks": {
@@ -133,7 +144,8 @@ class AgentHooksTest(unittest.TestCase):
         os.makedirs(os.path.dirname(self.agy))
         with open(self.agy, "w") as f:
             json.dump({"orca-status": {"Stop": [{"type": "command", "command": "orca"}]}}, f)
-        self.manage("agent-hooks", "on", "--agent", "agy")
+        self.install("agy")
+        self.manage("on")
         data = self.load(self.agy)
         c = lambda *a: {"type": "command", "command": self.cmd(*a)}   # noqa: E731
         self.assertEqual(data, {"orca-status": {"Stop": [{"type": "command", "command": "orca"}]},
@@ -144,27 +156,44 @@ class AgentHooksTest(unittest.TestCase):
         # the backup is the file before the skill's first change, written once
         with open(self.agy + ".herdr-pw.bak") as f:
             self.assertNotIn("herdr-parallel-worktree", f.read())
-        self.manage("agent-hooks", "off", "--agent", "agy")
+        self.manage("remove")
         self.assertEqual(self.load(self.agy), {"orca-status": {"Stop": [{"type": "command", "command": "orca"}]}})
         with open(self.agy + ".herdr-pw.bak") as f:
             self.assertNotIn("herdr-parallel-worktree", f.read())
 
-    def test_on_twice_is_idempotent(self):
-        for agent, path in (("codex", self.codex), ("agy", self.agy)):
-            self.manage("agent-hooks", "on", "--agent", agent)
-            once = self.load(path)
-            self.manage("agent-hooks", "on", "--agent", agent)
-            self.assertEqual(self.load(path), once)
-        self.assertEqual(self.manage("agent-hooks", "status"), {"codex": True, "agy": True,
-                                                                "codex_trust": manage.CODEX_TRUST})
+    def test_on_twice_is_idempotent_and_off_preserves_reports(self):
+        self.install("codex", "agy")
+        self.manage("on")
+        once = [self.load(p) for p in (self.codex, self.agy)]
+        self.manage("on")
+        off = self.manage("off")
+        self.assertEqual([self.load(p) for p in (self.codex, self.agy)], once)
+        self.assertEqual((off["mode"], off["codex"], off["agy"]), ("off", True, True))
+
+    def test_on_skips_uninstalled_agents(self):
+        status = self.manage("on")
+        self.assertEqual((status["codex"], status["agy"]), (False, False))
+        self.assertFalse(os.path.exists(self.codex))
+        self.assertFalse(os.path.exists(self.agy))
+        self.install("codex")
+        status = self.manage("on")
+        self.assertEqual((status["codex"], status["agy"]), (True, False))
+        self.assertFalse(os.path.exists(self.agy))
+        self.install("agy")
+        os.remove(os.path.join(self.env["PATH"], "codex"))
+        self.manage("remove")
+        status = self.manage("on")
+        self.assertEqual((status["codex"], status["agy"]), (False, True))
 
     def test_remove_clears_both(self):
-        self.manage("agent-hooks", "on", "--agent", "codex")
-        self.manage("agent-hooks", "on", "--agent", "agy")
+        self.install("codex")
+        self.manage("on")
+        self.install("agy")
+        self.manage("on")
         self.manage("remove")
         self.assertEqual(self.load(self.codex), {})
         self.assertEqual(self.load(self.agy), {})
-        status = self.manage("agent-hooks", "status")
+        status = self.manage("status")
         self.assertEqual((status["codex"], status["agy"]), (False, False))
 
 

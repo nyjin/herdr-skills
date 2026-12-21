@@ -44,6 +44,7 @@ class StartTest(unittest.TestCase):
         self.agy_hooks = os.path.join(self.tmp, "agy-hooks.json")
         self.env = dict(env, HERDR_SKILLS_DATA_HOME=self.data, HERDR_PW_AGY_SETTINGS=self.agy,
                         HERDR_PW_CODEX_HOOKS=self.codex_hooks, HERDR_PW_AGY_HOOKS=self.agy_hooks,
+                        HERDR_PW_CLAUDE_SETTINGS=os.path.join(self.tmp, "claude-settings.json"),
                         HERDR_PW_MARKER_MS="300", FAKE_HERDR_STARTED_ONLY="1",
                         HERDR_WORKSPACE_ID="w0", HERDR_PW_QUIET_MS="50", FAKE_HERDR_DIR=self.fake,
                         FAKE_HERDR_REPO=self.repo, FAKE_HERDR_REPO_KEY=os.path.join(self.repo, ".git"),
@@ -235,8 +236,11 @@ class StartTest(unittest.TestCase):
 
     def test_dialog_with_codex_hooks_puts_the_result_line_in_the_brief(self):
         # codex asks for folder trust once per repository; its hooks may not be trusted yet either
-        subprocess.run([sys.executable, os.path.join(SCRIPTS, "hooks", "manage.py"), "agent-hooks", "on", "--agent",
-                        "codex", "--skill-dir", os.path.dirname(SCRIPTS)], env=self.env, check=True,
+        codex = os.path.join(self.tmp, "bin", "codex")
+        open(codex, "a").close()
+        os.chmod(codex, 0o755)
+        subprocess.run([sys.executable, os.path.join(SCRIPTS, "hooks", "manage.py"), "on",
+                        "--skill-dir", os.path.dirname(SCRIPTS)], env=self.env, check=True,
                        capture_output=True)
         screen = os.path.join(HERE, "fixtures", "screens", "codex-folder-trust.txt")
         out, brief = self.start("k", "--agent", "codex", expect=2, env={"FAKE_HERDR_SCREEN": screen})

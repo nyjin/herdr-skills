@@ -2,22 +2,20 @@
 """Turn herdr-parallel-worktree's hooks on or off, or remove them.
 
 Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installed>
-       manage.py agent-hooks <on|off> --agent codex|agy --skill-dir <skill directory as installed>
-       manage.py agent-hooks status --skill-dir <skill directory as installed>
 
-- on: (re)registers the hooks in ~/.claude/settings.json and sets "hooks": "on" in DATA_DIR/config.json.
-- off: sets "hooks": "off"; the registered hooks read it and stay silent.
-- remove: sets "off" and unregisters the hooks, the agent hooks included.
-- agent-hooks on|off: (un)registers a codex or agy worker's report hooks and guards in that agent's user file:
-  codex ~/.codex/hooks.json ($HERDR_PW_CODEX_HOOKS), agy ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS). The
-  report hooks among them do not follow the "hooks" switch (wait.py needs the reports); the guards do.
-- agent-hooks status: {"codex": bool, "agy": bool, "codex_trust"}.
-Every change keeps what it does not own and backs the file up first.
+- on: (re)registers the Claude hooks and the codex and agy hooks for agents found on PATH, and sets
+  "hooks": "on" in DATA_DIR/config.json.
+- off: sets "hooks": "off"; the registered guards stay silent, while worker report hooks keep reporting.
+- remove: sets "off" and unregisters every skill hook, including those of agents no longer installed.
+- status: reports the switch and registration of each agent.
+Claude's hooks are in ~/.claude/settings.json ($HERDR_PW_CLAUDE_SETTINGS), codex's in ~/.codex/hooks.json
+($HERDR_PW_CODEX_HOOKS), agy's in ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS).
+Every settings change keeps what it does not own and backs the file up first.
 
 JSON on stdout:
-  on, off, remove, status: {config (user config path), mode ("on" or "off"), registered_in_settings (bool)};
-    on and remove also include settings (Claude settings path), plus settings_backup (path or null) if rewritten.
-  agent-hooks on/off: {agent, file, registered}, plus codex_trust for codex on.
+  {config (user config path), mode ("on" or "off"), registered_in_settings (Claude registration bool),
+   codex (registration bool), agy (registration bool), codex_trust (instructions for trusting the hooks)};
+  on and remove also include settings (Claude settings path), plus settings_backup (path or null) if rewritten.
 Exit 0 on success, 1 with a message on stderr on failure, 2 for invalid CLI arguments.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
@@ -214,8 +212,6 @@ def agent_registered(agent):
 
 
 def agent_hooks(action, agent, skill_dir):
-    if action == "status":
-        return {"codex": agent_registered("codex"), "agy": agent_registered("agy"), "codex_trust": CODEX_TRUST}
     path, data = load_agent_file(agent)
     removed = strip_agent(agent, data)
     if action == "on":
@@ -228,27 +224,14 @@ def agent_hooks(action, agent, skill_dir):
                 hooks.setdefault(event, []).extend(groups)
     if action == "on" or removed:
         save_agent_file(path, data)
-    out = {"agent": agent, "file": path, "registered": action == "on"}
-    if agent == "codex" and action == "on":
-        out["codex_trust"] = CODEX_TRUST
-    return out
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("action", choices=["on", "off", "remove", "status", "agent-hooks"])
-    p.add_argument("agent_action", nargs="?", choices=["on", "off", "status"], help="for agent-hooks")
-    p.add_argument("--agent", choices=sorted(AGENT_FILES), help="for agent-hooks on and off")
+    p.add_argument("action", choices=["on", "off", "remove", "status"])
     p.add_argument("--skill-dir", required=True)
     a = p.parse_args()
     skill_dir = os.path.abspath(os.path.expanduser(a.skill_dir))
-    if a.action == "agent-hooks":
-        if not a.agent_action or (a.agent_action != "status" and not a.agent):
-            p.error("agent-hooks needs on, off or status, and --agent for on and off")
-        print(json.dumps(agent_hooks(a.agent_action, a.agent, skill_dir), ensure_ascii=False, indent=2))
-        return
-    if a.agent_action or a.agent:
-        p.error("on|off|status and --agent go with agent-hooks only")
     out = {"config": data_config()}
 
     if a.action in ("on", "off", "remove"):
@@ -265,16 +248,17 @@ def main():
         if a.action == "on" or removed:
             out["settings_backup"] = save_settings(settings)
         out["settings"] = SETTINGS
-    if a.action == "remove":
-        for agent in AGENT_FILES:
-            if os.path.exists(agent_file(agent)):
-                path, data = load_agent_file(agent)
-                if strip_agent(agent, data):
-                    save_agent_file(path, data)
+    for agent in AGENT_FILES:
+        if a.action == "on" and shutil.which(agent):
+            agent_hooks("on", agent, skill_dir)
+        elif a.action == "remove":
+            agent_hooks("off", agent, skill_dir)
 
     cfg = read_json(data_config(), {})
     out["mode"] = cfg.get("hooks", "on") if isinstance(cfg, dict) else "on"
     out["registered_in_settings"] = registered()
+    out.update({agent: agent_registered(agent) for agent in AGENT_FILES})
+    out["codex_trust"] = CODEX_TRUST
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
 
