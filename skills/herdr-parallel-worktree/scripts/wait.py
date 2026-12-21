@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Wait for the next report of any of a run's workers. Run it in the background: it ends with one JSON object.
+"""Wait for the next report of an orchestrator's workers. Run it in the background: it ends with one JSON object.
 
 Usage:
-  wait.py --name N [--name M]... [--timeout-ms 1800000] [--grace-ms 120000] [--poll-ms 2000]
+  wait.py [--name N [--name M]...] [--timeout-ms 1800000] [--grace-ms 120000] [--poll-ms 2000]
 
-What ends the wait, checked every --poll-ms:
+Without --name, watch the workers recorded for the caller's HERDR_PANE_ID whose agents herdr knows,
+in any state. Return unread turn-end reports first, including earlier sessions of those workers. Every done
+is returned; within a worker and session, only the latest question or stopped is returned, with
+"replaces" counting older question/stopped reports moved to events/seen/. Legacy entries need --name.
+
+What ends the wait, checked every --poll-ms (named waits keep their original event handling):
 - The oldest unseen turn-end event of a named worker (DATA_DIR/events/): {name, agent, kind: done | question |
   stopped, time, result, excerpt, session, context_tokens, reason}, moved to events/seen/.
   done: the reply contains a line reading exactly ## Result (surrounding whitespace is ignored).
@@ -12,7 +17,8 @@ What ends the wait, checked every --poll-ms:
   stopped: neither heading, or a stop failure. reason is null for an ordinary turn end, the agent's error or
   error_type (e.g. API error or usage limit; fallback "stop failure") on a stop failure, or agy's terminationReason
   and/or error when provided.
-  An event from before the tab started, or a `stopped` one while the user views the pane, is moved without waking.
+  With --name, an event from before the tab started, or a `stopped` one while the user views the pane, is moved
+  without waking.
 - For a worker whose report hooks are not live, its result_path when written since it started or was last
   returned: an event of the same shape.
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.
@@ -26,10 +32,8 @@ A name without an agents.json entry is watched for events only. Always exits 0.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
-import glob
 import json
 import os
-import shutil
 import sys
 import time
 
@@ -38,6 +42,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "hooks"))
 import herdr_cli  # noqa: E402
 import tabs  # noqa: E402
+from inbox import mark_seen, take_grouped, unseen_events, workers_of
 from report import classify  # noqa: E402
 
 
@@ -51,32 +56,6 @@ def now_ms():
 def focused(tab):
     info, _ = herdr_cli.call("pane", "get", (tab or {}).get("pane") or "")
     return bool(((info or {}).get("pane") or {}).get("focused"))
-
-
-def unseen_events(names):
-    """[(stamp, path, event)] of the named workers, oldest first."""
-    found = []
-    for name in names:
-        for path in glob.glob(os.path.join(tabs.data_dir(), "events", f"{glob.escape(name)}-*.json")):
-            try:
-                with open(path, encoding="utf-8") as f:
-                    event = json.load(f)
-            except (OSError, ValueError):
-                continue
-            if isinstance(event, dict) and event.get("name") == name:
-                found.append((os.path.basename(path)[len(name) + 1:-5], path, event))
-    return sorted(found, key=lambda e: e[0])
-
-
-def mark_seen(path):
-    """Move an event to events/seen/; False when another wait took it first."""
-    seen = os.path.join(os.path.dirname(path), "seen")
-    try:
-        os.makedirs(seen, exist_ok=True)
-        shutil.move(path, os.path.join(seen, os.path.basename(path)))
-    except OSError:
-        return False
-    return True
 
 
 def result_file_event(name, tab):
@@ -187,8 +166,22 @@ def worker_event(name, state, grace_ms):
     return check_worker(name, tab, state, grace_ms)
 
 
+def running_workers():
+    """Owned workers known to herdr, irrespective of their state."""
+    names = workers_of(os.environ.get("HERDR_PANE_ID"))
+    if not names:
+        return []
+    info, _ = herdr_cli.call("agent", "list")
+    known = {agent.get("name") for agent in ((info or {}).get("agents") or [])}
+    return [name for name in names if name in known]
+
+
 def poll(names, state, grace_ms):
-    event = take_event(names)
+    if names is None:
+        names = running_workers()
+        event = take_grouped(names)
+    else:
+        event = take_event(names)
     for name in names:
         if event:
             return event
@@ -198,7 +191,7 @@ def poll(names, state, grace_ms):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--name", action="append", required=True)
+    p.add_argument("--name", action="append")
     p.add_argument("--timeout-ms", type=int, default=1800000)
     p.add_argument("--grace-ms", type=int, default=120000)
     p.add_argument("--poll-ms", type=int, default=2000)

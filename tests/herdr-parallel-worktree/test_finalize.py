@@ -140,37 +140,18 @@ class FinalizeTest(unittest.TestCase):
 
     def test_rerun_replaces_sections(self):
         self.write("brief.md", BRIEF)
-        then = self.write("then.md", "Run the tests.\n")
         for _ in range(2):
-            r = self.run_script(*ENV_ARGS, "--then", then)
+            r = self.run_script(*ENV_ARGS)
             self.assertEqual(r.returncode, 0, r.stderr)
         text = self.read()
         self.assertEqual(text.count("## Environment"), 1)
-        self.assertEqual(text.count("## On completion"), 1)
         self.assertEqual(text.count(TAIL), 1)
-
-    def test_on_completion_sits_before_the_closing_paragraph(self):
-        self.write("brief.md", BRIEF)
-        then = self.write("then.md", "Run the tests.\nThen report.\n\n")
-        r = self.run_script("--then", then)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        text = self.read()
-        self.assertEqual(text.splitlines()[-1], TAIL)
-        self.assertTrue(text.endswith("## On completion\n\nRun the tests.\nThen report.\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n"), text)
 
     def test_relative_outside_path_fails(self):
         self.write("brief.md", BRIEF)
         r = self.run_script("--outside", "rel", "x")
         self.assertEqual(r.returncode, 1)
         self.assertEqual(self.read(), BRIEF)
-
-    def test_missing_or_empty_then_fails(self):
-        self.write("brief.md", BRIEF)
-        empty = self.write("empty.md", "\n")
-        for then in (os.path.join(self.dir.name, "absent.md"), empty):
-            r = self.run_script("--then", then)
-            self.assertEqual(r.returncode, 1)
-            self.assertEqual(self.read(), BRIEF)
 
     def test_no_options_keeps_todays_output(self):
         self.write("brief.md", "# [t] x\n\n<!-- guide -->\n## Goal\ndone\n\n\n## Notes\nmore\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
@@ -182,7 +163,7 @@ class FinalizeTest(unittest.TestCase):
     def test_help_lists_every_option(self):
         r = subprocess.run([sys.executable, SCRIPT, "--help"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0)
-        for opt in ("--role", "--worktree", "--branch", "--workdir", "--outside", "--then", "--read-only"):
+        for opt in ("--role", "--worktree", "--branch", "--workdir", "--outside", "--mode", "--read-only"):
             self.assertIn(opt, r.stdout)
 
     def test_all_closing_lines_are_unique_on_rerun_and_mode_change(self):
@@ -260,14 +241,11 @@ class FinalizeTest(unittest.TestCase):
                 self.assertEqual(self.read(), BRIEF)
 
     def test_replacement_keeps_the_next_section(self):
-        self.write("brief.md", "# [t] x\n\n## Environment\n\n- Role: old\n\n## Goal\ndone\n\n## On completion\nold\n\n## Notes\nn\n")
-        then = self.write("then.md", "new")
-        r = self.run_script("--role", "new", "--then", then)
+        self.write("brief.md", "# [t] x\n\n## Environment\n\n- Role: old\n\n## Goal\ndone\n\n## Notes\nn\n")
+        r = self.run_script("--role", "new")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(
-            self.read(),
-            "# [t] x\n\n## Environment\n\n- Role: new\n\n## Goal\ndone\n\n## Notes\nn\n\n## On completion\n\nnew\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n",
-        )
+        self.assertEqual(self.read(), "# [t] x\n\n## Environment\n\n- Role: new\n\n## Goal\ndone\n\n"
+                         "## Notes\nn\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
 
 
 if __name__ == "__main__":

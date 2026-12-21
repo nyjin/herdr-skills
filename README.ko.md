@@ -29,9 +29,11 @@ herdr 안의 Claude 세션에 코딩 작업을 맡기면, 그 세션은 작업�
 - [herdr](https://herdr.dev/tui/)(터미널 앱): herdr 세션 안(`HERDR_ENV=1`)에서만 동작합니다.
 - `git`: worktree, 브랜치, 정리 및 다시 열기에 필요합니다. 2.38 이상은 병렬 브랜치의 충돌을 미리 확인할 때만 필요합니다.
 - `python3`: 스킬의 스크립트를 실행할 때 필요합니다.
-- `jq`: 메인 세션이 설정을 변경하거나 에이전트를 다시 열거나 worktree 없는 작업자를 닫는 명령에 필요합니다.
+- `jq`: 메인 세션이 설정을 변경하거나 worktree 없는 작업자를 닫는 명령에 필요합니다.
 - `claude`(Claude Code), `codex`, `agy`(Antigravity CLI): 각각 해당 에이전트로 작업자를 띄울 때만 필요합니다.
 - Node(`npx`): [ccusage](https://github.com/ryoppippi/ccusage)를 실행하는 비용 보고에만 필요합니다.
+
+설치 명령은 [도구 안내](skills/herdr-parallel-worktree/references/tools.md)를 참고하세요.
 
 ### 설치
 
@@ -109,7 +111,7 @@ ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree/
 | `agents` | claude `--permission-mode auto`, codex `--approve-for-me`, agy 없음 | 에이전트별 인자, 모델, effort. 기본 인자는 안전 확인을 건너뛰지 않습니다 |
 | `defaultAgent` | `claude` | 따로 말하지 않을 때 작업자가 쓰는 에이전트 |
 | `hooks` | `on` | 훅 동작 여부. 모든 저장소 파일에만 둡니다 |
-| `events` | `pause`, `resume`의 내장 단계 | 작업자의 시점(`pre-start`, `post-start`, `pause`, `resume`, `pre-cleanup`)마다 실행할 명령이나 보낼 프롬프트 |
+| `events` | 없음 | 작업자의 시점(`pre-start`, `post-start`, `pre-cleanup`)마다 실행할 명령이나 보낼 프롬프트 |
 
 전체 스키마는 [`references/config.schema.json`](skills/herdr-parallel-worktree/references/config.schema.json)에 있습니다.
 

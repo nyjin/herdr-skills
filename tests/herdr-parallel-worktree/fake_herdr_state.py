@@ -2,12 +2,13 @@
 started and the worktrees `worktree create` made."""
 import os
 
+from fake_herdr_locations import close_tab
+
 
 def state_change(args, state):
     """`tab close` forgets the tab; `agent start` records its name for FAKE_HERDR_STARTED_ONLY. Whether it was one."""
     if args[:2] == ["tab", "close"] and len(args) > 2:
-        state.get("labels", {}).pop(args[2], None)
-        state.get("cwds", {}).pop(args[2], None)
+        close_tab(state, args[2])
         return True
     if args[:2] == ["agent", "start"]:
         state.setdefault("started", []).append(args[2])

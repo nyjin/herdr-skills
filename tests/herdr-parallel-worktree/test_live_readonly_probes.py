@@ -150,14 +150,13 @@ class ReadOnlyCheckOrderTest(unittest.TestCase):
         calls.capture_snapshot.return_value = ({"HEAD": b"initial"}, "")
         calls.start_readonly.return_value = reviewer
         calls.check_readonly_folder.return_value = True
-        calls.check_readonly_pause.return_value = True
-        names = ("capture_snapshot", "start_readonly", "check_readonly_folder", "check_readonly_pause",
+        names = ("capture_snapshot", "start_readonly", "check_readonly_folder",
                  "read_only_verdict", "check_readonly_backstop", "check_owner_commit")
         with (patch.multiple("live_readonly_checks", **{name: getattr(calls, name) for name in names}),
               patch("live_readonly_checks.os.makedirs")):
             read_only_checks({}, "/briefs", owner, {}, [])
         self.assertEqual([call[0] for call in calls.mock_calls], [
-            "capture_snapshot", "start_readonly", "check_readonly_folder", "check_readonly_pause",
+            "capture_snapshot", "start_readonly", "check_readonly_folder",
             "capture_snapshot", "read_only_verdict", "check_readonly_backstop", "check_owner_commit",
         ])
         calls.read_only_verdict.assert_called_once_with("L10a", "claude", True, "changed=[], last turn ended=True")

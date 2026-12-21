@@ -6,6 +6,8 @@ Usage:
   runs.py scan (--root ROOT | --all) [--fetch]
                                           {workers, open_elsewhere, untracked_worktrees}: each worker worktree with
                                           its work state, ignored files and what blocks cleanup, by status
+  runs.py clean --root ROOT --worktree PATH [--wait-ms 600000]
+                                          clean one picked worker from scan (owner only)
   runs.py show --root ROOT [--name N]     the workers of ROOT's repository: open ones first, newest first; exits 1
                                           when herdr cannot say where an open one is
 
@@ -57,12 +59,24 @@ scan:
   the worktree). open_elsewhere counts open workers in known repositories outside the scan.
   untracked_worktrees entries are {root, path, branch} for linked worktrees no brief names.
 
+clean:
+  Clean the picked worker identified by scan's root and worktree. Recheck blockers, collect reopen clues, run
+  pre-cleanup steps, recheck blockers and remove the worktree and its workspace or named tabs, then remove
+  its agy trust entry. --wait-ms is the timeout for sending and waiting for each prompt step; prompts are
+  skipped when the worker's own agent is absent. The branch and briefs remain.
+  JSON: {name, root, worktree, branch, agent, session (id), resume (agent's resume command), steps
+  (list of {name, kind, result: ok | skipped | failed, error?, reason?, dialog?}), removed (bool),
+  agy_trust_removed (bool or null), failures (list of {stage, error})}. Missing agent/session/resume are null.
+  Exit 0: removed successfully. Exit 1: worktree kept, failure described in JSON (stderr for invalid repository
+  or worktree selection). Exit 3: worktree removed but a later action failed; failures describes it.
+
 show:
   Each entry has name, names, root, branch, worktree, state (open or cleaned), brief (path), summary, base,
   from_branch, created_at, workspace, pane, placement, agent, model and effort. --name matches any of names and
   enables session-store settings lookup when the worker's own agent is not running. Unknown values are null.
 
-Output is JSON on stdout; command errors go to stderr with exit code 1, invalid CLI arguments exit 2.
+Output is JSON on stdout; root, scan and show exit 0 on success, 1 on errors with a reason on stderr.
+Invalid CLI arguments exit 2.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
@@ -75,6 +89,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cleanup  # noqa: E402
 import herdr_cli  # noqa: E402
 import owners  # noqa: E402
 import sessions  # noqa: E402
@@ -88,7 +103,7 @@ def die(msg):
 def run(cmd, cwd=None):
     """Run a command; return (returncode, stdout). Never raises for a non-zero exit."""
     try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
     return p.returncode, p.stdout.strip()
@@ -567,8 +582,7 @@ def last_activity(w, work):
 
 def recorded_kind(w):
     """The agent the worker's agents.json entry names, when that entry worked in this worktree; else None."""
-    e = (sessions.tabs.get(w["name"]) if w["name"] else None) or {}
-    return e.get("agent") if os.path.realpath(e.get("home") or "/") == os.path.realpath(w["worktree"]) else None
+    return cleanup.recorded_entry(w).get("agent")
 
 
 def recorded_agent(w):
@@ -614,6 +628,23 @@ def own_agent(w):
     return there if w["name"] and there.get("name") == w["name"] else None
 
 
+def clean_classify(w):
+    # Unlike a single scan, the worktree and its agents can change while pre-cleanup runs.
+    HERDR.clear()
+    return classify(w)
+
+
+def cmd_clean(a):
+    root, path = norm_root(a.root), os.path.realpath(a.worktree)
+    workers, _ = open_workers(root, owners.worktree_briefs())
+    w = next((w for w in workers if w["worktree"] == path), None)
+    if w is None:
+        die(f"{a.worktree}: no owner worktree from scan in {root}")
+    out = cleanup.clean(w, a.wait_ms, clean_classify)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 3 if out["removed"] and out["failures"] else 0 if out["removed"] else 1
+
+
 def show_entry(w, settings):
     """The show view of a worker: its place, and the agent with its model and effort when known; exits 1 when herdr
     cannot be asked (a closed tab and a failed query must not look alike)."""
@@ -655,10 +686,14 @@ def main():
     g.add_argument("--root")
     g.add_argument("--all", action="store_true", help="scan every repository known from existing worker worktrees")
     s.add_argument("--fetch", action="store_true", help="fetch and prune remote refs before checking merge and push status")
+    s = sub.add_parser("clean")
+    s.add_argument("--root", required=True, help="the root from the picked scan entry")
+    s.add_argument("--worktree", required=True, help="the worktree from the picked scan entry")
+    s.add_argument("--wait-ms", type=int, default=600000, help="prompt wait timeout in milliseconds")
     s = sub.add_parser("show"); s.add_argument("--root", required=True); s.add_argument("--name")
     a = p.parse_args()
-    {"root": cmd_root, "scan": cmd_scan, "show": cmd_show}[a.cmd](a)
+    return {"root": cmd_root, "scan": cmd_scan, "show": cmd_show, "clean": cmd_clean}[a.cmd](a)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

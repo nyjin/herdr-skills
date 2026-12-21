@@ -2,33 +2,30 @@
 
 A `run` step runs with sh -c in the worker's directory, with HERDR_PW_WORKER, HERDR_PW_BRANCH, HERDR_PW_ROOT (the main
 checkout) and HERDR_PW_AGENT set; a non-zero exit fails it. A `prompt` step is delivered like send.py --text and, when
-another step or the caller's next message follows, waited for until its turn ends. Every prompt is filled from the
-params ({{key}}) before the first step runs.
+another step or the caller's next message follows, waited for until its turn ends. Prompt files are read before
+the first step runs.
 """
 import collections
 import glob
 import json
 import os
-import re
 import subprocess
 import time
 
-import config
 import dialogs
 import herdr_cli
 import tabs
 import wait
 
 RUNNING = ("working", "idle", "done", "blocked")
-PLACEHOLDER = re.compile(r"\{\{[^{}]*\}\}")
 POLL_S = 0.5
 GONE_AFTER = wait.GONE_AFTER
 HOOKLESS_QUIET_MS = 120000   # a worker without live reports that never turned working: its turn counts as ended
 NORMAL_ENDS = ("NO_TOOL_CALL",)   # agy reports how every turn ended; this one is a turn that simply finished
 
 Worker = collections.namedtuple("Worker", "name dir branch root agent")
-Options = collections.namedtuple("Options", "wait_ms params wait_last agent_runs first_sent_at take_reports results",
-                                 defaults=((), False, True, None, False, None))
+Options = collections.namedtuple("Options", "wait_ms wait_last agent_runs first_sent_at take_reports results",
+                                 defaults=(False, lambda: True, None, False, None))
 
 
 class StepFailed(Exception):
@@ -45,53 +42,20 @@ def now_ms():
     return int(time.time() * 1000)
 
 
-def recorded_agent(entry, directory):
-    """The agent agents.json records for the worker in that directory: a name may be another repository's worker."""
-    same = entry.get("home") and os.path.realpath(entry["home"]) == os.path.realpath(directory)
-    return entry.get("agent") or "" if same else ""
-
-
-def worker_of(name, directory=None, agent=None):
-    """The worker `name` as recorded in agents.json; `directory` and `agent` replace what is recorded."""
-    entry = tabs.get(name) or {}
-    directory = directory or entry.get("home")
-    if not directory:
-        raise StepFailed(f"no worker named {name} is recorded in {tabs.registry_path()}: pass its directory")
-    p = subprocess.run(["git", "-C", directory, "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True,
-                       text=True)
-    return Worker(name, directory, p.stdout.strip() if p.returncode == 0 else "",
-                  config.main_checkout(directory) or "", agent or recorded_agent(entry, directory))
-
-
-def fill(text, params):
-    for key, value in params.items():
-        text = text.replace("{{" + key + "}}", value)
-    return text
-
-
 def prompt_text(event, step):
     if "prompt" in step:
         return step["prompt"]
     try:
         with open(step["prompt_file"], encoding="utf-8") as f:
             return f.read().strip()
-    except OSError as e:
+    except (OSError, UnicodeError) as e:
         raise StepFailed(f"{event}: cannot read {step['prompt_file']}: {e}") from e
 
 
-def prepare(event, steps, params):
-    """[(step, kind, text)], every prompt read and filled; StepFailed before anything is sent."""
-    out = []
-    for step in steps:
-        if "run" in step:
-            out.append((step, "run", step["run"]))
-            continue
-        text = fill(prompt_text(event, step), params)
-        left = sorted(set(PLACEHOLDER.findall(text)))
-        if left:
-            raise StepFailed(f"{event}: no --param for {', '.join(left)} (step {label(event, step, out)})")
-        out.append((step, "prompt", text))
-    return out
+def prepare(event, steps):
+    """[(step, kind, text)], every prompt read before anything is sent."""
+    return [(step, "run", step["run"]) if "run" in step else (step, "prompt", prompt_text(event, step))
+            for step in steps]
 
 
 def label(event, step, before):
@@ -277,12 +241,12 @@ def run_step(worker, i, prepared, opts):
 
 def run_event(worker, event, steps, opts):
     """[{name, kind, result: ok | skipped | failed, error?}] up to the first failure, and the failed entry or None."""
-    prepared = prepare(event, steps, dict(opts.params))
+    prepared = prepare(event, steps)
     results = [] if opts.results is None else opts.results   # a caller's list sees each step as it ends
     for i, (step, kind, _) in enumerate(prepared):
         entry = {"name": label(event, step, results), "kind": kind}
         results.append(entry)
-        if kind == "prompt" and not opts.agent_runs:
+        if kind == "prompt" and not opts.agent_runs():
             entry.update(result="skipped", error="the worker's agent is not running")
             continue
         failure = run_step(worker, i, prepared, opts)

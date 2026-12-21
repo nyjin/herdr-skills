@@ -1,10 +1,4 @@
-"""The skill's own text stays in step with its code: the config layers (config.py) and SKILL.md's tables name
-exactly the keys and events of references/config.schema.json, SKILL.md points to the dispatch guide and defines owners and read-only workers, brief-filling.md documents the finalize-brief.py options that
-write a brief's Environment and On completion sections, every `runs.py`, `start.py`, `send.py`, `agents.py` and
-`config.py` call in the docs uses real subcommands and options, no doc records workers anywhere, cleanup.md explains
-every `work.state` that `runs.py scan` can report and runs pre-cleanup before removing, an agent started by hand
-takes its arguments from `agents.py argv`, and SKILL.md and cleanup.md name the repository by its main checkout while
-a new worker starts from the checkout the session works in.
+"""Pin the skill's workflow, ownership, cleanup and handoff rules.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import glob
@@ -12,88 +6,41 @@ import json
 import os
 import re
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
+
+from doc_test_support import (
+    BRIEF_TEMPLATE,
+    REFS,
+    RUNS_CALL,
+    SKILL_MD,
+    START_CALL,
+    doc_paths,
+    markdown_parts,
+    read,
+    section,
+)
 from skill_paths import REPO, SKILL_DIR
 
-SKILL_MD = os.path.join(SKILL_DIR, "SKILL.md")
-SCHEMA = os.path.join(SKILL_DIR, "references", "config.schema.json")
-BRIEF_FILLING = os.path.join(SKILL_DIR, "references", "brief-filling.md")
-REFS = os.path.join(SKILL_DIR, "references")
 REOPEN = os.path.join(REFS, "reopen.md")
 DELIVER = os.path.join(REFS, "deliver.md")
-PLACE = os.path.join(SKILL_DIR, "scripts", "place.py")
-RUNS = os.path.join(SKILL_DIR, "scripts", "runs.py")
-START_PY = os.path.join(SKILL_DIR, "scripts", "start.py")
-SEND_PY = os.path.join(SKILL_DIR, "scripts", "send.py")
-AGENTS_PY = os.path.join(SKILL_DIR, "scripts", "agents.py")
-CONFIG_PY = os.path.join(SKILL_DIR, "scripts", "config.py")
-WAIT_PY = os.path.join(SKILL_DIR, "scripts", "wait.py")
-MANAGE_PY = os.path.join(SKILL_DIR, "scripts", "hooks", "manage.py")
 DISPATCH = os.path.join(REFS, "dispatch.md")
 CLEANUP = os.path.join(REFS, "cleanup.md")
 HOOKS_MD = os.path.join(REFS, "hooks.md")
+CONFIG_MD = os.path.join(REFS, "configuration.md")
+PARALLEL = os.path.join(REFS, "parallel-branches.md")
+WITHOUT_WT = os.path.join(REFS, "without-worktree.md")
 sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
 import manage  # noqa: E402
-OPTION = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
-# `place.py <sub> <args>` up to the end of that command: a closing `)`, a pipe, `;`, `&&` or the end of the line
-PLACE_CALL = re.compile(r'place\.py"?\s+([a-z]+)\b([^\n`)|;&]*)')
-RUNS_CALL = re.compile(r'runs\.py"?\s+([a-z][a-z-]*)\b([^\n`)|;&]*)')
-START_CALL = re.compile(r'start\.py"?([^\n`)|;&]*)')
-SEND_CALL = re.compile(r'send\.py"?([^\n`)|;&]*)')
-WAIT_CALL = re.compile(r'wait\.py"?([^\n`)|;&]*)')
-AGENT_HOOKS_CALL = re.compile(r'manage\.py"? agent-hooks\b([^\n`)|;&]*)')
-AGENTS_CALL = re.compile(r'(agents\.py|config\.py)"?\s+([a-z][a-z-]*)\b([^\n`)|;&]*)')
-ARG_VALUE = re.compile(r"--arg=\S+")   # --arg=--yolo: the value is the agent's option, not the script's
 
-
-def read(path):
-    with open(path, encoding="utf-8") as f:
-        return f.read()
-
-
-def doc_paths():
-    yield SKILL_MD
-    for f in sorted(os.listdir(REFS)):
-        if f.endswith(".md"):
-            yield os.path.join(REFS, f)
-
-
-def help_text(script, sub=None):
-    import subprocess
-    import sys
-    env = {k: v for k, v in os.environ.items() if k != "HERDR_PW_WORKER"}   # start.py refuses inside a worker
-    r = subprocess.run([sys.executable, script, *([sub] if sub else []), "--help"], capture_output=True, text=True,
-                       env=env)
-    assert r.returncode == 0, r.stderr
-    return r.stdout
-
-
-def section(text, heading):
-    """The body of the level-2 section whose heading starts with `heading`, up to the next level-2 heading."""
-    m = re.search(r"^## " + re.escape(heading) + r".*?$(.*?)(?=^## |\Z)", text, re.M | re.S)
-    return m.group(1) if m else ""
-
-
-FENCE = re.compile(r"^\s*(`{3,}|~{3,})(\S*)")   # indented too: a block inside a list item
 ASSIGNED = re.compile(r"^\s*([A-Za-z_]\w*)=")
 READ = re.compile(r"\$\{?([A-Za-z_]\w*)")
 
 
 def shell_blocks(text):
     """The text of each bash block of a Markdown text, in order."""
-    blocks, lines, mark = [], None, None
-    for line in text.splitlines():
-        m = FENCE.match(line)
-        if lines is None:
-            if m:
-                lines, mark = ([] if m.group(2) == "bash" else False), m.group(1)
-        elif m and m.group(1)[0] == mark[0] and len(m.group(1)) >= len(mark) and not m.group(2):
-            if lines is not False:
-                blocks.append("\n".join(lines))
-            lines = None
-        elif lines is not False:
-            lines.append(line)
-    return blocks
+    return ["\n".join(lines) for language, lines in markdown_parts(text) if language == "bash"]
 
 
 def carried_variables(blocks):
@@ -105,10 +52,6 @@ def carried_variables(blocks):
             if v in elsewhere and v not in own]
 
 
-def schema_keys():
-    return set(json.loads(read(SCHEMA))["properties"])
-
-
 class SkillTextTest(unittest.TestCase):
     def test_no_skill_text_carries_test_status(self):
         for path in [SKILL_MD] + glob.glob(os.path.join(SKILL_DIR, "references", "*.md")):
@@ -117,22 +60,6 @@ class SkillTextTest(unittest.TestCase):
     def test_never_allows_relaying_the_users_answer_only(self):
         never = section(read(SKILL_MD), "Never")
         self.assertIn("herdr pane send-keys", never)
-
-    def test_config_keys_match_the_schema(self):
-        # SKILL.md's config check is config.py show: the keys its layers accept are the schema's
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-        import config
-        self.assertIn('config.py" show', section(read(SKILL_MD), "Configuration"))
-        self.assertEqual({k for keys in config.LAYER_KEYS.values() for k in keys}, schema_keys())
-        props = json.loads(read(SCHEMA))["properties"]
-        self.assertEqual(set(config.AGENTS), set(props["agents"]["properties"]))
-        self.assertEqual(set(config.EVENTS), set(props["events"]["properties"]))
-
-    def test_config_tables_list_every_key_and_event(self):
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-        import config
-        rows = set(re.findall(r"^\| `([\w-]+)` \|", section(read(SKILL_MD), "Configuration"), re.M))
-        self.assertEqual(rows, schema_keys() | set(config.EVENTS))
 
     def test_skill_points_to_the_guide(self):
         self.assertTrue("references/dispatch.md" in read(SKILL_MD), "SKILL.md does not point to references/dispatch.md")
@@ -147,7 +74,8 @@ class SkillTextTest(unittest.TestCase):
     def test_template_uses_owner_and_read_only_worker_terms(self):
         workers = section(read(SKILL_MD), "Workers")
         for phrase in ("**Owner**", "**Read-only worker**", "**Only the owner writes in its worktree.**",
-                       "no brief's `- Worktree:` line names its path", "**Worker folder**", "`--replace`", "`--tab-of`"):
+                       "no brief's `- Worktree:` line names its path", "**Worker folder**", "`--replace`", "`--tab-of`",
+                       "new work starts a fresh session in a new tab under the same name, which closes the old one"):
             self.assertIn(phrase, workers)
         self.assertIn("Start a read-only worker only when", section(read(SKILL_MD), "6. Read-only workers"))
         for path in doc_paths():
@@ -160,20 +88,22 @@ class SkillTextTest(unittest.TestCase):
         events = set(manage.hook_entries(SKILL_DIR))
         hooks_md = read(HOOKS_MD)
         docs = {p: read(p) for p in (SKILL_MD, os.path.join(REPO, "README.md"), os.path.join(REPO, "README.ko.md"))}
-        declared = re.search(r"registered by .*? for these events: ([^.]+)\.", hooks_md)
-        self.assertIsNotNone(declared)
-        self.assertEqual(set(re.split(r", | and ", declared.group(1))), events)
+        guards = re.search(r"scripts/hooks/route.py`, for (\w+) and (\w+)", hooks_md)
+        self.assertIsNotNone(guards)
+        self.assertIn("(`UserPromptSubmit` for claude; `scripts/hooks/prompt.py`)", hooks_md)
+        self.assertEqual(set(guards.groups()) | {"UserPromptSubmit"}, events)
         for name in ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit"):
             with self.subTest(name=name):
                 if name not in events:
                     for path, text in docs.items():
                         self.assertNotIn(name, text, path)
 
-    def test_docs_place_workers_with_place_py(self):
-        for path in (SKILL_MD, *(os.path.join(REFS, f) for f in ("reopen.md", "deliver.md"))):
-            with self.subTest(doc=os.path.basename(path)):
-                self.assertIn("scripts/place.py", read(path))
-        self.assertIn("start.py", read(DISPATCH))
+    def test_start_places_workers(self):
+        step = section(read(SKILL_MD), "1. Decide each worker")
+        self.assertIn("`start.py` places the worker under its repository's space", step)
+        self.assertIn("`placement: workspace`", step)
+        self.assertIn("`placement: tab`", step)
+        self.assertIn("do not open it from herdr's worktree view while the worker runs there", step)
 
     def test_no_doc_lets_herdr_make_a_space(self):
         # `--cwd` lets herdr make a new top-level space for the repository; place.py decides the space instead
@@ -183,80 +113,12 @@ class SkillTextTest(unittest.TestCase):
                 with self.subTest(doc=os.path.basename(path), text=bad):
                     self.assertNotIn(bad, text)
 
-    def test_place_py_calls_in_docs_exist(self):
-        subs = {"where", "worktree", "reopen"}
-        offered = {s: set(OPTION.findall(help_text(PLACE, s))) for s in subs}
-        used = 0
-        for path in doc_paths():
-            for sub, rest in PLACE_CALL.findall(read(path)):
-                used += 1
-                with self.subTest(doc=os.path.basename(path), call=f"place.py {sub}{rest}"):
-                    self.assertIn(sub, subs)
-                    self.assertEqual(set(OPTION.findall(rest)) - offered[sub], set())
-        self.assertTrue(used, "no place.py call in the docs")
-
     def test_no_doc_records_a_worker(self):
         # workers are derived from their briefs, git and herdr: no registry file, no marking step
         gone = re.compile(r"runs\.json|mark-cleaned|mark-open|relocate|runs\.py\"? add|--from-branch")
         for path in list(doc_paths()) + glob.glob(os.path.join(SKILL_DIR, "scripts", "**", "*.py"), recursive=True):
             with self.subTest(doc=os.path.relpath(path, SKILL_DIR)):
                 self.assertEqual(gone.findall(read(path)), [])
-
-    def test_runs_py_calls_in_docs_exist(self):
-        subs = {"root", "scan", "show"}
-        offered = {s: set(OPTION.findall(help_text(RUNS, s))) for s in subs}
-        used = set()
-        for path in doc_paths():
-            for sub, rest in RUNS_CALL.findall(read(path)):
-                used.add(sub)
-                with self.subTest(doc=os.path.basename(path), call=f"runs.py {sub}{rest}"):
-                    self.assertIn(sub, subs)
-                    self.assertEqual(set(OPTION.findall(rest)) - offered[sub], set())
-        self.assertTrue({"scan", "show", "root"} <= used, used)
-
-    def test_start_send_and_agents_calls_in_docs_exist(self):
-        # every call of the scripts in SKILL.md and references/ uses options the script's parser accepts
-        offered = {"start.py": set(OPTION.findall(help_text(START_PY))) | {"--arg"},
-                   "send.py": set(OPTION.findall(help_text(SEND_PY)))}
-        agent_subs = {"agents.py argv": set(OPTION.findall(help_text(AGENTS_PY, "argv"))),
-                      "config.py show": set(OPTION.findall(help_text(CONFIG_PY, "show")))}
-        used = {}
-        for path in doc_paths():
-            doc, text = os.path.basename(path), read(path)
-            for script, pattern in (("start.py", START_CALL), ("send.py", SEND_CALL)):
-                for rest in pattern.findall(text):
-                    opts = set(OPTION.findall(ARG_VALUE.sub("--arg", rest)))
-                    if opts:
-                        used.setdefault(script, set()).add(doc)
-                    with self.subTest(doc=doc, call=f"{script}{rest}"):
-                        self.assertEqual(opts - offered[script], set())
-            for script, sub, rest in AGENTS_CALL.findall(text):
-                call = f"{script} {sub}"
-                used.setdefault(call, set()).add(doc)
-                with self.subTest(doc=doc, call=f"{call}{rest}"):
-                    self.assertIn(call, agent_subs)
-                    self.assertEqual(set(OPTION.findall(rest)) - agent_subs[call], set())
-        self.assertIn("SKILL.md", used.get("start.py", ()))
-        self.assertIn("SKILL.md", used.get("send.py", ()))
-        self.assertIn("deliver.md", used.get("send.py", ()))
-        self.assertIn("SKILL.md", used.get("config.py show", ()))
-        self.assertIn("reopen.md", used.get("agents.py argv", ()))
-
-    def test_wait_and_agent_hooks_calls_in_docs_exist(self):
-        offered = {"wait.py": set(OPTION.findall(help_text(WAIT_PY))),
-                   "agent-hooks": set(OPTION.findall(help_text(MANAGE_PY)))}
-        used = {}
-        for path in doc_paths():
-            doc, text = os.path.basename(path), read(path)
-            for script, pattern in (("wait.py", WAIT_CALL), ("agent-hooks", AGENT_HOOKS_CALL)):
-                for rest in pattern.findall(text):
-                    opts = set(OPTION.findall(rest))
-                    if opts:
-                        used.setdefault(script, set()).add(doc)
-                    with self.subTest(doc=doc, call=f"{script}{rest}"):
-                        self.assertEqual(opts - offered[script], set())
-        self.assertLessEqual({"SKILL.md", "dispatch.md"}, used.get("wait.py", set()))
-        self.assertIn("hooks.md", used.get("agent-hooks", ()))
 
     def test_results_come_from_reports_not_screens(self):
         # wait.py, not `herdr agent wait` or reading the screen, brings the results
@@ -277,47 +139,35 @@ class SkillTextTest(unittest.TestCase):
         sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
         import agents
         hooks_md = read(HOOKS_MD)
-        events = {e for agent in ("codex", "agy") for e in manage.agent_hook_entries(agent, SKILL_DIR)}
-        import tempfile
-        old = os.environ.get("HERDR_SKILLS_DATA_HOME")
-        with tempfile.TemporaryDirectory() as d:
-            os.environ["HERDR_SKILLS_DATA_HOME"] = d
-            try:
-                with open(agents.claude_settings("x")) as f:
-                    events |= set(json.load(f)["hooks"])
-            finally:
-                os.environ.pop("HERDR_SKILLS_DATA_HOME") if old is None else os.environ.__setitem__(
-                    "HERDR_SKILLS_DATA_HOME", old)
+        for agent in ("codex", "agy"):
+            with self.subTest(agent=agent):
+                registration = re.search(rf"^- {agent}: (.+)$", hooks_md, re.MULTILINE)
+                self.assertIsNotNone(registration)
+                events = set(re.findall(r"`([A-Z][A-Za-z]+)`", registration[1]))
+                self.assertEqual(events, set(manage.agent_hook_entries(agent, SKILL_DIR)))
+        with (tempfile.TemporaryDirectory() as d, patch.dict(os.environ, HERDR_SKILLS_DATA_HOME=d),
+              open(agents.claude_settings("x")) as f):
+            events = set(json.load(f)["hooks"])
         for event in sorted(events):
             with self.subTest(event=event):
                 self.assertIn(f"`{event}`", hooks_md)
         for text in ("~/.codex/hooks.json", "~/.gemini/config/hooks.json", "/hooks", "trustedWorkspaces"):
             self.assertIn(text, hooks_md)
 
-    def test_agent_commands_come_from_agents_py(self):
-        # an agent's arguments are decided in agents.py alone (AgentsTest; no --add-dir for any agent); a doc that
-        # starts an agent by hand takes its arguments from `agents.py argv`
+    def test_docs_leave_agent_start_to_start_py(self):
         for path in doc_paths():
-            text = read(path)
             with self.subTest(doc=os.path.basename(path)):
+                text = read(path)
                 self.assertNotIn("ADD=(--add-dir", text)
-                for line in (l for l in text.splitlines() if l.lstrip().startswith("herdr agent start ")):
-                    self.assertIn('"${ARGV[@]}"', line)
-                    self.assertIn('agents.py" argv', text)
+                self.assertNotRegex(text, r"(?m)^\s*herdr agent start\b")
 
-    def test_cleanup_runs_pre_cleanup_before_removing(self):
-        # a failing pre-cleanup step keeps the worktree: the event comes before remove_command
-        text = read(CLEANUP)
-        self.assertLess(text.index("--event pre-cleanup"), text.index("<remove_command from scan>"))
-
-    def test_reopen_runs_pre_start_in_a_recreated_worktree_only(self):
-        # pre-start runs once the worktree is back and before the agent starts; never post-start
-        text = read(REOPEN)
-        recreate = section(text, "2. Recreate")
-        self.assertIn("--event pre-start", recreate)
-        self.assertEqual(text.count("--event pre-start"), recreate.count("--event pre-start"))
-        self.assertLess(text.index("--event pre-start"), text.index('agents.py" argv'))
-        self.assertNotIn("post-start", text.replace("never fires `post-start`", ""))
+    def test_reopen_runs_start_steps_on_an_existing_branch(self):
+        recreate = section(read(REOPEN), "3. Start it on its branch")
+        self.assertIn("--existing", recreate)
+        self.assertIn("Its `pre-start` and `post-start` steps run as for any new worker", recreate)
+        self.assertIn("a cleaned worker reopened with `--existing` included", section(read(CONFIG_MD), "Events"))
+        self.assertIn("base` in its output is the branch's tip at the start", recreate)
+        self.assertIn("`start.py --replace` places it again", section(read(REOPEN), "1. Find the worker"))
 
     def test_cleanup_scans_the_current_repository_or_all(self):
         scans = [rest for sub, rest in RUNS_CALL.findall(read(CLEANUP)) if sub == "scan"]
@@ -351,14 +201,14 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("the repository this session works in, named by its main checkout, also when the session "
                       "works in a linked worktree of it", scan)
         self.assertNotIn("--show-toplevel", scan)
-        self.assertIn("by its main checkout, also from a linked worktree of it", section(read(SKILL_MD),
-                                                                                      "4. Wait and watch"))
+        self.assertIn("the repository's main checkout, also when this session works in a linked worktree",
+                      section(read(SKILL_MD), "0. Preconditions"))
 
     def test_list_after_start_leaves_out_this_runs_workers(self):
         # user decision: workers started a moment ago are not candidates for anything, so the list shown after
         # starting them neither lists nor names them; a cleanup the user asks for lists every worker
         self.assertIn("leave out every worker this run started", section(read(CLEANUP), "2. Show and ask"))
-        self.assertIn("leaving out every worker this run started", section(read(SKILL_MD), "4. Wait and watch"))
+        self.assertIn("`references/cleanup.md` sections 1 and 2", section(read(SKILL_MD), "4. Wait and watch"))
 
     def test_list_shows_status_first_in_the_scans_order(self):
         # user decision: status is the leftmost column, then the number to pick by; rows keep the scan's order,
@@ -369,31 +219,10 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("in the scan's order (by status)", show)
         self.assertIn("in the same order", show)
 
-    def test_cleanup_documents_every_work_state(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("runs", RUNS)
-        runs = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(runs)
-        text = read(CLEANUP)
-        for state in runs.WORK_STATES:
-            with self.subTest(state=state):
-                self.assertIn(f"| `{state}` |", text)
-
-    def test_cleanup_names_every_cache_the_scan_leaves_uncounted(self):
-        # the user reads in cleanup.md which ignored files the list does not count; it must match runs.CACHES
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("runs", RUNS)
-        runs = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(runs)
-        text = read(CLEANUP)
-        for name in sorted(runs.CACHES) + [f"*{s}" for s in runs.CACHE_SUFFIXES]:
-            with self.subTest(cache=name):
-                self.assertIn(f"`{name}`", text)
-
     def test_deliver_sends_a_separate_task_to_a_fresh_session(self):
         # user decision: more of a worker's task continues its session; a separate task starts a fresh one under the
-        # same name with start.py --replace, only while its tab is there and never while the worker is working,
-        # blocked or running its own background task; unsure means continue
+        # same name with start.py --replace, reopening when the prior tab is gone. Working, blocked and
+        # background tasks are still refused; unsure means continue.
         choice = section(read(DELIVER), "Same session or a fresh one")
         self.assertIn("**Continuation**", choice)
         self.assertIn("**Separate task**", choice)
@@ -402,6 +231,8 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("never while it is `working` or `blocked`, nor while its `agents.json` entry has "
                       "`background: true`", choice)
         self.assertIn("Replace it only when the entry is `state: open` with `pane` set", choice)
+        self.assertIn("otherwise go to step 3", choice)
+        self.assertIn("Reopen the worker with `references/reopen.md`", section(read(DELIVER), "3. Make sure"))
         self.assertLess(read(DELIVER).index("## Same session or a fresh one"), read(DELIVER).index("## 1. "))
         self.assertIn("a separate task into a fresh one (`start.py --replace`)", read(SKILL_MD))
 
@@ -424,11 +255,34 @@ class SkillTextTest(unittest.TestCase):
         self.assertGreater(len(blocks), 20)
         self.assertEqual(carried_variables(blocks), [])
 
-    def test_finalize_options_documented(self):
-        text = read(BRIEF_FILLING)
-        for opt in ("--outside", "--then", "--workdir", "--read-only"):
-            with self.subTest(option=opt):
-                self.assertTrue(opt in text, f"brief-filling.md does not document {opt}")
+    def test_start_finalizes_each_worker_mode(self):
+        text = read(SKILL_MD)
+        self.assertIn("--outside \"<worker folder>\" \"worker folder\"", section(text, "3. Start the worker"))
+        self.assertIn("read-only closing paragraph (no commit, write only in the owner's folder)",
+                      section(text, "6. Read-only workers"))
+        self.assertIn("`start.py --dir`", read(WITHOUT_WT))
+        without = read(WITHOUT_WT)
+        for phrase in ("closing paragraph says not to commit", "outside git or ignored by it",
+                       "changes no file git tracks and never commits", "HERDR_PW_WORKER=<name>",
+                       "Never start such a session with a bare `herdr tab create`",
+                       "Its name must differ from every running worker's",
+                       "step 4's wait without names covers it",
+                       "`start.py --replace` starts a fresh session", "When the user asks to clean it up, close its tab"):
+            self.assertIn(phrase, without)
+        template = read(BRIEF_TEMPLATE)
+        self.assertIn("Environment and Worker role sections", template)
+        self.assertIn("What the task does once its work is done is its last step.", template)
+
+    def test_parallel_branch_check_uses_merge_tree_without_checkout(self):
+        self.assertIn("`references/parallel-branches.md`", section(read(SKILL_MD), "5. Collect results"))
+        text = read(PARALLEL)
+        for phrase in ("git 2.38 or later", "use no other method", "merge-tree --write-tree",
+                       "commit-tree", "Neither command moves a branch or touches a checkout.",
+                       "the worker whose branch comes later in the merge order",
+                       "only when the user asks", "run the repository's checks on the result",
+                       "no worker is started to integrate them"):
+            with self.subTest(rule=phrase):
+                self.assertIn(phrase, text)
 
 
 if __name__ == "__main__":

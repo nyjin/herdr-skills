@@ -7,7 +7,7 @@ from skill_paths import SKILL_DIR
 
 # File alone, numbered step/section (possibly a range), or a quoted heading.
 POINTER = re.compile(
-    r'(?P<file>SKILL\.md|references/[\w.-]+\.(?:md|json))'
+    r'(?P<file>SKILL\.md|(?:references|assets)/[\w.-]+\.(?:md|json))'
     r'(?: (?:steps?|sections?) (?P<first>\d+)(?:-(?P<last>\d+))?|, "(?P<heading>[^"]+)")?'
 )
 

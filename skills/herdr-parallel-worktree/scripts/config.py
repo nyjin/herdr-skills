@@ -10,6 +10,9 @@ Usage:
                                      null when no repository is selected). An invalid layer exits 1, naming its file
                                      and key.
 
+Events: pre-start (run only), post-start and pre-cleanup (run, prompt or prompt_file). The output includes agents,
+defaultAgent, hooks, events, initialized and files. Exit 0 on success, 2 for invalid arguments.
+
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
@@ -27,8 +30,7 @@ import tabs  # noqa: E402
 BUILT_IN = os.path.join(os.path.dirname(HERE), "assets", "config.json")
 AGENTS = ("claude", "codex", "agy")
 AGENT_KEYS = ("args", "model", "effort")
-EVENTS = {"pre-start": ("run",), "post-start": ("run", "prompt"), "pause": ("run", "prompt"),
-          "resume": ("run", "prompt"), "pre-cleanup": ("run", "prompt")}
+EVENTS = {"pre-start": ("run",), "post-start": ("run", "prompt"), "pre-cleanup": ("run", "prompt")}
 ACTIONS = ("run", "prompt", "prompt_file")
 STEP_KEYS = ("name", "skip") + ACTIONS
 LAYER_KEYS = {"built-in": ("agents", "defaultAgent", "hooks", "events"),

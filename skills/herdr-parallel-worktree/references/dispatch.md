@@ -26,15 +26,11 @@ Agent, model and effort come as SKILL.md step 1 says: what the dispatch names (t
 
 - **Instructions**: the dispatch's prompt, verbatim: the draft's `## Prompt` text, or the prompt the other skill gave you. Write it with the Write tool under the title `# [<worker name>] <the dispatch's description>`. No template: the prompt already is the instructions.
 - **Paths**: change or add only report and verdict paths, pointing them into the owner's worker folder (SKILL.md step 2; the owner's first brief is the one it is named after): the hooks stop a worker that writes in the main checkout or in a worktree that is not its own. When a reader's prompt asks for its verdict only as the final reply, add one line naming a file there for it. Anything every worker must read that is not committed at the base (a spec written after it, for example) goes there too.
-- **Environment**: `start.py` finalizes each brief with the worker's worktree and branch, `--role` and `--outside "<worker folder>" "worker folder"`. When the task writes in another repository, add `--outside <absolute path> "<why>"` for each such path. On failure it starts nothing and names the lines to fix. A follow-up is finalized with `finalize-brief.py` (`deliver.md` step 2).
+- **Environment**: `start.py` finalizes each brief with the worker's worktree and branch, `--role` and `--outside "<worker folder>" "worker folder"`, as SKILL.md step 3 says.
 
 ## 4. Waiting
 
-Wait for every worker of the dispatch in the background, one wait for all of them, and act on each report as SKILL.md step 4 says:
-
-```bash
-python3 "<skill directory>/scripts/wait.py" --name <name> --name <name>-<suffix> --timeout-ms 1800000
-```
+Wait for every worker of the dispatch with `wait.py` without names in the background (SKILL.md step 4), which covers every worker this orchestrator started, and act on each report by its row in SKILL.md, "States":
 
 - `done`: read the report's `result` file and check it against the files it names in the worker folder and `git -C "<home>" log`. Trust the files: no verdict file means no verdict yet, so wait again.
 - You decide every next step by that skill's steps and record it in its ledger. The workers count nothing.

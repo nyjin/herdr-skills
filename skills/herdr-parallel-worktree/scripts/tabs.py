@@ -4,7 +4,8 @@ DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-paralle
 
 An entry: name, agent, model, effort, mode ("worktree" | "dir" | "tab-of"), pane, tab, workspace, placement, root
 (the checkout a worktree worker started from), home (its worktree or directory), result_path, started_at and
-marker_until (ms), session and hooks_live (None until the SessionStart hook takes the start marker), and the
+marker_until (ms), session and hooks_live (None until the SessionStart hook takes the start marker),
+orchestrator_pane and orchestrator_session (the caller of start.py), and the
 wait state: reported, quiet, background, gone_told, approval_told, result_seen.
 
 Writes hold an exclusive flock on agents.json.lock and replace the file atomically.
@@ -25,7 +26,7 @@ def registry_path(env=None):
     return os.path.join(data_dir(env), "agents.json")
 
 
-def _read():
+def read_all():
     try:
         with open(registry_path(), encoding="utf-8") as f:
             data = json.load(f)
@@ -40,7 +41,7 @@ def _locked():
     os.makedirs(data_dir(), exist_ok=True)
     with open(registry_path() + ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        entries = _read()
+        entries = read_all()
         yield entries
         import tempfile   # only here: route.py and report.py read the registry on every call
         fd, tmp = tempfile.mkstemp(dir=data_dir(), prefix=".agents-", suffix=".json")
@@ -57,7 +58,7 @@ def record(entry):
 
 
 def get(name):
-    return _read().get(name)
+    return read_all().get(name)
 
 
 def update(name, **fields):

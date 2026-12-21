@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import unittest
-from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -269,35 +268,6 @@ class RunsTest(runs_fixture.RunsCase):
         self.open_ws[wt] = "w;1"
         [e] = self.scan("--root", repo)["workers"]
         self.assertEqual(shlex.split(e["remove_command"]), ["herdr", "worktree", "remove", "--workspace", "w;1"])
-
-    @staticmethod
-    def cleanup_text():
-        with open(os.path.join(SKILL_DIR, "references", "cleanup.md")) as f:
-            return f.read()
-
-    @staticmethod
-    def field_table(text):
-        """(every name in cleanup.md's field table, the names in its first column)."""
-        import re
-        table = text[text.index("| Field | Meaning |"):text.index("`work.state` is the first")]
-        rows = [r for r in table.splitlines()[2:] if r.startswith("| ")]
-        return (set(re.findall(r"`([a-z_]+)`", table)),
-                {f for row in rows for f in re.findall(r"`([a-z_]+)`", row.split("|")[1])})
-
-    def test_cleanup_reads_only_keys_the_scan_prints_and_its_table_names_them(self):
-        import re
-        text = self.cleanup_text()
-        self.worker("t", placement="tab")
-        self.worker("w")
-        out = self.scan()
-        entry = {k for w in out["workers"] for k in w}
-        sub = {f"{k}.{s}" for w in out["workers"] for k in ("work", "ignored") for s in w[k]}
-        read = set(re.findall(r"`([a-z_]+(?:\.[a-z_]+)?)`", text))
-        in_table, fields = self.field_table(text)
-        self.assertEqual(fields - entry, set())                          # every field the table names is printed
-        self.assertEqual((read & entry) - in_table, set())                  # every entry key it reads is described
-        self.assertEqual({r for r in read if r.split(".")[0] in ("work", "ignored") and "." in r} - sub, set())
-        self.assertTrue({"workers", "open_elsewhere", "untracked_worktrees"} <= set(out) & read)
 
     def test_agy_trust_goes_by_path_at_cleanup(self):
         agy = os.path.join(self.tmp, "agy-settings.json")

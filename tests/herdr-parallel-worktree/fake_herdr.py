@@ -39,8 +39,9 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from skill_paths import SKILL_DIR  # noqa: E402
+from fake_herdr_locations import answer_locations, next_workspace, workspace_closed
 from fake_herdr_state import agent_get_error, answer_tabs, made_worktrees, remember_tab  # noqa: E402
+from skill_paths import SKILL_DIR  # noqa: E402
 
 
 def install(bin_dir):
@@ -109,46 +110,26 @@ def main():
         print(json.dumps(obj))
         sys.exit(code)
 
-    if args[:2] == ["workspace", "get"] and len(args) > 2:
-        reply({"result": {"workspace": {"workspace_id": args[2],
-                                        "worktree": {"repo_key": os.environ.get("FAKE_HERDR_REPO_KEY", "")}}}})
+    answer_locations(args, state, opt, save, reply)
     if args[:2] == ["worktree", "list"]:
         key = os.environ.get("FAKE_HERDR_REPO_KEY", "")
         src = {"repo_key": key, "repo_name": os.path.basename(os.path.dirname(key)), "repo_root": opt("--cwd")}
         if os.environ.get("FAKE_HERDR_SOURCE_WS"):
             src["source_workspace_id"] = os.environ["FAKE_HERDR_SOURCE_WS"]
         reply({"result": {"source": src, "worktrees": made_worktrees(state)}})
-    if args[:2] == ["tab", "get"] and len(args) > 2:
-        reply({"result": {"tab": {"tab_id": args[2], "agent_status": "idle", "focused": False,
-                                  "label": state.get("labels", {}).get(args[2])}}})
-    if args[:2] == ["workspace", "list"]:
-        reply({"result": {"workspaces": state["workspaces"]}})
-    if args[:2] == ["worktree", "open"]:
-        path = opt("--path")
-        for w in state["workspaces"]:
-            if w["worktree"]["checkout_path"] == path:
-                reply({"result": {"already_open": True, "workspace": w}})
-        w = {"workspace_id": f"wf{len(state['workspaces']) + 1}", "label": opt("--label"),
-             "worktree": {"checkout_path": path}}
-        state["workspaces"].append(w)
-        save()
-        reply({"result": {"already_open": False, "workspace": w}})
-    if args[:2] == ["workspace", "close"] and len(args) > 2:
-        state["workspaces"] = [w for w in state["workspaces"] if w["workspace_id"] != args[2]]
-        save()
-        reply({"result": {"type": "ok"}})
-
     # The skill's worker start (steps 1-5). The worktree is a real one, so `git -C <worktree>` works afterwards;
     # no agent runs: every worker "finishes" at once with an empty result.
     if args[:2] == ["worktree", "create"]:
+        if message := os.environ.get("FAKE_HERDR_CREATE_ERROR"):
+            reply({"error": {"code": "git_failed", "message": message}}, 1)
         repo = opt("--cwd") or os.environ.get("FAKE_HERDR_REPO") or os.getcwd()
         branch = opt("--branch") or f"fake-{len(state['workspaces']) + 1}"
         path = opt("--path") or os.path.join(d, "worktrees", branch.replace("/", "-"))
-        r = subprocess.run(["git", "-C", repo, "worktree", "add", "-q", "-b", branch, path, opt("--base") or "HEAD"],
-                           capture_output=True, text=True)
+        add = ["-b", branch, path, opt("--base")] if opt("--base") else [path, branch]
+        r = subprocess.run(["git", "-C", repo, "worktree", "add", "-q", *add], capture_output=True, text=True)
         if r.returncode != 0:
             reply({"error": {"code": "git_failed", "message": r.stderr.strip()}}, 1)
-        wid = f"wf{len(state['workspaces']) + 1}"
+        wid = next_workspace(state)
         w = {"workspace_id": wid, "label": opt("--label") or branch, "worktree": {"checkout_path": path}}
         state["workspaces"].append(w)
         save()
@@ -158,6 +139,8 @@ def main():
         reply({"result": {"logs": []}})                      # no plugins react to the fake worktrees
     if args[:2] == ["tab", "create"]:
         wid = opt("--workspace") or "wf0"
+        if workspace_closed(state, wid):
+            reply({"error": {"code": "workspace_not_found"}}, 1)
         n = state.setdefault("tabs", 0) + 1
         state["tabs"] = n
         remember_tab(state, f"{wid}:t{n + 1}", opt("--label"), opt("--cwd"))
@@ -168,13 +151,6 @@ def main():
         reply({"error": {"code": os.environ["FAKE_HERDR_RENAME"], "message": "fake herdr"}}, 1)
     if args[:2] in (["pane", "run"], ["agent", "rename"], ["pane", "wait-output"], ["tab", "close"]):
         reply({"result": {"type": "ok"}})
-    if args[:2] == ["pane", "get"]:
-        pane = args[2] if len(args) > 2 else ""
-        reply({"result": {"pane": {"pane_id": pane, "tab_id": pane.replace(":p", ":t"),
-                                   "workspace_id": pane.split(":")[0],
-                                   "agent_status": os.environ.get("FAKE_HERDR_PANE_STATUS", "working"),
-                                   "agent": "claude", "session_id": "fake-session",
-                                   "focused": os.environ.get("FAKE_HERDR_FOCUSED") == "1"}}})
     if args[:2] == ["pane", "read"]:   # herdr prints the screen as plain text, not JSON
         if os.environ.get("FAKE_HERDR_SCREEN"):
             with open(os.environ["FAKE_HERDR_SCREEN"], encoding="utf-8") as f:

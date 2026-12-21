@@ -1,35 +1,39 @@
 # Delivering work to an existing worker
 
-Use this when a `HERDR-HANDOFF` block names a worker as its `owner:` (SKILL.md step 0, "Receiving a handoff"), or when the user asks to give more work to a worker they already have ("give this to proj-101 too"). The work goes to that worker, in its own worktree; never start a second worker for it, except for a new plan, which gets an owner of its own (SKILL.md step 1). First decide whether it goes into the worker's running session or into a fresh one (below).
+Use this when a `HERDR-HANDOFF` block names a worker as its `owner:`, when the user asks to give more work to a worker they already have ("give this to proj-101 too"), or when a read-only worker's report goes to the owner or its next look to itself (SKILL.md, "Workers"). The work goes to that worker, in its own worktree; never start a second worker for it, except for a new plan, which gets an owner of its own (SKILL.md step 1). First decide whether it goes into the worker's running session or into a fresh one (below).
 
-More work for a running worker is work that starts: deliver it without asking first, with any assumption written into it, unless the user's request or instructions say to ask first (SKILL.md, "Deciding and stopping"): the handoff or the user's request already says what goes where. Afterwards, report the worker's name, the goal, the steps and the assumptions you delivered, so the user can correct it through that worker.
+More work for a running worker is work that starts: deliver it without asking first, with any assumption written into it, unless the user's request or instructions say to ask first (SKILL.md, "Deciding and stopping"). Afterwards, report the worker's name, the goal, the steps and the assumptions you delivered, so the user can correct it through that worker.
 
 ## Same session or a fresh one
 
-- **Continuation**: more of the task the worker has, the owner's fixes for findings on its current work, a read-only worker's follow-up look at those fixes, an answer to its `## Question`, a handoff block for its work, or another skill's message to an agent it dispatched (`references/dispatch.md`). Steps 1 to 5 below send it into the same session; a read-only worker is a tab in its owner's worktree, so skip steps 1 and 3 for it.
+- **Continuation**: more of the task the worker has, the owner's fixes for findings on its current work, a read-only worker's follow-up look at those fixes, an answer to its `## Question`, a handoff block for its work, or another skill's message to an agent it dispatched. Steps 1 to 5 below send it into the same session; a read-only worker is a tab in its owner's worktree, so skip steps 1 and 3 for it.
 - **Separate task**: it stands on its own and does not build on the worker's current task or its conversation (findings on earlier work after the owner has moved on, a read-only worker's next job), or the user or the request says it is new or unrelated. A running conversation carries every earlier task and biases the new one, so it starts in a fresh session in the same worktree, under the same name.
 
 When unsure, continue in the same session.
 
-For a separate task, find the worker with step 1. Replace it only when the entry is `state: open` with `pane` set (its tab is there); otherwise bring it back with step 3 first. A worker without a worktree (step 1 gives `[]` and `herdr agent get` finds it) is replaced the same way while its tab is there. Then check; these are the only questions on this path, otherwise deliver without asking:
+For a separate task, find the worker with step 1. Replace it only when the entry is `state: open` with `pane` set (its tab is there); otherwise go to step 3. A worker without a worktree (step 1 gives `[]` and `herdr agent get` finds it) is replaced the same way, also once its tab is gone: `start.py --replace` places it again. Then check; these are the only questions on this path, otherwise deliver without asking:
 
-- `herdr agent get <name>` (`.result.agent.agent_status`): never while it is `working` or `blocked`, nor while its `agents.json` entry has `background: true` (its own background task runs: replacing it would kill the task). Wait for its report (SKILL.md step 4); for `blocked`, tell the user what it is waiting for, as in step 4 below. `idle` or `done` after its last report, or an exited agent, can be replaced.
-- `herdr pane get <pane>` shows `focused: true`: the user is looking at its tab, and the replace closes it. Ask the user first.
+- `herdr agent get <name>` (`.result.agent.agent_status`): never while it is `working` or `blocked`, nor while its `agents.json` entry has `background: true` (SKILL.md, "States": worker states `working` and `blocked`, condition "own background task").
+- `herdr pane get <pane>` shows `focused: true`: condition "being viewed".
 - `git -C <worktree> status --porcelain` lists changes: the fresh session finds them without their story. Name them in the new brief, or ask the user whether they go first.
 
-Note the worktree's `HEAD` (`git -C <worktree> rev-parse HEAD`): `start.py --replace` prints `base: null`, and that commit is the new task's `<base>` in SKILL.md step 5. Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
+Note the worktree's `HEAD` (`git -C <worktree> rev-parse HEAD`): it is the new task's `<base>` in SKILL.md step 5. Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
 
 ```bash
 python3 "<skill directory>/scripts/start.py" --replace --name <name> --summary '<one line: the new task>' --brief "<brief>"
 ```
 
-`start.py --replace`: starts a fresh session in a new tab of the worker's worktree, under the same name and branch, and closes the old tab (`start.py --help`; the rest of `start.py`: SKILL.md step 3).
-- When: a separate task, once the checks above pass. Pass `--agent`, `--model`, `--effort`, `--role` and `--outside` as for a new worker (SKILL.md step 3). Left out, the agent, model and effort are the config's defaults, not what the worker ran before: to keep them, pass the `agent`, `model` and `effort` of its `agents.json` entry. Add `--force-replace` only once the user agreed to replace it anyway.
-- Result: as SKILL.md step 3 (`base` is `null`: use the `HEAD` you noted). Then continue with SKILL.md steps 4 and 5. Tell the user that `<name>` started a fresh session for the new task, and that the earlier conversation stays on disk under the `session` id its `agents.json` entry had before the replace (give it: a later reopen brings back the newest session, the fresh one).
-- Errors: as SKILL.md step 3, and:
-  - 1 while the agent is `working` or `blocked`, its entry has `background: true` or its tab is `focused`: it says why and leaves the old tab open; handle it as the checks above say.
-  - 1 with `no tab named <name> is recorded` (no entry in `DATA_DIR/agents.json`): send the task into its running session with steps 1 to 5, and say so to the user.
-  - 2 after replacing a claude or codex worker with agy: agy's folder-trust dialog, which the user answers (SKILL.md step 3); only `--root` adds a worktree to agy's trusted workspaces.
+Result and errors: `start.py --replace` (SKILL.md, "Commands"); then continue with SKILL.md steps 4 and 5.
+
+- Pass `--agent`, `--model`, `--effort`, `--role` and `--outside` as for a new worker (SKILL.md step 3). Left out, the agent, model and effort are the config's defaults, not what the worker ran before: to keep them, pass the `agent`, `model` and `effort` of its `agents.json` entry.
+- `--force-replace` only once the user agreed to replace it anyway.
+
+## Inline or a file
+
+What drives the cost is the receiver's context at that moment, not the text's size. The content enters the worker's context either way; a pointer to a file adds a turn that re-reads the whole context. For a worker mid-task (median context about 280k tokens) that turn costs about 28k input-token equivalents, 20 to 30 times a median follow-up (about 2.7 KB). So:
+
+- Instructions a working worker must act on now go inline (`--text`). Several lines or more than about 800 characters arrive as pasted content, which the agents follow like a typed message.
+- A file (`--file`) fits when the receiver's context is still small (`receiver_context_tokens` from the last send), when it may need only part of the material (references), or when the text must survive for later (reopening, audit).
 
 ## 1. Find the worker
 
@@ -37,39 +41,24 @@ python3 "<skill directory>/scripts/start.py" --replace --name <name> --summary '
 python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
 ```
 
-`runs.py show` is described in `references/reopen.md` step 1. `ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`); any checkout of it will do. Take the first entry. If its `worktree` lies inside another repository (a checkout of a repository other than `ROOT`, or herdr's worktree folder for one), stop and ask the user. Exit 1: report what stderr says and stop. `[]`: if `herdr agent get <name>` finds a worker without a worktree that this skill started (SKILL.md, "A worker without a worktree"), it has none by design: skip step 3, and finalize the follow-up with `--workdir` in step 2. Otherwise tell the user that `<name>` is not a worker this skill started, and handle the block as `owner: none` only if they agree.
+`ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`); any checkout of it will do. Result and errors: `runs.py show` (SKILL.md, "Commands"). `[]`: if `herdr agent get <name>` finds a worker without a worktree that this skill started, it has none by design: skip step 3. If it finds no agent, it may be a worker without a worktree whose tab is closed: write the work as a brief and start a fresh session for it with `start.py --replace --name <name>` ("For a separate task" above), which places it again. If that fails with `no tab named <name> is recorded`, no record exists: tell the user that `<name>` is not a worker this skill started, and handle the block as `owner: none` only if they agree.
 
 ## 2. Write the follow-up
 
-The follow-up holds the block's `goal`, its `steps`, and its `done:` (what was already changed, and where, so the worker does not redo or fight it), or the user's request. Send it inline when the worker should act on it now; write it as a file when its context is still small, it may need only part of it, or it must be kept (SKILL.md, "Sending work to a running worker", has the numbers). For a file:
+The follow-up holds the block's `goal`, its `steps`, and its `done:` (what was already changed, and where, so the worker does not redo or fight it), or the user's request. Send it inline or as a file as "Inline or a file" says. For a file:
 
 ```bash
 BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-parallel-worktree/briefs"
 echo "$BRIEFS/<name>-followup-$(date +%Y%m%d-%H%M%S).md"
 ```
 
-It prints the follow-up's path, `<follow-up>` below. Shell variables do not survive between Bash calls, so remember the path and put it directly into later commands. Write `<follow-up>` with the Write tool, then finalize it like a brief (`references/brief-filling.md` section 3): `python3 "<skill directory>/scripts/finalize-brief.py" "<follow-up>"`, adding `--workdir "<its directory>"` for a worker without a worktree, or `--read-only` for a read-only worker. Workers started by this skill can read `BRIEFS` without asking (claude in auto mode or bypassing, codex and agy as they are). Unless its reports are known to be live (`hooks_live: true` in its `DATA_DIR/agents.json` entry; a reopen leaves it `null` until its hooks report, and a dialog-held start too), add `--result-path "<its result_path>"`, so this turn's `## Result` or `## Question` also reaches the file `wait.py` watches.
+It prints the follow-up's path, `<follow-up>` below. Write it with the Write tool, and send it in step 4. A path outside its worktree that the worker may now write in goes into the follow-up's text, with why.
+
+Workers started by this skill can read `BRIEFS` without asking (claude in auto mode or bypassing, codex and agy as they are).
 
 ## 3. Make sure its agent is running there
 
-Check the entry against herdr, in this order:
-
-| What you find | What to do |
-|---|---|
-| `state: open`, `herdr agent get <name>` shows the agent | Running. Go to step 4. |
-| `state: open`, `pane` is set (a tab with its name still has a pane in the worktree), but no agent there | The session ended. Reopen it in that pane: `references/reopen.md` step 3. |
-| `state: open`, `pane` is `null` | Its tab was closed and the worktree kept. Give it a place again and reopen it (below). |
-| `state: cleaned` (the worktree directory is gone, the branch is kept) | Follow `references/reopen.md` from step 1; it recreates the worktree. |
-
-Giving a closed worker whose worktree is still there its place again, by SKILL.md step 1's rule:
-
-```bash
-python3 "<skill directory>/scripts/place.py" reopen --root "$ROOT" --name <name> --worktree <worktree>
-```
-
-`place.py reopen` is described in `references/reopen.md` step 1. Shell variables do not survive between Bash calls, so remember the values it prints and put them directly into later commands. Then reopen it with `references/reopen.md` step 3, which gives the worker a tab of its own. Nothing is recorded: the next `show` finds it there.
-
-A reopened worker keeps its conversation: in testing it remembered what it had done before and followed the follow-up.
+Its `runs.py show` entry is `state: open` and `herdr agent get <name>` shows the agent: it is running; go to step 4. Anything else (the session ended, its tab was closed, `state: cleaned`): its session no longer runs, so the work, findings on its current work included, goes into the fresh session a reopen starts. Reopen the worker with `references/reopen.md`, with the work's goal, steps and `done:` in its brief, instead of sending it.
 
 ## 4. Send it
 
@@ -78,8 +67,8 @@ python3 "<skill directory>/scripts/send.py" --name <name> --file "<follow-up>"
 python3 "<skill directory>/scripts/send.py" --name <name> --text '<the follow-up>'
 ```
 
-`send.py`, its result and its errors: SKILL.md, "Sending work to a running worker". On exit 3 a dialog is open: **never answer it with your own choice.** Tell the user what the worker is waiting for (an answer they give you may be relayed exactly with `herdr pane send-keys`), and send after the dialog is handled.
+Result and errors: `send.py --text`, `send.py --file` (SKILL.md, "Commands").
 
 ## 5. Check that it was taken up
 
-`sent: true` in `send.py`'s output means herdr delivered it. Tell the user, in one line, that `<name>` has the follow-up, and continue with SKILL.md steps 4 and 5 for that worker: its next report says what it made of it.
+`sent: true`: tell the user, in one line, that `<name>` has the follow-up, and continue with SKILL.md steps 4 and 5 for that worker: its next report says what it made of it.

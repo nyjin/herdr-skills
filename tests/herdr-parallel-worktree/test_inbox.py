@@ -1,0 +1,97 @@
+"""Orchestrator waits with temporary worker records and synthetic herdr listings."""
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+from skill_paths import SKILL_DIR
+
+sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
+import tabs
+import wait
+
+
+class InboxTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = patch.dict(os.environ, HERDR_SKILLS_DATA_HOME=tmp.name, HERDR_PANE_ID="w0:p1")
+        env.start()
+        self.addCleanup(env.stop)
+        self.events = os.path.join(tabs.data_dir(), "events")
+        os.makedirs(self.events)
+        for name in ("a", "b"):
+            tabs.record({"name": name, "agent": "claude", "hooks_live": True,
+                         "started_at": int(time.time() * 1000) - 1000})
+
+    def event(self, name, stamp, kind="done", session="s1"):
+        path = os.path.join(self.events, f"{name}-{stamp}.json")
+        with open(path, "w") as f:
+            json.dump({"name": name, "agent": "claude", "kind": kind, "session": session, "time": stamp}, f)
+        return path
+
+    def owned_wait(self, *, known=("a", "b")):
+        agents = [{"name": name, "agent_status": "done"} for name in known]
+        with (patch.object(wait.herdr_cli, "call", return_value=({"agents": agents}, None)),
+              patch.object(wait, "worker_event", return_value=None)):
+            return wait.poll(None, {}, 60000)
+
+    def test_unread_questions_and_stops_collapse(self):
+        tabs.update("a", orchestrator_pane="w0:p1", session="s1")
+        paths = [self.event("a", f"20261212-010000-00000{i}", kind)
+                 for i, kind in enumerate(("question", "stopped", "question"))]
+        out = self.owned_wait()
+        self.assertEqual((out["kind"], out["time"], out["replaces"]), ("question", "20261212-010000-000002", 2))
+        self.assertTrue(all(os.path.isfile(os.path.join(self.events, "seen", os.path.basename(p))) for p in paths))
+        self.assertIsNone(self.owned_wait())
+
+    def test_unread_results_are_never_collapsed(self):
+        tabs.update("a", orchestrator_pane="w0:p1", session="s1")
+        for i, kind in enumerate(("done", "done", "stopped")):
+            self.event("a", f"20261212-010000-00000{i}", kind)
+        self.assertEqual([self.owned_wait()["kind"] for _ in range(3)], ["done", "done", "stopped"])
+
+    def test_sessions_under_one_name_keep_their_reports(self):
+        tabs.update("a", orchestrator_pane="w0:p1", session="s2")
+        old = self.event("a", "20261212-010000-000001", "question", session="s1")
+        past = time.time() - 3600
+        os.utime(old, (past, past))
+        self.event("a", "20261212-010000-000002", "question", session="s2")
+        first, second = self.owned_wait(), self.owned_wait()
+        self.assertEqual([(e["session"], e["replaces"]) for e in (first, second)], [("s1", 0), ("s2", 0)])
+
+    def test_unnamed_wait_claims_only_running_workers_of_its_pane(self):
+        tabs.update("a", orchestrator_pane="w0:p1", orchestrator_session="older")
+        tabs.update("b", orchestrator_pane="w0:p2")
+        tabs.record({"name": "legacy"})
+        tabs.record({"name": "gone", "orchestrator_pane": "w0:p1"})
+        other = [self.event(name, "20261212-010000-000001") for name in ("b", "legacy", "gone")]
+        self.event("a", "20261212-010000-000002")
+        self.assertEqual(self.owned_wait(known=("a", "b", "legacy"))["name"], "a")
+        self.assertIsNone(self.owned_wait(known=("a", "b", "legacy")))
+        self.assertTrue(all(os.path.exists(path) for path in other))
+        self.assertEqual(wait.take_event(["legacy"])["kind"], "done")
+
+    def test_unnamed_cli_returns_a_report_from_an_idle_worker(self):
+        tabs.update("a", orchestrator_pane="w0:p1", session="s1")
+        self.event("a", "20261212-010000-000001")
+        agents = {"agents": [{"name": "a", "agent_status": "idle"}]}
+        with patch.object(wait.herdr_cli, "call", return_value=(agents, None)), redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(wait.main(["--timeout-ms", "0"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["name"], "a")
+
+    def test_named_wait_leaves_other_owned_reports_for_the_unnamed_wait(self):
+        for name in ("a", "b"):
+            tabs.update(name, orchestrator_pane="w0:p1", session="s1")
+            self.event(name, "20261212-010000-000001")
+        self.assertEqual(wait.take_event(["a"])["name"], "a")
+        self.assertEqual(self.owned_wait()["name"], "b")
+
+
+if __name__ == "__main__":
+    unittest.main()

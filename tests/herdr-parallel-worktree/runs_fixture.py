@@ -52,6 +52,32 @@ if cmd == ["workspace", "get"]:
                        "focused": args[2] in os.environ.get("FOCUSED_WS", "").split()}})
 if cmd == ["agent", "list"]:   # $AGENTS: [{"pane_id", "tab_id", "workspace_id", "cwd", "agent_status", "name"?}]
     out({"agents": json.loads(os.environ.get("AGENTS") or "[]")})
+if cmd == ["agent", "get"]:
+    agent = next((a for a in json.loads(os.environ.get("AGENTS") or "[]") if a.get("name") == args[2]), None)
+    if not agent:
+        err("agent_not_found")
+    out({"agent": agent})
+if cmd == ["pane", "read"]:
+    sys.exit(0)
+if cmd == ["agent", "prompt"]:
+    events = os.path.join(os.environ["HERDR_SKILLS_DATA_HOME"], "herdr-parallel-worktree", "events")
+    os.makedirs(events, exist_ok=True)
+    with open(os.path.join(events, args[2] + "-turn.json"), "w") as f:
+        json.dump({"name": args[2], "kind": os.environ.get("TURN_KIND", "done"), "excerpt": "step response"}, f)
+    out({"type": "ok"})
+if cmd == ["tab", "close"]:
+    if os.environ.get("TAB_CLOSE_FAIL"):
+        err("tab_close_failed")
+    out({"type": "ok"})
+if cmd == ["worktree", "remove"]:
+    if os.environ.get("REMOVE_FAIL"):
+        err("remove_failed")
+    opened = json.loads(os.environ.get("OPEN_WS") or "{}")
+    path = next(p for p, ws in opened.items() if ws == args[args.index("--workspace") + 1])
+    result = subprocess.run(["git", "-C", path, "worktree", "remove", path], capture_output=True, text=True)
+    if result.returncode:
+        err("git_failed")
+    out({"type": "ok"})
 if cmd == ["worktree", "list"]:
     root = args[args.index("--cwd") + 1]
     listed = subprocess.run(["git", "-C", root, "worktree", "list", "--porcelain"], capture_output=True, text=True)
@@ -81,7 +107,8 @@ class RunsCase(unittest.TestCase):
         self.env = dict(os.environ, HERDR_SKILLS_DATA_HOME=self.data, CALLS=self.calls_file,
                         PATH=bin_dir + os.pathsep + os.environ["PATH"], GIT_CONFIG_GLOBAL=empty,
                         GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
-                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", HOME=self.tmp)
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", HOME=self.tmp,
+                        HERDR_PW_AGY_SETTINGS=os.path.join(self.tmp, "agy-settings.json"))
         for k in ("HERDR_DOWN", "WS_STATUS", "WS_STATUS_MAP", "FOCUSED_WS", "TABS", "OPEN_WS", "AGENTS",
                   "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
             self.env.pop(k, None)

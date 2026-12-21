@@ -1,0 +1,97 @@
+"""Clean an owner's selected worktree using runs.py's scan and agent facts."""
+import os
+import subprocess
+
+import agy_trust
+import config
+import sessions
+import steps
+
+
+def recorded_entry(w):
+    entry = (sessions.tabs.get(w["name"]) or {}) if w["name"] else {}
+    return entry if sessions.same(entry.get("home"), w["worktree"]) else {}
+
+
+def own_agent(w):
+    if not w["name"]:
+        return None
+    agent = sessions.herdr("agent", "get", w["name"]).get("agent") or {}
+    cwd = os.path.realpath(agent.get("cwd") or "/")
+    return agent if os.path.commonpath([cwd, w["worktree"]]) == w["worktree"] else None
+
+
+def reopen_clues(w):
+    """Find the owner's session before its pane and worktree disappear."""
+    running = own_agent(w) or {}
+    agent = running.get("agent") or recorded_entry(w).get("agent")
+    recorded = recorded_entry(w).get("session")
+    session = running.get("agent_session") or {}
+    if not session.get("value"):
+        session = {"value": recorded}
+    found = sessions.judge(w["name"], agent, None, w["worktree"], session)
+    latest = max(found, key=lambda f: (f.get("session") or {}).get("updated_at") or "", default={})
+    return {"agent": latest.get("agent") or agent, "session": (latest.get("session") or {}).get("id"),
+            "resume": latest.get("resume")}
+
+
+def cleanup_steps(w, out, wait_ms):
+    worker = steps.Worker(w["name"] or "", w["worktree"], w["branch"], w["root"], out["agent"] or "")
+    event = config.load(worker.dir)["events"]["pre-cleanup"]
+    opts = steps.Options(wait_ms, wait_last=True, take_reports=True,
+                         agent_runs=lambda: (own_agent(w) or {}).get("agent_status") in steps.RUNNING,
+                         results=out["steps"])
+    _, failed = steps.run_event(worker, "pre-cleanup", event, opts)
+    return f"{failed['name']}: {failed['error']}" if failed else None
+
+
+def cleanup_blocked(w, classify):
+    facts, blockers = classify(w)
+    return facts["remove_command"], "; ".join(blockers) if blockers else None
+
+
+def remove_worker(w, command, out):
+    """Run the scan's removal command, then take back trust if the directory is gone."""
+    try:
+        p = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=120, check=False)
+        error = (p.stderr or p.stdout).strip() or f"exit {p.returncode}" if p.returncode else None
+    except (OSError, subprocess.TimeoutExpired) as e:
+        error = str(e)
+    out["removed"] = not os.path.lexists(w["worktree"])
+    if error or not out["removed"]:
+        out["failures"].append({"stage": "remove", "error": error or "worktree still exists"})
+    if out["removed"]:
+        try:
+            out["agy_trust_removed"] = agy_trust.remove(w["worktree"])
+        except (agy_trust.AgyTrustError, OSError) as e:
+            out["failures"].append({"stage": "agy-trust", "error": str(e)})
+
+
+def checked_cleanup(w, out, wait_ms, classify):
+    _, blocked = cleanup_blocked(w, classify)
+    if blocked:
+        out["failures"].append({"stage": "check", "error": blocked})
+        return
+    try:
+        error = cleanup_steps(w, out, wait_ms)
+    except (config.ConfigError, steps.StepFailed, OSError) as e:
+        error = str(e)
+    if error:
+        out["failures"].append({"stage": "pre-cleanup", "error": error})
+        return
+    command, blocked = cleanup_blocked(w, classify)
+    if blocked:
+        out["failures"].append({"stage": "check", "error": blocked})
+        return
+    remove_worker(w, command, out)
+
+
+def clean(w, wait_ms, classify):
+    out = {k: w[k] for k in ("name", "root", "worktree", "branch")}
+    out.update(agent=None, session=None, resume=None, steps=[], removed=False, agy_trust_removed=None, failures=[])
+    try:
+        out.update(reopen_clues(w))
+    except (OSError, ValueError):
+        out["agent"] = recorded_entry(w).get("agent")   # a disappearing or unreadable session store is no blocker
+    checked_cleanup(w, out, wait_ms, classify)
+    return out

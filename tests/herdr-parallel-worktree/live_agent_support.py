@@ -80,7 +80,7 @@ def wait(env, worker):
 
 
 def delivered(out):
-    """send.py sent the text, or (--event) ran every step."""
+    """send.py sent the text or the finalized file pointer."""
     return bool((out or {}).get("sent") or (out or {}).get("event"))
 
 

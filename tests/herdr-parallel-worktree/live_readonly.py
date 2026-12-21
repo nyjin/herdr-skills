@@ -77,14 +77,3 @@ def received_prompt(agent, records, marker):
         if marker in prompt:
             return prompt
     return ""
-
-
-def read_only_pause(prompt, reason):
-    """The delivered wrap-up must exempt a read-only worker from committing."""
-    if f"Wrap up now: {reason}." not in prompt:
-        return False
-    if "If you are a read-only worker, commit nothing" not in prompt:
-        return False
-    remainder = prompt.replace("If you own a worktree, commit what you have.", "")
-    remainder = remainder.replace("If you are a read-only worker, commit nothing", "")
-    return "commit" not in remainder.lower()

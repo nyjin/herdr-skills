@@ -29,9 +29,11 @@ When you give a coding task to a Claude session inside herdr, the session does n
 - [herdr](https://herdr.dev/tui/) (terminal app): the skill works only inside a herdr session (`HERDR_ENV=1`).
 - `git`: for worktrees, branches, cleanup and reopening. Git 2.38 or later is needed only for the parallel-branch conflict check.
 - `python3`: for the skill's scripts.
-- `jq`: for commands the orchestrator types to change config, reopen an agent or close a worker without a worktree.
+- `jq`: for commands the orchestrator types to change config or close a worker without a worktree.
 - `claude` (Claude Code), `codex`, `agy` (Antigravity CLI): each needed only for workers using that agent.
 - Node (`npx`): only for the cost report, which runs [ccusage](https://github.com/ryoppippi/ccusage).
+
+See the [tools reference](skills/herdr-parallel-worktree/references/tools.md) for installation commands.
 
 ### Install
 
@@ -109,7 +111,7 @@ ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree/
 | `agents` | claude `--permission-mode auto`, codex `--approve-for-me`, agy none | Arguments, model and effort per agent. The default arguments skip no safety check |
 | `defaultAgent` | `claude` | The agent a worker runs when you name none |
 | `hooks` | `on` | Whether the hooks act. Only in the every-repository file |
-| `events` | built-in steps for `pause` and `resume` | Commands to run or prompts to send at a worker's moments (`pre-start`, `post-start`, `pause`, `resume`, `pre-cleanup`) |
+| `events` | none | Commands to run or prompts to send at a worker's moments (`pre-start`, `post-start`, `pre-cleanup`) |
 
 The full schema is [`references/config.schema.json`](skills/herdr-parallel-worktree/references/config.schema.json).
 

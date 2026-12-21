@@ -3,14 +3,17 @@
 
 Usage:
   start.py --name N --summary S --brief FILE [--agent A] [--model M] [--effort E] [--arg=X]...
-           [--role R] [--outside PATH REASON]... [--then FILE] [--draft FILE]
-           ( --root ROOT --branch B (--base C | --existing) [--path P] [--trust-repository] [--label L]
+           [--role R] [--outside PATH REASON]... [--draft FILE]
+           ( --root ROOT --branch B (--base C | --existing) [--path P] [--label L]
            | --dir DIR | --tab-of WORKER | --replace [--force-replace] )
 
 Modes: --root, a new worker in a new worktree, named in its brief (--base resolves in ROOT, the checkout it starts
-from; a base at the tip of ROOT's branch starts from that branch by name; a relative --path resolves against the main
-checkout; --label names herdr's workspace, default N); --dir, a worker without a worktree, working in DIR; --tab-of
-W, another tab in recorded worker W's worktree; --replace, a fresh tab in place of the recorded tab N (base: null). Only --root and
+from; --existing starts a fresh session on an existing branch, including a cleaned worker under its old name;
+base in the JSON output is the existing branch tip at the start;
+pre-start and post-start run as for any new worker; a base at the tip of ROOT's branch starts from that branch
+by name; a relative --path resolves against the main checkout; --label names herdr's workspace, default N); --dir, a worker without a worktree, working in DIR; --tab-of
+W, another tab in recorded worker W's worktree; --replace, a fresh session in the recorded worker's directory
+or worktree (base: null), placed again if its former tab or workspace is closed. Only --root and
 --dir fire pre-start and post-start. A name a herdr agent has is refused (--replace takes its own), and --root also
 refuses a name whose brief names a worktree that still exists. --replace refuses, and leaves the tab open, while the
 agent is working or blocked, its own background task runs (agents.json `background`) or the user is looking at its
@@ -23,7 +26,9 @@ pane, tab, workspace, placement, root (source checkout), home (worktree or direc
 (milliseconds), session (the agent's session id, null until reported), hooks_live (true when the report hook
 takes the start marker, false when reports are unavailable, null while awaiting the marker), and result_path
 (the file the worker writes when hooks are unavailable). Entries first created by a reopen may omit placement
-and other start-only fields. Optional wait/report state: reported, quiet, background
+and other start-only fields. orchestrator_pane and orchestrator_session identify the caller (when known).
+--replace refreshes those from the caller, or keeps the recorded identity when no caller pane is available.
+Optional wait/report state: reported, quiet, background
 (true while the worker's own background task runs), gone_told, approval_told, result_seen (mtime in milliseconds).
 
 Exit codes:
@@ -34,8 +39,8 @@ Exit codes:
      error), task_sent and, when false, task_line; result_line_sent; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
   4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
-  1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr. Nothing is
-     recorded; the message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
+  1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr (including herdr's
+     reason if it refuses an untrusted repository). Nothing is recorded; the message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
      whether the tab it was to replace was already closed.
 """
 import argparse
@@ -45,7 +50,6 @@ import re
 import shlex
 import shutil
 import signal
-import subprocess
 import sys
 import tempfile
 import time
@@ -62,6 +66,20 @@ import herdr_cli  # noqa: E402
 import owners  # noqa: E402
 import steps  # noqa: E402
 import tabs  # noqa: E402
+from inbox import orchestrator
+from start_location import (
+    Failed,
+    checked_out_base,
+    close_if_labelled,
+    herdr,
+    home_branch,
+    now_ms,
+    place,
+    recorded_tab,
+    resolve_source,
+    run,
+    script,
+)
 
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 LAST_LINE = "Do not push or open a pull request."   # the closing paragraph's last sentence (finalize-brief.py)
@@ -70,32 +88,7 @@ MARKER_MS = 15000          # how long start.py waits for the start marker
 MARKER_WINDOW_MS = 20000   # how long after the start a SessionStart counts as the worker's own
 DIALOG_WINDOW_MS = 600000  # the same, when a dialog holds the start until the user answers it
 STEP_WAIT_MS = 600000   # how long a post-start prompt step's turn may take
-ROOT_ONLY = ("branch", "base", "existing", "path", "trust_repository", "label")
-
-
-class Failed(Exception):
-    pass
-
-
-def now_ms():
-    return int(time.time() * 1000)
-
-
-def script(name):
-    return os.path.join(HERE, name)
-
-
-def run(cmd, env=None):
-    p = subprocess.run(cmd, capture_output=True, text=True, env=env)
-    return p.returncode, p.stdout.strip(), p.stderr.strip()
-
-
-def herdr(*args):
-    return herdr_cli.call(*args, timeout=120)
-
-
-def git(cwd, *args):
-    return run(["git", "-C", cwd, *args])
+ROOT_ONLY = ("branch", "base", "existing", "path", "label")
 
 
 def finalize(brief, a, home, read_only=False):
@@ -113,7 +106,6 @@ def finalize(brief, a, home, read_only=False):
     args += ["--role", a.role] if a.role else []
     for path, reason in a.outside or []:
         args += ["--outside", path, reason]
-    args += ["--then", a.then] if a.then else []
     args += ["--agent", a.kind]   # an agy brief carries the worker role (its SessionStart adds no context)
     args += ["--result-path", a.result_path] if a.ask_result_file else []
     return run(args)
@@ -124,10 +116,10 @@ def finalize_home(a, s):
 
 
 def hooks_registered(agent):
-    """claude gets its report hooks through --settings; codex and agy only once `manage.py agent-hooks` ran."""
+    """claude gets its report hooks through --settings; codex and agy only once `manage.py on` ran."""
     if agent == "claude":
         return True
-    rc, out, _ = run([sys.executable, os.path.join(HERE, "hooks", "manage.py"), "agent-hooks", "status",
+    rc, out, _ = run([sys.executable, os.path.join(HERE, "hooks", "manage.py"), "status",
                       "--skill-dir", os.path.dirname(HERE)])
     try:
         return rc == 0 and bool(json.loads(out).get(agent))
@@ -149,37 +141,6 @@ def wait_for_marker(name):
         time.sleep(0.2)
 
 
-def recorded_tab(name):
-    """The agents.json entry for `name`, placed where herdr now has its pane (a reopen moves it), with `focused`:
-    whether the user is looking at that pane."""
-    entry = tabs.get(name)
-    if not entry:
-        raise Failed(f"no tab named {name} is recorded in {tabs.registry_path()}")
-    entry = dict(entry)
-    info, _ = herdr("pane", "get", entry.get("pane") or "")
-    pane = (info or {}).get("pane") or {}
-    entry["tab"] = pane.get("tab_id") or entry.get("tab")
-    entry["workspace"] = pane.get("workspace_id") or entry.get("workspace")
-    entry["focused"] = bool(pane.get("focused"))
-    if not entry["workspace"]:
-        raise Failed(f"cannot tell the workspace of {name}: its pane {entry.get('pane')} is gone")
-    return entry
-
-
-def close_if_labelled(tab, name):
-    """Close the tab only while it carries the worker's label: after a herdr restart its id may name another tab.
-    Whether it was closed."""
-    info, _ = herdr("tab", "get", tab)
-    if ((info or {}).get("tab") or {}).get("label") == name:
-        return herdr("tab", "close", tab)[1] is None
-    return False
-
-
-def home_branch(home):
-    rc, branch, _ = git(home, "symbolic-ref", "--short", "-q", "HEAD")
-    return branch if rc == 0 and branch else None
-
-
 def parse(argv):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True)
@@ -192,7 +153,6 @@ def parse(argv):
     p.add_argument("--role", help="the worker's role, written to the brief's Environment section")
     p.add_argument("--outside", nargs=2, action="append", metavar=("PATH", "REASON"),
                    help="absolute path outside the worktree the brief allows the worker to write in, and why (repeatable)")
-    p.add_argument("--then", metavar="FILE", help="file whose contents become the brief's On completion section, for work after committing")
     p.add_argument("--draft", metavar="FILE", help="a draft to delete once the brief is finalized")
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--root", help="worktree mode: the checkout the worker starts from")
@@ -202,9 +162,8 @@ def parse(argv):
     p.add_argument("--branch")
     base = p.add_mutually_exclusive_group()
     base.add_argument("--base", help="the commit the new branch starts from (HEAD: ROOT's HEAD)")
-    base.add_argument("--existing", action="store_true", help="check out an existing branch")
+    base.add_argument("--existing", action="store_true", help="check out an existing branch; base in the output is its tip at the start")
     p.add_argument("--path", help="the worktree path from the repository's convention")
-    p.add_argument("--trust-repository", action="store_true", help="passed to herdr; only after the user checked")
     p.add_argument("--label", help="the label of a workspace herdr makes for the worktree (default: --name)")
     p.add_argument("--force-replace", action="store_true",
                    help="with --replace: replace the tab even while it works or the user looks at it; only after "
@@ -218,7 +177,7 @@ def parse(argv):
     if a.root and not (a.branch and (a.base or a.existing)):
         p.error("--root needs --branch and --base or --existing")
     if not a.root and any(getattr(a, k) for k in ROOT_ONLY):
-        p.error("--branch, --base, --existing, --path, --trust-repository and --label go with --root only")
+        p.error("--branch, --base, --existing, --path and --label go with --root only")
     if a.force_replace and not a.replace:
         p.error("--force-replace goes with --replace only")
     if a.dir:
@@ -238,8 +197,8 @@ def set_up_agent(a, s):
     """Load the config; settle the agent, its model and effort, the result path, and whether its hooks report."""
     try:
         s.cfg = config.load(config_root(a))
-        for event in ("pre-start", "post-start"):   # a left-over {{...}} fails before anything is made
-            steps.prepare(event, events_of(a, s, event), {})
+        for event in ("pre-start", "post-start"):   # read prompt files before anything is made
+            steps.prepare(event, events_of(a, s, event))
     except (config.ConfigError, steps.StepFailed) as e:
         raise Failed(str(e)) from e
     s.agent = a.kind = a.agent or s.cfg["defaultAgent"]
@@ -339,66 +298,6 @@ def precheck(a, cfg):
     check_worktree_mode(a, cfg)
 
 
-def resolve_source(a):
-    """(base commit, start point) for worktree mode, read from the checkout ROOT. The start point is ROOT's branch
-    by name when the base is its tip, so the new branch's reflog names it (runs.py reads it back), else the commit;
-    None for --existing."""
-    if a.existing:   # the branch's tip: what the worker starts from
-        rc, base, err = git(a.root, "rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}")
-        if rc != 0:
-            raise Failed(f"branch {a.branch} does not exist in {a.root}")
-        return base, None
-    rc, base, err = git(a.root, "rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}")
-    if rc != 0:
-        raise Failed(f"cannot resolve --base {a.base} in {a.root}: {err or 'not a commit'}")
-    branch = home_branch(a.root)
-    tip = git(a.root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[1] if branch else None
-    return base, (branch if base == tip else base)
-
-
-def in_a_worktree(entry):
-    """Whether the recorded tab works in a worker's worktree: only a --root worker and the tabs beside it carry the
-    repository root; a --dir worker and a tab beside one do not."""
-    return entry.get("mode") != "dir" and bool(entry.get("root"))
-
-
-def place_beside(a):
-    """The place of the recorded tab a new tab joins (--tab-of) or replaces (--replace)."""
-    entry = recorded_tab(a.tab_of or a.name)
-    a.old_tab = entry if a.replace else None
-    if not in_a_worktree(entry):   # its brief must not name the directory as a worktree
-        a.dir = entry["home"]
-    else:
-        a.branch = home_branch(entry["home"])
-    return {"placement": "tab-of" if a.tab_of else entry.get("placement"), "space": entry["workspace"],
-            "workspace": entry["workspace"], "why": "beside " + (a.tab_of or a.name), "since": now_ms(),
-            "worktree": entry["home"], "root": entry.get("root"), "mode": entry.get("mode")}
-
-
-def place_args(a, start):
-    if a.dir:
-        return ["where", "--dir", a.dir]
-    args = ["worktree", "--root", a.root, "--name", a.label or a.name, "--branch", a.branch]
-    args += ["--existing"] if a.existing else ["--base", start]
-    args += ["--path", a.path] if a.path else []
-    args += ["--trust-repository"] if a.trust_repository else []
-    return args
-
-
-def place(a, start):
-    if a.tab_of or a.replace:
-        return place_beside(a)
-    args = place_args(a, start)
-    since = now_ms()
-    rc, out, err = run([sys.executable, script("place.py"), *args])
-    if rc != 0:
-        raise Failed(err or "place.py failed")
-    placed = json.loads(out)
-    placed.setdefault("since", since)
-    placed.setdefault("workspace", placed.get("space"))
-    return placed
-
-
 def trust_home(s):
     try:
         s.trusted = agy_trust.add(s.home)
@@ -462,7 +361,9 @@ def open_tab(a, s, reuse_root):
 def close_replaced(a, s):
     """Close the tab --replace replaces, only once the new tab exists; s.replaced_closed says whether it was."""
     old = a.old_tab.get("tab") if a.replace else None
-    if old and old != s.pane["tab"]:
+    if a.replace and a.old_tab.get("tab_missing"):
+        s.replaced_closed = True
+    elif old and old != s.pane["tab"]:
         s.replaced_closed = close_if_labelled(old, a.name)
 
 
@@ -484,7 +385,7 @@ def events_of(a, s, event):
 def first_line(a, s):
     """The agent's first prompt: the task line, or with post-start steps the first one when it is a prompt."""
     s.task_line = line_of(f"[{a.name}] {a.summary}. Read the brief at {a.brief} and follow it.")
-    post = steps.prepare("post-start", events_of(a, s, "post-start"), {})
+    post = steps.prepare("post-start", events_of(a, s, "post-start"))
     if not post:
         return s.task_line
     s.first_in_argv = post[0][1] == "prompt" and line_of(post[0][2]) == post[0][2]   # one line: herdr types it
@@ -509,7 +410,7 @@ def record_tab(a, s):
                  "placement": s.placed.get("placement"), "root": a.root or s.placed.get("root"), "home": s.home,
                  "result_path": a.result_path, "started_at": started,
                  "marker_until": started + MARKER_WINDOW_MS if s.hooks else None, "session": None,
-                 "hooks_live": None if s.hooks else False})
+                 "hooks_live": None if s.hooks else False, **orchestrator(s.old_entry if a.replace else None)})
     s.tab_recorded = True
 
 
@@ -601,7 +502,7 @@ def pre_start(a, s):
 
 def not_run(post, first_in_argv):
     """The post-start steps as a dialog leaves them: none ran, but a first prompt that went out with the start."""
-    prepared = steps.prepare("post-start", post, {})
+    prepared = steps.prepare("post-start", post)
     return [{"name": steps.label("post-start", st, prepared[:i]), "kind": kind,
              "result": "sent with the start" if i == 0 and first_in_argv else "not run"}
             for i, (st, kind, _) in enumerate(prepared)]
@@ -651,8 +552,10 @@ def start(a, s):
     precheck(a, s.cfg)
     s.base, s.start = resolve_source(a) if a.root else (None, None)
     prepare_home(a, s)
+    if a.existing:
+        s.base = checked_out_base(s.home)
     pre_start(a, s)
-    s.pane = open_tab(a, s, reuse_root=bool(a.root))
+    s.pane = open_tab(a, s, reuse_root=bool(a.root or a.replace))
     s.made.append(f"tab {s.pane['tab']}")
     close_replaced(a, s)
     show_brief(s.pane["pane"], a.brief)
@@ -692,8 +595,9 @@ def roll_back(a, s, error):
         print("Left in place: " + "; ".join(s.made) + ". Remove them before starting this worker again; cleanup "
               "lists the worktree.", file=sys.stderr)
     if a.replace:   # a failure before place_beside has not looked the tab up: it is still the recorded one
+        was_closed = s.replaced_closed or (a.old_tab or {}).get("tab_missing")
         print(f"The worker it was to replace: its tab {(a.old_tab or tabs.get(a.name) or {}).get('tab')} "
-              + ("was already closed, so its session no longer runs." if s.replaced_closed else "was not closed."),
+              + ("was already closed, so its session no longer runs." if was_closed else "was not closed."),
               file=sys.stderr)
 
 
