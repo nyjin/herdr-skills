@@ -26,11 +26,12 @@ When you give a coding task to a Claude session inside herdr, the session does n
 
 ### Requirements
 
-- [herdr](https://herdr.dev): the skill works only inside a herdr session (`HERDR_ENV=1`).
-- `claude` (Claude Code), `git`, `jq`, `python3`
-- `codex`, `agy`: only to run workers on those agents.
-- Node (`npx`): only when you ask what a worker cost. It downloads [ccusage](https://github.com/ryoppippi/ccusage) then.
-- git 2.38 or later: to check branches that ran in parallel for conflicts ahead of time. With an older git, you are told the check could not run.
+- [herdr](https://herdr.dev/tui/) (terminal app): the skill works only inside a herdr session (`HERDR_ENV=1`).
+- `git`: for worktrees, branches, cleanup and reopening. Git 2.38 or later is needed only for the parallel-branch conflict check.
+- `python3`: for the skill's scripts.
+- `jq`: for commands the orchestrator types to change config, reopen an agent or close a worker without a worktree.
+- `claude` (Claude Code), `codex`, `agy` (Antigravity CLI): each needed only for workers using that agent.
+- Node (`npx`): only for the cost report, which runs [ccusage](https://github.com/ryoppippi/ccusage).
 
 ### Install
 

@@ -80,25 +80,22 @@ If you find one, remove it before the worker starts: replace that sentence in th
 
 ## 3. Finalize
 
-A first brief is finalized by `start.py` (SKILL.md step 3), which runs `scripts/finalize-brief.py` with the worker's worktree and branch (or `--workdir`) and passes on its own `--role`, `--outside` and `--then`: give those options to `start.py`, not to a separate finalize run, or the Environment section `start.py` writes replaces them. A follow-up file (`references/deliver.md` step 2) is finalized by hand:
+A first brief is finalized by `start.py` (SKILL.md step 3), which passes on its own `--role`, `--outside` and `--then`: give those options to `start.py`, not to a separate finalize run, or the Environment section `start.py` writes replaces them. A follow-up file (`references/deliver.md` step 2) is finalized by hand:
 
 ```bash
 python3 "<skill directory>/scripts/finalize-brief.py" "<follow-up>"
 ```
 
-The script:
-- strips HTML comments (guidance) outside code blocks
-- fails on leftover `{{...}}`, `[NEEDS CLARIFICATION` or sections with no content, reporting line numbers. Fix them and run it again
-- appends the closing lines exactly once at the end: the line on subagents (start no subagent to review, verify or evaluate the work unless a step asks for that review), then the closing paragraph: commit, end with a `## Result` heading when done or with a `## Question` heading when a decision is needed, do not push. Only a line that reads exactly `## Result` or `## Question` counts as the report's heading (SKILL.md step 4). If the brief already contains them, they are removed and re-added
-
-Options write these sections and lines. A rerun with an Environment option rewrites `## Environment` from its own options alone (only the `--workdir` line carries over); the other sections and lines it does not write stay as an earlier run left them:
-
-- `--role TEXT`, `--worktree PATH`, `--branch NAME`, `--repository PATH`, `--name NAME` and `--outside PATH REASON` (repeatable) write `## Environment` right after the title. `--name` writes a `- Worker:` line below the worktree's: with the `Worktree:` line, it is how cleanup and reopening know this worktree is that worker's (SKILL.md, Configuration), so `start.py` passes both. `--repository` (only with `--worktree`) writes a `- Repository:` line, the main checkout of the worktree's repository: once the worktree is cleaned up, reopening counts the worker only in that repository, since another repository may have a branch of the same name. Rerunning the script on a started worker's brief without `--worktree`, `--branch`, `--repository` and `--name` drops those lines, and cleanup then lists the worktree as untracked: pass them again. Each `--outside` becomes an `- Outside path:` line, which tells the worker where outside its worktree it may write; the hooks do not read it. The path must be absolute.
-- `--read-only` is for a read-only worker (SKILL.md step 6): the closing paragraph then tells it not to commit and to write only in the owner's folder. `start.py` passes it for a tab beside an owner, `--replace` of one included; pass it again on later runs and for that worker's follow-up files.
-- `--workdir PATH`, in place of `--worktree` and `--branch`, is for a worker without a worktree (SKILL.md, "A worker without a worktree"): it writes a `- Working directory:` line, and the closing paragraph then tells the worker not to commit and to change no file git tracks. A rerun keeps that paragraph; a follow-up file for such a worker is finalized with `--workdir` too.
-- `--then FILE` writes `## On completion` from that file, just before the closing lines: what the worker does after committing, such as handing work to another tab. The file must not contain `#` or `##` heading lines: sections are replaced by heading, so a heading inside it duplicates on a rerun.
-- `--agent agy` writes `## Worker role` after `## Environment`: the worker role and the `HERDR-HANDOFF` block format, which claude and codex workers get from their `SessionStart` hook and agy's cannot add. Another `--agent` removes it. `start.py` passes the worker's agent.
-- `--result-path PATH` adds the line "Also write your `## Result` or `## Question` section, as it stands, to PATH." just before the closing lines, for a worker whose report hooks are not live (`start.py` adds it then).
+`finalize-brief.py`: makes a filled brief ready for a worker, rewriting it in place: it strips the template's guidance comments, writes the sections and lines its options give, and appends the closing lines exactly once: the line on subagents (start no subagent to review, verify or evaluate the work unless a step asks for that review), then the closing paragraph (commit, or for a read-only worker or a worker without a worktree, do not commit; end with a `## Result` heading when done or with a `## Question` heading when a decision is needed; do not push). Only a line that reads exactly `## Result` or `## Question` counts as the report's heading (SKILL.md step 4). Options: `finalize-brief.py --help`.
+- When: a follow-up file, by hand; a first brief, through `start.py`.
+- `--outside PATH REASON` tells the worker where outside its worktree it may write; the hooks do not read it. The path must be absolute.
+- `--read-only` for a read-only worker (SKILL.md step 6) and `--workdir PATH` for a worker without a worktree (SKILL.md, "A worker without a worktree") are passed again for that worker's later runs and follow-up files.
+- `--then FILE` writes `## On completion` from that file: what the worker does after committing, such as handing work to another tab. The file must not contain `#` or `##` heading lines: sections are replaced by heading, so a heading inside it duplicates on a rerun.
+- `--result-path PATH` is for a worker whose report hooks are not live (`references/deliver.md` step 2).
+- A rerun with an Environment option rewrites `## Environment` from its own options alone (only the `--workdir` line carries over). Rerunning it on a started worker's brief without `--worktree`, `--branch`, `--repository` and `--name` drops those lines, and cleanup then lists the worktree as untracked: pass them again.
+- Result: the brief is ready to send.
+- Errors:
+  - non-zero: it names the lines to fix (a leftover `{{...}}`, a `[NEEDS CLARIFICATION` marker, a section with no content) and leaves the file unchanged: fix them and run it again.
 
 ```bash
 python3 "<skill directory>/scripts/start.py" --name proj-101 --summary 'Update the API docs' --brief "<brief path>" \
@@ -106,6 +103,4 @@ python3 "<skill directory>/scripts/start.py" --name proj-101 --summary 'Update t
   --outside "/abs/path/to/api-docs" "the API docs this ticket updates"
 ```
 
-The template does not contain these three headings (`## Environment`, `## Worker role`, `## On completion`) or the result-file line: the script writes them.
-
-On failure the file is left unchanged. Fix the reported lines and run it again.
+The template does not contain the headings `## Environment`, `## Worker role` and `## On completion` or the result-file line: the script writes them.

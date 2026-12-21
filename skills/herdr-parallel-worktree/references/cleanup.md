@@ -15,9 +15,7 @@ Never at any other time: not when a worker finishes, not with its results (step 
 
 ## 1. Scan
 
-Scan the current repository: the repository this session works in, named by its main checkout, also when the session works in a linked worktree of it (step 0's `ROOT` when the user named no other repository). `runs.py` takes any checkout of a repository as `--root` and scans the workers of that repository, named by its main checkout, so the working directory itself will do.
-
-When the working directory is not inside a git repository, or in one with no main checkout (a bare repository), there is no current repository, and the scan covers every repository:
+Scan the current repository: the repository this session works in, named by its main checkout, also when the session works in a linked worktree of it (step 0's `ROOT` when the user named no other repository); the working directory itself will do as `--root`. When the working directory is not inside a git repository, or in one with no main checkout (a bare repository), `runs.py root` (SKILL.md step 0) fails, there is no current repository, and the scan covers every repository:
 
 ```bash
 if python3 "<skill directory>/scripts/runs.py" root --path "<this session's working directory>" >/dev/null 2>&1; then
@@ -27,13 +25,13 @@ else
 fi
 ```
 
-When the user asks for every repository's workers, run the `--all` scan whatever the current repository.
+`runs.py scan`: lists the worker worktrees of one repository (`--root`, any checkout of it) or of every repository (`--all`): where each one's work stands, what git ignores in it and what blocks its cleanup (`runs.py --help`).
+- When: right before the list is shown (section 2), and again right before removing (section 3). `--all` when the user asks for every repository's workers, whatever the current repository; `--fetch` when the user wants merge and push status checked against the remote (without it, remote-tracking refs may be stale).
+- Result: `workers`, `open_elsewhere` and `untracked_worktrees`, below. It only lists worktrees a brief names: herdr cannot tell which worktrees this skill created, and removing a worktree the user made by hand could destroy their work, so anything else is never removed.
+- Errors:
+  - 1: report what stderr says and stop.
 
-Add `--fetch` when the user wants merge and push status checked against the remote; without it, remote-tracking refs may be stale.
-
-It only looks at worktrees a brief names: a linked worktree that a brief in `$BRIEFS` names by its `- Worktree:` line, while the branch on that line is still checked out there (SKILL.md, Configuration). herdr cannot tell which worktrees this skill created, and removing a worktree the user made by hand could destroy their work, so anything else is never removed.
-
-`workers` holds every worker worktree of the scanned repositories, sorted by `agent_status`: `done`, then `working`, then `idle`, then any other (`blocked`, unknown, no agent running), oldest first within one status. The ones this run just started are included; the list after starting workers leaves those out (section 2). `open_elsewhere` is the number of worker worktrees in other repositories (`0` with `--all`). Each `workers` entry has:
+`workers` holds every worker worktree of the scanned repositories, in the order to show them (by `agent_status`, then oldest first). The ones this run just started are included; the list after starting workers leaves those out (section 2). `open_elsewhere` is the number of worker worktrees in other repositories (`0` with `--all`). Each `workers` entry has:
 
 | Field | Meaning |
 |---|---|
@@ -48,7 +46,7 @@ It only looks at worktrees a brief names: a linked worktree that a brief in `$BR
 | `ignored` | what git ignores in the worktree, which cleaning up deletes with it: `files` and `bytes` counted, `paths` (git's entries, a directory once, ending in `/`), `caches` (entries under a cache name, not counted) and `text`, the wording for the list (`null` when there are no files); `null` when git cannot tell |
 | `root`, `worktree`, `remove_command`, `agent` | for steps 3 and 4; not shown in the table. `root` is the worker's repository (its main checkout); pass it back as `--root`. `agent` is the agent herdr reports there, else the one `agents.json` recorded for the worker; `null` when neither knows |
 
-`work.state` is the first of these that holds, checked against `from_branch` and then `origin/<from_branch>` (the matching one is `work.into`). `from_branch` and the base the branch started from come from the branch's reflog (`branch: Created from <start point>`): the start point when it names a local branch, else the default branch (`origin/HEAD`, else `main` or `master`), whose merge-base with the branch is the base when the reflog has no such entry (git expires reflog entries, after 90 days by default, so an old worker started from another branch is then checked against the default branch):
+`work.state` is the first of these that holds, checked against the branch the worker started from (`from_branch`) and then `origin/<from_branch>` (the matching one is `work.into`):
 
 | `work.state` | `work.text` | Meaning |
 |---|---|---|
@@ -65,13 +63,13 @@ Where the work stands never blocks cleanup: the branch and its commits stay, and
 | Blocker | Why |
 |---|---|
 | `working`, `blocked`; `<name>-rev is working` (a read-only worker beside a tab worker) | never cut off a worker mid-task or while it waits for the user |
-| `<name> is working in its worktree` | an agent the worker's own checks do not judge (another session's worker, one started by hand) is working or blocked with its directory inside the worktree; removing it pulls that directory away. Found in herdr's agent list by `cwd`; agents the worker's own checks already judge (its workspace, or its tabs) are not counted again. Named by its agent name, else its tab's label, else its pane |
+| `<name> is working in its worktree` | an agent the worker's own checks do not judge (another session's worker, one started by hand) is working or blocked with its directory inside the worktree; removing it pulls that directory away |
 | `user is viewing its workspace`, `its tab` or `<name>-rev` | the screen they are reading should not vanish |
 | `3 uncommitted changes` | removing the worktree would lose them; git and herdr refuse anyway |
 | `git status failed` | its changes cannot be checked |
 | `herdr could not be queried (<code>)` | its status is unknown; a failure is never read as "closed" |
 
-Ignored files never block: the user decides knowing they go. Caches a tool makes again (`.venv`, `venv`, `node_modules`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `.cache`, `.gradle`, `.next`, `.turbo`, `.parcel-cache`, `.eggs`, `.DS_Store`, `*.pyc`, `*.pyo`, `*.egg-info`) are listed apart and not counted, so the worker's own files are not buried under them. Build outputs (`build/`, `dist/`, `target/`) are counted: the names are generic, and their contents may be slow or impossible to make again. Untracked files that are not ignored are uncommitted changes and block.
+Ignored files never block: the user decides knowing they go. Caches a tool makes again (`.venv`, `venv`, `node_modules`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `.cache`, `.gradle`, `.next`, `.turbo`, `.parcel-cache`, `.eggs`, `.DS_Store`, `*.pyc`, `*.pyo`, `*.egg-info`) are listed apart (`caches`) and not counted, so the worker's own files are not buried under them. Build outputs (`build/`, `dist/`, `target/`) are counted: the names are generic, and their contents may be slow or impossible to make again. Untracked files that are not ignored are uncommitted changes and block.
 
 A worker whose worktree is already gone is cleaned: the scan does not list it, and it can be reopened while its branch exists (`references/reopen.md`). A worktree checked out on another branch than its brief names, or on no branch (a detached `HEAD`, a rebase in progress), is not a worker either.
 
@@ -114,26 +112,36 @@ Then let the user pick:
 
 Map the numbers or options to the entries of the table that was shown, by `root` and `worktree` (a name can be `null`, and `start.py` refuses only a name a running agent has, so an old worker's name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `worktree`); for one that no longer is, report its blockers and leave it.
 
-First find its session for the report (section 4), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a read-only worker such as `<name>-rev` works in its owner's worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` instead. With several entries, take the one whose `agent` is the scan entry's `agent`; when the scan has none, list them with their `updated_at` in the report:
+First find its session for the report (section 4) with `sessions.py` (described in `references/reopen.md` step 1), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a read-only worker such as `<name>-rev` works in its owner's worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` instead. With several entries, take the one whose `agent` is the scan entry's `agent`; when the scan has none, list them with their `updated_at` in the report:
 
 ```bash
 python3 "<skill directory>/scripts/sessions.py" --name <name>
 ```
 
-Then run the `pre-cleanup` event's steps: the steps the user and the repository set for this moment (SKILL.md, Configuration), such as stopping containers the worker started. Run it even when no steps are set; it then does nothing:
+Then run the `pre-cleanup` event's steps: the steps the user and the repository set for this moment (SKILL.md, Configuration), such as stopping containers the worker started:
 
 ```bash
 python3 "<skill directory>/scripts/send.py" --name <name> --event pre-cleanup --dir "<worktree from scan>"
 ```
 
-Its `run` steps run in the worktree; a `prompt` step goes to the worker only while its agent runs there, and is otherwise `skipped` (say so in the report). Exit 1 means a step failed (`failed`, and its `error`), or, with nothing on stdout, that no step ran (an invalid config, a prompt step holding a `{{key}}`: cleanup passes no params; report what stderr says), exit 3 that the worker refused a prompt step (a dialog or `blocked`; never answer it yourself): either way keep the worktree and report the step and why with the worker in section 4's last line. Exit 0: run the entry's `remove_command`, then take the worktree out of agy's trusted workspaces when it is there (`start.py` adds an agy worker's worktree; nothing changes when it is not there):
+`send.py --event pre-cleanup`: runs the `pre-cleanup` steps for the worker about to go (`send.py --help`).
+- When: for each picked worker, after `sessions.py` and before its `remove_command`, even when no steps are set.
+- Result: every step ran: run the entry's `remove_command`, then `agy_trust.py remove` (below). A `prompt` step goes to the worker only while its agent runs there, and is otherwise `skipped`: say so in the report.
+- Errors:
+  - 1 or 3 (a step failed, no step ran, or the worker refused a prompt step, which you never answer; a prompt step holding a `{{key}}` fails, since cleanup passes no params): keep the worktree, and report the step and why with the worker in section 4's last line.
 
 ```bash
 <remove_command from scan>
 python3 "<skill directory>/scripts/agy_trust.py" remove "<worktree from scan>"
 ```
 
-`remove_command` is `herdr worktree remove --workspace <id>` while the workspace is open. If the user already closed the workspace, the worktree has no workspace to remove it with, so it is `git -C <root> worktree remove <path>`. For a tab worker (`placement: tab`) it is `git -C <root> worktree remove <path> && herdr tab close <tab>`: herdr never opened that worktree, and only the worker's own tabs close, after the worktree is gone. A tab counts as the worker's only while it carries one of `names`, the label `worker-pane.py` gave it, and has a pane in the worktree; a tab with another label (ids reused after a herdr restart, or a tab the user took over) is neither judged nor closed. A worker placed as a tab may have read-only workers such as `<name>-rev` beside it in the same worktree (SKILL.md step 6): the scan judges that tab too (the worker is left out while it is working, blocked or being viewed) and its `remove_command` closes it as well. Paths and ids in it are shell-quoted. All of them refuse to delete uncommitted changes.
+`remove_command` removes the worktree and closes the worker's workspace, or a tab worker's own tabs (a read-only worker's such as `<name>-rev` beside it included), never the space a tab is in. Paths and ids in it are shell-quoted, and it refuses to delete uncommitted changes.
+
+`agy_trust.py remove`: takes the worktree out of agy's trusted workspaces, where `start.py` adds an agy worker's worktree; nothing changes when it is not there (`agy_trust.py --help`).
+- When: right after a worktree's `remove_command` succeeded.
+- Result: nothing to act on.
+- Errors:
+  - non-zero: report what it printed; the worktree is already gone.
 
 A worker with `name: null` cannot be reached by name: skip `sessions.py` and `pre-cleanup` for it, say so in the report, and run its `remove_command` and the agy line as for any other.
 

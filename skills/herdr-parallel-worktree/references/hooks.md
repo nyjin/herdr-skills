@@ -32,7 +32,7 @@ A codex or agy worker is held to the same worker rules as a claude worker: it cr
 
 A codex owner in a linked worktree requests escalated permission for `git add` or `git commit` when the sandbox blocks access to `.git`.
 
-Their entries live in each agent's user-level file, registered once, when that agent is first used as a worker; tell the user before it edits the file:
+Their entries live in each agent's user-level file:
 
 ```bash
 python3 "<skill directory>/scripts/hooks/manage.py" agent-hooks on --agent codex --skill-dir "<skill directory>"
@@ -44,14 +44,14 @@ python3 "<skill directory>/scripts/hooks/manage.py" agent-hooks status --skill-d
 - agy: the group `herdr-parallel-worktree` in `~/.gemini/config/hooks.json`: `SessionStart` (the start marker), `Stop` (the report), `PreToolUse` on every tool (the guards).
 - agy's folder trust is separate: agy asks "Do you trust the contents of this project?" for every new path. `start.py` adds a worktree it has just made for an agy worker to `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`, and cleanup takes the worktree's path out again (`agy_trust.py remove`, `references/cleanup.md` section 3).
 
-Every command first checks `HERDR_PW_WORKER`, so these entries cost nothing outside a worker. Each change is atomic, keeps every entry the skill does not own, and backs the file up once. `agent-hooks off --agent <agent>` takes the entries out; `remove` (below) takes them out of both files too.
+Every command first checks `HERDR_PW_WORKER`, so these entries cost nothing outside a worker. Each change keeps every entry the skill does not own and backs the file up first. `manage.py remove` (SKILL.md, "Hooks") takes them out of both files too.
+
+`manage.py agent-hooks`: `on` or `off` registers or removes one agent's entries (`--agent`); `status` reports which are registered (`manage.py --help`).
+- When: once, when that agent is first used as a worker, or when `start.py` reports `hooks_live: false` for one (SKILL.md step 3); tell the user before it edits the file.
+- Result: a JSON summary; `status` gives `codex`, `agy` (registered or not) and `codex_trust`.
+- Errors:
+  - 1: report the message on stderr.
 
 ## Registration
 
-The hooks stay unregistered until the user asks for them, because registering edits `~/.claude/settings.json` (a backup is written first). `manage.py on` registers the entries `hook_entries()` defines; they are a copy, so after updating the skill run `on` again to pick up changed hook events. `on` replaces every entry of this skill, also one for a hook the skill does not have: such an entry calls `route.py` with an argument it does not know, and `route.py` exits without output.
-
-```bash
-python3 "<skill directory>/scripts/hooks/manage.py" <on|off|remove|status> --skill-dir "<skill directory>"
-```
-
-`off` keeps the entries and sets `"hooks": "off"` in `config.json`, so `route.py` returns at once; `on` sets it back and registers; `remove` sets it off and deletes the entries, the codex and agy ones included; `status` reports both.
+The hooks stay unregistered until the user asks for them, because registering edits `~/.claude/settings.json` (a backup is written first). `manage.py on|off|remove|status` registers, switches and removes them: SKILL.md, "Hooks". The registered entries are a copy, so after updating the skill run `on` again to pick up changed hook events; `on` replaces every entry of this skill, also one for a hook the skill no longer has. `off` keeps the entries and sets `"hooks": "off"` in `config.json`, so `route.py` returns at once.
