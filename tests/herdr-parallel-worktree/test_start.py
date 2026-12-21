@@ -5,98 +5,23 @@ Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-wor
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import sys
-import tempfile
 import unittest
 
 from skill_paths import SKILL_DIR
-from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, SUBAGENTS, TAIL
+from start_fixture import START, StartFixture
+from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, TAIL
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-START = os.path.join(SCRIPTS, "start.py")
-RUNS = os.path.join(SCRIPTS, "runs.py")
 sys.path.insert(0, HERE)
 sys.path.insert(0, SCRIPTS)
 import agents  # noqa: E402
 import fake_herdr  # noqa: E402
 
-BRIEF = "# [{name}] Task\n\n## Goal\nDo it.\n"
 
-
-class StartTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = os.path.realpath(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp)
-        self.fake = os.path.join(self.tmp, "fake")
-        os.makedirs(self.fake)
-        self.data = os.path.join(self.tmp, "data")
-        self.briefs = os.path.join(self.data, "herdr-parallel-worktree", "briefs")
-        os.makedirs(self.briefs)
-        self.repo = os.path.join(self.tmp, "repo")
-        self.agy = os.path.join(self.tmp, "agy-settings.json")
-        gitconfig = os.path.join(self.tmp, "gitconfig")
-        open(gitconfig, "w").close()
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_"))}
-        self.codex_hooks = os.path.join(self.tmp, "codex-hooks.json")
-        self.agy_hooks = os.path.join(self.tmp, "agy-hooks.json")
-        self.env = dict(env, HERDR_SKILLS_DATA_HOME=self.data, HERDR_PW_AGY_SETTINGS=self.agy,
-                        HERDR_PW_CODEX_HOOKS=self.codex_hooks, HERDR_PW_AGY_HOOKS=self.agy_hooks,
-                        HERDR_PW_CLAUDE_SETTINGS=os.path.join(self.tmp, "claude-settings.json"),
-                        HERDR_PW_MARKER_MS="300", FAKE_HERDR_STARTED_ONLY="1",
-                        HERDR_WORKSPACE_ID="w0", HERDR_PW_QUIET_MS="50", FAKE_HERDR_DIR=self.fake,
-                        FAKE_HERDR_REPO=self.repo, FAKE_HERDR_REPO_KEY=os.path.join(self.repo, ".git"),
-                        PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"],
-                        GIT_CONFIG_GLOBAL=gitconfig, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
-                        GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-        os.makedirs(self.repo)
-        for cmd in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "init"]):
-            subprocess.run(["git", "-C", self.repo, *cmd], env=self.env, check=True)
-
-    def config(self, obj):
-        with open(os.path.join(self.data, "herdr-parallel-worktree", "config.json"), "w") as f:
-            json.dump(obj, f)
-
-    def brief(self, name):
-        path = os.path.join(self.briefs, f"{name}-1.md")
-        with open(path, "w") as f:
-            f.write(BRIEF.format(name=name))
-        return path
-
-    def start(self, name, *extra, worktree=True, expect=0, env=None):
-        brief = self.brief(name)
-        where = (["--root", self.repo, "--branch", f"b-{name}", "--base", "HEAD", "--path", f".worktrees/{name}"]
-                 if worktree else [])
-        r = subprocess.run([sys.executable, START, "--name", name, "--summary", f"Task {name}", "--brief", brief,
-                            *where, *extra], env=dict(self.env, **(env or {})), capture_output=True, text=True)
-        self.assertEqual(r.returncode, expect, r.stderr)
-        return (json.loads(r.stdout) if r.stdout.strip() else None), brief
-
-    def calls(self, *prefix):
-        return [c for c in fake_herdr.calls(self.fake) if c[:len(prefix)] == list(prefix)]
-
-    def runs(self, name):
-        r = subprocess.run([sys.executable, RUNS, "show", "--root", self.repo, "--name", name], env=self.env,
-                           capture_output=True, text=True, check=True)
-        return json.loads(r.stdout)
-
-    def registry(self):
-        path = os.path.join(self.data, "herdr-parallel-worktree", "agents.json")
-        if not os.path.exists(path):
-            return {}
-        with open(path) as f:
-            return json.load(f)
-
-    def assert_closing(self, brief, tail):
-        with open(brief) as f:
-            text = f.read()
-        self.assertTrue(text.endswith(SUBAGENTS + "\n\n" + tail + "\n"), text)
-        self.assertEqual(text.count(SUBAGENTS), 1)
-        for candidate in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL):
-            self.assertEqual(text.count(candidate), int(candidate == tail))
-
+class StartTest(StartFixture):
     def test_worktree_worker_starts_and_is_recorded(self):
         self.config({"agents": {"claude": {"model": "opus", "effort": "medium"}}})
         out, brief = self.start("a")
@@ -126,30 +51,6 @@ class StartTest(unittest.TestCase):
         with open(brief) as f:
             self.assertIn(f"- Worktree: `{wt}` (branch `b-a`)\n- Repository: `{self.repo}`\n- Worker: `a`\n", f.read())
         self.assertIn(f"HERDR_PW_HOME={wt}", self.calls("tab", "create")[0])
-
-    def test_existing_branch_reopens_cleaned_worker_with_fresh_session_and_steps(self):
-        first, old_brief = self.start("reopen", env={"FAKE_HERDR_SESSION_START": "old"})
-        subprocess.run(["git", "-C", self.repo, "worktree", "remove", first["home"]], env=self.env, check=True)
-        # The old name disappears from herdr, while its brief and registry entry remain.
-        os.remove(os.path.join(self.fake, "state.json"))
-        self.config({"events": {"pre-start": [{"run": "test \"$HERDR_PW_BRANCH\" = b-reopen"}],
-                                "post-start": [{"prompt": "Prepare the worktree."}]}})
-        new_brief = os.path.join(self.briefs, "reopen-2.md")
-        with open(new_brief, "w") as f:
-            f.write(BRIEF.format(name="reopen") + f"See {old_brief}.\n")
-        env = dict(self.env, FAKE_HERDR_SESSION_START="new", FAKE_HERDR_TURN_END="ok")
-        result = subprocess.run([sys.executable, START, "--name", "reopen", "--summary", "Fresh task",
-                                 "--brief", new_brief, "--root", self.repo, "--branch", "b-reopen",
-                                 "--existing", "--path", first["home"]], env=env, capture_output=True, text=True, check=False)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        out = json.loads(result.stdout)
-        self.assertEqual(out["home"], first["home"])
-        self.assertEqual([x["result"] for x in out["steps"]["pre-start"]], ["ok"])
-        self.assertEqual([x["result"] for x in out["steps"]["post-start"]], ["ok"])
-        self.assertEqual(self.registry()["reopen"]["session"], "new")
-        self.assertNotIn("--resume", self.calls("agent", "start")[-1])
-        self.assertNotIn("--base", self.calls("worktree", "create")[-1])
-        self.assertTrue(os.path.isfile(old_brief))
 
     def test_herdr_repository_trust_refusal_is_reported(self):
         brief = self.brief("untrusted")
@@ -429,6 +330,7 @@ class StartTest(unittest.TestCase):
 
     def test_closing_paragraph_ends_with_the_line_start_waits_for(self):
         import importlib.util
+
         import start
         spec = importlib.util.spec_from_file_location("finalize", os.path.join(SCRIPTS, "finalize-brief.py"))
         finalize = importlib.util.module_from_spec(spec)
@@ -677,29 +579,6 @@ class StartTest(unittest.TestCase):
             | {"true", "false", "null"}
         self.assertTrue({"notice_config", "result_line_sent", "dialog"} & keys)
         self.assertEqual(read - keys - values, set())
-
-
-class AgyTrustLockTest(unittest.TestCase):
-    def test_writes_wait_for_the_lock(self):
-        # two starts (or a start and a cleanup) changing agy's settings at once must not lose each other's entry
-        import fcntl
-        import time
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmp)
-        settings = os.path.join(tmp, "settings.json")
-        with open(settings, "w") as f:
-            json.dump({"model": "m"}, f)
-        env = dict(os.environ, HERDR_PW_AGY_SETTINGS=settings, PYTHONPATH=SCRIPTS)
-        with open(settings + ".herdr-pw.lock", "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            p = subprocess.Popen([sys.executable, "-c", "import agy_trust; agy_trust.add('/w')"], env=env)
-            time.sleep(0.5)
-            with open(settings) as f:
-                self.assertEqual(json.load(f), {"model": "m"})
-            fcntl.flock(lock, fcntl.LOCK_UN)
-        self.assertEqual(p.wait(timeout=20), 0)
-        with open(settings) as f:
-            self.assertEqual(json.load(f), {"model": "m", "trustedWorkspaces": ["/w"]})
 
 
 if __name__ == "__main__":

@@ -1,0 +1,89 @@
+"""Isolated fake-herdr and Git fixture for start.py tests."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import fake_herdr
+from skill_paths import SKILL_DIR
+from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, SUBAGENTS, TAIL
+
+SCRIPTS = os.path.join(SKILL_DIR, "scripts")
+START = os.path.join(SCRIPTS, "start.py")
+RUNS = os.path.join(SCRIPTS, "runs.py")
+BRIEF = "# [{name}] Task\n\n## Goal\nDo it.\n"
+
+
+class StartFixture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.fake = os.path.join(self.tmp, "fake")
+        os.makedirs(self.fake)
+        self.data = os.path.join(self.tmp, "data")
+        self.briefs = os.path.join(self.data, "herdr-parallel-worktree", "briefs")
+        os.makedirs(self.briefs)
+        self.repo = os.path.join(self.tmp, "repo")
+        self.agy = os.path.join(self.tmp, "agy-settings.json")
+        gitconfig = os.path.join(self.tmp, "gitconfig")
+        open(gitconfig, "w").close()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_"))}
+        self.codex_hooks = os.path.join(self.tmp, "codex-hooks.json")
+        self.agy_hooks = os.path.join(self.tmp, "agy-hooks.json")
+        self.env = dict(env, HERDR_SKILLS_DATA_HOME=self.data, HERDR_PW_AGY_SETTINGS=self.agy,
+                        HERDR_PW_CODEX_HOOKS=self.codex_hooks, HERDR_PW_AGY_HOOKS=self.agy_hooks,
+                        HERDR_PW_CLAUDE_SETTINGS=os.path.join(self.tmp, "claude-settings.json"),
+                        HERDR_PW_MARKER_MS="300", FAKE_HERDR_STARTED_ONLY="1",
+                        HERDR_WORKSPACE_ID="w0", HERDR_PW_QUIET_MS="50", FAKE_HERDR_DIR=self.fake,
+                        FAKE_HERDR_REPO=self.repo, FAKE_HERDR_REPO_KEY=os.path.join(self.repo, ".git"),
+                        PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"],
+                        GIT_CONFIG_GLOBAL=gitconfig, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
+                        GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        os.makedirs(self.repo)
+        for cmd in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "init"]):
+            subprocess.run(["git", "-C", self.repo, *cmd], env=self.env, check=True)
+
+    def config(self, obj):
+        with open(os.path.join(self.data, "herdr-parallel-worktree", "config.json"), "w") as f:
+            json.dump(obj, f)
+
+    def brief(self, name):
+        path = os.path.join(self.briefs, f"{name}-1.md")
+        with open(path, "w") as f:
+            f.write(BRIEF.format(name=name))
+        return path
+
+    def start(self, name, *extra, worktree=True, expect=0, env=None):
+        brief = self.brief(name)
+        where = (["--root", self.repo, "--branch", f"b-{name}", "--base", "HEAD", "--path", f".worktrees/{name}"]
+                 if worktree else [])
+        r = subprocess.run([sys.executable, START, "--name", name, "--summary", f"Task {name}", "--brief", brief,
+                            *where, *extra], env=dict(self.env, **(env or {})), capture_output=True, text=True, check=False)
+        self.assertEqual(r.returncode, expect, r.stderr)
+        return (json.loads(r.stdout) if r.stdout.strip() else None), brief
+
+    def calls(self, *prefix):
+        return [c for c in fake_herdr.calls(self.fake) if c[:len(prefix)] == list(prefix)]
+
+    def runs(self, name):
+        r = subprocess.run([sys.executable, RUNS, "show", "--root", self.repo, "--name", name], env=self.env,
+                           capture_output=True, text=True, check=True)
+        return json.loads(r.stdout)
+
+    def registry(self):
+        path = os.path.join(self.data, "herdr-parallel-worktree", "agents.json")
+        if not os.path.exists(path):
+            return {}
+        with open(path) as f:
+            return json.load(f)
+
+    def assert_closing(self, brief, tail):
+        with open(brief) as f:
+            text = f.read()
+        self.assertTrue(text.endswith(SUBAGENTS + "\n\n" + tail + "\n"), text)
+        self.assertEqual(text.count(SUBAGENTS), 1)
+        for candidate in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL):
+            self.assertEqual(text.count(candidate), int(candidate == tail))
