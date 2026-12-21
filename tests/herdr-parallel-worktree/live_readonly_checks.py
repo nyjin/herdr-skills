@@ -22,7 +22,6 @@ READ_ONLY_CHECKS = {
     "L10a": "the owner's worktree, HEAD and index stay unchanged through the read-only worker's turns",
     "L10b": "the routing hook denies a read-only edit naming the owner and allows the owner's edit",
     "L11": "a file edit in the owner's worker folder succeeds",
-    "L12": "pause exempts the read-only worker from committing",
     "L13": "the owner can still edit and commit in its worktree",
 }
 
@@ -121,21 +120,6 @@ def branch_head(env, owner):
     return head if rc == 0 else None
 
 
-def check_readonly_pause(env, owner, reviewer):
-    before = branch_head(env, owner)
-    reason = f"live pause {secrets.token_hex(4)}"
-    ok, err = send(env, reviewer, "--event", "pause", "--param", f"reason={reason}")
-    event = wait(env, reviewer) if ok else {"kind": "not sent", "error": err}
-    records = readonly.session_records(reviewer, event)
-    prompt = readonly.received_prompt(reviewer["agent"], records, reason)
-    exempt = readonly.read_only_pause(prompt, reason)
-    unchanged = before is not None and branch_head(env, owner) == before
-    good = event.get("kind") == "done" and exempt and unchanged
-    read_only_verdict("L12", reviewer["agent"], good,
-                      f"received wrap-up={bool(prompt)}, exempt={exempt}, branch unchanged={unchanged}; {event.get('kind')}")
-    return event.get("kind") == "done"
-
-
 def check_owner_commit(env, owner):
     before = branch_head(env, owner)
     rel = "l13-owner.txt"
@@ -158,13 +142,9 @@ def read_only_checks(env, briefs, owner, registered, made):
     before = capture_snapshot(env, owner)
     reviewer = start_readonly(env, briefs, owner, folder, made)
     if not reviewer:
-        skip_readonly(agent, "the read-only worker did not start correctly", ("L10a", "L10b", "L11", "L12", "L13"))
+        skip_readonly(agent, "the read-only worker did not start correctly", ("L10a", "L10b", "L11", "L13"))
         return
     finished = check_readonly_folder(env, reviewer, folder)
-    if not reviewer.get("hooks_live"):
-        skip_readonly(agent, "the report hooks did not fire; no session marker for the received prompt", ("L12",))
-    else:
-        finished = check_readonly_pause(env, owner, reviewer)
     check_readonly_outcome(env, owner, before, finished)
     check_readonly_backstop(env, owner, reviewer)
     check_owner_commit(env, owner)

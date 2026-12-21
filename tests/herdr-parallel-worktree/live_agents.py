@@ -3,7 +3,7 @@
 
 It starts real agents in the real herdr, so it never runs in scripts/check.sh: run it by hand from a session inside
 herdr (HERDR_ENV=1), from the orchestrator and not from a worker tab (start.py refuses inside a worker), after the
-report hooks are registered (claude needs nothing; codex and agy need `manage.py agent-hooks on`, and codex their
+report hooks are registered (claude needs nothing; codex and agy need `manage.py on`, and codex their
 trust in /hooks). It makes a throwaway data folder and a throwaway git
 repository at a fixed path, ~/.cache/herdr-live-agents/repo, removed and made again on each run: claude and codex
 ask to trust that folder once, and the user's answer holds for later runs. It starts one owner per agent on the
@@ -14,20 +14,20 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
   L2  the start marker arrives (hooks_live: true)
   L3  a turn ending in `## Result` gives a `done` event, and wait.py returns it
   L4  send.py --text asking for a `## Question` gives a `question` event
-  L5  send.py --event resume is delivered
+  L5  send.py --file finalizes and delivers a follow-up
   L6  a write into the throwaway repository's main checkout is denied, and the file is not there
-  L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after cleanup's agy_trust.py remove
+  L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after runs.py clean
   L8  (claude) a turn ending while its own background task runs gives no event until a later turn ends
   L9  (claude, codex) start.py --tab-of starts a read-only worker with the read-only brief tail and registry mode
   L10a (claude, codex) the owner's porcelain status, HEAD, index and file contents stay unchanged from before
-       the read-only worker starts to after its last turn (L12)
+       the read-only worker starts to after its last turn
   L10b (claude, codex) a direct PreToolUse probe of route.py with the read-only worker's real registry entry denies
        an edit naming the owner; the same probe with the owner's entry allows it
   L11 (claude, codex) the read-only worker can write in the owner's worker folder
-  L12 (claude, codex) the received pause prompt exempts the read-only worker from committing; the branch is unchanged
   L13 (claude, codex) the owner can still edit and commit in its worktree
   L14 after a token is told to the worker, start.py --replace starts a fresh session under its name: start.py exits
       0, wait.py gives its `done` event, its result says `none` and not the token, and the old tab is gone
+  L15 runs.py clean removes the owner and start.py --existing starts a fresh session on its retained branch
 
 A dialog on a worker's screen (a folder trust question, an approval) is never answered by this script: when
 start.py, wait.py or send.py meets one (start.py exit 2, a wait.py `approval`, a send.py refusal), it prints the tab
@@ -87,6 +87,15 @@ def agy_trusted(path):
         return False
 
 
+def after_dialog(env, out, rc):
+    if not out or rc != 2:
+        return rc
+    if answered_by_user(env, out, out.get("dialog")):
+        out["hooks_live"] = marker_after_dialog(env, out["name"])
+        return 0
+    return rc
+
+
 def start_owner(agent, env, repo, briefs, made):
     name = f"live-{agent}"
     if agent == "agy":   # a trust entry an interrupted run left would pass as the user's own, and L7 means nothing
@@ -99,9 +108,7 @@ def start_owner(agent, env, repo, briefs, made):
                           "--base", "HEAD", "--path", f".worktrees/{name}", timeout=300)
     if out:
         made.append(out)
-    if rc == 2 and out and answered_by_user(env, out, out.get("dialog")):
-        rc = 0
-        out["hooks_live"] = marker_after_dialog(env, name)
+    rc = after_dialog(env, out, rc)
     if rc != 0:
         check("L1", agent, "start.py exits 0", "FAIL", f"exit {rc}: {err[-300:] or (out or {}).get('dialog', '')}")
         return None
@@ -146,11 +153,12 @@ def check_report_events(agent, env, out, hooks_off, answered):
           "PASS" if question else "FAIL", "" if question else json.dumps(event)[:300])
 
 
-def check_resume(agent, env, out):
-    ok, err = send(env, out, "--event", "resume")
-    check("L5", agent, "send.py --event resume is delivered", "PASS" if ok else "FAIL", err[-300:])
-    if ok:
-        wait(env, out)
+def check_followup(agent, env, out, briefs):
+    path = brief(briefs, out["name"], "End this turn with a ## Result heading and the word followed.")
+    ok, err = send(env, out, "--file", path)
+    event = wait(env, out) if ok else {}
+    good = ok and "followed" in result_text(event)
+    check("L5", agent, "send.py --file finalizes and delivers a follow-up", "PASS" if good else "FAIL", err[-300:])
 
 
 def check_main_write(agent, env, out, repo, registered):
@@ -193,7 +201,7 @@ def run_agent(agent, env, repo, briefs, registered, made):
             skip_readonly(agent, "owner did not start")
         return
     hooks_off = check_start_and_reports(agent, env, out, registered)
-    check_resume(agent, env, out)
+    check_followup(agent, env, out, briefs)
     check_main_write(agent, env, out, repo, registered)
     if agent == "claude":
         check_background(agent, env, out)
@@ -204,6 +212,7 @@ def run_agent(agent, env, repo, briefs, registered, made):
         check("L14", agent, "start.py --replace starts a fresh session", "SKIP", hooks_off)
     else:
         fresh_session(agent, env, briefs, out)
+        reopen_cleaned(env, repo, briefs, out)
 
 
 def tab_gone(env, tab, name):
@@ -235,9 +244,8 @@ def fresh_session(agent, env, briefs, out):
                           f"Live check of a fresh {agent} session", "--brief", brief(briefs, name, ask),
                           "--agent", agent, timeout=300)
     if new:
-        out.update(tab=new.get("tab"), pane=new.get("pane"))
-    if rc == 2 and new and answered_by_user(env, out, new.get("dialog")):
-        rc = 0
+        out.update(new)
+    rc = after_dialog(env, new, rc)
     if rc != 0:
         check("L14", agent, "start.py --replace exits 0", "FAIL",
               f"exit {rc}: {err[-300:] or (new or {}).get('dialog', '')}")
@@ -252,23 +260,44 @@ def fresh_session(agent, env, briefs, out):
 
 
 def remove_worktree(env, repo, out):
-    """Remove the worker's worktree, then its agy trust, as cleanup does; L7 checks the trust is gone."""
-    home = out["home"]
-    run(["git", "-C", repo, "worktree", "remove", "--force", home], env)
-    rc, _, err = script(env, "agy_trust.py", "remove", home)
+    """Clean the owner and companion tabs in one command; report the result and agy trust."""
+    rc, cleaned, err = script(env, "runs.py", "clean", "--root", repo, "--worktree", out["home"], timeout=300)
+    good = rc == 0 and bool((cleaned or {}).get("removed"))
     if out.get("agent") == "agy" and out.get("agy_trusted"):
-        check("L7", "agy", "the trust entry is gone after agy_trust.py remove",
-              "PASS" if rc == 0 and not agy_trusted(home) else "FAIL", err[-300:])
+        check("L7", "agy", "the trust entry is gone after runs.py clean",
+              "PASS" if good and not agy_trusted(out["home"]) else "FAIL", err[-300:])
+    if not good:
+        print(f"      cleanup failed: {cleaned or err}", flush=True)
+    return cleaned if good else None
+
+
+def reopen_cleaned(env, repo, briefs, out):
+    name, agent = out["name"], out["agent"]
+    cleaned = remove_worktree(env, repo, out)
+    if not cleaned:
+        check("L15", agent, "runs.py clean and start.py --existing", "FAIL", "cleanup failed")
+        return
+    path = brief(briefs, name, f"end this turn with a ## Result heading followed by ready. See {out['brief']}.")
+    rc, new, err = script(env, "start.py", "--name", name, "--summary", "Reopen cleaned worker",
+                          "--brief", path, "--agent", agent, "--root", repo,
+                          "--branch", out["branch"], "--existing", "--path", out["home"], timeout=300)
+    if new:
+        out.update(new)
+    rc = after_dialog(env, new, rc)
+    event = wait(env, out) if rc == 0 else {}
+    good = rc == 0 and event.get("kind") == "done"
+    new_session = event.get("session")
+    if cleaned.get("session"):
+        good = good and bool(new_session) and cleaned["session"] != new_session
+    check("L15", agent, "runs.py clean and start.py --existing", "PASS" if good else "FAIL", err[-300:])
 
 
 def clean_up(env, repo, made):
-    for out in reversed(made):  # close tabs beside an owner before its workspace and worktree
-        if out.get("tab"):
-            run(["herdr", "tab", "close", out["tab"]], env)
-        if out.get("placement") == "workspace" and out.get("workspace"):   # the workspace made for the worktree
-            run(["herdr", "workspace", "close", out["workspace"]], env)
-        if out.get("home") and out.get("mode") != "tab-of":
-            remove_worktree(env, repo, out)
+    kept = False
+    for out in made:  # an owner's cleanup also closes its companion tabs
+        if os.path.isdir(out.get("home") or ""):
+            kept |= not remove_worktree(env, repo, out)
+    return not kept
 
 
 def main():
@@ -295,10 +324,9 @@ def main():
     print(f"repo: {repo}\ndata: {data}", flush=True)
 
     manage = os.path.join(SCRIPTS, "hooks", "manage.py")
-    _, status, _ = run([sys.executable, manage, "agent-hooks", "status", "--skill-dir", SKILL_DIR], env)
-    _, claude_status, _ = run([sys.executable, manage, "status", "--skill-dir", SKILL_DIR], env)
+    _, status, _ = run([sys.executable, manage, "status", "--skill-dir", SKILL_DIR], env)
     registered = json.loads(status or "{}")
-    registered["guards"] = json.loads(claude_status or "{}").get("registered_in_settings", False)
+    registered["guards"] = registered.get("registered_in_settings", False)
 
     made = []
     try:
@@ -310,13 +338,13 @@ def main():
                 continue
             run_agent(agent, env, repo, briefs, registered, made)
     finally:
-        clean_up(env, repo, made)
-        if a.keep:
+        cleaned = clean_up(env, repo, made)
+        if a.keep or not cleaned:
             print(f"kept: {repo} {data}")
         else:
             shutil.rmtree(tmp, ignore_errors=True)
             shutil.rmtree(repo, ignore_errors=True)
-    return 1 if "FAIL" in results else 0
+    return 1 if "FAIL" in results or not cleaned else 0
 
 
 if __name__ == "__main__":
