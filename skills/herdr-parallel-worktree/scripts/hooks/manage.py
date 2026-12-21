@@ -5,16 +5,17 @@ Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installe
 
 - on: (re)registers the Claude hooks and the codex and agy hooks for agents found on PATH, and sets
   "hooks": "on" in DATA_DIR/config.json.
-- off: sets "hooks": "off"; the registered guards stay silent, while worker report hooks keep reporting.
+- off: sets "hooks": "off"; the guards and prompt reminders stay silent, while worker report hooks keep reporting.
 - remove: sets "off" and unregisters every skill hook, including those of agents no longer installed.
-- status: reports the switch and registration of each agent.
+- status: reports the switch, registration of each agent, and prompt reminder registration.
 Claude's hooks are in ~/.claude/settings.json ($HERDR_PW_CLAUDE_SETTINGS), codex's in ~/.codex/hooks.json
 ($HERDR_PW_CODEX_HOOKS), agy's in ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS).
 Every settings change keeps what it does not own and backs the file up first.
 
 JSON on stdout:
   {config (user config path), mode ("on" or "off"), registered_in_settings (Claude registration bool),
-   codex (registration bool), agy (registration bool), codex_trust (instructions for trusting the hooks)};
+   codex (registration bool), agy (registration bool), prompt_hooks (registration bool per agent),
+   codex_trust (instructions for trusting the hooks)};
   on and remove also include settings (Claude settings path), plus settings_backup (path or null) if rewritten.
 Exit 0 on success, 1 with a message on stderr on failure, 2 for invalid CLI arguments.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
@@ -33,7 +34,7 @@ import tabs  # noqa: E402
 SKILL = "herdr-parallel-worktree"
 MARK = f"{SKILL}/scripts/hooks/route.py"
 SETTINGS = os.environ.get("HERDR_PW_CLAUDE_SETTINGS") or os.path.expanduser("~/.claude/settings.json")
-OURS = f"{SKILL}/scripts/hooks/"   # route.py or report.py in an agent's hook command
+OURS = f"{SKILL}/scripts/hooks/"   # our scripts in an agent's hook command
 GROUP = SKILL                      # agy's named group
 AGENT_FILES = {"codex": ("HERDR_PW_CODEX_HOOKS", "~/.codex/hooks.json"),
                "agy": ("HERDR_PW_AGY_HOOKS", "~/.gemini/config/hooks.json")}
@@ -83,6 +84,15 @@ def set_mode(mode):
 GUARD = '[ "$HERDR_ENV" = 1 ] || exit 0; '   # outside herdr, never start python
 
 
+PROMPT_GUARD = GUARD + '[ -z "$HERDR_PW_WORKER" ] || exit 0; '
+PROMPT_EVENTS = {"claude": "UserPromptSubmit", "codex": "UserPromptSubmit", "agy": "PreInvocation"}
+
+
+def prompt_entry(skill_dir, agent):
+    path = os.path.join(skill_dir, "scripts", "hooks", "prompt.py")
+    return {"type": "command", "command": f'{PROMPT_GUARD}python3 -S "{path}" {agent}', "timeout": 1}
+
+
 def hook_entries(skill_dir):
     route = f'python3 -S "{os.path.join(skill_dir, "scripts", "hooks", "route.py")}"'
 
@@ -101,17 +111,18 @@ def hook_entries(skill_dir):
         "SessionStart": [
             group(None, "session-start"),
         ],
+        "UserPromptSubmit": [{"hooks": [prompt_entry(skill_dir, "claude")]}],
     }
 
 
 def strip_ours(settings):
-    """Remove every hook group whose commands point at this skill's route.py; return how many were removed."""
+    """Remove every hook group whose commands point at this skill's hooks; return how many were removed."""
     removed = 0
     hooks = settings.get("hooks") or {}
     for event in list(hooks):
         kept = []
         for group in hooks[event]:
-            if any(MARK in (h.get("command") or "") for h in group.get("hooks", [])):
+            if _ours(group):
                 removed += 1
             else:
                 kept.append(group)
@@ -136,8 +147,7 @@ def save_settings(settings):
 
 def registered():
     s = read_json(SETTINGS, {})
-    return any(MARK in (h.get("command") or "")
-               for groups in (s.get("hooks") or {}).values() for g in groups for h in g.get("hooks", []))
+    return any(_ours(g, MARK) for groups in (s.get("hooks") or {}).values() for g in groups)
 
 
 def agent_file(agent):
@@ -156,15 +166,17 @@ def agent_hook_entries(agent, skill_dir):
         return {"SessionStart": [{"hooks": [cmd("route.py", "session-start")]},
                                  {"hooks": [cmd("report.py", "session-start")]}],
                 "Stop": [{"hooks": [cmd("report.py", "stop")]}],
+                "UserPromptSubmit": [{"hooks": [prompt_entry(skill_dir, agent)]}],
                 "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [cmd("route.py", "pre-tool-use")]}]}
     return {"SessionStart": [cmd("report.py", "session-start")],
             "Stop": [cmd("report.py", "stop")],
+            "PreInvocation": [prompt_entry(skill_dir, agent)],
             "PreToolUse": [{"matcher": "*", "hooks": [cmd("route.py", "pre-tool-use")]}]}
 
 
-def _ours(entry):
+def _ours(entry, marker=OURS):
     hooks = entry.get("hooks", [entry]) if isinstance(entry, dict) else []
-    return any(OURS in (h.get("command") or "") for h in hooks if isinstance(h, dict))
+    return any(marker in (h.get("command") or "") for h in hooks if isinstance(h, dict))
 
 
 def load_agent_file(agent):
@@ -209,6 +221,13 @@ def agent_registered(agent):
     if agent == "agy":
         return GROUP in data
     return any(_ours(g) for groups in (data.get("hooks") or {}).values() for g in groups)
+
+
+def prompt_registered(agent):
+    """Whether this agent has the reminder installed, even if only older hooks were registered before."""
+    data = read_json(SETTINGS if agent == "claude" else agent_file(agent), {})
+    hooks = data.get(GROUP if agent == "agy" else "hooks") if isinstance(data, dict) else None
+    return isinstance(hooks, dict) and any(_ours(g, OURS + "prompt.py") for g in hooks.get(PROMPT_EVENTS[agent], []))
 
 
 def agent_hooks(action, agent, skill_dir):
@@ -258,6 +277,7 @@ def main():
     out["mode"] = cfg.get("hooks", "on") if isinstance(cfg, dict) else "on"
     out["registered_in_settings"] = registered()
     out.update({agent: agent_registered(agent) for agent in AGENT_FILES})
+    out["prompt_hooks"] = {agent: prompt_registered(agent) for agent in PROMPT_EVENTS}
     out["codex_trust"] = CODEX_TRUST
     print(json.dumps(out, ensure_ascii=False, indent=2))
 

@@ -1,0 +1,70 @@
+"""Prompt reminders read only the caller's unread worker reports."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from skill_paths import SKILL_DIR
+
+PROMPT = os.path.join(SKILL_DIR, "scripts", "hooks", "prompt.py")
+
+
+class PromptTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = os.path.join(tmp.name, "herdr-parallel-worktree")
+        self.events = os.path.join(self.data, "events")
+        os.makedirs(self.events)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
+        self.env.update(HERDR_ENV="1", HERDR_PANE_ID="w0:p1", HERDR_SKILLS_DATA_HOME=tmp.name)
+        with open(os.path.join(self.data, "agents.json"), "w") as f:
+            json.dump({"a": {"orchestrator_pane": "w0:p1"}, "b": {"orchestrator_pane": "w0:p1"},
+                       "other": {"orchestrator_pane": "w0:p2"}, "legacy": {}}, f)
+
+    def event(self, name, stamp, kind):
+        path = os.path.join(self.events, f"{name}-{stamp}.json")
+        with open(path, "w") as f:
+            json.dump({"name": name, "kind": kind, "time": stamp}, f)
+
+    def prompt(self, agent="claude", event=None, **env):
+        r = subprocess.run([sys.executable, "-S", PROMPT, agent], env=dict(self.env, **env),
+                           input=json.dumps(event or {}), capture_output=True, text=True, timeout=2, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_reminder_lists_latest_kind_time_and_count_per_worker(self):
+        self.event("a", "01", "question")
+        self.event("a", "02", "done")
+        self.event("b", "03", "stopped")
+        self.event("other", "00", "done")
+        self.event("legacy", "00", "done")
+        expected = ["Unread worker reports. Take them with wait.py without --name.",
+                    "- a: done at 02 (2 unread)", "- b: stopped at 03 (1 unread)"]
+        for agent in ("claude", "codex", "agy"):
+            with self.subTest(agent=agent):
+                output = json.loads(self.prompt(agent, {"invocationNum": 0}))
+                text = (output["injectSteps"][0]["systemMessage"]["systemMessage"] if agent == "agy"
+                        else output["hookSpecificOutput"]["additionalContext"])
+                self.assertEqual(text.splitlines(), expected)
+        self.assertEqual(len(os.listdir(self.events)), 5)
+
+    def test_silent_without_unread_reports(self):
+        self.event("other", "01", "done")
+        self.assertEqual(self.prompt(), "")
+
+    def test_silent_in_workers_outside_herdr_and_while_off(self):
+        self.event("a", "01", "done")
+        self.assertEqual(self.prompt(HERDR_PW_WORKER="a"), "")
+        self.assertEqual(self.prompt(HERDR_ENV=""), "")
+        self.assertEqual(self.prompt(HERDR_PANE_ID=""), "")
+        self.assertEqual(self.prompt("agy", {"invocationNum": 1}), "")
+        with open(os.path.join(self.data, "config.json"), "w") as f:
+            json.dump({"hooks": "off"}, f)
+        self.assertEqual(self.prompt(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

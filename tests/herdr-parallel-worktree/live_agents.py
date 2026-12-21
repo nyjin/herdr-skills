@@ -28,6 +28,7 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
   L14 after a token is told to the worker, start.py --replace starts a fresh session under its name: start.py exits
       0, wait.py gives its `done` event, its result says `none` and not the token, and the old tab is gone
   L15 runs.py clean removes the owner and start.py --existing starts a fresh session on its retained branch
+  L16 after a wait by name for one worker, wait.py without --name returns another worker's unread report
 
 A dialog on a worker's screen (a folder trust question, an approval) is never answered by this script: when
 start.py, wait.py or send.py meets one (start.py exit 2, a wait.py `approval`, a send.py refusal), it prints the tab
@@ -96,8 +97,8 @@ def after_dialog(env, out, rc):
     return rc
 
 
-def start_owner(agent, env, repo, briefs, made):
-    name = f"live-{agent}"
+def start_owner(agent, env, repo, briefs, made, suffix=""):
+    name = f"live-{agent}{suffix}"
     if agent == "agy":   # a trust entry an interrupted run left would pass as the user's own, and L7 means nothing
         try:
             agy_trust.remove(os.path.join(repo, ".worktrees", name))
@@ -194,13 +195,31 @@ def check_background(agent, env, out):
           "" if good else json.dumps(event)[:300])
 
 
+def check_unnamed_wait(agent, env, second, hooks_off):
+    desc = "wait without names returns the other worker's unread report"
+    if hooks_off or not env.get("HERDR_PANE_ID"):
+        check("L16", agent, desc, "SKIP", hooks_off or "caller pane is unknown")
+        return
+    if not second or not second.get("hooks_live"):
+        check("L16", agent, desc, "FAIL", "second worker's report hooks are not live")
+        return
+    _, report, err = script(env, "wait.py", "--timeout-ms", "600000", timeout=660)
+    report = report or {}
+    good = (report.get("name"), report.get("kind")) == (second["name"], "done")
+    check("L16", agent, desc, "PASS" if good else "FAIL", str(report or err)[:300])
+
+
 def run_agent(agent, env, repo, briefs, registered, made):
     out = start_owner(agent, env, repo, briefs, made)
     if not out:
         if agent != "agy":
             skip_readonly(agent, "owner did not start")
         return
+    # Start both before the first named wait (L1/L3); the second worker's report must stay unread until L16.
+    second = (start_owner(agent, env, repo, briefs, made, suffix="-inbox")
+              if out.get("hooks_live") and env.get("HERDR_PANE_ID") else None)
     hooks_off = check_start_and_reports(agent, env, out, registered)
+    check_unnamed_wait(agent, env, second, hooks_off)
     check_followup(agent, env, out, briefs)
     check_main_write(agent, env, out, repo, registered)
     if agent == "claude":

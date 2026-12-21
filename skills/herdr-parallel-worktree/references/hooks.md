@@ -2,7 +2,7 @@
 
 SKILL.md's "Hooks" section says what the orchestrator does when a hook sends it somewhere. This file explains the hooks themselves: read it when the user asks about them, when a hook's answer is unclear, or when changing them.
 
-The skill's description is kept short on purpose: it sits in every session's context, including sessions outside herdr where the skill is useless. Reliability comes from hooks instead, which only act inside herdr (`HERDR_ENV=1`): there, each session starts with one short paragraph naming its role, and the other hooks cost nothing until they fire. All of them are one script, `scripts/hooks/route.py`, registered by `scripts/hooks/manage.py` for these events: SessionStart and PreToolUse. Workers have two more kinds: turn-end reports (`scripts/hooks/report.py`) and, for codex and agy workers, the same guards in their own hook files (below).
+The skill's description is kept short on purpose: it sits in every session's context, including sessions outside herdr where the skill is useless. Reliability comes from hooks instead, which only act inside herdr (`HERDR_ENV=1`): there, each session starts with one short paragraph naming its role, and the other hooks cost nothing until they fire. They use `scripts/hooks/route.py` and `scripts/hooks/prompt.py`, registered by `scripts/hooks/manage.py` for these events: SessionStart, PreToolUse and UserPromptSubmit. Workers have two more kinds: turn-end reports (`scripts/hooks/report.py`) and, for codex and agy workers, the same guards in their own hook files (below).
 
 ## Who is calling
 
@@ -40,8 +40,8 @@ python3 "<skill directory>/scripts/hooks/manage.py" agent-hooks on --agent agy -
 python3 "<skill directory>/scripts/hooks/manage.py" agent-hooks status --skill-dir "<skill directory>"
 ```
 
-- codex: `~/.codex/hooks.json` (created when missing): `SessionStart` (the role and the start marker), `Stop` (the report), `PreToolUse` on `Bash|apply_patch` (the guards). codex runs them only once trusted: open `/hooks` in a codex session once and trust them. Trust follows each entry's hash, so the commands name the installed skill directory with fixed arguments and stay the same across skill updates; a session already running does not pick up trust given later.
-- agy: the group `herdr-parallel-worktree` in `~/.gemini/config/hooks.json`: `SessionStart` (the start marker), `Stop` (the report), `PreToolUse` on every tool (the guards).
+- codex: `~/.codex/hooks.json` (created when missing): `SessionStart` (the role and the start marker), `Stop` (the report), `PreToolUse` on `Bash|apply_patch` (the guards), `UserPromptSubmit` (unread reports). codex runs them only once trusted: open `/hooks` in a codex session once and trust them. Trust follows each entry's hash, so the commands name the installed skill directory with fixed arguments and stay the same across skill updates; a session already running does not pick up trust given later.
+- agy: the group `herdr-parallel-worktree` in `~/.gemini/config/hooks.json`: `SessionStart` (the start marker), `Stop` (the report), `PreToolUse` on every tool (the guards), `PreInvocation` (unread reports).
 - agy's folder trust is separate: agy asks "Do you trust the contents of this project?" for every new path. `start.py` adds a worktree it has just made for an agy worker to `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`, and cleanup takes the worktree's path out again (`agy_trust.py remove`, `references/cleanup.md` section 3).
 
 Every command first checks `HERDR_PW_WORKER`, so these entries cost nothing outside a worker. Each change keeps every entry the skill does not own and backs the file up first. `manage.py remove` (SKILL.md, "Hooks") takes them out of both files too.

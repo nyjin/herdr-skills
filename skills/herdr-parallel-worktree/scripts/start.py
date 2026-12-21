@@ -24,7 +24,9 @@ pane, tab, workspace, placement, root (source checkout), home (worktree or direc
 (milliseconds), session (the agent's session id, null until reported), hooks_live (true when the report hook
 takes the start marker, false when reports are unavailable, null while awaiting the marker), and result_path
 (the file the worker writes when hooks are unavailable). Entries first created by a reopen may omit placement
-and other start-only fields. Optional wait/report state: reported, quiet, background
+and other start-only fields. orchestrator_pane and orchestrator_session identify the caller (when known).
+--replace refreshes those from the caller, or keeps the recorded identity when no caller pane is available.
+Optional wait/report state: reported, quiet, background
 (true while the worker's own background task runs), gone_told, approval_told, result_seen (mtime in milliseconds).
 
 Exit codes:
@@ -63,6 +65,7 @@ import herdr_cli  # noqa: E402
 import owners  # noqa: E402
 import steps  # noqa: E402
 import tabs  # noqa: E402
+from inbox import orchestrator
 
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 LAST_LINE = "Do not push or open a pull request."   # the closing paragraph's last sentence (finalize-brief.py)
@@ -506,7 +509,7 @@ def record_tab(a, s):
                  "placement": s.placed.get("placement"), "root": a.root or s.placed.get("root"), "home": s.home,
                  "result_path": a.result_path, "started_at": started,
                  "marker_until": started + MARKER_WINDOW_MS if s.hooks else None, "session": None,
-                 "hooks_live": None if s.hooks else False})
+                 "hooks_live": None if s.hooks else False, **orchestrator(s.old_entry if a.replace else None)})
     s.tab_recorded = True
 
 

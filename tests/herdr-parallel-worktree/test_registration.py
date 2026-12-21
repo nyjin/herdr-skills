@@ -1,5 +1,4 @@
-"""manage.py hook_entries() is the only definition of the hooks: every group calls route.py with the argument its
-event and matcher stand for, behind the herdr guard, and route.py accepts exactly those arguments."""
+"""manage.py registers the guarded route and prompt hooks with their event-specific arguments."""
 import importlib.util
 import json
 import os
@@ -30,8 +29,8 @@ class RegistrationTest(unittest.TestCase):
     }
 
     def test_every_command_is_guarded_and_names_its_argument(self):
-        for event, groups in self.hooks.items():
-            for g in groups:
+        for event in self.hooks.keys() - {"UserPromptSubmit"}:
+            for g in self.hooks[event]:
                 for h in g["hooks"]:
                     with self.subTest(event=event, matcher=g.get("matcher"), cmd=h["command"]):
                         self.assertTrue(h["command"].startswith(GUARD + 'python3 -S "/SKILL/scripts/hooks/route.py" '))
@@ -46,7 +45,10 @@ class RegistrationTest(unittest.TestCase):
         ])
         self.assertNotIn("PostToolUse", self.hooks)
         self.assertNotIn("PostToolUseFailure", self.hooks)
-        self.assertNotIn("UserPromptSubmit", self.hooks)
+        self.assertEqual(self.hooks["UserPromptSubmit"], [{"hooks": [{
+            "type": "command", "timeout": 1,
+            "command": GUARD + '[ -z "$HERDR_PW_WORKER" ] || exit 0; '
+            'python3 -S "/SKILL/scripts/hooks/prompt.py" claude'}]}])
         # no matcher: every start (startup, resume, clear, compact) restates the role
         self.assertEqual([g.get("matcher") for g in self.hooks["SessionStart"]], [None])
 
@@ -60,7 +62,7 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(set(route.NON_MAIN_ARGS), {"pre-tool-use-write"})
 
     def test_manage_marker_still_finds_every_group(self):
-        # strip_ours() finds our groups by MARK ("herdr-parallel-worktree/scripts/hooks/route.py"), so use a
+        # strip_ours() finds our groups by their scripts/hooks directory, so use a
         # skill directory shaped like a real install.
         entries = manage.hook_entries("/home/u/.claude/skills/herdr-parallel-worktree")
         groups = [g for gs in entries.values() for g in gs]
@@ -136,6 +138,7 @@ class AgentHooksTest(unittest.TestCase):
             "Stop": [{"hooks": [{"type": "command", "command": "other"}]}, {"hooks": [c("report.py", "codex", "stop")]}],
             "SessionStart": [{"hooks": [c("route.py", "codex", "session-start")]},
                              {"hooks": [c("report.py", "codex", "session-start")]}],
+            "UserPromptSubmit": [{"hooks": [manage.prompt_entry(self.SKILL, "codex")]}],
             "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [c("route.py", "codex", "pre-tool-use")]}]}})
         self.assertTrue(os.path.exists(self.codex + ".herdr-pw.bak"))
         self.assertEqual(self.load(self.codex + ".herdr-pw.bak")["x"], 1)
@@ -152,6 +155,7 @@ class AgentHooksTest(unittest.TestCase):
                                 "herdr-parallel-worktree": {
                                     "SessionStart": [c("report.py", "agy", "session-start")],
                                     "Stop": [c("report.py", "agy", "stop")],
+                                    "PreInvocation": [manage.prompt_entry(self.SKILL, "agy")],
                                     "PreToolUse": [{"matcher": "*", "hooks": [c("route.py", "agy", "pre-tool-use")]}]}})
         # the backup is the file before the skill's first change, written once
         with open(self.agy + ".herdr-pw.bak") as f:
@@ -169,6 +173,7 @@ class AgentHooksTest(unittest.TestCase):
         off = self.manage("off")
         self.assertEqual([self.load(p) for p in (self.codex, self.agy)], once)
         self.assertEqual((off["mode"], off["codex"], off["agy"]), ("off", True, True))
+        self.assertEqual(off["prompt_hooks"], dict.fromkeys(("claude", "codex", "agy"), True))
 
     def test_on_skips_uninstalled_agents(self):
         status = self.manage("on")
@@ -195,6 +200,7 @@ class AgentHooksTest(unittest.TestCase):
         self.assertEqual(self.load(self.agy), {})
         status = self.manage("status")
         self.assertEqual((status["codex"], status["agy"]), (False, False))
+        self.assertEqual(status["prompt_hooks"], dict.fromkeys(("claude", "codex", "agy"), False))
 
 
 if __name__ == "__main__":

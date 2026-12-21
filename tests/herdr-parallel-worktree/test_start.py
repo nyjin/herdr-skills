@@ -560,6 +560,16 @@ class StartTest(unittest.TestCase):
         self.assertEqual(new["mode"], "worktree")
         self.assertIn(f"HERDR_PW_HOME={new['home']}", self.calls("tab", "create")[-1])
 
+    def test_start_and_replace_record_the_orchestrator(self):
+        first = {"HERDR_PANE_ID": "w0:p1"}
+        self.start("owned", "--dir", self.repo, worktree=False, env=first)
+        entry = self.registry()["owned"]
+        self.assertEqual((entry["orchestrator_pane"], entry["orchestrator_session"]), ("w0:p1", "fake-session"))
+        self.start("owned", "--replace", worktree=False)
+        self.assertEqual(self.registry()["owned"]["orchestrator_pane"], "w0:p1")
+        self.start("owned", "--replace", worktree=False, env={"HERDR_PANE_ID": "w0:p2"})
+        self.assertEqual(self.registry()["owned"]["orchestrator_pane"], "w0:p2")
+
     def test_replace_opens_new_then_closes_old(self):
         old, _ = self.start("p-impl")
         new, brief = self.start("p-impl", "--replace", "--model", "fable", worktree=False)
