@@ -7,37 +7,13 @@ description: >-
 
 # herdr parallel worktree
 
-Inside herdr, the main Claude session (this one) is the **orchestrator**: every task it hands off, one or many, becomes a herdr **worker**. For each, it creates a worktree and starts a worker there (`claude` by default, or `codex` or `agy`), in a tab of its own, under its repository's space in the sidebar (step 1). The sidebar shows its status (working, idle, …), so the user can switch between tasks and watch them directly. Do not hand a task to the built-in `Agent` subagent: its work is invisible to the user. **Read-only workers** run beside a worker, in its worktree, when the user's request or standing instructions ask for them (Workers, below). Inside a worker, subagents are fine for its own task, never to review its work: a second look comes from a read-only worker the user can see. When another skill tells this session to dispatch a subagent per ticket or task and `HERDR_ENV=1`, that dispatch runs as workers instead, with that skill's own steps: follow `references/dispatch.md`.
+Inside herdr, the main Claude session (this one) is the **orchestrator**: every task it hands off, one or many, becomes a herdr **worker**, with a worktree and an agent (`claude` by default, or `codex` or `agy`) in a tab of its own under its repository's space in the sidebar (step 1). The sidebar shows its status, so the user can switch between tasks and watch them directly. Do not hand a task to the built-in `Agent` subagent: its work is invisible to the user. Inside a worker, subagents are fine for its own task, never to review its work: a second look comes from a read-only worker the user can see (Workers). When another skill tells this session to dispatch a subagent per ticket or task and `HERDR_ENV=1`, that dispatch runs as workers instead, with that skill's own steps: follow `references/dispatch.md`.
 
 **First, before anything else — even a clarifying question:** if `HERDR_PW_WORKER` is set, this session is a herdr worker, and workers never start workers or create worktrees (`start.py` refuses): say so and stop. Work anywhere but your own worktree (or the working directory your brief gives you) and the outside paths your brief lists goes in your `## Result` as a `HERDR-HANDOFF` block with its `owner:` line.
 
 Talk to the user in their language. Briefs may also be written in the user's language.
 
-The tools it calls at run time:
-
-| Tool | Used by | Cannot run without it | Install (official page) |
-|---|---|---|---|
-| `herdr` (the terminal app) | every step | anything in this skill | command below (https://herdr.dev/tui/) |
-| `git` | worktrees, branches, cleanup, reopening; 2.38 or later for the parallel-branch conflict check (step 5) | worktree tasks, cleanup and reopening; with an older git, only that conflict check | the system's package manager (https://git-scm.com/downloads) |
-| `python3` | every script in `scripts/` | the scripts | the system's package manager (https://www.python.org/downloads/) |
-| `jq` | commands you type: config changes, a reopen's agent start, closing a worker without a worktree | those commands | the system's package manager, e.g. `brew install jq` or `sudo apt install jq` (https://jqlang.org/download/) |
-| `claude` | workers on claude | claude workers | command below (https://code.claude.com/docs/en/setup) |
-| `codex` | workers on codex | codex workers | command below (https://github.com/openai/codex) |
-| `agy` (Antigravity CLI) | workers on agy | agy workers | command below (https://antigravity.google/docs/getting-started?tab=cli) |
-| `npx` (Node) | `cost.py` | the cost report | the system's package manager (https://nodejs.org/en/download) |
-
-```bash
-curl -fsSL https://herdr.dev/install.sh | sh                   # herdr
-curl -fsSL https://claude.ai/install.sh | bash                 # claude
-curl -fsSL https://chatgpt.com/codex/install.sh | sh           # codex
-curl -fsSL https://antigravity.google/cli/install.sh | bash    # agy
-```
-
-When one is missing, install it with its command (the page gives other platforms' commands) or work without it: only what uses it waits. Installing a tool from this table needs no separate question (Deciding and stopping); your agent's own permission checks still apply. Workers do not install tools.
-
-Each command the scripts offer is described once, where the workflow uses it: what it does, `When:`, `Result:` (exit 0: the fields you act on) and `Errors:` (each non-zero exit and what to do). Its `--help` is the contract for every option, output field and exit code.
-
-This skill assumes the official `herdr` skill for CLI basics (read sources, status meanings, error codes); if it is not loaded, read `herdr --skill`. What follows covers only this workflow and the herdr/Claude Code behaviours it has to work around, which the `herdr` skill does not cover.
+This skill assumes the official `herdr` skill for CLI basics (read sources, status meanings, error codes); if it is not loaded, read `herdr --skill`. Every run needs `herdr` (the terminal app), `git`, `python3` and the agent of each worker it starts; for any missing tool, those included, open `references/tools.md`.
 
 ## Workers
 
@@ -50,71 +26,7 @@ The skill knows two kinds of session, the orchestrator and workers, and no roles
 
 - **Names**: the owner is `<name>`; a read-only worker is `<name>-<suffix>` for its purpose (`<name>-rev` for a review), numbered when two serve the same purpose (`<name>-rev2`).
 - **Sessions**: new work starts a fresh session in the same tab (`start.py --replace`): a plan's next task, a read-only worker's new job, a fresh owner session the user's instructions ask for. Continuing work stays in its session (`send.py`): the owner's fixes for findings on its current work, and a read-only worker's follow-up look at those fixes. Findings on earlier work that arrive after the owner has moved on are new work: a fresh owner session.
-- **Worker folder**: every owner, and every worker without a worktree (below), has one, named after the brief it was first started with (step 2) and kept when it is reopened. It holds your decision file for that work (Deciding and stopping) and, for a worktree task, what its read-only workers write. A read-only worker has no folder of its own.
-
-## Configuration — `config.json` in three layers
-
-One schema (`references/config.schema.json`), read from three layers and merged in this order; `start.py`'s `--agent`, `--model`, `--effort` and `--arg` still win over every layer, for that worker only:
-
-| Layer | File | Holds |
-|---|---|---|
-| built-in | the skill's `assets/config.json` | the defaults below and the built-in event steps |
-| user | `DATA_DIR/config.json` | what the user changes; may be absent |
-| repository | `DATA_DIR/repos/<key>/config.json` | what differs for one repository, and `initialized`. `<key>` is the repository's main checkout path with every character outside `[A-Za-z0-9]` replaced by `-` |
-
-`DATA_DIR` is `${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree/`. It does not depend on how the skill was installed, so settings survive skill updates, and per-repository settings live there too, never in the repository.
-
-| Key | Default | Purpose |
-|----|----|------|
-| `agents` | claude `["--permission-mode", "auto"]`, codex `["--approve-for-me"]`, agy `[]` | Per agent (`claude`, `codex`, `agy`): `args` passed to it, and optional `model` and `effort`. Without `model` or `effort` the agent uses its own default. Merged key by key; a later layer's `model` or `effort` wins, and its `args` replace the earlier list as a whole |
-| `defaultAgent` | `"claude"` | The agent a worker runs when you name none; the later layer wins |
-| `hooks` | `"on"` | `"on"` or `"off"`: whether the routing hooks act (see Hooks below). User layer only |
-| `events` | `pause`: `wrap-up`; `resume`: `check-progress` | Steps run at a worker's moments (below). Appended in layer order; a step with the `name` of an earlier layer's step replaces it in place, and `{"name": …, "skip": true}` removes it. Within one layer's event a name is used once, a skip's included |
-| `initialized` | `false` | Repository layer only: the one-time notice about that repository's file was shown (step 4) |
-
-Events, each an ordered list of steps: a command (`{"run": "npm ci"}`, `sh -c` in the worker's worktree or directory, with `HERDR_PW_WORKER`, `HERDR_PW_BRANCH`, `HERDR_PW_ROOT` (the main checkout) and `HERDR_PW_AGENT` set; a non-zero exit fails it) or something sent to the worker (`{"prompt": "…"}`, or `{"prompt_file": "finish.md"}`, read from that layer's folder). A skill is invoked by writing its call, e.g. `/<skill name>` (claude, agy) or `$<skill name>` (codex). `{{key}}` in a `pause` or `resume` prompt is filled from `send.py --param key=value`; one left over fails before anything is sent. `start.py` and cleanup pass no params, so a `post-start` or `pre-cleanup` prompt holds none (with one, that step fails and cleanup keeps the worktree). Steps run one at a time, in order; a prompt's turn is waited for before the next step.
-
-| Event | Fired by | When | Steps | A failing step |
-|---|---|---|---|---|
-| `pre-start` | `start.py`; reopening a cleaned worker, once its worktree is recreated (`send.py --event pre-start`, `references/reopen.md`) | the worktree exists, the agent is not started | `run` | the agent is not started (exit 1); the reopen stops |
-| `post-start` | `start.py` | the agent runs, before its task | `run`, `prompt` | the task is not sent (exit 4) |
-| `pause` | `send.py --event pause --param reason=…` | on demand | `run`, `prompt` | reported (exit 1) |
-| `resume` | `send.py --event resume` | on demand | `run`, `prompt` | reported (exit 1) |
-| `pre-cleanup` | `send.py --event pre-cleanup` (`references/cleanup.md` section 3) | before the worktree is removed | `run`; `prompt` only while the worker's agent runs, else skipped | the worktree is kept |
-
-The built-in `wrap-up` (`pause`) tells the worker to finish the task in progress, start nothing new, commit if it owns a worktree, and end with a `## Result` that says where to pick up (`reason`); `check-progress` (`resume`) tells it to check where the run stands and carry on.
-
-Every key is optional. The skill runs on the defaults without asking anything, so it works the same however it was installed or driven; the user changes settings only when they want to. The worker brief template is the skill's `assets/brief-template.md`; how to fill it is in `references/brief-filling.md`. What a user wants in every brief goes into their request.
-
-The skill keeps no record of its workers beyond their briefs: `runs.py` derives them from the briefs, git and herdr when cleanup or reopening needs them (`runs.py --help`). So keep briefs in `$BRIEFS` (step 2): a worktree whose brief is gone, or kept elsewhere, is listed as untracked and never cleaned up.
-
-```bash
-python3 "<skill directory>/scripts/config.py" show --root "$CHECKOUT"
-```
-
-`config.py show`: prints the merged config (`config.py --help`).
-- When: before starting workers, once `CHECKOUT` is known (step 0); before changing a setting.
-- Result: the merged config, and under `files` each layer's path (`files.repository` for the repository file).
-- Errors:
-  - 1, an invalid layer (its file and key): say which file is invalid and why, and stop. Do not fall back to the defaults: the user wrote that file on purpose, and running workers with different permissions or steps than they intended is worse than stopping.
-
-**Change**: when the user asks to change a setting ("run codex workers on `<model>`", "run `npm ci` before workers start in this repository"), confirm the new value and the layer (the user file for every repository, the repository file for one), and write that key with `jq` into the file `files` names, leaving the other keys alone; create the file when it is missing. Use `scripts/hooks/manage.py` for `hooks`. If they want different values **for this run only**, leave the files alone.
-
-## Hooks
-
-The hooks act only inside herdr. They tell each session its role when it starts, stop worktree work that would be invisible (a worktree-isolated `Agent`, a branch worktree from the main session, a subagent or worker creating one), stop the session's first task dispatch once and point it to `references/dispatch.md`, and stop a subagent's or worker's write outside its own worktree. A `HERDR-HANDOFF` block's own first line tells you what to do with it. What each does and why: `references/hooks.md`.
-
-Installing the hooks was the user's decision: inside herdr, work handed to another agent runs as a visible worker. So when a hook routes something here or to `references/dispatch.md`, carry on with it; do not ask whether to bypass it, and do not suggest `! <command>` or turning the hooks off. A worktree for this session is `EnterWorktree`. Talk about turning the hooks off only when the user asks about the hooks themselves. When a subagent or worker reports that it was blocked or returns a `HERDR-HANDOFF` block, handle it by step 0, "Receiving a handoff".
-
-```bash
-python3 "<skill directory>/scripts/hooks/manage.py" <on|off|remove|status> --skill-dir "<skill directory>"
-```
-
-`manage.py`: turns the hooks on or off, removes them (the codex and agy ones included) or reports their state (`manage.py --help`).
-- When: the user asks to turn the hooks on or off, remove them, or check them ("turn off the herdr hooks", or the same in the user's language). Before `on` or `remove`, tell the user it edits `~/.claude/settings.json` (and for `remove`, also the codex and agy hook files; a backup is written first). After updating the skill, `on` again picks up changed hook events.
-- Result: a JSON summary; tell the user what changed or, for `status`, whether they are registered and switched on.
-- Errors:
-  - 1: report the message on stderr.
+- **Worker folder**: every owner, and every worker without a worktree, has one, named after the brief it was first started with (step 2) and kept when it is reopened. It holds your decision file for that work (Deciding and stopping) and, for a worktree task, what its read-only workers write. A read-only worker has no folder of its own.
 
 ## Deciding and stopping
 
@@ -122,7 +34,7 @@ python3 "<skill directory>/scripts/hooks/manage.py" <on|off|remove|status> --ski
 
 **During a run** (from a worker's start until its work is reported): rule on what evidence settles (a report, what a read-only worker wrote, the repository, a measurement, the user's earlier answers) and record each ruling. A question that changes what gets built and that no evidence settles goes to the user.
 
-**Always stop and ask first**, before work starts too, when the next action is irreversible or destructive, security-sensitive, a side effect the user's norms say to ask about first (a merge, a push to a shared branch, a publish), or when the plan is so broken that every way forward is a guess. Writing briefs and the decision file, starting workers and installing a missing tool from the table above are this skill's own work: they need no asking.
+**Always stop and ask first**, before work starts too, when the next action is irreversible or destructive, security-sensitive, a side effect the user's norms say to ask about first (a merge, a push to a shared branch, a publish), or when the plan is so broken that every way forward is a guess. Writing briefs and the decision file, starting workers and installing a missing tool from `references/tools.md` are this skill's own work: they need no asking.
 
 A **ruling** is a decision you make during a run on something open: a finding or report you judge wrong or leave unfixed, a defect or gap in the plan, conflicting instructions. An assumption made before work starts is not one, nor is a statement of fact in a report (why tasks are independent, which commits a task made). Every ruling is one line appended to the **decision file**, `decisions.md` in the worker folder of the work it concerns, or of the plan's owner for a ruling on a whole plan; a ruling made before that folder exists is written once it does:
 
@@ -130,25 +42,67 @@ A **ruling** is a decision you make during a run on something open: a finding or
 
 Append with `>>` and never edit or delete a line, so each line's number stays fixed; a changed ruling is a new line whose text, after `Ruling:`, starts with `replaces line <n>:`. The file holds only rulings, which no other source holds: progress (tasks done, rounds of work) is read from git, briefs, result files, what read-only workers wrote, herdr and the agents' session stores.
 
+## Commands
+
+The scripts you run, in `<skill directory>/scripts/`. Each one's `--help` is the contract for every option, output field and exit code; a row names only what you act on. Where a cell says to stop, report and stop. A command only one reference uses has its row there.
+
+| Command | Does | Used in | Result (exit 0) | Errors |
+|---|---|---|---|---|
+| `runs.py root` | names the repository a path is in | step 0; `references/cleanup.md` section 1 | `root` gives `ROOT`, `checkout` gives `CHECKOUT` (step 0) | 1 (not a git repository, or one with no main checkout, such as a bare one): report what stderr says and stop; in cleanup it means scanning every repository |
+| `config.py show` | prints the merged config | step 0; changing a setting (`references/configuration.md`) | the merged config; `files` names each layer's file (`files.repository` for the repository's) | 1, an invalid layer (its file and key): say which file is invalid and why, and stop. Do not fall back to the defaults: the user wrote that file on purpose, and workers with other permissions or steps than intended are worse than stopping |
+| `start.py` | starts a worker in a tab of its own, on a one-line instruction pointing to its brief, which it finalizes: an owner (`--root`; with `--existing`, on a branch that exists, as when reopening a cleaned worker), a read-only worker (`--tab-of`), a worker without a worktree (`--dir`) | step 3; step 6; `references/reopen.md`; `references/without-worktree.md` | report `placement`, `space`, `why`, `tab`, `branch`, `base`, `home` (the worktree), `brief`, `agent`, `model` and `effort` (step 4). `status` `idle` or `done`: the first turn already ended; check it in step 4. `settled: false` (`still_running`, or an unreadable plugin log): mention it, with the plugins in `handlers`. `steps`: each `pre-start` and `post-start` step's `result`. `notice_config`: step 4's tip. `hooks_live: false`: its reports (and a codex or agy worker's guards) are not live and it writes its report to `result_path`; say so, with the fix in `references/hooks.md` ("codex and agy workers"). `result_line_sent: false`: send that line with `send.py --text` once it can take it | 2, worker condition "a dialog": it is started, so do not start it again; once the dialog closes it carries on, and step 4's wait covers it. With `post-start` steps, `task_sent: false`: only a first prompt step went out and the others are not run later; say so, expect report `stopped` once the dialog closes, then send `task_line` with `send.py --text`. 4, started but the task not sent (`failed_step`): tell the user the step and its error; once it is fixed, or the user says to go on, send `task_line` with `send.py --text`. 1, the agent did not start (a failing `pre-start` step too, or a brief that does not finalize: it names the lines to fix and starts nothing): report the reason and stop; what it says was left in place (worktree and branch, workspace, tab) stays until the user removes it, and a start under that name and branch fails until then: tell the user, do not clean it up yourself. When herdr refuses an untrusted repository, relay herdr's reason: the user trusts the repository before a new start. A taken name gets another name; cleaning up its holder is the user's pick |
+| `start.py --replace` | starts a fresh session in a new tab of a worker's worktree, under the same name and branch, and closes the old tab | Workers, Sessions; `references/deliver.md`; `references/reopen.md`; report `gone` for a read-only worker | as `start.py`, but `base` is `null`: the new task's base is the `HEAD` you noted before. Tell the user `<name>` started a fresh session and give the `session` id its `agents.json` entry had before | as `start.py`, and: 1 while worker state `working` or `blocked`, condition "being viewed" or "own background task": it says why and leaves the old tab open; act as that row says. 1 with `no tab named <name> is recorded`: send the task into its running session (`references/deliver.md` steps 1 to 5) and say so; when its worktree is open but no session runs there, it cannot be replaced and `--existing` refuses it while the worktree exists: tell the user, and if they pick it, clean it up (`runs.py clean`) and reopen it with `start.py --root … --existing` (`references/reopen.md` steps 2 and 3). 1 otherwise: tell the user whether the old tab was already closed (its session then no longer runs). 2 after replacing a claude or codex worker with agy: agy's folder trust question (only `--root` adds a worktree to agy's trusted workspaces) |
+| `wait.py` | waits for the next turn-end report and prints it, each report once: without `--name`, of every running worker this orchestrator started; with `--name`, of the named workers | step 4 | a report: act on it by its row in States, Reports | none: it always exits 0 |
+| `send.py --text`, `send.py --file` | sends work to a running worker: the text, or one line pointing to the file, which it first finalizes for the worker's mode (owner, read-only worker, worker without a worktree) | an answer to a `## Question`; a change of course; the user's request to stop at a clean point or to carry on; more work for a worker, more of its task into the same session and a separate task into a fresh one (`start.py --replace`): `references/deliver.md` | `sent: true`: herdr delivered it. `receiver_context_tokens`: its last known context, for choosing inline or a file (`references/deliver.md`) | 3, nothing sent (worker state `blocked`, or condition "a dialog": `reason`, `dialog`): act as that row says, and send once it is handled. 1, nothing sent (herdr does not know the worker, a missing file, a file that does not finalize: stderr names the lines to fix): fix what stderr names and send again, or report it |
+| `runs.py show` | lists the workers of `ROOT`'s repository that a brief gives that name (without `--name`, all), open ones first, the newest first; records nothing | `references/reopen.md` step 1; `references/deliver.md` step 1 | entries with `state` (`open`, `cleaned`), `pane`, `worktree`, `branch`, `brief`, `agent`, `model`, `effort`. Take the first; with several, when it is not clear which one the user means, show them with their `branch`, `worktree` and `created_at` and ask. An entry whose `worktree` lies inside another repository (a checkout of a repository other than `ROOT`, or herdr's worktree folder for one): stop and ask the user | 1, herdr could not be asked where an open worker is: report what stderr says and stop |
+| `cost.py` | reports every agent session that ran in a worker's directory (`--name`, or `--dir <directory>`), a cleaned worker's too while the agents keep its logs, with tokens and USD per session and model, as ccusage prices them | step 7, only when the user asks | `usd`, with the `ccusage` version that priced it and `pricing`; name the `unpriced` models beside any total (their breakdowns count what ccusage reports, usually 0). An owner and its read-only workers share a directory and its totals: add up `sessions` by `name` for one of them | 1 (no `npx`, ccusage failed or changed its listing shape, an unknown worker): report what stderr says |
+| `manage.py` with on, off, remove or status | turns the hooks on or off, removes them, or reports their state: claude's, and codex's and agy's for those installed | `references/hooks.md`; `hooks_live: false` from `start.py`; the `hooks` setting (`references/configuration.md`) | tell the user what changed or, for `status`, the switch (`mode`) and each agent's registration (`registered_in_settings`, `codex`, `agy`); `codex_trust`: how to trust codex's hooks, for the user | 1: report the message on stderr |
+
+## States
+
+Cite a row by its part: "worker state `blocked`", "report `done`".
+
+**Worker states**: what herdr reports for a worker's agent, and the conditions the commands also check.
+
+| Worker state | What the commands do | What you do |
+|---|---|---|
+| `working` | `send.py` waits up to `--wait-ms`, then sends: the line joins its running turn. `start.py --replace` refuses. Cleanup leaves it out | wait for its report |
+| `blocked` | `wait.py` returns report `approval`. `send.py` refuses (exit 3). `start.py --replace` refuses. Cleanup leaves it out | as report `approval` |
+| `idle`, `done` | `send.py` sends at once. `start.py --replace` replaces it. Cleanup may list it. `wait.py` returns report `stopped` (`no report`) when it goes quiet without a report | act on its last report |
+| none: no agent runs in its place (its tab closed or its agent exited) | `wait.py` returns report `gone`, once. `send.py` exits 1. `start.py --replace` starts a fresh session for it, placed again if its tab or workspace is closed | a worker with its own worktree comes back with `references/reopen.md`; a read-only worker gets a fresh session with `start.py --replace` (or `--tab-of` again); a worker without a worktree gets a fresh session with `start.py --replace` |
+| condition "being viewed": the user views its workspace or tab (`focused: true`) | `start.py --replace` refuses: the replace would close the tab. Cleanup leaves it out. `wait.py` returns no `stopped` report for it | ask the user before replacing; `--force-replace` only once they agreed |
+| condition "own background task": its `agents.json` entry has `background: true` | `start.py --replace` refuses: replacing it would kill the task. `wait.py` returns no `no report` for it; a claude turn that ends without `## Result` or `## Question` reports nothing, and the worker wakes itself when the task ends | wait for its report |
+| condition "a dialog" on its screen | `start.py` exits 2 and `send.py` exits 3, answering nothing; herdr shows it `blocked`, or, for a folder trust question, may show it `idle` | never answer it with your own choice: tell the user what the screen shows and let them handle it in the worker's tab; an answer the user gives you may be relayed exactly with `herdr pane send-keys`. Common ones: a folder trust question (claude: "Is this a project you trust?"; codex: once per repository; agy: for a path it does not trust yet), and the warning shown once to users running `--dangerously-skip-permissions` for the first time |
+
+**Reports**: the `kind` of what `wait.py` returns.
+
+| Report | Meaning | What you do |
+|---|---|---|
+| `done` | the turn ended with a line that reads exactly `## Result` | step 5 |
+| `question` | it ended with a line that reads exactly `## Question`; `excerpt` has the question, `result` the whole reply; `replaces` counts the older unread `question` and `stopped` reports of its session it stands for | answer it yourself when the answer is already settled (by the user, the brief or the repository); otherwise ask the user. Then send the answer with `send.py --text` |
+| `approval` | herdr shows it waiting for an approval or a dialog (`screen`) | **never approve on its behalf with your own choice**: tell the user "`<name>` is waiting for approval of …" in its tab, as for condition "a dialog" |
+| `stopped` | the turn ended without either line (a heading such as `## Result:` or `### Result` does not count). `reason`: an API error, a usage limit, `no report` when the worker went quiet without one, agy's termination reason, or `null` when the turn simply ended; `replaces` as for `question` | tell the user in one line what stopped it and keep waiting. Have it carry on (`send.py --text`) only when the user says so or it is already settled |
+| `gone` | its agent exited | tell the user; then as worker state none |
+| `timeout` | `--timeout-ms` passed | report progress and ask the user whether to keep waiting |
+
 ## 0. Preconditions
 
 ```bash
 test "${HERDR_ENV:-}" = 1 && python3 "<skill directory>/scripts/runs.py" root --path "<target path>"
 ```
 
-`runs.py root`: names the repository `<target path>` is in (`runs.py --help`).
-- When: once, here, before anything else of the run; unless the user names a repository, `<target path>` is this session's working directory.
-- Result: `root` and `checkout`, which give `ROOT` and `CHECKOUT` (below). Then check the config with `config.py show` (Configuration).
-- Errors:
-  - `HERDR_ENV` is not `1`: say that this is not inside herdr, and stop.
-  - 1 (not a git repository, or one with no main checkout, such as a bare one): report what stderr says, and stop.
+Once, before anything else of the run; unless the user names a repository, `<target path>` is this session's working directory. `HERDR_ENV` is not `1`: say that this is not inside herdr, and stop. Then check the config:
+
+```bash
+python3 "<skill directory>/scripts/config.py" show --root "$CHECKOUT"
+```
 
 **Decide the target repository (`ROOT`) and the source checkout (`CHECKOUT`) once, here:**
 
 - `ROOT` is its `root`: the repository's main checkout, also when this session works in a linked worktree of it. It names the repository: every `runs.py --root`, the cleanup list's current repository, and a relative worktree convention, which resolves against it.
-- `CHECKOUT` is its `checkout`: the checkout `<target path>` is in (`git rev-parse --show-toplevel`), the main checkout itself or the linked worktree this session works in. A new worker starts from it (`start.py --root "$CHECKOUT"`): its `HEAD`, its branch (where the work merges back) and its uncommitted changes.
+- `CHECKOUT` is its `checkout`: the checkout `<target path>` is in, the main checkout itself or the linked worktree this session works in. A new worker starts from it (`start.py --root "$CHECKOUT"`): its `HEAD`, its branch (where the work merges back) and its uncommitted changes.
 
-From then on, run every git command as `git -C "$ROOT"` or, for `HEAD`, the branch and uncommitted changes, `git -C "$CHECKOUT"`, instead of relying on the current directory: a `cd` or a cwd reset in between could otherwise create worktrees from the wrong repository. Shell variables do not survive between Bash calls, so remember `ROOT`, `CHECKOUT` and each worker's brief path, and put the values directly into later commands.
+From then on, run every git command as `git -C "$ROOT"` or, for `HEAD`, the branch and uncommitted changes, `git -C "$CHECKOUT"`, instead of relying on the current directory: a `cd` or a cwd reset in between could otherwise create worktrees from the wrong repository. Shell variables do not survive between Bash calls, so remember `ROOT`, `CHECKOUT` and every value a command prints that a later one needs (a brief path, a worktree, a base), and put the values directly into later commands.
 
 **Check for uncommitted changes.** Worktrees are created from the base commit, so uncommitted files do not exist in a worker's worktree. If a task targets such a file, the worker cannot find its work or works from the wrong baseline.
 
@@ -159,9 +113,7 @@ git -C "$CHECKOUT" cat-file -e "HEAD:<path the task touches>" 2>/dev/null || ech
 
 If a path the task touches is missing from HEAD or modified (` M`, `??`), start from `HEAD` anyway. Say in the brief that this path has changes in the source checkout the worker cannot see, so the worker asks under `## Question` if it needs them, and put it in the report (step 4): to include them, the user commits and you deliver a follow-up (`references/deliver.md`). The orchestrator never commits or stashes on the user's behalf. Changes unrelated to the tasks need no mention.
 
-**Cleanup waits for the report.** Nothing here decides which existing workers may go: the ones that can be cleaned up are listed at the end of the report after the new workers start (step 4), and the user picks.
-
-**Receiving a handoff.** A subagent stopped by a hook ends its reply with a block like this, and a worker puts one in its `## Result`:
+**A `HERDR-HANDOFF` block**: a subagent stopped by a hook ends its reply with one, and a worker puts one in its `## Result`:
 
     HERDR-HANDOFF
     To the main session: …
@@ -176,9 +128,9 @@ If a path the task touches is missing from HEAD or modified (` M`, `??`), start 
 
 Route each block by its `owner:` line. Handed-off work starts like any other task of this run.
 
-- **`owner: <worker name>`** — the work belongs in that worker's worktree. Do not start a new worker for it. Follow `references/deliver.md`: it hands the block to that worker, waiting if it is busy and reopening it first if it was cleaned up or its session ended.
-- **`owner: main-checkout`** — something changed (or was about to change) in the user's own checkout. Tell the user plainly what and where (`done:` and `steps:`) in the report, after any workers of this run have started, and ask what they want. Do not apply, revert, commit or move it yourself, and do not start a worker for it on your own: the user's checkout is theirs to decide about. Continuing the work in a worker is a fine choice to offer, as long as the user picks it; it needs the change committed first, because a worker starts from `HEAD` and would not see an uncommitted change.
-- **`owner: none`** (or no `owner:` line) — a new task for this run: `repo` is its `<target path>` for `ROOT`, `name` and `branch` are suggestions that the repository's conventions (below) override, and `goal` and `steps` go into the brief.
+- **`owner: <worker name>`**: the work belongs in that worker's worktree. Do not start a new worker for it: deliver it to that worker with `references/deliver.md`.
+- **`owner: main-checkout`**: something changed (or was about to change) in the user's own checkout. Tell the user plainly what and where (`done:` and `steps:`) in the report, after any workers of this run have started, and ask what they want. Do not apply, revert, commit or move it yourself, and do not start a worker for it on your own: the user's checkout is theirs to decide about. Continuing the work in a worker is a fine choice to offer, as long as the user picks it; it needs the change committed first, because a worker starts from `HEAD` and would not see an uncommitted change.
+- **`owner: none`** (or no `owner:` line): a new task for this run: `repo` is its `<target path>` for `ROOT` (above), `name` and `branch` are suggestions that the repository's conventions override, and `goal` and `steps` go into the brief.
 
 If `done:` lists changes already made somewhere, they are uncommitted changes there: in the source checkout, handle them with the uncommitted-changes check above; in a worker's worktree, mention them when you deliver.
 
@@ -211,11 +163,9 @@ BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-paralle
 mkdir -p "$BRIEFS" && echo "$BRIEFS/<name>-$(date +%Y%m%d-%H%M%S).md"
 ```
 
-For a new owner or worker without a worktree (not a read-only worker, which uses its owner's), that path without `.md` is its **worker folder** (Workers, above): create it with `mkdir -p`. Every later brief of that worker names it (`--outside`, step 3), so after a replace, a reopen or a lost context, read it from the brief `runs.py show --root "$ROOT" --name <name>` gives (`references/reopen.md` step 1).
+For a new owner or worker without a worktree (not a read-only worker, which uses its owner's), that path without `.md` is its **worker folder** (Workers): create it with `mkdir -p`. Every later brief of that worker names it (`--outside`, step 3), so after a replace, a reopen or a lost context, read it from the brief `runs.py show --root "$ROOT" --name <name>` gives.
 
-Read `references/brief-filling.md` and `assets/brief-template.md`, and write the brief at that path with the Write tool, following the template's guidance comments and the filling rules. The Write tool bypasses the shell, so backticks, `$` and code blocks in markdown arrive intact. Save pasted text to a separate `-ref.md` file and put only its path in the brief. The worker must be able to finish from the brief alone. Keep briefs outside the worktree, or the worker may commit them. `finalize-brief.py` ends every brief, a read-only worker's or a dispatch's too, with a line telling the worker to start no subagent to review, verify or evaluate its work unless a step of the brief asks for that review.
-
-The skill does not prescribe tools or procedures. If the user says to read an issue tracker, that becomes a step; if they say to run a particular review before committing, that becomes a step too, followed as they asked even if it starts subagents, and no read-only worker runs that review.
+Read `references/brief-filling.md` and `assets/brief-template.md`, and write the brief at that path with the Write tool, following the template's guidance comments and the filling rules. The Write tool bypasses the shell, so backticks, `$` and code blocks in markdown arrive intact. The worker must be able to finish from the brief alone. Keep briefs in `$BRIEFS`, outside the worktree: the worker may commit a brief inside it, and `runs.py` derives the workers from the briefs, git and herdr, so a worktree whose brief is gone or kept elsewhere is listed as untracked and never cleaned up. `start.py` ends every brief, a read-only worker's or a dispatch's too, with a line telling the worker to start no subagent to review, verify or evaluate its work unless a step of the brief asks for that review.
 
 ## 3. Start the worker
 
@@ -223,18 +173,12 @@ The skill does not prescribe tools or procedures. If the user says to read an is
 python3 "<skill directory>/scripts/start.py" --name <name> --summary '<one-line task summary>' --brief "<brief path>" --root "$CHECKOUT" --branch <branch> --base HEAD --path "<path from the convention>" --outside "<worker folder>" "worker folder" --agent <agent> --model <model> --effort <effort>
 ```
 
-`start.py`: starts a worker in a tab of its own, on a one-line instruction pointing to its finalized brief (`start.py --help`).
-- When: here, for an owner (`--root`); step 6, for a read-only worker (`--tab-of`); a fresh session in place of a worker (`--replace`, `references/deliver.md`); a worker without a worktree (`--dir`, below).
+Result and errors: `start.py` (Commands).
+
 - Leave out `--path`, `--agent`, `--model` and `--effort` when step 1 left them to the defaults.
-- `--outside "<worker folder>" "worker folder"` lets the worker write in its folder (step 2) and names it in its brief; when the task writes in another repository, add `--outside <absolute path> "<why>"` for each such path (`references/brief-filling.md` section 3).
+- `--outside "<worker folder>" "worker folder"` lets the worker write in its folder (step 2) and names it in its brief; when the task writes in another repository, add `--outside <absolute path> "<why>"` for each such path.
 - Quote the summary with single quotes, so backticks and `$` in it stay text.
-- `--trust-repository` only when herdr asks for Git trust and the user has checked the repository; never as a retry to get past a failure.
-- With `pre-start` or `post-start` steps (Configuration) it lasts as long as they do (a command such as `npm ci`, and each prompt's turn): give the Bash call a timeout that covers them, up to its maximum, or run it in the background and read its output when it ends. Without steps workers start working at once, so starting them one by one still runs them concurrently.
-- Result: report `placement`, `space`, `why`, `tab`, `branch`, `base`, `home` (the worktree), `brief`, `agent`, `model` and `effort` (step 4). `status` `idle` or `done`: the first turn already finished; check it in step 4. `settled: false` (`still_running`, or an unreadable plugin log): mention it, with the plugins in `handlers`. `steps`: each `pre-start` and `post-start` step's `result`. `notice_config`: the one-time tip of step 4. `hooks_live: false`: its turn-end reports (and, for codex and agy, its guards) are not live, and it writes its `## Result` or `## Question` to `result_path`; `result_line_sent: false`: send that line with `send.py --text` once it can take it. Say so in the report, with the fix: for codex or agy, `manage.py agent-hooks on` (`references/hooks.md`), and for codex trusting the entries once in `/hooks`.
-- Errors:
-  - 2, a dialog is open on its screen (`dialog`) and **nothing was answered.** Never answer it with your own choice. Tell the user what the screen shows and let them handle it in the worker's tab; an answer the user gives you may be relayed exactly with `herdr pane send-keys`. The worker is started: do not run `start.py` again for it; once the dialog closes it carries on, and step 4's wait covers it. With `post-start` steps, `task_sent: false`: only a first prompt step went out (`steps`) and the others are not run later; say so, and once the dialog is closed, the answer to the agent's first line comes to step 4's wait as `stopped` (expected, not a problem), then send `task_line` with `send.py --text`. Common dialogs: a folder trust question (claude: "Is this a project you trust?"; codex: once per repository; agy: for a path it does not trust yet), and the warning shown once to users running `--dangerously-skip-permissions` for the first time.
-  - 4, started and recorded, but the task was not sent (`failed_step`): tell the user the step and its error; once it is fixed, or if the user says to go on, send `task_line` with `send.py --text`.
-  - 1, the agent did not start (a failing `pre-start` step too): report the reason and stop. What it says was left in place (the worktree and its new branch, the workspace, a tab) stays until the user removes it, and a start under the same name and branch fails until then (the cleanup list shows the worktree): tell the user, and do not clean it up on your own. A taken name (a herdr agent's, or a worker's whose worktree still exists) gets another name: cleaning up its holder is the user's pick (`references/cleanup.md`). For `--replace`, tell the user whether the old tab was already closed (its session then no longer runs).
+- With `pre-start` or `post-start` steps (`references/configuration.md`) it lasts as long as they do (a command such as `npm ci`, and each prompt's turn): give the Bash call a timeout that covers them, up to its maximum, or run it in the background and read its output when it ends. Without steps workers start working at once, so starting them one by one still runs them concurrently.
 
 ## 4. Wait and watch
 
@@ -243,23 +187,21 @@ Once all workers are started, report in one message, then wait for their reports
 - The target repository (`ROOT`, and `CHECKOUT` when the workers start from a linked worktree of it) and, per task: where it landed in the sidebar (the `<name>` workspace and which space it is under, or a tab in this session's space because herdr shows no space for that repository, or only one bound to another repository: step 1's `why`; a worker without a worktree is always a tab), the `<name>` tab the worker runs in (name the plugins that laid out the workspace, if any, and one still running), branch, base, worktree path (with the convention it came from, or "herdr default"), agent, model and effort, the brief's path and its steps section, so the user can see that every step they asked for made it in. Name the read-only workers each task will get and what asks for them (step 6), and, for tasks started in parallel, why each is independent (step 1).
 - What evidence or defaults settled in place of a question, and any task held for a question until the user answers (Deciding and stopping): assumptions written into a brief, uncommitted changes a worker cannot see, a worktree directory missing from `.gitignore`, five or more workers, a `main-checkout` handoff.
 - When a start's output has `notice_config`, one line in the user's language, never a question: "Tip: this repository can run steps when a worker starts and before it is cleaned up (for example `npm ci`, `docker compose down`, or a skill). Add them under `events` in `<notice_config>`. This is shown once for this repository." `start.py` has already marked the repository, so it does not come again.
-- How to change course: tell you, and you send it to the running worker (Sending work, below); or step into its tab directly.
-- Last, **Cleanable workers** (the heading in the user's language): scan right before the report and show the workers of the current repository (the repository this session works in, by its main checkout, also from a linked worktree of it; every repository's when it is in none) that can be cleaned up now, the ones left out with their reasons, and how many are open in other repositories, leaving out every worker this run started, then let the user pick (`references/cleanup.md` sections 1 and 2). Clean up only what they pick (its sections 3 and 4) before waiting on the new workers. This and a user's request are the only times cleanup comes up.
+- How to change course: tell you, and you send it to the running worker; or step into its tab directly.
+- Last, **Cleanable workers** (the heading in the user's language): `references/cleanup.md` sections 1 and 2. Clean up only what the user picks (its sections 3 and 4) before waiting on the new workers.
 
 ```bash
-python3 "<skill directory>/scripts/wait.py" --name <name> --name <other name> --timeout-ms 1800000
+python3 "<skill directory>/scripts/wait.py" --timeout-ms 1800000
 ```
 
-`wait.py`: waits for the next turn-end report of any named worker (`references/hooks.md`, "Turn-end reports") and prints it as one JSON object, each report once (`wait.py --help`).
-- When: once the report is sent, with the Bash tool's `run_in_background`, one wait for all of the run's workers: you are notified when it ends and stay free for the user meanwhile. After acting on a report, start the next wait.
-- Result: act on its `kind`:
-  - `done`: the worker ended its turn with a line that reads exactly `## Result` → step 5.
-  - `question`: it ended with a line that reads exactly `## Question`; it needs a decision (`excerpt` has the question, `result` the whole reply). Answer it yourself when the answer is already settled (by the user, the brief or the repository); otherwise ask the user. Then send the answer with `send.py` (Sending work, below).
-  - `approval`: herdr shows it waiting for an approval or a dialog (`screen`). **Never approve on its behalf with your own choice.** Tell the user "`<name>` is waiting for approval of …" in its tab and let them answer; an answer the user gives you may be relayed exactly with `herdr pane send-keys`.
-  - `stopped`: the turn ended without a `## Result` or `## Question` line (a heading such as `## Result:` or `### Result` does not count). `reason`: an API error, a usage limit, `no report` when the worker went quiet without one, agy's termination reason, or `null` when the turn simply ended without either. Tell the user in one line what stopped it and keep waiting. Send `--event resume` only when the user says so or it is already settled.
-  - `gone`: its agent exited; tell the user. `references/reopen.md` brings back a worker that has its own worktree; a gone read-only worker gets a fresh session with `start.py --replace` (or `--tab-of` again), and a worker without a worktree cannot come back.
-  - `timeout`: report progress and ask the user whether to keep waiting.
-- Errors: none; it always exits 0.
+Run it without names, with the Bash tool's `run_in_background`, after starting workers and after handling each report, while any of this orchestrator's workers runs: you are notified when it ends and stay free for the user meanwhile. Act on its report by its row in States, Reports.
+
+To a running worker you send an answer, a change of course, or the user's request to stop at a clean point or to carry on (more work for it: `references/deliver.md`):
+
+```bash
+python3 "<skill directory>/scripts/send.py" --name <name> --text '<instructions>'
+python3 "<skill directory>/scripts/send.py" --name <name> --file "<path>"
+```
 
 ## 5. Collect results
 
@@ -270,95 +212,58 @@ git -C "<home>" diff --stat "<base>"
 
 Read the report's `result` file: the worker's final reply, with its `## Result`. `<home>` and `<base>` are the worktree and base commit from step 3's output.
 
-When a task finishes, report it in a table row: `name | branch | commits | change summary | tests | open issues`. A plan's next task then starts in a fresh owner session (`references/deliver.md`, "Same session or a fresh one").
+When a task finishes, report it in a table row: `name | branch | commits | change summary | tests | open issues`. A plan's next task then starts in a fresh owner session (Workers, `references/deliver.md`).
 
-**Parallel branches.** Before reporting branches that ran in parallel as ready, check them for conflicts without a checkout, in the order they would be merged (the order the tasks were given, unless the user names another), each against the result of the ones before it (git 2.38 or later; with an older git, report that the check could not run). `<target branch>` is the branch the workers started from, unless the user names another:
-
-```bash
-git -C "$ROOT" merge-tree --write-tree <target branch> <first branch>    # prints the merged tree; exit 1: a conflict
-git -C "$ROOT" commit-tree <that tree> -p <target branch> -p <first branch> -m check    # the result so far
-git -C "$ROOT" merge-tree --write-tree <that commit> <next branch>
-```
-
-Neither command moves a branch or touches a checkout. Report a conflict to the user with the branches and files involved; a fix they ask for goes to the worker whose branch comes later in the merge order, which brings its branch up to date with the earlier one as the repository's conventions say (merge or rebase), asking when they say neither. When the user asks you to merge them, merge in that order into `<target branch>` in `CHECKOUT` (ask first when it has uncommitted changes or is not on that branch) and run the repository's checks on the result, before any push; report a failing check with the branches involved and push nothing. You do this yourself: no worker is started to integrate them.
+**Branches that ran in parallel**: before reporting them ready, follow `references/parallel-branches.md`.
 
 **End of a task or plan.** List every line of its decision file, each ruling with its evidence and what it costs if wrong, as they stand: no summary in their place.
 
-If a `## Result` contains `HERDR-HANDOFF` blocks, route them exactly as in step 0, "Receiving a handoff": by `owner:`. Only `owner: main-checkout` goes to the user, in this report.
+If a `## Result` contains `HERDR-HANDOFF` blocks, route them exactly as in step 0, by `owner:`. Only `owner: main-checkout` goes to the user, in this report.
 
 ## 6. Read-only workers
 
-Start a read-only worker only when the user's request or standing instructions ask for one, or another skill's dispatch does (`references/dispatch.md`). They say what it does (a review, a final review, tests, anything else), when it starts, how often, and with which agent, model and effort (step 1); when they do not say when, start it after the owner's `## Result` (a `## Question` is answered first). Review steps, round limits and verdict formats are theirs too: follow them as given and add none. A worker without a worktree gets none.
+Start a read-only worker only when the user's request or standing instructions ask for one, or another skill's dispatch does (`references/dispatch.md`). They say what it does (a review, a final review, tests, anything else), when it starts, how often, and with which agent, model and effort (step 1); when they do not say when, start it after the owner's `## Result` (a `## Question` is answered first). Review steps, round limits and verdict formats are theirs too: follow them as given and add none. A review the user asked the owner to run itself is a step of the owner's brief, and no read-only worker runs it. A worker without a worktree gets none.
 
 ```bash
 python3 "<skill directory>/scripts/start.py" --tab-of <name> --name <name>-<suffix> --summary '<what it does>' --brief "<brief>" --role "read-only worker beside <name>" --outside "<worker folder>" "worker folder" --agent <agent> --model <model> --effort <effort>
 ```
 
-`start.py --tab-of` (step 3) starts it as another tab in `<name>`'s worktree, where the hooks stop its file edits (a codex or agy worker's only once its hooks are registered, `references/hooks.md`), and ends its brief with a read-only closing paragraph (no commit, write only in the owner's folder). Its brief (step 2) says what to look at (the commit range, from step 3's `base` or the `HEAD` noted before a replace, and the owner's brief as the goal), which checks to run, and the file to write in the worker folder. Handle its result and errors as step 3 says, and add it to the wait (step 4).
+It runs as another tab in `<name>`'s worktree, and `start.py` ends its brief with a read-only closing paragraph (no commit, write only in the owner's folder). Its brief (step 2) says what to look at (the commit range, from step 3's `base` or the `HEAD` noted before a replace, and the owner's brief as the goal), which checks to run, and the file to write in the worker folder. Step 4's wait without names covers it.
 
 What it reports goes to the owner, and its next look or job to itself, by the session rule (Workers) through `references/deliver.md`. Never fix what it reports yourself or hand it to another worker; a finding you judge wrong or leave unfixed is a ruling (Deciding and stopping).
-
-## Sending work to a running worker
-
-```bash
-python3 "<skill directory>/scripts/send.py" --name <name> --text '<instructions>'
-python3 "<skill directory>/scripts/send.py" --name <name> --file "<path>"
-python3 "<skill directory>/scripts/send.py" --name <name> --event pause --param reason='<why>'
-```
-
-`send.py --text` or `--file`: sends work to a running worker, the text or one line pointing to the file; a line sent to a `working` worker joins its running turn (`send.py --help`).
-- When: an answer to its `## Question`, a change of course, a follow-up. A handoff for a worker, or more work the user gives it, goes through `references/deliver.md`: more of its task into the same session, a separate task into a fresh one (`start.py --replace`).
-- Result: `sent: true`, herdr delivered it; `receiver_context_tokens`, its last known context, for choosing inline or a file next time (below).
-- Errors:
-  - 3, the worker is `blocked` or a dialog shows on its screen (`reason`, `dialog`), and nothing was sent: handle the dialog as step 3 says, never with your own choice, and send once it is handled.
-  - 1 with nothing on stdout, it could not send (herdr does not know the worker, a missing `--file`): report what stderr says.
-
-Inline or a file is decided by cost, and what drives the cost is the receiver's context at that moment, not the text's size. The content enters the worker's context either way; a pointer to a file adds a turn that re-reads the whole context. For a worker mid-task (median context about 280k tokens) that turn costs about 28k input-token equivalents, 20 to 30 times a median follow-up (about 2.7 KB). So:
-
-- Instructions a working worker must act on now go inline (`--text`). Several lines or more than about 800 characters arrive as pasted content, which the agents follow like a typed message.
-- A file (`--file`) fits when the receiver's context is still small (the first brief, which is also kept on record), when it may need only part of the material (references), or when the text must survive for later (reopening, audit).
-
-`send.py --event`: runs that event's steps for the worker (Configuration), from the config of its repository (`send.py --help`).
-- When: `pause` (the built-in `wrap-up`; `--param reason=…`) to have it stop at a clean point, `resume` (the built-in `check-progress`) to have it carry on. `pre-cleanup` and `pre-start` have their own descriptions (`references/cleanup.md` section 3, `references/reopen.md` step 2).
-- Result: each step's `result` (`ok`, `skipped`).
-- Errors:
-  - 1 with JSON: the step in `failed` failed (its `error`) and the later ones did not run: tell the user which and why.
-  - 1 with nothing on stdout, it ran no step (a leftover `{{key}}`, an invalid config, a worker herdr does not know): report what stderr says.
-  - 3, a prompt step was refused (`reason`, `dialog` on that step): handle it like a refused `--text`.
 
 ## 7. Clean up and reopen
 
 The default is to **leave everything in place**: the user decides on push, PR and merge after reviewing each worker's worktree.
 
-- **Cleaning up** workers — listed at the end of the report after new workers start (step 4), or when the user asks: follow `references/cleanup.md`. Nothing marks a worker as finished, so the skill never decides which may go: it lists the ones that can be cleaned up now, with their facts and the ones left out, and removes only the ones the user picks. It keeps their branches and reports how to reopen each one.
-- **Reopening** a worker by name ("reopen proj-101", "bring back proj-101"): follow `references/reopen.md`.
-- **What a worker cost**, only when the user asks: `cost.py` (below).
+- **Cleaning up** workers, at the end of the report after new workers start (step 4) or when the user asks: `references/cleanup.md`.
+- **Reopening** a worker by name ("reopen proj-101", "bring back proj-101"), in a fresh session on its branch: `references/reopen.md`.
+- **What a worker cost**, only when the user asks:
 
 ```bash
 python3 "<skill directory>/scripts/cost.py" --name <name>
 ```
 
-`cost.py`: reports every agent session that ran in a worker's directory (`--name`, or `--dir <directory>`), a cleaned worker's too while the agents keep its logs, with tokens and USD per session and model, as ccusage prices them (`cost.py --help`).
-- When: only when the user asks what a worker cost.
-- Result: report `usd` with the `ccusage` version that priced it and `pricing`, and name the `unpriced` models beside any total: their breakdowns count what ccusage reports, usually 0. Workers that share a directory (an owner and its read-only workers) share the totals: add up `sessions` by `name` for one of them.
-- Errors:
-  - 1 (no `npx`, ccusage failed or changed its listing shape, an unknown worker): report what stderr says.
-
 Cleanup keeps branches. Delete a branch only when the user asks, after merging.
 
-## A worker without a worktree
+## Hooks
 
-Coding work in a repository always gets a worktree (steps 1–3). Some work still has to be visible in the sidebar but must not, or need not, have a worktree: the user or the repository's rules forbid a worktree or branch for it, or it changes no repository at all (an evaluation, or a research or review session that writes its findings to a work folder). Start it as a worker without a worktree, working in a directory `DIR` that is outside git or ignored by it. It changes no file git tracks and never commits.
+Installing the hooks was the user's decision: inside herdr, work handed to another agent runs as a visible worker. So when a hook routes something here or to `references/dispatch.md`, carry on with it; do not ask whether to bypass it, and do not suggest `! <command>` or turning the hooks off. A worktree for this session is `EnterWorktree`. Talk about turning the hooks off only when the user asks about the hooks themselves.
 
-```bash
-python3 "<skill directory>/scripts/start.py" --name <name> --summary '<one-line task summary>' --brief "<brief path>" --dir "<DIR>"
-```
+## References
 
-- `start.py --dir` starts it as a tab, never a workspace, in the space step 1's rule gives the repository `DIR` is in (this session's space when `DIR` is outside git), with `HERDR_PW_WORKER=<name>` so the hooks treat it as a worker; handle its exit codes as step 3 says. Never start such a session with a bare `herdr tab create`: without that variable it is taken for an orchestrator.
-- The brief: step 2 without the template's commit or branch steps. `runs.py` does not list it, so find its worker folder again as the newest `$BRIEFS/<name>-<stamp>/` folder. `start.py` finalizes it for a working directory, so its closing paragraph says not to commit.
-- The hooks check a worker's writes against its home, the checkout its directory is in. When `DIR` is outside git there is no home to compare with, so nothing stops its writes anywhere: its brief must say where it writes. When `DIR` is a git-ignored folder in a checkout, the hooks treat that checkout as its home.
-- Its name must differ from every running worker's (`start.py` refuses a name a herdr agent has): `send.py`, `wait.py` and the report hooks find a worker by name.
-- Its brief names no worktree, so cleanup never lists it and this skill cannot reopen it once its tab is gone. Follow it by name (steps 4 and 5) and give it more work with `send.py` (`references/deliver.md`, finalizing a follow-up file with `--workdir`). When the user asks to clean it up, close its tab: `herdr tab close "$(herdr agent get <name> | jq -r .result.agent.tab_id)"`.
+Open each when its situation comes up:
+
+- `references/tools.md`: a tool the run needs is missing.
+- `references/configuration.md`: the user asks to change a setting, or you need the config's layers, keys or events.
+- `references/brief-filling.md`: writing a brief (step 2).
+- `references/deliver.md`: more work for an existing worker (a handoff that names it, the user's request, a read-only worker's report, a fresh session for a separate task).
+- `references/dispatch.md`: another skill dispatches an agent per task, or a hook stopped your first dispatch.
+- `references/parallel-branches.md`: branches that ran in parallel, before reporting them ready, and a conflict fix or merge the user asks for.
+- `references/without-worktree.md`: work that must be visible in the sidebar but must not, or need not, have a worktree.
+- `references/cleanup.md`: the cleanable list (step 4), or a cleanup the user asks for.
+- `references/reopen.md`: the user asks to reopen a worker, or one must come back (worker state none).
+- `references/hooks.md`: the user asks about the hooks or to turn them on, off or remove them; a hook's answer is unclear; a codex or agy worker's hooks.
 
 ## Never
 

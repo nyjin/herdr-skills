@@ -1,8 +1,8 @@
 # Cleaning up workers
 
-Every run leaves a worktree behind, with its workspace or, for a worker placed as a tab (SKILL.md step 1), its tab, and they pile up. Nothing marks a worker as finished: after it commits, the user may review and have it commit again, or keep it open to look at its history. So this skill never decides which workers may go. It lists the workers that can be cleaned up now, with the facts needed to decide, and the user picks. This document covers when to list them, how to ask, how to clean up the picked ones, and how to report so that every cleaned worker can be reopened later (`references/reopen.md`).
+Every run leaves a worktree behind, with its workspace or, for a worker placed as a tab, its tab. Nothing marks a worker as finished: after it commits, the user may review and have it commit again, or keep it open to look at its history. So this skill never decides which workers may go. It lists the workers that can be cleaned up now, with the facts needed to decide, and the user picks.
 
-Cleaning up removes the worktree and closes its workspace, or a tab worker's own tab, never the space that tab is in. The branch, its commits, the brief and the agent's own session history all stay, which is what makes reopening possible. Files git ignores in the worktree do not: the worker's notes, ledgers or `.env` go with it, so the list shows them (`ignored`, below) before the user picks.
+Cleaning up removes the worktree and closes its workspace, or a tab worker's own tabs (a read-only worker's such as `<name>-rev` beside it included), never the space that tab is in. The branch, its commits and the briefs stay, which is what makes reopening possible; the agent's own session history stays too, for the user to resume by hand (section 4). Files git ignores in the worktree do not: the worker's notes, ledgers or `.env` go with it, so the list shows them before the user picks.
 
 ## When
 
@@ -11,11 +11,11 @@ Only at these two moments:
 - **After new workers start**: at the end of the report (SKILL.md step 4).
 - **When the user asks**: "clean up the workers", "tidy up the old worktrees", "clean up every repository's workers" (in any language).
 
-Never at any other time: not when a worker finishes, not with its results (step 5), not to free a name. Never clean up without the user's go-ahead: only the workers the user picked go, and never suggest which ones to pick.
+Never at any other time: not when a worker finishes, not with its results (SKILL.md step 5), not to free a name. Never clean up without the user's go-ahead: only the workers the user picked go, and never suggest which ones to pick.
 
 ## 1. Scan
 
-Scan the current repository: the repository this session works in, named by its main checkout, also when the session works in a linked worktree of it (step 0's `ROOT` when the user named no other repository); the working directory itself will do as `--root`. When the working directory is not inside a git repository, or in one with no main checkout (a bare repository), `runs.py root` (SKILL.md step 0) fails, there is no current repository, and the scan covers every repository:
+Scan the current repository: the repository this session works in, named by its main checkout, also when the session works in a linked worktree of it (SKILL.md step 0's `ROOT` when the user named no other repository); the working directory itself will do as `--root`. When `runs.py root` fails for it, there is no current repository, and the scan covers every repository:
 
 ```bash
 if python3 "<skill directory>/scripts/runs.py" root --path "<this session's working directory>" >/dev/null 2>&1; then
@@ -25,55 +25,9 @@ else
 fi
 ```
 
-`runs.py scan`: lists the worker worktrees of one repository (`--root`, any checkout of it) or of every repository (`--all`): where each one's work stands, what git ignores in it and what blocks its cleanup (`runs.py --help`).
-- When: right before the list is shown (section 2), and again right before removing (section 3). `--all` when the user asks for every repository's workers, whatever the current repository; `--fetch` when the user wants merge and push status checked against the remote (without it, remote-tracking refs may be stale).
-- Result: `workers`, `open_elsewhere` and `untracked_worktrees`, below. It only lists worktrees a brief names: herdr cannot tell which worktrees this skill created, and removing a worktree the user made by hand could destroy their work, so anything else is never removed.
-- Errors:
-  - 1: report what stderr says and stop.
+Result and errors: `runs.py scan` (Commands, below); its fields: `runs.py --help`. `--all` when the user asks for every repository's workers, whatever the current repository; `--fetch` when the user wants merge and push status checked against the remote. It lists only worktrees a brief names: herdr cannot tell which worktrees this skill created, and removing a worktree the user made by hand could destroy their work, so anything else is never removed.
 
-`workers` holds every worker worktree of the scanned repositories, in the order to show them (by `agent_status`, then oldest first). The ones this run just started are included; the list after starting workers leaves those out (section 2). `open_elsewhere` is the number of worker worktrees in other repositories (`0` with `--all`). Each `workers` entry has:
-
-| Field | Meaning |
-|---|---|
-| `name`, `branch` | the worker and its branch. `name` is `null` when no brief naming the worktree has a name (no `- Worker:` line, no `# [<name>]` title) |
-| `names` | every name a brief gives the worktree: the worker and the tabs started beside it (`start.py --tab-of`) |
-| `summary` | what it was started to do: the brief's title after `# [<name>]`; `null` when it has none |
-| `agent_status` | herdr's status for the worker (`idle`, `done`, `working`, `blocked`); `null` when no agent is there or its place is closed |
-| `placement`, `focused` | where herdr has it: `workspace` (the worktree is open as a workspace), `tab` (tabs labelled with its `names`) or `null` (neither); and whether the user is viewing it (a blocker, below) |
-| `last_activity` | the branch's last commit, or when the worker started (`created_at`) if the branch has no commits |
-| `work` | where its work stands against the branch it came from (below); `work.text` is the wording for the table |
-| `cleanable`, `blockers` | whether it can be cleaned up now, and if not, what blocks it |
-| `ignored` | what git ignores in the worktree, which cleaning up deletes with it: `files` and `bytes` counted, `paths` (git's entries, a directory once, ending in `/`), `caches` (entries under a cache name, not counted) and `text`, the wording for the list (`null` when there are no files); `null` when git cannot tell |
-| `root`, `worktree`, `remove_command`, `agent` | for steps 3 and 4; not shown in the table. `root` is the worker's repository (its main checkout); pass it back as `--root`. `agent` is the agent herdr reports there, else the one `agents.json` recorded for the worker; `null` when neither knows |
-
-`work.state` is the first of these that holds, checked against the branch the worker started from (`from_branch`) and then `origin/<from_branch>` (the matching one is `work.into`):
-
-| `work.state` | `work.text` | Meaning |
-|---|---|---|
-| `no_commits` | no commits | the branch has no commits since the worker started |
-| `merged` | merged into main | the branch is an ancestor of main |
-| `same_patches` | in main by patch (cherry-pick or rebase) | main lacks the commits, but `git cherry` finds an equivalent patch for every one of them |
-| `same_content` | in main by content (squash merge) | every file the branch changed is identical in main |
-| `pushed` | pushed, not merged | `origin/<branch>` holds every commit; a pull request may still be under review |
-| `not_merged` | not merged (3 commits) | none of the above; the count is what main lacks |
-| `unknown` | unknown: commits could not be counted | git could not count the branch's commits (the texts for a branch or repository not found do not occur for a listed worker) |
-
-Where the work stands never blocks cleanup: the branch and its commits stay, and a cleaned worker can be reopened. It is there for the user to decide. A worker is `cleanable` unless one of these `blockers` holds:
-
-| Blocker | Why |
-|---|---|
-| `working`, `blocked`; `<name>-rev is working` (a read-only worker beside a tab worker) | never cut off a worker mid-task or while it waits for the user |
-| `<name> is working in its worktree` | an agent the worker's own checks do not judge (another session's worker, one started by hand) is working or blocked with its directory inside the worktree; removing it pulls that directory away |
-| `user is viewing its workspace`, `its tab` or `<name>-rev` | the screen they are reading should not vanish |
-| `3 uncommitted changes` | removing the worktree would lose them; git and herdr refuse anyway |
-| `git status failed` | its changes cannot be checked |
-| `herdr could not be queried (<code>)` | its status is unknown; a failure is never read as "closed" |
-
-Ignored files never block: the user decides knowing they go. Caches a tool makes again (`.venv`, `venv`, `node_modules`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `.cache`, `.gradle`, `.next`, `.turbo`, `.parcel-cache`, `.eggs`, `.DS_Store`, `*.pyc`, `*.pyo`, `*.egg-info`) are listed apart (`caches`) and not counted, so the worker's own files are not buried under them. Build outputs (`build/`, `dist/`, `target/`) are counted: the names are generic, and their contents may be slow or impossible to make again. Untracked files that are not ignored are uncommitted changes and block.
-
-A worker whose worktree is already gone is cleaned: the scan does not list it, and it can be reopened while its branch exists (`references/reopen.md`). A worktree checked out on another branch than its brief names, or on no branch (a detached `HEAD`, a rebase in progress), is not a worker either.
-
-`untracked_worktrees` lists the scanned repositories' other linked worktrees, as `{root, path, branch}`: made by hand or by `EnterWorktree`, named by no brief in `$BRIEFS`, or checked out on another branch than their brief names. Only show them; never remove them.
+Where the work stands (`work`) never blocks cleanup: the branch and its commits stay, and a cleaned worker can be reopened. It is there for the user to decide. A worker is `cleanable` unless its `blockers` say why not (worker states `working` and `blocked`, condition "being viewed": SKILL.md, "States"; uncommitted changes; a status that could not be read). Ignored files never block: the user decides knowing they go.
 
 ## 2. Show and ask
 
@@ -88,15 +42,15 @@ Under the heading **Cleanable workers**, in the user's language like the rest of
 | done | 1 | `proj-98` | Fix the flaky payments test | `fix/flaky-payments` | 2026-11-02 (16 days ago) | in main by content (squash merge) |
 | idle | 2 | `proj-101` | Implement PROJ-101 | `feature/PROJ-101` | 2026-10-12 (37 days ago) | not merged (3 commits) |
 
-- **For** is `summary`, cut to about 50 characters and ended with `…` when longer; empty when there is none.
-- **Work** is `work.text`. **Last activity** is a date and how long ago.
+- **Status** is `agent_status`. **For** is `summary`, cut to about 50 characters and ended with `…` when longer; empty when there is none.
+- **Work** is `work.text`. **Last activity** is `last_activity`, a date and how long ago.
 
 Under the table, only when there are any:
 
 - For each cleanable worker with ignored files, one line with its number, name and `ignored.text`: `Deleted with it: 2 proj-101: 3 ignored files (18.4 KB): .cache/, .env, notes.md`.
 - One line naming the workers left out (not `cleanable`), in the same order, each with its blockers: `Left out: cli-run (working), proj-7 (3 uncommitted changes)`. They stay visible this way: a worker with uncommitted changes cannot be cleaned up until they are committed, and hiding it would let it pile up unnoticed again.
 - With `--root`, one line with `open_elsewhere`: "N open workers in other repositories; ask to clean up all workers to see them."
-- The untracked worktrees, one line each, as not this skill's to remove.
+- The `untracked_worktrees`, one line each, as not this skill's to remove: only show them, never remove them.
 - When any listed worker has ignored files, a last line: those files are deleted with the worktree.
 
 When nothing is cleanable, say so in one line instead of the table, add the lines above, and ask nothing.
@@ -110,59 +64,38 @@ Then let the user pick:
 
 ## 3. Clean up each picked worker
 
-Map the numbers or options to the entries of the table that was shown, by `root` and `worktree` (a name can be `null`, and `start.py` refuses only a name a running agent has, so an old worker's name can repeat across repositories), then scan again (the same `--root` or `--all`) right before removing anything. Clean up each picked worker that is still `cleanable` in the new scan (the entry with the same `root` and `worktree`); for one that no longer is, report its blockers and leave it.
-
-First find its session for the report (section 4) with `sessions.py` (described in `references/reopen.md` step 1), while herdr still knows the worker: after the removal only the agent's store is left, and its newest session for the worktree may be another tab's (a read-only worker such as `<name>-rev` works in its owner's worktree). Keep the entry for section 4; if its `dir` is not the scan entry's `worktree` (a worker of the same name in another repository), use `--dir <worktree>` instead. With several entries, take the one whose `agent` is the scan entry's `agent`; when the scan has none, list them with their `updated_at` in the report:
+Map the numbers or options to the entries of the table that was shown, by `root` and `worktree` (a name can be `null`, and an old worker's name can repeat across repositories), and clean up each picked worker, one at a time:
 
 ```bash
-python3 "<skill directory>/scripts/sessions.py" --name <name>
+python3 "<skill directory>/scripts/runs.py" clean --root "<root from scan>" --worktree "<worktree from scan>"
 ```
 
-Then run the `pre-cleanup` event's steps: the steps the user and the repository set for this moment (SKILL.md, Configuration), such as stopping containers the worker started:
-
-```bash
-python3 "<skill directory>/scripts/send.py" --name <name> --event pre-cleanup --dir "<worktree from scan>"
-```
-
-`send.py --event pre-cleanup`: runs the `pre-cleanup` steps for the worker about to go (`send.py --help`).
-- When: for each picked worker, after `sessions.py` and before its `remove_command`, even when no steps are set.
-- Result: every step ran: run the entry's `remove_command`, then `agy_trust.py remove` (below). A `prompt` step goes to the worker only while its agent runs there, and is otherwise `skipped`: say so in the report.
-- Errors:
-  - 1 or 3 (a step failed, no step ran, or the worker refused a prompt step, which you never answer; a prompt step holding a `{{key}}` fails, since cleanup passes no params): keep the worktree, and report the step and why with the worker in section 4's last line.
-
-```bash
-<remove_command from scan>
-python3 "<skill directory>/scripts/agy_trust.py" remove "<worktree from scan>"
-```
-
-`remove_command` removes the worktree and closes the worker's workspace, or a tab worker's own tabs (a read-only worker's such as `<name>-rev` beside it included), never the space a tab is in. Paths and ids in it are shell-quoted, and it refuses to delete uncommitted changes.
-
-`agy_trust.py remove`: takes the worktree out of agy's trusted workspaces, where `start.py` adds an agy worker's worktree; nothing changes when it is not there (`agy_trust.py --help`).
-- When: right after a worktree's `remove_command` succeeded.
-- Result: nothing to act on.
-- Errors:
-  - non-zero: report what it printed; the worktree is already gone.
-
-A worker with `name: null` cannot be reached by name: skip `sessions.py` and `pre-cleanup` for it, say so in the report, and run its `remove_command` and the agy line as for any other.
-
-Nothing is marked: once the worktree directory is gone, the worker counts as cleaned, and the branch keeps it reopenable. If the removal fails (for example, a change appeared since the scan), do not retry with `--force`; report it and leave the worker as it is.
+Result and errors: `runs.py clean` (Commands, below). Its `pre-cleanup` steps (the ones the user and the repository set for this moment, such as stopping containers the worker started) may run a command such as `docker compose down`, or wait for a prompt's turn: give the Bash call a timeout that covers them.
 
 ## 4. Report
 
-Report every cleaned worker with the clues needed to bring it back, in a table. Its session and the agent's command that resumes the session are the `sessions.py` entry from step 3 (the skill keeps none):
-
+Report every cleaned worker with the clues needed to bring it back, in a table. `Agent`, `Session ID` and the resume command come from `runs.py clean`'s result (the skill keeps none):
 
 | Name | For | Branch | Work | Agent | Session ID | To reopen |
 |---|---|---|---|---|---|---|
 | `proj-101` | Implement PROJ-101 | `feature/PROJ-101` | not merged (3 commits) | `claude` | `40e7b47d-…` | ask "reopen proj-101" |
 
-Below the table, say that the branches stay, and how to reopen by hand as well: recreate the worktree at the same path, open a tab there, then start the agent with its native resume option. Asking "reopen <name>" does the same, also runs the repository's `pre-start` steps in the recreated worktree, and puts the worker back under its repository's space.
+Below the table, say that the branches stay. Asking "reopen <name>" starts a fresh session on its branch, in a recreated worktree. To go back to the old conversation instead, the user can do it by hand: recreate the worktree at the same path, then run the agent's resume command in a tab whose cwd is that worktree:
 
 ```bash
 git -C <root> worktree add <worktree> <branch>
-<resume from sessions.py>   # in a tab whose cwd is <worktree>
+<resume>   # in a tab whose cwd is <worktree>
 ```
 
-Write the concrete command into the report rather than a placeholder. If `sessions.py` found no session (`session: null`), say that the worktree can be recreated from the branch but the conversation may not be restorable.
+Write the concrete commands into the report rather than placeholders. When `session` or `resume` is `null`, say that the worktree can be recreated from the branch but the conversation may not be restorable.
 
-Then name any picked worker that was not cleaned up, with the reason (blockers in the new scan, a failed `pre-cleanup` step, a failed removal).
+Then name any picked worker that was not cleaned up, with the reason from `failures` (a blocker found on the recheck, a failed `pre-cleanup` step, a failed removal), and any cleaned one whose later action failed.
+
+## Commands
+
+The commands only this procedure uses, in the shape of SKILL.md, "Commands". Their contract is `runs.py --help` (its scan and clean parts).
+
+| Command | Does | Used in | Result (exit 0) | Errors |
+|---|---|---|---|---|
+| `runs.py scan` | lists the worker worktrees of one repository (`--root`, any checkout of it) or of every repository (`--all`): where each one's work stands, what git ignores in it and what blocks its cleanup | sections 1 and 2 | `workers`, `open_elsewhere`, `untracked_worktrees` (section 2) | 1: report what stderr says and stop |
+| `runs.py clean` | cleans up one picked worker: runs its `pre-cleanup` steps, then removes its worktree with its workspace or tabs (its read-only workers' included), and takes the worktree out of agy's trusted workspaces; returns its reopen clues | section 3, once per picked worker | it is removed: `agent`, `session` and `resume` for the report (section 4; each may be `null`); name a step whose `result` is `skipped` (a prompt step whose agent no longer runs there) | 1, the worktree is kept: report the stage and error from `failures` and leave the worker as it is; with nothing on stdout (an invalid repository or worktree), report what stderr says. 3, the worktree is removed but a later action failed (`failures`): report it; the worker counts as cleaned and `agent`, `session` and `resume` still go into the report |

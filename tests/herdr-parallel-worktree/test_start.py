@@ -557,16 +557,17 @@ class StartTest(StartFixture):
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"its tab {self.registry()['gone']['tab']} was not closed", r.stderr)
 
-    def test_every_key_step_3_reads_is_in_the_output(self):
-        # every field SKILL.md step 3 reads from the output is one start.py prints, or a value it holds
+    def test_every_start_command_result_key_is_in_the_output(self):
+        # The start.py command row names the output fields step 3 acts on and their values.
         import re
         sys.path.insert(0, os.path.join(SCRIPTS, "hooks"))
         import report
         import start
         with open(os.path.join(SKILL_DIR, "SKILL.md")) as f:
             text = f.read()
-        step3 = text[text.index("## 3. Start the worker"):text.index("## 4. Wait and watch")]
-        read = set(re.findall(r"`([a-z_]+)`", "\n".join(l for l in step3.splitlines() if l.startswith("- **Exit"))))
+        row = next(l for l in text.splitlines() if l.startswith("| `start.py` |"))
+        read = set(re.findall(r"`([a-z_]+)`", "|".join(row.split("|")[4:6])))
+        self.assertLessEqual({"base", "home", "task_line", "failed_step"}, read)
         self.config({"events": {"post-start": [{"name": "check", "run": "exit 2"}]}})
         outs = [self.start("h", expect=4, env={"FAKE_HERDR_SESSION_START": "s1",
                                                "FAKE_HERDR_TURN_END": "Ok."})[0]]          # failed_step, task_line

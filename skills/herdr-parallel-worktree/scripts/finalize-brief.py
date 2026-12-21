@@ -5,7 +5,8 @@ Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [
                          [--workdir PATH] [--outside PATH REASON]... [--agent claude|codex|agy]
                          [--result-path PATH] [--read-only] [--mode MODE]
 
-Strips HTML comments outside code blocks and writes the sections its options give (references/brief-filling.md).
+Strips HTML comments outside code blocks (the filling guidance in assets/brief-template.md) and writes the
+sections its options give.
 Rejects remaining {{...}} placeholders, [NEEDS CLARIFICATION markers and empty sections, naming the lines to fix.
 Ends the brief with the optional result-file line, the instruction on subagents (no review, verification or
 evaluation subagents unless the brief asks for that review), and one closing paragraph: commit work on the branch,

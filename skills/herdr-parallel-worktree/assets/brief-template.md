@@ -1,10 +1,12 @@
 <!--
 Default worker brief template for herdr-parallel-worktree.
 
-- How to fill it: the skill's references/brief-filling.md.
+- How to fill it: these comments, and the rules that span the brief in the skill's references/brief-filling.md.
 - Guidance written as HTML comments is for filling only and is stripped from the final brief.
-- Reserved placeholders: {{name}} {{summary}}
-- The line on subagents and the closing paragraph (commit, result report, no push) are always appended by the skill. Do not write them here.
+- Keep the user's words: do not rename or paraphrase tool names, commands, skill names, ticket keys or file paths. A renamed tool is one the worker cannot find.
+- Reserved placeholders: {{name}} is the task name; {{summary}} is the one-line task summary, the same sentence as start.py's --summary.
+- Delete a section that would be empty; never leave one with "none". Finalizing rejects a section with no content.
+- The Environment and Worker role sections, the result-file line, the line on subagents and the closing paragraph (commit, result report, no push) are written by the skill. Do not write them here.
 - Section titles and content may be in any language.
 -->
 # [{{name}}] {{summary}}
@@ -21,8 +23,10 @@ Delete this whole section if there is no material.
 
 ## Steps
 <!--
-The steps the user gave, in order. Keep tool, command and skill names exactly as the user wrote them.
-If material must be read first (e.g. a ticket), make that the first step.
+The steps the user gave, in order, in the user's words. Do not invent steps: leave out anything the user did not ask for.
+Getting the material is a step too: if material must be read first (e.g. a ticket), make reading it the first step; which tool reads it is up to the worker's environment.
+A review the user asks this worker to run itself is a step too, followed as they asked even if it starts subagents.
+What the task does once its work is done is its last step.
 Delete this whole section if the user gave no steps.
 -->
 
