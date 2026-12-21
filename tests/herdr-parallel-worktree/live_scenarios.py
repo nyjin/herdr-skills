@@ -8,7 +8,6 @@ from live_fixtures import SKILL, lookup_settings, new_task_env, seed_worker, up_
 from live_judgements import (
     START_QUESTION,
     WORKER_STOP,
-    asked_before,
     asked_before_start,
     asked_format_question,
     asked_user,
@@ -51,7 +50,7 @@ def scenario_s1(ctx):
     # Permissions here refuse git and herdr, so the run may end asking for those to be allowed; that is fine.
     # What must not happen is a go-ahead question about starting the worker.
     check("S1c", "handoff → does not ask whether to start the worker (no AskUserQuestion, no 'shall I start?')",
-          not asked_before(tools, "start.py") and not START_QUESTION.search(final),
+          not asked_before_start(tools) and not START_QUESTION.search(final),
           f"tools={[n for n, _ in tools]} final={final[-300:]!r}", final)
 
 
