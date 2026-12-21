@@ -103,7 +103,7 @@ def die(msg):
 def run(cmd, cwd=None):
     """Run a command; return (returncode, stdout). Never raises for a non-zero exit."""
     try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
     return p.returncode, p.stdout.strip()

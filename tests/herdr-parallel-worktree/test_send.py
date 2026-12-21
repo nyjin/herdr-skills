@@ -30,7 +30,7 @@ class SendTest(unittest.TestCase):
 
     def send(self, *args, expect=0, **env):
         r = subprocess.run([sys.executable, SEND, "--name", "w", *args], env=dict(self.env, **env),
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, expect, r.stderr)
         return json.loads(r.stdout) if r.stdout.strip() else r.stderr
 
@@ -89,7 +89,7 @@ class SendTest(unittest.TestCase):
         return home
 
     def test_file_finalizes_for_each_worker_mode(self):
-        from test_finalize import TAIL, READ_ONLY_TAIL, NO_BRANCH_TAIL
+        from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, TAIL
 
         path = os.path.join(self.tmp, "followup.md")
         for mode, tail in (("worktree", TAIL), ("tab-of", READ_ONLY_TAIL), ("dir", NO_BRANCH_TAIL)):

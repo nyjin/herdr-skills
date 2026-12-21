@@ -67,6 +67,17 @@ class CleanTest(RunsCase):
         self.assertEqual(len(out["steps"]), 1)
         self.assertFalse(os.path.exists(os.path.join(wt, "after")))
 
+    def test_unreadable_prompt_file_keeps_worktree(self):
+        wt = self.worker()
+        prompt = os.path.join(self.tmp, "prompt.txt")
+        with open(prompt, "wb") as f:
+            f.write(b"\xff")
+        self.events([{"prompt_file": prompt}])
+        out = self.clean(wt, expected=1)
+        self.assertFalse(out["removed"])
+        self.assertIn("cannot read", out["failures"][0]["error"])
+        self.assertTrue(os.path.isdir(wt))
+
     def test_failure_after_removal_reports_trust_error(self):
         wt = self.worker()
         self.write(self.tmp, "agy-settings.json", "invalid")

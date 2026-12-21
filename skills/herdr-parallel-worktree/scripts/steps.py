@@ -48,7 +48,7 @@ def prompt_text(event, step):
     try:
         with open(step["prompt_file"], encoding="utf-8") as f:
             return f.read().strip()
-    except OSError as e:
+    except (OSError, UnicodeError) as e:
         raise StepFailed(f"{event}: cannot read {step['prompt_file']}: {e}") from e
 
 
