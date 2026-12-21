@@ -1,4 +1,4 @@
-"""Prompt reminder for orchestrators. Reads unread reports without claiming them."""
+"""Prompt reminder for Claude orchestrators. Reads unread reports without claiming them."""
 import json
 import os
 import sys
@@ -24,27 +24,25 @@ def note(pane):
     return "\n".join(lines)
 
 
-def output(agent, event, pane):
+def output(event, pane):
     if not isinstance(event, dict) or event.get("agent_id"):
         return None
-    if agent == "agy" and event.get("invocationNum") != 0:
-        return None   # native PreInvocation also fires between tool calls
     text = note(pane)
     if not text:
         return None
-    if agent == "agy":
-        return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
 
 def main():
     try:
+        if sys.argv[1:] != ["claude"]:
+            return   # a stale hook registered for another agent is silent
         if os.environ.get("HERDR_PW_WORKER") or not enabled():
             return
         pane = os.environ.get("HERDR_PANE_ID")
         if not pane:
             return
-        result = output(sys.argv[1], json.load(sys.stdin), pane)
+        result = output(json.load(sys.stdin), pane)
         if result:
             print(json.dumps(result))
     except Exception:  # noqa: BLE001 - a failed reminder must never interrupt the user's prompt

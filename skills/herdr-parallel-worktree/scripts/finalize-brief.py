@@ -121,12 +121,16 @@ def check(text):
     return problems
 
 
+def section_end(lines, start):
+    """Index of the next level-1 or level-2 heading, or the end of the brief."""
+    return next((k for k in range(start + 1, len(lines)) if re.match(r"^#{1,2}\s", lines[k])), len(lines))
+
+
 def drop_section(lines, title):
     """Remove the level-2 section `title` (up to the next heading of level 1-2)."""
     while title in lines:
         i = lines.index(title)
-        j = next((k for k in range(i + 1, len(lines)) if re.match(r"^#{1,2}\s", lines[k])), len(lines))
-        del lines[i:j]
+        del lines[i:section_end(lines, i)]
     return lines
 
 
@@ -135,8 +139,7 @@ def section(lines, title):
     if title not in lines:
         return []
     i = lines.index(title)
-    j = next((k for k in range(i + 1, len(lines)) if re.match(r"^#{1,2}\s", lines[k])), len(lines))
-    return lines[i + 1:j]
+    return lines[i + 1:section_end(lines, i)]
 
 
 def worktree_lines(args):
@@ -196,8 +199,10 @@ def closing_paragraph(args, lines):
         return {"worktree": TAIL, "tab-of": READ_ONLY_TAIL, "dir": NO_BRANCH_TAIL}[args.mode]
     if args.read_only:
         return READ_ONLY_TAIL
-    if args.workdir or args.worktree or args.branch:
-        return NO_BRANCH_TAIL if args.workdir else TAIL
+    if args.workdir:
+        return NO_BRANCH_TAIL
+    if args.worktree or args.branch:
+        return TAIL
     return NO_BRANCH_TAIL if any(l.startswith(WORKDIR_LINE) for l in section(lines, "## Environment")) else TAIL
 
 
@@ -252,7 +257,7 @@ def insert_role(lines, role):
         return
     at = next((i for i, l in enumerate(lines) if l == "## Environment"), None)
     if at is not None:
-        at = next((k for k in range(at + 1, len(lines)) if re.match(r"^#{1,2}\s", lines[k])), len(lines))
+        at = section_end(lines, at)
     else:
         at = next((i + 1 for i, l in enumerate(lines) if l.startswith("# ")), 0)
     lines[at:at] = [""] + role + [""]

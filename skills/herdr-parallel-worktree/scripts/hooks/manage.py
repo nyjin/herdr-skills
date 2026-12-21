@@ -14,7 +14,7 @@ Every settings change keeps what it does not own and backs the file up first.
 
 JSON on stdout:
   {config (user config path), mode ("on" or "off"), registered_in_settings (Claude registration bool),
-   codex (registration bool), agy (registration bool), prompt_hooks (registration bool per agent),
+   codex (registration bool), agy (registration bool), prompt_hooks ({claude: registration bool}),
    codex_trust (instructions for trusting the hooks)};
   on and remove also include settings (Claude settings path), plus settings_backup (path or null) if rewritten.
 Exit 0 on success, 1 with a message on stderr on failure, 2 for invalid CLI arguments.
@@ -85,12 +85,11 @@ GUARD = '[ "$HERDR_ENV" = 1 ] || exit 0; '   # outside herdr, never start python
 
 
 PROMPT_GUARD = GUARD + '[ -z "$HERDR_PW_WORKER" ] || exit 0; '
-PROMPT_EVENTS = {"claude": "UserPromptSubmit", "codex": "UserPromptSubmit", "agy": "PreInvocation"}
 
 
-def prompt_entry(skill_dir, agent):
+def prompt_entry(skill_dir):
     path = os.path.join(skill_dir, "scripts", "hooks", "prompt.py")
-    return {"type": "command", "command": f'{PROMPT_GUARD}python3 -S "{path}" {agent}', "timeout": 1}
+    return {"type": "command", "command": f'{PROMPT_GUARD}python3 -S "{path}" claude', "timeout": 1}
 
 
 def hook_entries(skill_dir):
@@ -111,7 +110,7 @@ def hook_entries(skill_dir):
         "SessionStart": [
             group(None, "session-start"),
         ],
-        "UserPromptSubmit": [{"hooks": [prompt_entry(skill_dir, "claude")]}],
+        "UserPromptSubmit": [{"hooks": [prompt_entry(skill_dir)]}],
     }
 
 
@@ -166,11 +165,9 @@ def agent_hook_entries(agent, skill_dir):
         return {"SessionStart": [{"hooks": [cmd("route.py", "session-start")]},
                                  {"hooks": [cmd("report.py", "session-start")]}],
                 "Stop": [{"hooks": [cmd("report.py", "stop")]}],
-                "UserPromptSubmit": [{"hooks": [prompt_entry(skill_dir, agent)]}],
                 "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [cmd("route.py", "pre-tool-use")]}]}
     return {"SessionStart": [cmd("report.py", "session-start")],
             "Stop": [cmd("report.py", "stop")],
-            "PreInvocation": [prompt_entry(skill_dir, agent)],
             "PreToolUse": [{"matcher": "*", "hooks": [cmd("route.py", "pre-tool-use")]}]}
 
 
@@ -215,19 +212,19 @@ def save_agent_file(path, data):
 
 
 def agent_registered(agent):
+    """Registration of worker hooks, excluding any obsolete orchestrator prompt entries."""
     data = read_json(agent_file(agent), {})
-    if not isinstance(data, dict):
-        return False
-    if agent == "agy":
-        return GROUP in data
-    return any(_ours(g) for groups in (data.get("hooks") or {}).values() for g in groups)
-
-
-def prompt_registered(agent):
-    """Whether this agent has the reminder installed, even if only older hooks were registered before."""
-    data = read_json(SETTINGS if agent == "claude" else agent_file(agent), {})
     hooks = data.get(GROUP if agent == "agy" else "hooks") if isinstance(data, dict) else None
-    return isinstance(hooks, dict) and any(_ours(g, OURS + "prompt.py") for g in hooks.get(PROMPT_EVENTS[agent], []))
+    if not isinstance(hooks, dict):
+        return False
+    return any(_ours(g) for event in ("SessionStart", "Stop", "PreToolUse") for g in hooks.get(event, []))
+
+
+def prompt_registered():
+    """Whether Claude has the orchestrator's prompt reminder installed."""
+    settings = read_json(SETTINGS, {})
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    return isinstance(hooks, dict) and any(_ours(g, OURS + "prompt.py") for g in hooks.get("UserPromptSubmit", []))
 
 
 def agent_hooks(action, agent, skill_dir):
@@ -277,7 +274,7 @@ def main():
     out["mode"] = cfg.get("hooks", "on") if isinstance(cfg, dict) else "on"
     out["registered_in_settings"] = registered()
     out.update({agent: agent_registered(agent) for agent in AGENT_FILES})
-    out["prompt_hooks"] = {agent: prompt_registered(agent) for agent in PROMPT_EVENTS}
+    out["prompt_hooks"] = {"claude": prompt_registered()}
     out["codex_trust"] = CODEX_TRUST
     print(json.dumps(out, ensure_ascii=False, indent=2))
 

@@ -88,11 +88,9 @@ class SkillTextTest(unittest.TestCase):
         hooks_md = read(HOOKS_MD)
         docs = {p: read(p) for p in (SKILL_MD, os.path.join(REPO, "README.md"), os.path.join(REPO, "README.ko.md"))}
         guards = re.search(r"scripts/hooks/route.py`, for (\w+) and (\w+)", hooks_md)
-        prompt = re.search(r"`(\w+)` for claude and codex, `(\w+)` for agy", hooks_md)
         self.assertIsNotNone(guards)
-        self.assertIsNotNone(prompt)
-        self.assertEqual(set(guards.groups()) | {prompt[1]}, events)
-        self.assertIn(prompt[2], manage.agent_hook_entries("agy", SKILL_DIR))
+        self.assertIn("`UserPromptSubmit`", hooks_md)
+        self.assertEqual(set(guards.groups()) | {"UserPromptSubmit"}, events)
         for name in ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit"):
             with self.subTest(name=name):
                 if name not in events:

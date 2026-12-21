@@ -29,8 +29,8 @@ class PromptTest(unittest.TestCase):
         with open(path, "w") as f:
             json.dump({"name": name, "kind": kind, "time": stamp}, f)
 
-    def prompt(self, agent="claude", event=None, **env):
-        r = subprocess.run([sys.executable, "-S", PROMPT, agent], env=dict(self.env, **env),
+    def prompt(self, event=None, **env):
+        r = subprocess.run([sys.executable, "-S", PROMPT, "claude"], env=dict(self.env, **env),
                            input=json.dumps(event or {}), capture_output=True, text=True, timeout=2, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
@@ -43,12 +43,9 @@ class PromptTest(unittest.TestCase):
         self.event("legacy", "00", "done")
         expected = ["Unread worker reports. Take them with wait.py without --name.",
                     "- a: done at 02 (2 unread)", "- b: stopped at 03 (1 unread)"]
-        for agent in ("claude", "codex", "agy"):
-            with self.subTest(agent=agent):
-                output = json.loads(self.prompt(agent, {"invocationNum": 0}))
-                text = (output["injectSteps"][0]["systemMessage"]["systemMessage"] if agent == "agy"
-                        else output["hookSpecificOutput"]["additionalContext"])
-                self.assertEqual(text.splitlines(), expected)
+        output = json.loads(self.prompt())["hookSpecificOutput"]
+        self.assertEqual(output["hookEventName"], "UserPromptSubmit")
+        self.assertEqual(output["additionalContext"].splitlines(), expected)
         self.assertEqual(len(os.listdir(self.events)), 5)
 
     def test_silent_without_unread_reports(self):
@@ -60,7 +57,7 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(self.prompt(HERDR_PW_WORKER="a"), "")
         self.assertEqual(self.prompt(HERDR_ENV=""), "")
         self.assertEqual(self.prompt(HERDR_PANE_ID=""), "")
-        self.assertEqual(self.prompt("agy", {"invocationNum": 1}), "")
+        self.assertEqual(self.prompt({"agent_id": "subagent"}), "")
         with open(os.path.join(self.data, "config.json"), "w") as f:
             json.dump({"hooks": "off"}, f)
         self.assertEqual(self.prompt(), "")
