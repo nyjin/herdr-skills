@@ -2,10 +2,15 @@
 """agy's folder trust for the worktrees the skill makes: `trustedWorkspaces` in $HERDR_PW_AGY_SETTINGS (default
 ~/.gemini/antigravity-cli/settings.json). agy asks to trust every new path, also under a trusted repository.
 
-Usage: agy_trust.py remove PATH   take PATH out at cleanup; prints {"removed": bool}, exits 1 on an unreadable file
-start.py adds a worktree it has just made; cleanup takes the worktree's path out when it is there. Changes are
-locked, atomic, keep every other key and back the file up once; a file that is not a JSON object is left untouched
-(AgyTrustError).
+Usage: agy_trust.py remove PATH
+       agy_trust.py --help | -h
+Take PATH out of trustedWorkspaces at cleanup (matching the resolved path). start.py adds a worktree it has
+just made. Changes are locked and atomic, keep every other key, and back up the file once.
+
+Exit 0: --help or -h prints this contract to stdout. remove prints JSON on stdout, {"removed": true} if the
+entry was removed, {"removed": false} if absent (including when the settings file does not exist).
+Exit 1: invalid usage, or a failure reading, validating or writing settings; stderr describes the
+error. A file that is not a JSON object, or whose trustedWorkspaces is not a list, is left untouched.
 """
 import contextlib
 import fcntl
@@ -98,8 +103,11 @@ def remove(path):
 
 
 def main(argv):
+    if argv in (["--help"], ["-h"]):
+        print(__doc__.strip())
+        return 0
     if len(argv) != 2 or argv[0] != "remove":
-        print("usage: agy_trust.py remove PATH", file=sys.stderr)
+        print(__doc__.strip(), file=sys.stderr)
         return 1
     try:
         print(json.dumps({"removed": remove(argv[1])}))

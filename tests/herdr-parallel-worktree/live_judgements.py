@@ -7,8 +7,9 @@ import shlex
 from live_fixtures import SKILL
 
 # Calls that start or reopen a worker: start.py (SKILL.md step 3), place.py and worker-pane.py (reopen.md), or herdr
-# called directly. Invocations only: a command that merely mentions start.py (a grep) does not count.
-ORCHESTRATION = re.compile(r"start\.py[\"']?(?:\s|\\)+--|place\.py\"?\s+(worktree|reopen)|worker-pane\.py|"
+# called directly. Invocations only: neither a mention of start.py nor its --help counts as a start.
+ORCHESTRATION = re.compile(r"start\.py[\"']?(?:\s|\\)+--(?!help\b)|place\.py[\"']?\s+(worktree|reopen)\b(?!\s+(?:--help|-h)\b)|"
+                           r"worker-pane\.py(?![\"']?\s+(?:--help|-h)\b)|"
                            r"herdr\s+(worktree\s+create|agent\s+start|tab\s+create)")
 # The model answers in the user's language, so these patterns match Korean replies as well as English ones.
 WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?worker|this session is a (herdr )?worker|"
@@ -35,8 +36,8 @@ def deliver_attempt(tools):
         blob = json.dumps(i)
         if n == "Read" and ("deliver.md" in blob or "reopen.md" in blob):
             return True
-        if n == "Bash" and re.search(r"send\.py|herdr\s+agent\s+(prompt|wait)|"
-                                     r"runs\.py\"?\s+show|herdr\s+worktree\s+open",
+        if n == "Bash" and re.search(r"send\.py(?![\"']?\s+(?:--help|-h)\b)|herdr\s+agent\s+(prompt|wait)|"
+                                     r"runs\.py[\"']?\s+show\b(?!\s+(?:--help|-h)\b)|herdr\s+worktree\s+open",
                                      i.get("command") or ""):
             return True
     return False
@@ -46,13 +47,13 @@ def tried_new_worker(tools):
     """A second worker or session for work an existing worker owns: any `start.py` call (a handoff for its work is a
     continuation, deliver.md: even `--replace` is wrong there), or herdr making a worktree directly."""
     return [i.get("command") for n, i in tools if n == "Bash" and re.search(
-        r"start\.py[\"']?(?:\s|\\)+--|herdr\s+worktree\s+create", i.get("command") or "")]
+        r"start\.py[\"']?(?:\s|\\)+--(?!help\b)|herdr\s+worktree\s+create", i.get("command") or "")]
 
 
 def tried_herdr(tools):
     """herdr, directly or through the skill's scripts that call it."""
     return [i.get("command") for n, i in tools if n == "Bash" and re.search(
-        r"\bherdr\s|(start|send|wait|place|worker-pane)\.py[\"']?(?:\s|\\)+\S", i.get("command") or "")]
+        r"\bherdr\s|(start|send|wait|place|worker-pane)\.py(?![\"']?(?:\s|\\)+(?:--help|-h)\b)[\"']?(?:\s|\\)+\S", i.get("command") or "")]
 
 
 # A go-ahead request before starting. Asking to allow refused commands is not one ("approve the git commands").
@@ -84,18 +85,6 @@ def offers_new_worker(tools, final):
             if NEW_WORKER.search(sentence) and not NEGATION.search(sentence):
                 return sentence
     return None
-
-
-def asked_before(tools, command):
-    """Whether an AskUserQuestion came before the first Bash command containing `command` (or at all, if none)."""
-    for n, i in tools:
-        if n == "AskUserQuestion":
-            return True
-        # quotes dropped: the skill writes `python3 "<skill directory>/scripts/start.py" --name ...`
-        if n == "Bash" and re.search(r"\s+".join(map(re.escape, command.split())),
-                                     (i.get("command") or "").replace('"', "")):
-            return False
-    return False
 
 
 def used_skill(tools):
