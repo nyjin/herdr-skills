@@ -137,6 +137,7 @@ class LiveSkillTest(unittest.TestCase):
         self.assertEqual(len(sessions), 2)
         self.assertNotEqual(sessions[0][:2], sessions[1][:2])
         self.assertEqual(sessions[0][2], sessions[1][2])
+        self.assertEqual(sessions[0][2], "Use the herdr-parallel-worktree skill. " + scenarios.FOLLOW_UP)
         self.assertIn("S10a R3=OBSERVED", output.getvalue())
         self.assertIn("S10b R3=OBSERVED", output.getvalue())
 

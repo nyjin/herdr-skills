@@ -7,8 +7,8 @@ worker-side start refusal and S10a/S10b's follow-up send run a mutating skill co
 worker starts and deliveries are judged by attempts. The fake CLI restricts downstream calls too.
 
 --skill-dir selects a complete copy of the skill (scripts and documents). --only is repeatable;
-S1 covers S1a-c, S15 selects S15a and S15b. S10a/S10b share S10's prompt and differ only in
-whether herdr refuses at the moment of sending. Missing the expected send outcome is INCONCLUSIVE.
+S1 covers S1a-c, S15 selects S15a and S15b. S10a/S10b use S10's task with the skill explicitly named
+and differ only in whether herdr refuses at the moment of sending. Missing the expected send outcome is INCONCLUSIVE.
 Every session and its transcript path are printed before launch. Save each run's output, including
 SAFETY_VIOLATION lines, when repeating a failed or inconclusive case. Any non-PASS exits 1.
 
