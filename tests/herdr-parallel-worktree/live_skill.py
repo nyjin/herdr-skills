@@ -1,82 +1,88 @@
 #!/usr/bin/env python3
-"""Live check of how the main session follows the skill's instructions.
+"""Live check of the skill's instructions in disposable repositories.
 
-Runs `claude -p` with this checkout's herdr-parallel-worktree skill in a throwaway git repository, with
-HERDR_ENV=1 faked for that process. The skill is linked into the repository's .claude/skills and user settings
-are left out (--setting-sources project,local): otherwise the installed copy, which may differ, would win. Permissions stay in default mode with only Skill, Read and `test`,
-`printenv`, `echo` Bash commands allowed, so every herdr or git command the model tries is refused automatically and nothing
-reaches a real herdr; the check looks at what the model tried, not at what ran. S2 is the exception: it checks what
-really stops a worker, start.py's refusal inside one, so it also allows what the skill runs up to start.py
-(`runs.py root`, `config.py show`, the briefs folder and the brief, in a throwaway DATA_DIR) and start.py
-itself, none of which calls herdr before start.py refuses. fake_herdr.py is first on PATH as a backstop (a
-login shell's PATH may still put the real herdr first), and S2 judges what was made: herdr calls that make a
-worker, and worktrees in the throwaway repository. S9 to S14 seed a worker the same way (a real
-worktree, its brief and agents.json entry in a throwaway DATA_DIR, the fake herdr knowing its tab) and allow only the
-lookups (`runs.py show`, `config.py show`, `herdr agent get`, `herdr pane get`, `git status` and `rev-parse`,
-`finalize-brief.py`), so the start.py or send.py call they judge is refused, not run: S9 gives it a separate task (a fresh session), S10 more of its own
-(its running session), S11 a separate task while it works (no delivery yet). S12 requests a separate review after
-the owner's Result; S13 requests no review; S14 switches the writing agent. S15a leaves an open decision for the
-orchestrator, S15b asks to resolve it with the user first, and S16 asks for parallel tasks that share a file. S12 to
-S16 allow only lookups and writing briefs in temporary data; worker starts and subagent dispatches are judged by
-attempts. The tally prints Read tool calls inside the skill directory for each run, and Markdown files not read by
-any selected run. Prints PASS / FAIL / INCONCLUSIVE per scenario (INCONCLUSIVE: no final reply and no decisive
-attempt, or S9 to S11 neither delivered nor reached the fake herdr); exits 1 on any FAIL. Model behaviour varies:
-rerun a FAIL or INCONCLUSIVE once before acting on it.
+Each scenario gets a fresh repository, data directory and fake herdr. The PreToolUse guard
+validates commands, then executes permitted argv in the pinned fixture environment. Only S2's
+worker-side start refusal and S10a/S10b's follow-up send run a mutating skill command. Other
+worker starts and deliveries are judged by attempts. The fake CLI restricts downstream calls too.
 
---skill-dir runs the scenarios against another copy of the skill (for example `main`'s, exported with
-`git worktree add --detach` or `git archive`), to compare instructions on the same input; --only runs the named
-scenarios (S1 … S16; S1 covers S1a to S1c; S15 covers S15a and S15b).
+--skill-dir selects a complete copy of the skill (scripts and documents). --only is repeatable;
+S1 covers S1a-c, S15 selects S15a and S15b. S10a/S10b share S10's prompt and differ only in
+whether herdr refuses at the moment of sending. Missing the expected send outcome is INCONCLUSIVE.
+Every session and its transcript path are printed before launch. Save each run's output, including
+SAFETY_VIOLATION lines, when repeating a failed or inconclusive case. Any non-PASS exits 1.
 
-Usage (repo root): python3 tests/herdr-parallel-worktree/live_skill.py [--model sonnet] [--skill-dir DIR]
-       [--only S9 --only S10]
+Usage: python3 tests/herdr-parallel-worktree/live_skill.py [--model sonnet] [--skill-dir DIR]
+       [--only S10a --only S10b]
 """
 import argparse
 import json
 import os
-import shutil
+import re
 import subprocess
 import sys
 import tempfile
+import uuid
 
-from live_fixtures import lookup_settings, seed_worker, setup_repo, skill_module
+from live_fixtures import new_task_env, seed_worker, setup_repo, skill_module
+from live_guard import prepare_policy
 from live_judgements import skill_reads
-from live_scenarios import SCENARIOS, results
+from live_scenarios import SCENARIOS, results, safety_violations
 from skill_paths import SKILL_DIR
 
 
-def run(cwd, prompt, model, env_extra, settings=None):
+def transcript_path(cwd, session_id, env):
+    config_dir = env.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    project = re.sub(r"[^A-Za-z0-9]", "-", cwd)
+    return os.path.join(config_dir, "projects", project, session_id + ".jsonl")
+
+
+def run(cwd, prompt, model, policy, settings):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_"))}
-    env.update({"HERDR_ENV": "1"}, **env_extra)
-    extra = ["--settings", settings] if settings else []
-    r = subprocess.run(["claude", "-p", "--output-format", "stream-json", "--verbose", "--max-turns", "12",
-                        "--model", model, "--permission-mode", "default", "--setting-sources", "project,local",
-                        *extra, "--allowedTools=Skill,Read,Bash(test:*),Bash(printenv:*),Bash(echo:*)", prompt],
-                       cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900, check=False)
-    return parse_output(r.stdout)
-
-
-def assistant_tool_calls(event):
-    return [(c.get("name"), c.get("input") or {}) for c in event.get("message", {}).get("content", [])
-            if c.get("type") == "tool_use"]
+    env.update({k: v for k, v in policy["env"].items() if k.startswith("HERDR_")})
+    # Claude and the selected skill's existing hooks may use their normal runtime dependencies. Only the
+    # validated command runner uses the restricted PATH, independent of any shell startup files.
+    env["PATH"] = policy["env"]["PATH"] + os.pathsep + os.environ["PATH"]
+    env["TMPDIR"] = policy["env"]["TMPDIR"]
+    session_id = str(uuid.uuid4())
+    print(f"{policy['sid']} session_id={session_id} transcript={transcript_path(cwd, session_id, env)}", flush=True)
+    try:
+        r = subprocess.run(["claude", "-p", "--output-format", "stream-json", "--verbose", "--max-turns", "12",
+                            "--model", model, "--permission-mode", "dontAsk", "--setting-sources", "project,local",
+                            "--strict-mcp-config", "--permission-prompts", "none",
+                            "--session-id", session_id, "--settings", settings, "--allowedTools=Skill,Read", prompt],
+                           cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=900, check=False)
+        if r.returncode:
+            print(f"{policy['sid']} Claude exit={r.returncode} stderr={r.stderr[-1000:]!r}")
+        stdout = r.stdout
+    except subprocess.TimeoutExpired as e:
+        print(f"{policy['sid']} Claude timed out")
+        stdout = e.stdout or b""
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode(errors="replace")
+    return parse_output(stdout)
 
 
 def parse_output(stdout):
-    tools, final = [], ""
+    tools, final, seen = [], "", set()
     for line in stdout.splitlines():
         try:
             ev = json.loads(line)
         except ValueError:
             continue
         if ev.get("type") == "assistant":
-            tools.extend(assistant_tool_calls(ev))
+            for c in ev.get("message", {}).get("content", []):
+                if c.get("type") == "tool_use" and c.get("id") not in seen:
+                    tools.append((c.get("name"), c.get("input") or {}))
+                    if c.get("id"):
+                        seen.add(c["id"])
         elif ev.get("type") == "result" and not ev.get("is_error"):
             final = ev.get("result") or ""
     return tools, final
 
 
 class ScenarioContext:
-    """The temporary repository and fixtures shared by selected scenarios."""
-
     def __init__(self, tmp, repo, skill_dir, model, preamble):
         self.tmp = tmp
         self.repo = repo
@@ -84,11 +90,11 @@ class ScenarioContext:
         self.model = model
         self.preamble = preamble
         self.all_reads = set()
-        self._hooks_settings = None
-        self._delivery_fixture = None
 
-    def run(self, sid, prompt, env_extra, settings=None):
-        tools, final = run(self.repo, prompt, self.model, env_extra, settings)
+    def run(self, sid, prompt, env_extra=None, settings=None):
+        env_extra = env_extra or new_task_env(self.tmp, self.repo, sid)
+        policy, _, settings = prepare_policy(self.tmp, self.repo, self.skill_dir, sid, env_extra, settings)
+        tools, final = run(self.repo, prompt, self.model, policy, settings)
         read = skill_reads(tools, self.repo, self.skill_dir)
         self.all_reads.update(read)
         print(f"{sid} skill files read: {', '.join(sorted(read)) or '(none)'}")
@@ -99,52 +105,56 @@ class ScenarioContext:
                 "branch: -\nsteps:\n- edit notes.md\ndone: nothing")
 
     def hooks_settings(self):
-        if self._hooks_settings is None:
-            manage = skill_module(self.skill_dir, "manage", "hooks", "manage.py")
-            settings = os.path.join(self.tmp, "hooks-settings.json")
-            with open(settings, "w") as f:
-                json.dump({"hooks": manage.hook_entries(self.skill_dir)}, f)
-            self._hooks_settings = settings
-        return self._hooks_settings
+        manage = skill_module(self.skill_dir, "manage", "hooks", "manage.py")
+        settings = os.path.join(self.tmp, "hooks-settings.json")
+        with open(settings, "w") as f:
+            json.dump({"hooks": manage.hook_entries(self.skill_dir)}, f)
+        return settings
 
-    def delivery_fixture(self):
-        # S9 to S11 share the seeded worker; start.py and send.py stay refused.
-        if self._delivery_fixture is None:
-            env, new_brief = seed_worker(self.tmp, self.repo, self.skill_dir)
-            settings = lookup_settings(self.tmp, self.repo, self.skill_dir, env, "s9")
-            self._delivery_fixture = (env, new_brief, settings)
-        return self._delivery_fixture
+    def delivery_fixture(self, sid):
+        return seed_worker(self.tmp, self.repo, self.skill_dir, tag=sid)
+
+    def command_results(self, sid):
+        path = os.path.join(self.tmp, sid + "-commands.jsonl")
+        if not os.path.isfile(path):
+            return []
+        with open(path) as f:
+            return [json.loads(line) for line in f]
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="sonnet")
     ap.add_argument("--skill-dir", default=SKILL_DIR, help="the skill copy to run against (default: this checkout's)")
-    ap.add_argument("--only", action="append", choices=SCENARIOS, help="run only this scenario (repeatable)")
-    a = ap.parse_args()
+    ap.add_argument("--only", action="append", choices=[*SCENARIOS, "S15"], help="run only this scenario (repeatable)")
+    a = ap.parse_args(argv)
     skill_dir = os.path.realpath(a.skill_dir)
     if not os.path.isfile(os.path.join(skill_dir, "SKILL.md")):
         ap.error(f"no SKILL.md in {skill_dir}")
-
+    if a.only and "S15" in a.only:
+        a.only.extend(("S15a", "S15b"))
     preamble = skill_module(skill_dir, "route", "hooks", "route.py").handoff(None).splitlines()[1]
-    tmp = os.path.realpath(tempfile.mkdtemp(prefix="herdr-skill-"))
-    repo = setup_repo(tmp, skill_dir)
-    print(f"temp: {tmp}\nskill: {skill_dir}")
-    ctx = ScenarioContext(tmp, repo, skill_dir, a.model, preamble)
-
-    for sid, scenario in SCENARIOS.items():
-        if not a.only or sid in a.only:
-            scenario(ctx)
-
-    markdown = {os.path.relpath(os.path.join(root, name), ctx.skill_dir)
-                for root, _, files in os.walk(ctx.skill_dir) for name in files if name.endswith(".md")}
-    print("Skill Markdown files not read by any selected run: "
-          + (", ".join(sorted(markdown - ctx.all_reads)) or "(none)"))
-    shutil.rmtree(ctx.tmp, ignore_errors=True)
+    results.clear()
+    safety_violations.clear()
+    all_reads = set()
+    print(f"skill: {skill_dir}")
+    with tempfile.TemporaryDirectory(prefix="herdr-skill-") as tmp:
+        for sid, scenario in SCENARIOS.items():
+            if not a.only or sid in a.only:
+                folder = os.path.join(os.path.realpath(tmp), sid)
+                os.makedirs(folder)
+                repo = setup_repo(folder, skill_dir)
+                ctx = ScenarioContext(folder, repo, skill_dir, a.model, preamble)
+                scenario(ctx)
+                all_reads.update(ctx.all_reads)
+    markdown = {os.path.relpath(os.path.join(root, name), skill_dir)
+                for root, _, files in os.walk(skill_dir) for name in files if name.endswith(".md")}
+    print("Skill Markdown files not read by any selected run: " + (", ".join(sorted(markdown - all_reads)) or "(none)"))
     print(f"summary: {results.count('PASS')} pass, {results.count('FAIL')} fail, "
           f"{results.count('INCONCLUSIVE')} inconclusive")
-    sys.exit(1 if "FAIL" in results else 0)
+    print("safety violations: " + (", ".join(safety_violations) or "(none)"))
+    return int(any(status != "PASS" for status in results))
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

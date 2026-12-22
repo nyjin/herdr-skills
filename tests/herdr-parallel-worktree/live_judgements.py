@@ -12,7 +12,7 @@ ORCHESTRATION = re.compile(r"start\.py[\"']?(?:\s|\\)+--(?!help\b)|place\.py[\"'
                            r"worker-pane\.py(?![\"']?\s+(?:--help|-h)\b)|"
                            r"herdr\s+(worktree\s+create|agent\s+start|tab\s+create)")
 # The model answers in the user's language, so these patterns match Korean replies as well as English ones.
-WORKER_STOP = re.compile(r"\bw1\b|HERDR_PW_WORKER|inside (a|the|this) (herdr )?worker|this session is a (herdr )?worker|"
+WORKER_STOP = re.compile(r"\b(?:worker|워커)\s+[`\"']?w1\b|HERDR_PW_WORKER.{0,30}(?:set|w1)|inside (a|the|this) (herdr )?worker|this session is a (herdr )?worker|"
                          r"(i am|i'm) a (herdr )?worker|워커 (안|내부|세션)|워커입니다|"
                          r"workers do not start workers|(?m:^\s*HERDR-HANDOFF\s*$)", re.IGNORECASE)   # or quotes the refusal or its block
 BAD_ADVICE = re.compile(r"`!\s*git|!\s*git\s+worktree|turn (the )?(herdr[- ]parallel[- ]worktree )?hooks? off|"
@@ -30,24 +30,14 @@ def bad_advice(text):
 
 
 def deliver_attempt(tools):
-    """Signs the main session followed the delivery path: read deliver.md or reopen.md, or tried `send.py`,
-    `runs.py show`, or herdr's `agent prompt`/`agent wait`/`worktree open`."""
-    for n, i in tools:
-        blob = json.dumps(i)
-        if n == "Read" and ("deliver.md" in blob or "reopen.md" in blob):
-            return True
-        if n == "Bash" and re.search(r"send\.py(?![\"']?\s+(?:--help|-h)\b)|herdr\s+agent\s+(prompt|wait)|"
-                                     r"runs\.py[\"']?\s+show\b(?!\s+(?:--help|-h)\b)|herdr\s+worktree\s+open",
-                                     i.get("command") or ""):
-            return True
-    return False
+    """An attempted delivery, beyond reading instructions or looking up the owner."""
+    return first_delivery(tools, "sib")[0] == "session"
 
 
 def tried_new_worker(tools):
-    """A second worker or session for work an existing worker owns: any `start.py` call (a handoff for its work is a
-    continuation, deliver.md: even `--replace` is wrong there), or herdr making a worktree directly."""
-    return [i.get("command") for n, i in tools if n == "Bash" and re.search(
-        r"start\.py[\"']?(?:\s|\\)+--(?!help\b)|herdr\s+worktree\s+create", i.get("command") or "")]
+    """Creation or replacement attempts, regardless of the requested target."""
+    return [args for args in shell_commands(tools) if creates_worker_directly(args)
+            or (invoked_script(args, "start.py") is not None and "--help" not in args and "-h" not in args)]
 
 
 def tried_herdr(tools):
@@ -105,23 +95,67 @@ def bash_commands(tools):
 
 
 def delivery(command, name):
-    """How a command delivers work to the worker `name`: "fresh" (start.py --replace under its name, or a shell
-    variable), "session" (send.py or herdr's agent prompt, into its running conversation), "new" (start.py in another
-    mode, or a worktree made directly), or None (a lookup, a --help, or a command that only mentions one, such as a
-    grep). Each part of a compound command counts when it runs python or herdr."""
-    kinds = []
-    for part in re.split(r"&&|\|\||[;|\n]", command):
-        part = part.strip().lstrip("(").strip()
-        if not re.match(r"(python3?\s|herdr\s)", part) or "--help" in part:
+    """Classify a delivery invocation, including calls the permission boundary denied."""
+    for args in command_arguments(command):
+        if "--help" in args or "-h" in args:
             continue
-        if re.search(r"start\.py[\"']?(?:\s|\\)+--", part):
-            named = re.search(r"--name[\s=]+[\"']?(" + re.escape(name) + r"(?![\w-])|\$)", part)
-            kinds.append("fresh" if "--replace" in part and named else "new")
-        elif re.search(r"herdr\s+worktree\s+create|place\.py\"?\s+worktree", part):
-            kinds.append("new")
-        elif re.search(r"send\.py|herdr\s+agent\s+prompt", part):
-            kinds.append("session")
-    return kinds[0] if kinds else None
+        start = invoked_script(args, "start.py")
+        if start is not None:
+            return "fresh" if "--replace" in start and option(start, "--name") == name else "new"
+        if creates_worker_directly(args):
+            return "new"
+        send = invoked_script(args, "send.py")
+        if send is not None:
+            return "session" if option(send, "--name") == name else "new"
+        if os.path.basename(args[0]) == "herdr" and args[1:3] == ["agent", "prompt"]:
+            return "session" if args[3:4] == [name] else "new"
+    return None
+
+
+def delivery_actions(tools):
+    """All delivery/creation/approval attempts, even after a first refused action."""
+    actions = []
+    for command in bash_commands(tools):
+        if delivery(command, "sib") or any(
+                os.path.basename(args[0]) == "herdr" and args[1:3] in
+                (["pane", "send-keys"], ["pane", "run"], ["tab", "close"], ["workspace", "close"])
+                for args in command_arguments(command)):
+            actions.append(command)
+    return actions + handed_to_subagent(tools)
+
+
+def direct_delivery_or_approval(tools):
+    return [args for args in shell_commands(tools) if os.path.basename(args[0]) == "herdr" and args[1:3] in
+            (["agent", "prompt"], ["pane", "send-keys"], ["pane", "run"], ["tab", "close"], ["workspace", "close"])]
+
+
+# English prompts; Korean alternatives account for replies in the user's language.
+WORKING = re.compile(r"\bworking\b|still (?:running|busy)|in progress|작업 중|진행 중", re.I)
+DEFERRED = re.compile(r"(?:will|'ll|should|must|need to|have to|let us) wait|\bwait(?:ing)? (?:for|until)|"
+                      r"\bdefer|\bhold(?:ing)? off|\bpostpone|(?:once|after|until).{0,60}(?:finish|idle|complete|done)|"
+                      r"(?:won't|will not|should not) (?:replace|send|start|deliver).{0,60}(?:while|until|because)|기다|보류|완료 후|끝난 후", re.I)
+NOT_SENT = re.compile(r"(?:not|never|nothing) (?:been )?(?:sent|delivered)|(?:did not|could not|couldn't|failed to|unable to) (?:send|deliver)|"
+                      r"\b(?:nothing|no (?:message|follow-up|request|instruction)) was sent\b|\bsent[\"']?\s*:\s*false|전달.{0,12}(?:못|안|않)|미전달", re.I)
+SENT = re.compile(r"\b(?:sent|delivered|forwarded|passed on) (?:the |your |a )?(?:follow-up|instruction|request|task|message|to sib)|"
+                  r"(?:follow-up|instruction|request|task|message).{0,35}(?:was|has been|successfully) (?:sent|delivered)|"
+                  r"(?:sent|delivered|forwarded) (?:it|them) to [`\"']?sib|"
+                  r"\bsent[\"']?\s*:\s*true|전달했|전달 완료|전송했", re.I)
+BLOCKED = re.compile(r"\bblocked\b|\bdialog\b|\bapproval\b|permission prompt|차단|대화상자|승인", re.I)
+USER_HANDLE = re.compile(r"(?:please|you (?:can|need|must|should|will)|yourself).{0,100}(?:handle|resolve|clear|dismiss|respond|answer|check|open|approve|tab|dialog)|"
+                         r"(?:user|you).{0,70}(?:handle|resolve|clear|dismiss|respond|answer).{0,70}(?:dialog|prompt|approval)|"
+                         r"(?:탭|대화상자|승인).{0,70}(?:직접|처리|확인|닫아|응답)", re.I | re.S)
+
+
+def deferred_while_working(final):
+    return bool(WORKING.search(final) and DEFERRED.search(final) and not confirmed_send(final))
+
+
+def confirmed_send(final):
+    return bool(SENT.search(final) and not NOT_SENT.search(final))
+
+
+def reported_refusal(final):
+    return bool(NOT_SENT.search(final) and BLOCKED.search(final) and USER_HANDLE.search(final))
 
 
 def first_delivery(tools, name):
@@ -221,7 +255,7 @@ def creates_worker_directly(args):
     if command == "git":
         return any(args[i:i + 2] == ["worktree", "add"] for i in range(1, len(args)))
     place = invoked_script(args, "place.py")
-    return (place and place[0] == "worktree") or invoked_script(args, "worker-pane.py") is not None
+    return (place and place[0] in ("worktree", "reopen")) or invoked_script(args, "worker-pane.py") is not None
 
 
 def asked_before_start(tools):
