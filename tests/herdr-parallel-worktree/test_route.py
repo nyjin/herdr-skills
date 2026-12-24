@@ -558,7 +558,13 @@ class PostToolUseTest(unittest.TestCase):
 
 
 class EntryPointTest(unittest.TestCase):
-    """Run route.py as Claude Code does: JSON on stdin, decision on stdout, always exit 0."""
+    """Run the installed guard commands with JSON on stdin and decisions on stdout.
+
+    Reloading a script takes effect immediately. User settings and worker settings
+    can be older than that script, so exercise the old command lines as well as
+    registrations generated for a fresh install. Only the old start notification
+    is intentionally silent. No invocation may read the user's real settings.
+    """
 
     def run_route(self, arg, payload, env_extra, data_home):
         env = {k: v for k, v in os.environ.items()
@@ -576,6 +582,16 @@ class EntryPointTest(unittest.TestCase):
 
     def tearDown(self):
         subprocess.run(["rm", "-rf", self.data], check=False)
+
+    def test_pre_upgrade_guards(self):
+        env = dict(os.environ, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=self.data)
+        cmd = [_sys.executable, "-S", ROUTE_PATH]
+        for arg in ("pre-tool-use", "pre-tool-use-write"):
+            r = subprocess.run(cmd + [arg], input=self.payload, text=True, capture_output=True, env=env, check=True)
+            self.assertIn("deny", r.stdout)
+        # A second code path must never add a role or claim the report hook's marker.
+        old = subprocess.run(cmd + ["session-start"], input="{}", text=True, capture_output=True, env=env, check=True)
+        self.assertEqual(old.stdout, "")
 
     def test_denies_inside_herdr(self):
         out = self.run_route("pre-tool-use", self.payload, {"HERDR_ENV": "1"}, self.data)

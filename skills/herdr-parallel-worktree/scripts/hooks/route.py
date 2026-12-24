@@ -410,3 +410,21 @@ def enabled():
     if os.environ.get("HERDR_ENV") != "1":
         return False
     return read_config(os.environ).get("hooks", "on") != "off"   # no or unreadable config: the default is on
+
+
+# Existing tabs retain commands registered before entry.py was installed.
+if __name__ == "__main__":
+    from entry import main
+    # Previously trusted commands pass the event as a positional argument; their
+    # stdin must remain untouched for the new dispatcher. SessionStart was the one
+    # route without a corresponding guard. Existing workers get their reports via
+    # a separate registration even when the switch for the routing rules is off.
+    # Claude's old matcher split edits from shell commands. Both now use the tool name
+    # in the payload. Other agents already passed their explicit --agent pair.
+    # Ignore the redundant role command: report.py alone owns the startup marker on
+    # these installations. Passing both through could claim the marker twice.
+    args = sys.argv[1:]
+    if args == ["pre-tool-use-write"]:
+        args = ["pre-tool-use"]
+    if args[-1:] != ["session-start"]:
+        main(["--agent", "claude", *args] if len(args) == 1 else args)

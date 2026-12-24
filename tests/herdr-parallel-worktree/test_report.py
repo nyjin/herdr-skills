@@ -63,8 +63,26 @@ class ReportTest(unittest.TestCase):
                 out.append(json.load(f))
         return out
 
+    def test_pre_upgrade_worker_settings(self):
+        """A worker already running reads the same settings path after an update.
+
+        Both commands are installed together. Losing the end report leaves the original
+        pane waiting forever, while losing the question guard opens an unattended dialog.
+        """
+        self.worker()
+        old = os.path.join(SCRIPTS, "hooks", "report.py")
+        cmd = [sys.executable, "-S", old, "--agent", "claude"]
+        payload = json.dumps(fixture("claude-stop-result.json"))
+        subprocess.run(cmd + ["stop"], input=payload, env=self.env, capture_output=True, text=True, check=True)
+        self.assertEqual(self.events()[0]["kind"], "done")
+        ask = json.dumps({"tool_name": "AskUserQuestion"})
+        r = subprocess.run(cmd + ["ask"], input=ask, env=self.env, capture_output=True, text=True, check=True)
+        self.assertIn("deny", r.stdout)
+
     def test_claude_result_is_done(self):
         self.worker()
+        # The process may inherit a different pane id. Only its launch record tells us
+        # where the orchestrator actually started this worker.
         tabs.update("w", orchestrator_pane="A")
         transcript = os.path.join(self.tmp, "t.jsonl")
         with open(transcript, "w") as f:
@@ -133,6 +151,7 @@ class ReportTest(unittest.TestCase):
                                 "cache_read_tokens": 2}) + "\n")
         self.report("agy", "stop", fixture("agy-stop.json", transcriptPath=transcript))
         self.assertEqual(self.events()[0]["kind"], "done")
+        # Reuse the exact same transcript. Only the stop payload distinguishes the second turn.
         self.report("agy", "stop", fixture("agy-stop.json", transcriptPath=transcript,
                                            terminationReason="MAX_STEPS", error="quota"))
         event = self.events()[-1]

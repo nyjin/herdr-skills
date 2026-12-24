@@ -30,3 +30,10 @@ def output(event, pane):
     if not text:
         return None
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
+
+
+# Existing tabs retain commands registered before entry.py was installed.
+if __name__ == "__main__":
+    from entry import main
+    if sys.argv[1:] == ["claude"]:
+        main(["--agent", "claude", "user-prompt-submit"])

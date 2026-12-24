@@ -9,7 +9,7 @@ own background task runs reports nothing and marks the tab `background`.
 
 Each event writes DATA_DIR/results/<name>-<UTC time>.md (the reply) and DATA_DIR/events/<name>-<same>.json:
 {name, agent, kind (done: a `## Result` line, question: `## Question`, the later one winning; else stopped), time,
-result, excerpt (300 characters), session, context_tokens (claude and agy transcripts; codex null), reason}.
+result, excerpt (300 characters), session, context_tokens (claude and agy transcripts; codex null), reason, orchestrator_pane}.
 
 """
 import json
@@ -89,6 +89,9 @@ def write_event(tab, agent, kind, reply, excerpt, session, tokens, reason):
     event = {"name": name, "agent": agent, "kind": kind,
              "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "result": result, "excerpt": excerpt,
              "session": session, "context_tokens": tokens, "reason": reason}
+    # Take the address from the same registry snapshot that accepted this session.
+    # A new orchestrator can claim the name between writing the reply and publishing
+    # the event. An explicit null distinguishes starts outside herdr from legacy reports.
     event["orchestrator_pane"] = tab.get("orchestrator_pane")
     path = os.path.join(events, f"{name}-{stamp}.json")
     tmp = path + ".tmp"
@@ -122,6 +125,7 @@ def handle(agent, arg, event):
     else:
         if agent == "agy":
             reply, tokens = agy_reply(event)
+            # Preserve both fields: a nominal end paired with an error is still a failure.
             parts = [p for p in (event.get("terminationReason"), event.get("error")) if p]
             reason = ": ".join(map(str, parts)) or None
         else:
@@ -137,3 +141,12 @@ def handle(agent, arg, event):
         tabs.update(name, background=False)
     write_event(tab, agent, kind, reply, excerpt, session, tokens, reason)
     return None
+
+
+# Existing tabs retain commands registered before entry.py was installed.
+if __name__ == "__main__":
+    from entry import main
+    args = sys.argv[1:]
+    if args == ["--agent", "claude", "ask"]:
+        args[-1] = "pre-tool-use"
+    main(args)

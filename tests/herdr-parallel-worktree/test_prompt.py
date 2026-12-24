@@ -37,6 +37,18 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
+    def test_pre_upgrade_prompt_registration(self):
+        """A user setting points at the installed path until the next registration.
+
+        Compare complete stdout, including the wrapper Claude expects around its note.
+        A forwarding command that merely exits successfully would hide unread reports.
+        """
+        self.event("a", "01", "done")
+        old = os.path.join(os.path.dirname(PROMPT), "prompt.py")
+        cmd = [sys.executable, "-S", old, "claude"]
+        r = subprocess.run(cmd, input="{}", text=True, capture_output=True, env=self.env, check=True)
+        self.assertEqual(r.stdout, self.prompt())
+
     def test_reminder_lists_latest_kind_time_and_count_per_worker(self):
         self.event("a", "01", "question")
         self.event("a", "02", "done")
