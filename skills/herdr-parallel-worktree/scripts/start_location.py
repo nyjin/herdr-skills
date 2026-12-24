@@ -7,6 +7,7 @@ import time
 
 import herdr_cli
 import tabs
+from hooks import owners
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MISSING_LOCATION = ("pane_not_found", "tab_not_found", "workspace_not_found")
@@ -121,16 +122,41 @@ def reopen_place(a, entry):
     return dict(placed, worktree=entry["home"], root=entry.get("root"), mode=entry.get("mode"))
 
 
+def require_owner(entry):
+    """A path can be recycled after cleanup. Check both the linked checkout and the name on this branch."""
+    home = os.path.realpath(entry["home"])
+    # Query the original repository. A different clone can have the same path and branch.
+    # The first entry is the main checkout, never a worker worktree.
+    worktrees = owners.worktree_list(entry.get("root") or home)
+    branch = next((w["branch"] for w in worktrees[1:] if w["path"] == home), None)
+    matching = owners.naming(owners.worktree_briefs(), home, branch)
+    if owners.main_name(matching) != entry["name"]:
+        raise Failed(f"{home}: that worktree now belongs to another worker or is gone; "
+                     "use --existing to reopen a cleaned worker")
+    return branch
+
+
+def select_home(a, entry):
+    """Only a worktree owner receives a writable home on replacement.
+
+    A read-only companion can still sit beside an owner during a detached checkout.
+    Directory workers never acquire ownership of a Git checkout at their path.
+    """
+    if not os.path.isdir(entry["home"]):
+        raise Failed(f"recorded working directory {entry['home']} does not exist")
+    if a.replace and entry.get("mode") not in ("tab-of", "dir"):
+        a.branch = require_owner(entry)
+    elif not in_a_worktree(entry):   # its brief must not name the directory as a worktree
+        a.dir = entry["home"]
+    else:
+        a.branch = home_branch(entry["home"])
+
+
 def place_beside(a):
     """The place of the recorded tab a new tab joins (--tab-of) or replaces (--replace)."""
     entry = recorded_tab(a.tab_of or a.name)
     a.old_tab = entry if a.replace else None
-    if not os.path.isdir(entry["home"]):
-        raise Failed(f"recorded working directory {entry['home']} does not exist")
-    if not in_a_worktree(entry):   # its brief must not name the directory as a worktree
-        a.dir = entry["home"]
-    else:
-        a.branch = home_branch(entry["home"])
+    select_home(a, entry)
     if a.replace and entry["pane_missing"]:
         return reopen_place(a, entry)
     if not entry.get("workspace"):

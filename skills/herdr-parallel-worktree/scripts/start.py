@@ -16,7 +16,8 @@ by name; a relative --path resolves against the main checkout; --label names her
 W, another tab in recorded worker W's worktree; --replace, a fresh session in the recorded worker's directory
 or worktree (base: null), placed again if its former tab or workspace is closed. Only --root and
 --dir fire pre-start and post-start. A name a herdr agent has is refused (--replace takes its own), and --root also
-refuses a name whose brief names a worktree that still exists. --replace refuses, and leaves the tab open, while the
+refuses a name whose brief names a worktree that still exists. A replacement owner must still hold the
+worktree on the branch in its brief. --replace refuses, and leaves the tab open, while the
 agent is working or blocked, its own background task runs (agents.json `background`) or the user is looking at its
 tab; --force-replace replaces it anyway, once the user agreed. An absent agents.json entry fails with
 "no tab named <name> is recorded in <registry path>".

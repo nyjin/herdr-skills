@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import fake_herdr
@@ -52,6 +53,9 @@ class StartFixture(unittest.TestCase):
 
     def brief(self, name):
         path = os.path.join(self.briefs, f"{name}-1.md")
+        # Keep the original ownership record when starting another session under this name.
+        if os.path.exists(path):
+            path = os.path.join(self.briefs, f"{name}-{time.time_ns()}.md")
         with open(path, "w") as f:
             f.write(BRIEF.format(name=name))
         return path
