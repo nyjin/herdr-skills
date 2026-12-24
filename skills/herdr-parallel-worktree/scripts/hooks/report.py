@@ -23,8 +23,14 @@ EXCERPT = 300
 ASK_DENY = ("Write your question under a `## Question` heading and end your turn; the orchestrator answers it.")
 
 
-def classify(reply):
+NORMAL_ENDS = ("NO_TOOL_CALL",)  # agy supplies this even on successful turns
+
+
+def classify(reply, reason=None):
     """(kind, excerpt) for a turn's reply: the later `## Result` or `## Question` line decides."""
+    # A failed turn can leave a previous turn's Result in the transcript.
+    if reason not in (None, *NORMAL_ENDS):
+        return "stopped", reply.strip()[:EXCERPT]
     lines = (reply or "").splitlines()
     at, kind = None, "stopped"
     for i, line in enumerate(lines):
@@ -117,12 +123,12 @@ def handle(agent, arg, event):
         if agent == "agy":
             reply, tokens = agy_reply(event)
             parts = [p for p in (event.get("terminationReason"), event.get("error")) if p]
-            reason = ": ".join(parts) or None
+            reason = ": ".join(map(str, parts)) or None
         else:
             reply = event.get("last_assistant_message") or ""
             if agent == "claude":
                 tokens = claude_tokens(event)
-        kind, excerpt = classify(reply)
+        kind, excerpt = classify(reply, reason)
         if (agent == "claude" and kind == "stopped" and any(
                 isinstance(t, dict) and t.get("status") == "running" for t in event.get("background_tasks") or [])):
             tabs.update(name, background=True)   # it wakes itself when the task ends

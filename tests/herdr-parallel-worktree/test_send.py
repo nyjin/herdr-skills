@@ -124,7 +124,8 @@ class SendTest(unittest.TestCase):
         # agy's Stop reports terminationReason NO_TOOL_CALL for every ordinary turn (fixtures/hook-inputs/agy-stop.json)
         import steps
         self.assertIsNone(steps.judged({"kind": "stopped", "reason": "NO_TOOL_CALL"}))
-        self.assertIn("rate limit", steps.judged({"kind": "stopped", "reason": "rate limit"}))
+        for kind in ("done", "stopped", "question"):
+            self.assertTrue(steps.judged({"kind": kind, "reason": "rate limit"}))
 
     def test_arrives_as(self):
         for text, how in (("a" * 800, "plain"), ("a" * 801, "pasted"), ("a\nb", "pasted")):

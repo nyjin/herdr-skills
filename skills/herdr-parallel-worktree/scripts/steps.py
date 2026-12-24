@@ -16,12 +16,12 @@ import dialogs
 import herdr_cli
 import tabs
 import wait
+from hooks.report import NORMAL_ENDS
 
 RUNNING = ("working", "idle", "done", "blocked")
 POLL_S = 0.5
 GONE_AFTER = wait.GONE_AFTER
 HOOKLESS_QUIET_MS = 120000   # a worker without live reports that never turned working: its turn counts as ended
-NORMAL_ENDS = ("NO_TOOL_CALL",)   # agy reports how every turn ended; this one is a turn that simply finished
 
 Worker = collections.namedtuple("Worker", "name dir branch root agent")
 Options = collections.namedtuple("Options", "wait_ms wait_last agent_runs first_sent_at take_reports results",
@@ -128,7 +128,7 @@ def judged(event):
     """None when the turn ended normally; else why the step failed."""
     if event.get("kind") == "question":
         return f"the worker asked a question: {event.get('excerpt')}"
-    if event.get("kind") == "stopped" and event.get("reason") not in (None, *NORMAL_ENDS):
+    if event.get("reason") not in (None, *NORMAL_ENDS):
         return f"its turn stopped: {event['reason']}"
     return None
 

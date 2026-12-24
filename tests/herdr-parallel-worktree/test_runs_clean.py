@@ -60,6 +60,19 @@ class CleanTest(RunsCase):
         self.assertEqual(out["resume"], "claude --resume session-1")
         self.assertEqual(self.called("agent", "prompt"), [["agent", "prompt", "w", "Close the service."]])
 
+    def test_failure_reason_overrides_a_previous_result(self):
+        """An earlier hook could publish done and a failure reason together.
+
+        Exercise the consumer separately from the current agy hook. The event is already
+        on disk during upgrades, so changing the producer cannot protect this removal.
+        """
+        wt = self.worker(placement="tab")
+        agent = {"name": "w", "agent": "agy", "cwd": wt, "pane_id": "w1:p5", "agent_status": "idle"}
+        self.events([{"prompt": "Close service."}])
+        out = self.clean(wt, expected=1, AGENTS=json.dumps([agent]), TURN_REASON="MAX_STEPS: quota")
+        self.assertIn("quota", out["steps"][0]["error"])
+        self.assertTrue(os.path.isdir(wt))
+
     def test_question_fails_prompt_and_keeps_worktree(self):
         wt = self.worker(placement="tab")
         agent = {"name": "w", "agent": "claude", "cwd": wt, "pane_id": "w1:p5", "agent_status": "idle"}

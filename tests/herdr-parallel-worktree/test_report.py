@@ -131,12 +131,14 @@ class ReportTest(unittest.TestCase):
             f.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "## Result\nready"}) + "\n")
             f.write(json.dumps({"type": "USER_INPUT", "content": "x", "input_tokens": 40,
                                 "cache_read_tokens": 2}) + "\n")
+        self.report("agy", "stop", fixture("agy-stop.json", transcriptPath=transcript))
+        self.assertEqual(self.events()[0]["kind"], "done")
         self.report("agy", "stop", fixture("agy-stop.json", transcriptPath=transcript,
                                            terminationReason="MAX_STEPS", error="quota"))
-        [event] = self.events()
+        event = self.events()[-1]
         self.assertEqual((event["kind"], event["excerpt"], event["context_tokens"], event["reason"],
                           event["session"]),
-                         ("done", "## Result\nready", 42, "MAX_STEPS: quota", "766ebb34-d1a8-4a54-a6bb-d13c93751b40"))
+                         ("stopped", "## Result\nready", 42, "MAX_STEPS: quota", "766ebb34-d1a8-4a54-a6bb-d13c93751b40"))
 
     def test_other_agent_or_session_reports_nothing(self):
         # Review focus 3: an agy or codex run started inside a claude worker carries the worker's name

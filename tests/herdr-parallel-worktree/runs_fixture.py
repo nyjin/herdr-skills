@@ -63,7 +63,8 @@ if cmd == ["agent", "prompt"]:
     events = os.path.join(os.environ["HERDR_SKILLS_DATA_HOME"], "herdr-parallel-worktree", "events")
     os.makedirs(events, exist_ok=True)
     with open(os.path.join(events, args[2] + "-turn.json"), "w") as f:
-        json.dump({"name": args[2], "kind": os.environ.get("TURN_KIND", "done"), "excerpt": "step response"}, f)
+        json.dump({"name": args[2], "kind": os.environ.get("TURN_KIND", "done"),
+                   "reason": os.environ.get("TURN_REASON"), "excerpt": "step response"}, f)
     out({"type": "ok"})
 if cmd == ["tab", "close"]:
     if os.environ.get("TAB_CLOSE_FAIL"):
