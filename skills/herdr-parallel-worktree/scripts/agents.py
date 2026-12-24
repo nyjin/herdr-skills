@@ -8,6 +8,7 @@ Usage:
                              reports: claude's --settings, and a fresh start marker window in its agents.json entry.
                              --arg replaces the configured args. An invalid config exits 1.
 
+Claude worker settings attach entry.py for SessionStart, Stop, StopFailure and PreToolUse (AskUserQuestion).
 No agent gets --add-dir, although the brief lives outside the worktree. claude asks whether to trust an added
 folder (bypassing does not skip it) and herdr reports that dialog as `idle`; in auto mode claude reads the brief
 anyway. codex --approve-for-me reads it too. For agy the added folder becomes its first workspace, not the worktree.
@@ -51,11 +52,11 @@ def agent_argv(agent, cfg, first_line, model=None, effort=None, args=None, setti
 
 def claude_settings(name):
     """Write DATA_DIR/settings/<name>.json, a claude worker's report hooks for --settings, and return its path."""
-    report = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "report.py")
-    hook = lambda arg: {"hooks": [{"type": "command", "command": f'python3 -S "{report}" --agent claude {arg}'}]}  # noqa
+    entry = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "entry.py")
+    hook = lambda arg: {"hooks": [{"type": "command", "command": f'python3 -S "{entry}" --agent claude {arg}'}]}  # noqa
     settings = {"hooks": {"SessionStart": [hook("session-start")], "Stop": [hook("stop")],
                           "StopFailure": [hook("stop-failure")],
-                          "PreToolUse": [dict(matcher="AskUserQuestion", **hook("ask"))]}}
+                          "PreToolUse": [dict(matcher="AskUserQuestion", **hook("pre-tool-use"))]}}
     path = os.path.join(tabs.data_dir(), "settings", f"{name}.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:

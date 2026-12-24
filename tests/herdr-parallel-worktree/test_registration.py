@@ -1,4 +1,4 @@
-"""manage.py registers the guarded route and prompt hooks with their event-specific arguments."""
+"""manage.py registers the guarded entry hooks with their event-specific arguments."""
 import importlib.util
 import json
 import os
@@ -17,47 +17,16 @@ class RegistrationTest(unittest.TestCase):
     def setUp(self):
         self.hooks = manage.hook_entries("/SKILL")
 
-    ARGS = {   # (event, matcher) -> route.py argument
-        ("PreToolUse", "Bash"): "pre-tool-use",
-        ("PreToolUse", "EnterWorktree|Agent|Task"): "pre-tool-use",
-        ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit"): "pre-tool-use-write",
-        ("SessionStart", None): "session-start",
-    }
-
-    def test_every_command_is_guarded_and_names_its_argument(self):
-        for event in self.hooks.keys() - {"UserPromptSubmit"}:
-            for g in self.hooks[event]:
-                with self.subTest(event=event, matcher=g.get("matcher")):
-                    self.assertEqual(len(g["hooks"]), 1)
-                    arg = self.ARGS[(event, g.get("matcher"))]
-                    self.assertEqual(g["hooks"][0]["command"],
-                                     GUARD + 'python3 -S "/SKILL/scripts/hooks/route.py" ' + arg)
-
-    def test_expected_matchers(self):
-        pre = [(g["matcher"], g["hooks"][0].get("if")) for g in self.hooks["PreToolUse"]]
-        self.assertEqual(pre, [
-            ("Bash", "Bash(*worktree add*)"),
-            ("EnterWorktree|Agent|Task", None),
-            ("Write|Edit|MultiEdit|NotebookEdit", None),
-        ])
-        self.assertNotIn("PostToolUse", self.hooks)
-        self.assertNotIn("PostToolUseFailure", self.hooks)
-        self.assertEqual(self.hooks["UserPromptSubmit"], [{"hooks": [{
-            "type": "command", "timeout": 1,
-            "command": GUARD + '[ -z "$HERDR_PW_WORKER" ] || exit 0; '
-            'python3 -S "/SKILL/scripts/hooks/prompt.py" claude'}]}])
-        # no matcher: every start (startup, resume, clear, compact) restates the role
-        self.assertEqual(len(self.hooks["SessionStart"]), 1)
-        self.assertIsNone(self.hooks["SessionStart"][0].get("matcher"))
-
-    def test_route_accepts_exactly_the_registered_arguments(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("route_args", os.path.join(SKILL_DIR, "scripts", "hooks",
-                                                                                 "route.py"))
-        route = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(route)
-        self.assertEqual(set(route.ALL_ARGS), set(self.ARGS.values()))
-        self.assertEqual(set(route.NON_MAIN_ARGS), {"pre-tool-use-write"})
+    def test_one_command_per_event(self):
+        self.assertEqual(set(self.hooks), {"PreToolUse", "UserPromptSubmit"})
+        for event, arg in (("PreToolUse", "pre-tool-use"), ("UserPromptSubmit", "user-prompt-submit")):
+            group, = self.hooks[event]
+            hook, = group["hooks"]
+            self.assertTrue(hook["command"].startswith(GUARD))
+            self.assertTrue(hook["command"].endswith(f'/hooks/entry.py" --agent claude {arg}'))
+        self.assertEqual(self.hooks["PreToolUse"][0]["matcher"],
+                         "Bash|EnterWorktree|Agent|Task|Write|Edit|MultiEdit|NotebookEdit")
+        self.assertEqual(self.hooks["UserPromptSubmit"][0]["hooks"][0]["timeout"], 1)
 
     def test_manage_marker_still_finds_every_group(self):
         # strip_ours() finds our groups by their scripts/hooks directory, so use a

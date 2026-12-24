@@ -98,7 +98,7 @@ class HookProbeTest(unittest.TestCase):
     def test_claude_write_and_codex_patch_have_the_hook_input_shape(self):
         target = "/w/owner/new.txt"
         args, event, _ = hook_request({}, entry("claude", "owner-rev", "tab-of"), target, "")
-        self.assertEqual(args, ["pre-tool-use-write"])
+        self.assertEqual(args, ["--agent", "claude", "pre-tool-use"])
         self.assertEqual(event["tool_name"], "Write")
         self.assertEqual(event["tool_input"], {"file_path": target, "content": "x"})
         args, event, _ = hook_request({}, entry("codex", "owner-rev", "tab-of"), target, "")
@@ -115,7 +115,7 @@ class HookProbeTest(unittest.TestCase):
             route_probe(env, reviewer, target, "")
             argv, = run.call_args.args
             kwargs = run.call_args.kwargs
-            self.assertTrue(argv[2].endswith("/scripts/hooks/route.py"))
+            self.assertTrue(argv[2].endswith("/scripts/hooks/entry.py"))
             self.assertEqual(argv[3:], ["--agent", "codex", "pre-tool-use"])
             self.assertEqual(kwargs["cwd"], reviewer["home"])
             self.assertEqual(kwargs["env"]["HERDR_PW_HOME"], "")

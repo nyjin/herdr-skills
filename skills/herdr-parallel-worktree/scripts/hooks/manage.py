@@ -3,8 +3,9 @@
 
 Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installed>
 
-- on: (re)registers the Claude hooks and the codex and agy hooks for agents found on PATH, and sets
-  "hooks": "on" in DATA_DIR/config.json.
+- on: replaces old groups with one entry.py command per event. Claude gets PreToolUse and UserPromptSubmit.
+  Codex and agy workers get SessionStart, Stop and PreToolUse for agents on PATH. Sets "hooks": "on"
+  in DATA_DIR/config.json. Claude worker settings come from start.py on each launch.
 - off: sets "hooks": "off"; the guards and prompt reminders stay silent, while worker report hooks keep reporting.
 - remove: sets "off" and unregisters every skill hook, including those of agents no longer installed.
 - status: reports the switch, registration of each agent, and prompt reminder registration.
@@ -32,7 +33,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import tabs  # noqa: E402
 
 SKILL = "herdr-parallel-worktree"
-MARK = f"{SKILL}/scripts/hooks/route.py"
 SETTINGS = os.environ.get("HERDR_PW_CLAUDE_SETTINGS") or os.path.expanduser("~/.claude/settings.json")
 OURS = f"{SKILL}/scripts/hooks/"   # our scripts in an agent's hook command
 GROUP = SKILL                      # agy's named group
@@ -87,49 +87,35 @@ GUARD = '[ "$HERDR_ENV" = 1 ] || exit 0; '   # outside herdr, never start python
 PROMPT_GUARD = GUARD + '[ -z "$HERDR_PW_WORKER" ] || exit 0; '
 
 
-def prompt_entry(skill_dir):
-    path = os.path.join(skill_dir, "scripts", "hooks", "prompt.py")
-    return {"type": "command", "command": f'{PROMPT_GUARD}python3 -S "{path}" claude', "timeout": 1}
+def command(skill_dir, agent, event):
+    path = os.path.join(skill_dir, "scripts", "hooks", "entry.py")
+    guard = PROMPT_GUARD if event == "user-prompt-submit" else GUARD
+    if agent != "claude":
+        guard += '[ -n "$HERDR_PW_WORKER" ] || exit 0; '
+    return {"type": "command", "command": f'{guard}python3 -S "{path}" --agent {agent} {event}'}
 
 
 def hook_entries(skill_dir):
-    route = f'python3 -S "{os.path.join(skill_dir, "scripts", "hooks", "route.py")}"'
-
-    def group(matcher, arg, rule=None):
-        hook = {"type": "command", "command": f"{GUARD}{route} {arg}"}
-        if rule:
-            hook["if"] = rule
-        return {"matcher": matcher, "hooks": [hook]} if matcher else {"hooks": [hook]}
-
-    return {
-        "PreToolUse": [
-            group("Bash", "pre-tool-use", "Bash(*worktree add*)"),
-            group("EnterWorktree|Agent|Task", "pre-tool-use"),
-            group("Write|Edit|MultiEdit|NotebookEdit", "pre-tool-use-write"),
-        ],
-        "SessionStart": [
-            group(None, "session-start"),
-        ],
-        "UserPromptSubmit": [{"hooks": [prompt_entry(skill_dir)]}],
-    }
+    tools = "Bash|EnterWorktree|Agent|Task|Write|Edit|MultiEdit|NotebookEdit"
+    pre = command(skill_dir, "claude", "pre-tool-use")
+    note = command(skill_dir, "claude", "user-prompt-submit")
+    return {"PreToolUse": [{"matcher": tools, "hooks": [pre]}],
+            "UserPromptSubmit": [{"hooks": [dict(note, timeout=1)]}]}
 
 
 def strip_ours(settings):
-    """Remove every hook group whose commands point at this skill's hooks; return how many were removed."""
+    """Strip skill commands, keeping unrelated commands even within a group. Return the number of groups changed."""
+    groups = settings.get("hooks") or {}
     removed = 0
-    hooks = settings.get("hooks") or {}
-    for event in list(hooks):
-        kept = []
-        for group in hooks[event]:
+    for event in list(groups):
+        for group in groups[event]:
             if _ours(group):
                 removed += 1
-            else:
-                kept.append(group)
-        if kept:
-            hooks[event] = kept
-        else:
-            del hooks[event]
-    if not hooks:
+                group["hooks"] = [cmd for cmd in group["hooks"] if not _ours(cmd)]
+        groups[event] = [group for group in groups[event] if group.get("hooks")]
+        if not groups[event]:
+            del groups[event]
+    if not groups:
         settings.pop("hooks", None)
     return removed
 
@@ -146,7 +132,7 @@ def save_settings(settings):
 
 def registered():
     s = read_json(SETTINGS, {})
-    return any(_ours(g, MARK) for groups in (s.get("hooks") or {}).values() for g in groups)
+    return any(_ours(g) for g in (s.get("hooks") or {}).get("PreToolUse", []))
 
 
 def agent_file(agent):
@@ -157,23 +143,18 @@ def agent_file(agent):
 def agent_hook_entries(agent, skill_dir):
     """{event: [entries]} for codex (Claude Code's groups) or agy (inside its named group). A command is fixed per
     skill_dir: codex trusts a hook by its definition's hash."""
-    def cmd(script, arg):
-        path = os.path.join(skill_dir, "scripts", "hooks", script)
-        return {"type": "command",
-                "command": f'[ -n "$HERDR_PW_WORKER" ] || exit 0; python3 -S "{path}" --agent {agent} {arg}'}
+    start = command(skill_dir, agent, "session-start")
+    stop = command(skill_dir, agent, "stop")
+    pre = command(skill_dir, agent, "pre-tool-use")
     if agent == "codex":
-        return {"SessionStart": [{"hooks": [cmd("route.py", "session-start")]},
-                                 {"hooks": [cmd("report.py", "session-start")]}],
-                "Stop": [{"hooks": [cmd("report.py", "stop")]}],
-                "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [cmd("route.py", "pre-tool-use")]}]}
-    return {"SessionStart": [cmd("report.py", "session-start")],
-            "Stop": [cmd("report.py", "stop")],
-            "PreToolUse": [{"matcher": "*", "hooks": [cmd("route.py", "pre-tool-use")]}]}
+        return {"SessionStart": [{"hooks": [start]}], "Stop": [{"hooks": [stop]}],
+                "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [pre]}]}
+    return {"SessionStart": [start], "Stop": [stop], "PreToolUse": [{"matcher": "*", "hooks": [pre]}]}
 
 
-def _ours(entry, marker=OURS):
+def _ours(entry):
     hooks = entry.get("hooks", [entry]) if isinstance(entry, dict) else []
-    return any(marker in (h.get("command") or "") for h in hooks if isinstance(h, dict))
+    return any(OURS in (h.get("command") or "") for h in hooks if isinstance(h, dict))
 
 
 def load_agent_file(agent):
@@ -188,20 +169,7 @@ def strip_agent(agent, data):
     """Remove the skill's entries; return whether anything was removed."""
     if agent == "agy":
         return data.pop(GROUP, None) is not None
-    hooks = data.get("hooks")
-    if not isinstance(hooks, dict):
-        return False
-    removed = False
-    for event in list(hooks):
-        kept = [g for g in hooks[event] if not _ours(g)]
-        removed |= len(kept) != len(hooks[event])
-        if kept:
-            hooks[event] = kept
-        else:
-            del hooks[event]
-    if not hooks:
-        data.pop("hooks")
-    return removed
+    return isinstance(data.get("hooks"), dict) and bool(strip_ours(data))
 
 
 def save_agent_file(path, data):
@@ -224,7 +192,7 @@ def prompt_registered():
     """Whether Claude has the orchestrator's prompt reminder installed."""
     settings = read_json(SETTINGS, {})
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
-    return isinstance(hooks, dict) and any(_ours(g, OURS + "prompt.py") for g in hooks.get("UserPromptSubmit", []))
+    return isinstance(hooks, dict) and any(_ours(g) for g in hooks.get("UserPromptSubmit", []))
 
 
 def agent_hooks(action, agent, skill_dir):

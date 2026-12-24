@@ -8,7 +8,7 @@ import unittest
 
 from skill_paths import SKILL_DIR
 
-PROMPT = os.path.join(SKILL_DIR, "scripts", "hooks", "prompt.py")
+PROMPT = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
 
 
 class PromptTest(unittest.TestCase):
@@ -30,7 +30,9 @@ class PromptTest(unittest.TestCase):
             json.dump({"name": name, "kind": kind, "time": stamp}, f)
 
     def prompt(self, event=None, **env):
-        r = subprocess.run([sys.executable, "-S", PROMPT, "claude"], env=dict(self.env, **env),
+        # Exercise the same dispatcher that sees worker reports and pre-tool events.
+        cmd = [sys.executable, "-S", PROMPT, "--agent", "claude", "user-prompt-submit"]
+        r = subprocess.run(cmd, env=dict(self.env, **env),
                            input=json.dumps(event or {}), capture_output=True, text=True, timeout=2, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout

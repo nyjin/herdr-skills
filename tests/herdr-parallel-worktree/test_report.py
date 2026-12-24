@@ -1,4 +1,4 @@
-"""Tests for scripts/hooks/report.py, run as the agents run it (stdin, `python3 -S`), from the recorded hook inputs in
+"""Tests for scripts/hooks/entry.py, run as the agents run it (stdin, `python3 -S`), from the recorded hook inputs in
 fixtures/hook-inputs/ and a temporary DATA_DIR. Run from the repo root:
 python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
@@ -15,7 +15,7 @@ from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-REPORT = os.path.join(SCRIPTS, "hooks", "report.py")
+REPORT = os.path.join(SCRIPTS, "hooks", "entry.py")
 FIXTURES = os.path.join(HERE, "fixtures", "hook-inputs")
 sys.path.insert(0, SCRIPTS)
 import tabs  # noqa: E402
@@ -33,7 +33,7 @@ class ReportTest(unittest.TestCase):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
-        self.env = dict(env, HERDR_SKILLS_DATA_HOME=self.tmp, HERDR_PW_WORKER="w")
+        self.env = dict(env, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=self.tmp, HERDR_PW_WORKER="w")
         self.data = os.path.join(self.tmp, "herdr-parallel-worktree")
         self.old = os.environ.get("HERDR_SKILLS_DATA_HOME")
         os.environ["HERDR_SKILLS_DATA_HOME"] = self.tmp
@@ -143,32 +143,56 @@ class ReportTest(unittest.TestCase):
         with open(transcript, "w") as f:
             f.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "## Result\nx"}) + "\n")
         self.report("agy", "stop", fixture("agy-stop.json", transcriptPath=transcript))
-        self.report("agy", "session-start", fixture("agy-session-start.json"))
+        self.assertEqual(self.report("agy", "session-start", fixture("agy-session-start.json")), "")
         self.worker("codex", session="01a265c2-0000-0000-0000-000000000000")
         self.report("codex", "stop", fixture("codex-stop-result.json"))   # same time prefix, another session
         self.assertEqual(self.events(), [])
 
+    def test_start_records_marker_without_context(self):
+        # The marker is a registry write only. Any stdout here would be visible to the agent.
+        self.worker(marker_until=int(time.time() * 1000) + 30000)
+        self.assertEqual(self.report("claude", "session-start", {"session_id": "s"}), "")
+        self.assertEqual(tabs.get("w")["session"], "s")
+
     def test_marker_once(self):
         now = int(time.time() * 1000)
         self.worker("codex", marker_until=now + 20000)
-        self.report("codex", "session-start", fixture("codex-session-start.json"))
+        # The second event is a resume. It must neither claim the marker again nor supply role text.
+        self.assertEqual(self.report("codex", "session-start", fixture("codex-session-start.json")), "")
         self.report("codex", "session-start", fixture("codex-session-start.json", session_id="other"))
         entry = tabs.get("w")
         self.assertEqual((entry["session"], entry["hooks_live"]), ("01a265c2-474c-7fc2-bfbd-24e453fd16df", True))
         self.worker("agy", marker_until=now - 1)   # the start script stopped waiting
-        self.report("agy", "session-start", fixture("agy-session-start.json"))
+        self.assertEqual(self.report("agy", "session-start", fixture("agy-session-start.json")), "")
         self.assertIsNone(tabs.get("w")["session"])
 
     def test_ask_is_denied_with_the_question_rule(self):
         self.worker()
-        out = json.loads(self.report("claude", "ask", {"session_id": "s", "hook_event_name": "PreToolUse",
+        out = json.loads(self.report("claude", "pre-tool-use", {"session_id": "s", "hook_event_name": "PreToolUse",
                                                        "tool_name": "AskUserQuestion", "tool_input": {}}))
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertIn("## Question", out["hookSpecificOutput"]["permissionDecisionReason"])
 
+    def test_reports_only_inside_herdr_and_outlive_off(self):
+        self.worker()
+        # A nested session can inherit the registry path, worker name and even session id.
+        # Neither it nor a process outside herdr should finish the parent's turn.
+        event = fixture("claude-stop-result.json")
+        self.report("claude", "stop", event, HERDR_ENV="")
+        self.report("claude", "stop", dict(event, agent_id="sub"))
+        self.report("claude", "stop", event, HERDR_PW_WORKER="")
+        self.assertFalse(self.events())
+        # The user switch controls routing. A worker waiting on its report file must
+        # still finish even when the switch changes during its turn.
+        os.makedirs(self.data, exist_ok=True)
+        with open(os.path.join(self.data, "config.json"), "w") as f:
+            json.dump({"hooks": "off"}, f)
+        self.report("claude", "stop", event)
+        self.assertEqual(len(self.events()), 1)
+
     def test_no_worker_env_does_nothing(self):
         self.worker()
-        for arg, event in (("stop", fixture("claude-stop-result.json")), ("ask", {"tool_name": "AskUserQuestion"}),
+        for arg, event in (("stop", fixture("claude-stop-result.json")), ("pre-tool-use", {"tool_name": "AskUserQuestion"}),
                            ("session-start", fixture("claude-session-start.json"))):
             self.assertEqual(self.report("claude", arg, event, HERDR_PW_WORKER=""), "")
         self.assertEqual(self.report("claude", "stop", "not json"), "")

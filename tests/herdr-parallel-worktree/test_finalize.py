@@ -27,6 +27,9 @@ READ_ONLY_TAIL = (
     "test results and open issues. You are a read-only worker: do not commit, and write only in the owner's worker "
     "folder your brief gives. " + QUESTION + EXACT + "Do not push or open a pull request."
 )
+RULES = ("Write only in the worktree or directory your brief gives you and the outside paths it lists. "
+         "Return work elsewhere as a HERDR-HANDOFF block in `## Result`. Send nothing to the orchestrator's pane. "
+         "Do not start workers or create worktrees.")
 SUBAGENTS = ("Use subagents for your own task as you need (searches, helpers), but start none to review, verify or "
              "evaluate your work unless a step of this brief asks for that review.")
 PREVIOUS_TAIL = TAIL.replace(EXACT, "")   # the closing paragraph before the exact-heading sentence
@@ -68,7 +71,8 @@ class FinalizeTest(unittest.TestCase):
         self.write("brief.md", BRIEF)
         r = self.run_script(*ENV_ARGS)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.read(), "# [t] x\n\n" + ENV_BLOCK + "\n## Goal\ndone\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
+        self.assertEqual(self.read(), "# [t] x\n\n" + ENV_BLOCK + "\n## Goal\ndone\n\n"
+                         + RULES + "\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
 
     def test_worker_line_beside_the_worktree_is_what_the_skill_reads_back(self):
         sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
@@ -102,26 +106,32 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(self.read().count("Do not push"), 1)   # a brief finalized before is replaced, not doubled
         self.assertTrue(NO_BRANCH_TAIL.endswith("Do not push or open a pull request."))
 
-    def test_agy_role_section(self):
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
-        import route
-        self.write("brief.md", "# [g-1] x\n\n## Goal\ndone\n")
-        for _ in range(2):
-            r = self.run_script("--worktree", "/w/a", "--agent", "agy")
+    def test_worker_rules(self):
+        # The first run prepares the brief before launch. A missed startup marker makes
+        # start.py finalize it again with a result path. The closing instructions must appear once.
+        # An older agy brief can carry an entire role section.
+        for agent in ("claude", "agy", "codex"):
+            self.write("brief.md", BRIEF + "\n## Worker role\nOld context.\n")
+            for _ in range(2):
+                r = self.run_script("--worktree", "/w/a", "--agent", agent)
+                self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.read()
+            self.assertEqual(text.count("HERDR-HANDOFF"), 1)
+            self.assertIn("orchestrator's pane", text)
+            self.assertIn("Do not start workers or create worktrees", text)
+            self.assertEqual(text.count("require_escalated"), int(agent == "codex"))
+            self.assertNotIn("Old context.", text)
+            self.assertNotIn("## Worker role", text)
+
+    def test_codex_nonowners(self):
+        # A tab beside an owner shares the linked worktree but has no permission to commit there.
+        # A directory worker also lacks a branch, even when that directory is a git checkout.
+        for mode in ("dir", "tab-of"):
+            self.write("brief.md", BRIEF)
+            r = self.run_script("--mode", mode, "--agent", "codex")
             self.assertEqual(r.returncode, 0, r.stderr)
-        text = self.read()
-        self.assertEqual(text.count("## Worker role"), 1)
-        env, role = text.index("## Environment"), text.index("## Worker role")
-        self.assertLess(env, role)
-        self.assertLess(role, text.index("## Goal"))
-        self.assertIn(route.role_worker("g-1"), text)
-        # agy's brief carries the shared worker role.
-        self.assertNotIn("require_escalated", text)
-        self.assertIn(route.handoff(None), text)
-        # a claude or codex worker gets its role from its SessionStart hook: no section
-        r = self.run_script("--worktree", "/w/a", "--agent", "codex")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("## Worker role", self.read())
+            self.assertIn(RULES, self.read())
+            self.assertNotIn("require_escalated", self.read())
 
     def test_result_path_line_on_rerun_once(self):
         self.write("brief.md", BRIEF)
@@ -132,7 +142,7 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         text = self.read()
         self.assertEqual(text.count(line), 1)
-        self.assertTrue(text.endswith(line + "\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n"), text)
+        self.assertTrue(text.endswith(line + "\n\n" + RULES + "\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n"), text)
         r = self.run_script("--result-path", "/d/results/u.md")   # a new path replaces it
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("/d/results/t.md", self.read())
@@ -153,12 +163,13 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(self.read(), BRIEF)
 
-    def test_no_options_keeps_todays_output(self):
-        self.write("brief.md", "# [t] x\n\n<!-- guide -->\n## Goal\ndone\n\n\n## Notes\nmore\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
+    def test_no_options_upgrades_existing_ending(self):
+        # Bare reruns have no agent option. They must still replace the old fixed lines exactly once.
+        self.write("brief.md", BRIEF + SUBAGENTS + "\n\n" + TAIL + "\n")
         r = self.run_script()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout, self.brief + "\n")
-        self.assertEqual(self.read(), "# [t] x\n\n## Goal\ndone\n\n## Notes\nmore\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
+        self.assertEqual(self.read(), BRIEF + "\n" + RULES + "\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
 
     def test_help_lists_every_option(self):
         r = subprocess.run([sys.executable, SCRIPT, "--help"], capture_output=True, text=True)
@@ -186,7 +197,7 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.read(), "# [t] x\n\n## Environment\n\n- Role: evaluator\n"
                          "- Working directory: `/w/eval` (no worktree or branch of its own)\n\n## Goal\ndone\n\n"
-                         + SUBAGENTS + "\n\n" + NO_BRANCH_TAIL + "\n")
+                         + RULES + "\n\n" + SUBAGENTS + "\n\n" + NO_BRANCH_TAIL + "\n")
         self.assertTrue(NO_BRANCH_TAIL.endswith("Do not push or open a pull request."))   # step 3's wait-output
 
     def test_rerun_keeps_one_no_commit_tail(self):
@@ -245,7 +256,7 @@ class FinalizeTest(unittest.TestCase):
         r = self.run_script("--role", "new")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.read(), "# [t] x\n\n## Environment\n\n- Role: new\n\n## Goal\ndone\n\n"
-                         "## Notes\nn\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
+                         "## Notes\nn\n\n" + RULES + "\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
 
 
 if __name__ == "__main__":

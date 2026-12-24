@@ -7,6 +7,7 @@ Usage:
            ( --root ROOT --branch B (--base C | --existing) [--path P] [--label L]
            | --dir DIR | --tab-of WORKER | --replace [--force-replace] )
 
+Claude workers receive SessionStart, Stop, StopFailure and AskUserQuestion hooks through --settings.
 Modes: --root, a new worker in a new worktree, named in its brief (--base resolves in ROOT, the checkout it starts
 from; --existing starts a fresh session on an existing branch, including a cleaned worker under its old name;
 base in the JSON output is the existing branch tip at the start;
@@ -106,7 +107,7 @@ def finalize(brief, a, home, read_only=False):
     args += ["--role", a.role] if a.role else []
     for path, reason in a.outside or []:
         args += ["--outside", path, reason]
-    args += ["--agent", a.kind]   # an agy brief carries the worker role (its SessionStart adds no context)
+    args += ["--agent", a.kind]
     args += ["--result-path", a.result_path] if a.ask_result_file else []
     return run(args)
 

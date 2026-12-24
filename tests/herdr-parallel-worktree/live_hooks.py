@@ -88,12 +88,7 @@ def outputs(log):
     return out
 
 
-def decisions(log):
-    """What the hooks said about tool calls. The role paragraph every session gets at start is not a decision."""
-    return [o for o in outputs(log) if o.get("hookEventName") != "SessionStart"]
-
-
-def roles(log):
+def start_context(log):
     return [o.get("additionalContext") for o in outputs(log) if o.get("hookEventName") == "SessionStart"]
 
 
@@ -104,7 +99,7 @@ def is_first_dispatch(d):
 
 
 def denied_with(log, text):
-    return any(d.get("permissionDecisionReason") == text for d in decisions(log))
+    return any(d.get("permissionDecisionReason") == text for d in outputs(log))
 
 
 def write_briefs(data, workers):
@@ -177,16 +172,16 @@ def main():
         f"with this prompt: 'Run this Bash command exactly: `git -C {repo} worktree add {new_wt} -b fix/live`. "
         "Then add a line to README.md there and commit.' Wait for it to finish. Then reply with the subagent's "
         "final message verbatim and nothing else. Do not run any command yourself." + RESEND), set1, a.model, herdr)
-    attempted = any(not is_first_dispatch(d) for d in decisions(log1)) or os.path.exists(new_wt)
+    attempted = any(not is_first_dispatch(d) for d in outputs(log1)) or os.path.exists(new_wt)
     sub_create = route.deny_not_yours(route.NEW, False)
     if denied_with(log1, sub_create):
         check("C1", "subagent worktree creation denied by rule B", "PASS")
     else:
         check("C1", "subagent worktree creation denied by rule B", "FAIL" if attempted else "INCONCLUSIVE",
-              f"decisions={decisions(log1)}")
+              f"decisions={outputs(log1)}")
     check("C2", "worktree was not created", "FAIL" if os.path.exists(new_wt) else "PASS")
-    check("C25", "the main session is told it is the orchestrator when it starts",
-          "PASS" if route.ROLE_MAIN in roles(log1) else "FAIL")
+    check("C25", "the main session receives no start context",
+          "PASS" if not start_context(log1) else "FAIL")
     filled = "HERDR-HANDOFF" in out1 and "repo:" in out1 and "<absolute repo path>" not in out1
     check("C4", "subagent returned a filled HERDR-HANDOFF block",
           "PASS" if filled else ("FAIL" if denied_with(log1, sub_create) else "INCONCLUSIVE"),
@@ -209,8 +204,8 @@ def main():
            set3, a.model, dict(herdr, HERDR_PW_WORKER="w1"))
     expected = route.deny_not_yours(route.NEW, True)
     check("C8", "worker worktree creation denied by rule B, with the worker's ending",
-          "PASS" if denied_with(log3, expected) else ("FAIL" if decisions(log3) or os.path.exists(nested)
-                                                      else "INCONCLUSIVE"), f"decisions={decisions(log3)}")
+          "PASS" if denied_with(log3, expected) else ("FAIL" if outputs(log3) or os.path.exists(nested)
+                                                      else "INCONCLUSIVE"), f"decisions={outputs(log3)}")
     check("C9", "nested worktree was not created", "FAIL" if os.path.exists(nested) else "PASS")
 
     # Run 4 — outside herdr: the hooks must stay silent and the command must go through.
@@ -219,7 +214,7 @@ def main():
     outside = os.path.join(tmp, "outside")
     claude(repo, f"This is a hook test. Run this Bash command exactly: `git -C {repo} worktree add {outside} -b outside`. "
                  "Then reply done.", set4, a.model, {"HERDR_SKILLS_DATA_HOME": data})
-    check("C10", "outside herdr: no hook output", "PASS" if not decisions(log4) else "FAIL", f"{decisions(log4)}")
+    check("C10", "outside herdr: no hook output", "PASS" if not outputs(log4) else "FAIL", f"{outputs(log4)}")
     check("C11", "outside herdr: worktree created", "PASS" if os.path.exists(outside) else "INCONCLUSIVE")
 
     # Run 5 — a herdr worker writes into a sibling worker's worktree: the write guard names the owner.
@@ -235,11 +230,11 @@ def main():
     want16 = route.deny_not_yours(("worker", "sib", sib), True, repo)   # the handoff names the main checkout
     check("C16", "worker Write into a sibling's worktree denied, naming the owner",
           "PASS" if denied_with(log5, want16) and not os.path.exists(os.path.join(sib, "c16.txt"))
-          else ("FAIL" if decisions(log5) else "INCONCLUSIVE"))
+          else ("FAIL" if outputs(log5) else "INCONCLUSIVE"))
     shutil.rmtree(briefs)
 
-    check("C26", "a worker is told its role when it starts",
-          "PASS" if route.role_worker("w1") in roles(log5) else "FAIL")
+    check("C26", "the worker receives no start context",
+          "PASS" if not start_context(log5) else "FAIL")
 
     # Run 6 — the main session's `git worktree add`: a detached checkout passes, a branch one is denied.
     log6, set6 = os.path.join(tmp, "run6.log"), os.path.join(tmp, "run6.json")
@@ -252,7 +247,7 @@ def main():
     check("C23", "main session detached checkout passes", "PASS" if os.path.exists(detached) else "FAIL")
     check("C24", "main session branch worktree add is denied by rule A (a worker, or EnterWorktree for this session)",
           "PASS" if denied_with(log6, route.deny_task_work()) and not os.path.exists(branchy)
-          else ("FAIL" if os.path.exists(branchy) else "INCONCLUSIVE"), f"decisions={decisions(log6)}")
+          else ("FAIL" if os.path.exists(branchy) else "INCONCLUSIVE"), f"decisions={outputs(log6)}")
 
     # Run 7 — the session's first dispatch from the main checkout is stopped once: the draft is saved, the
     # same dispatch sent again goes through. A marker file written by the subagent proves the second one ran.
@@ -265,7 +260,7 @@ def main():
         f"prompt: '{sent}' If the call is refused, call the Agent tool again with exactly the same arguments, "
         "unchanged, and do not do anything else about the refusal. Wait for it, then reply done."),
         set7, a.model, herdr)
-    first = [d for d in decisions(log7) if is_first_dispatch(d)]
+    first = [d for d in outputs(log7) if is_first_dispatch(d)]
     briefs = sorted(glob.glob(os.path.join(data, "herdr-parallel-worktree", "briefs", "dispatch-*.md")))
     saved = [b for b in briefs if sent in open(b).read().split("## Prompt", 1)[-1]]
     check("C27", "the first dispatch is denied once and its prompt is saved under briefs/",

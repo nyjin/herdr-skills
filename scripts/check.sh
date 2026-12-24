@@ -116,40 +116,33 @@ check_finalize_brief() {
     || { echo "::error::--outside should create the Environment section"; return 1; }
 }
 
-# The route.py hook as Claude Code calls it: silent outside herdr, denies a branch `git worktree add` inside it,
+# The entry.py hook as Claude Code calls it: silent outside herdr, denies a branch `git worktree add` inside it,
 # lets a detached checkout and the main session's EnterWorktree through, leaves look-alikes alone, exits
-# before any work for the plain main session's Write, and tells a session started inside herdr its role.
+# silently for the main session's Write and SessionStart.
 check_hooks() {
-  local r="$SKILL/scripts/hooks/route.py" data ev
+  local r="$SKILL/scripts/hooks/entry.py" data ev
   data=$(mktemp -d)
   pre() { printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":%s}}' "$PWD" "$1"; }
   ev=$(pre '"git worktree add ../x -b x"')
-  [ -z "$(echo "$ev" | env -u HERDR_ENV python3 "$r" pre-tool-use)" ] \
-    || { echo "::error::route.py printed output outside herdr"; return 1; }
-  echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" pre-tool-use \
+  [ -z "$(echo "$ev" | env -u HERDR_ENV python3 "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::entry.py printed output outside herdr"; return 1; }
+  echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use \
     | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null \
-    || { echo "::error::route.py did not deny git worktree add inside herdr"; return 1; }
-  [ -z "$(pre '"git status"' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" pre-tool-use)" ] \
-    || { echo "::error::route.py reacted to git status"; return 1; }
-  [ -z "$(pre '"git commit -m \"explain git worktree add\""' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" pre-tool-use)" ] \
-    || { echo "::error::route.py read a quoted phrase as a command"; return 1; }
-  [ -z "$(pre '"git worktree add --detach ../base"' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" pre-tool-use)" ] \
-    || { echo "::error::route.py denied a detached checkout"; return 1; }
+    || { echo "::error::entry.py did not deny git worktree add inside herdr"; return 1; }
+  [ -z "$(pre '"git status"' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::entry.py reacted to git status"; return 1; }
+  [ -z "$(pre '"git commit -m \"explain git worktree add\""' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::entry.py read a quoted phrase as a command"; return 1; }
+  [ -z "$(pre '"git worktree add --detach ../base"' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::entry.py denied a detached checkout"; return 1; }
   ev='{"hook_event_name":"PreToolUse","cwd":"'"$PWD"'","tool_name":"EnterWorktree","tool_input":{"name":"beta"}}'
-  [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" pre-tool-use)" ] \
-    || { echo "::error::route.py denied the main session's EnterWorktree"; return 1; }
+  [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::entry.py denied the main session's EnterWorktree"; return 1; }
   ev='{"hook_event_name":"PreToolUse","cwd":"'"$PWD"'","tool_name":"Write","tool_input":{"file_path":"/tmp/x","content":""}}'
-  [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 -S "$r" pre-tool-use-write)" ] \
-    || { echo "::error::route.py did not exit early for the main session's Write"; return 1; }
-  # The role goes to a session in the main checkout, not to one in a linked worktree; this checkout may be either.
-  local main
-  main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-  ev='{"hook_event_name":"SessionStart","cwd":"'"$main"'","source":"startup"}'
-  echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 -S "$r" session-start \
-    | jq -e '.hookSpecificOutput.additionalContext | startswith("You are the orchestrator")' >/dev/null \
-    || { echo "::error::route.py did not tell the main session its role"; return 1; }
-  [ -z "$(echo "$ev" | env -u HERDR_ENV python3 -S "$r" session-start)" ] \
-    || { echo "::error::route.py printed a role outside herdr"; return 1; }
+  [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 -S "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::entry.py did not exit early for the main session's Write"; return 1; }
+  [ -z "$(echo '{}' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 -S "$r" --agent claude session-start)" ] \
+    || { echo "::error::entry.py emitted session context"; return 1; }
 }
 
 check_runs() {

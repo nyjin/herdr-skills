@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code hooks that route worktree work to herdr-parallel-worktree inside herdr.
-
-Usage (from a hooks config):
-  route.py pre-tool-use           PreToolUse Bash(worktree add) / EnterWorktree / Agent / Task: worktree creation,
-                                  and the main session's first task dispatch from a main checkout (saved as a
-                                  draft, stopped once per session). A detached checkout passes.
-  route.py pre-tool-use-write     PreToolUse Write/Edit/MultiEdit/NotebookEdit: a subagent's or worker's write
-                                  outside its own worktree, by the target's owner, in the writer's repository.
-  route.py session-start          SessionStart: the session's role, orchestrator or worker <name>.
-  route.py --agent codex|agy <pre-tool-use|session-start>
-                                  The worker rules for a codex or agy worker's own session (DATA_DIR/agents.json),
-                                  the denial in that agent's format. An agy worker's home is HERDR_PW_HOME, else
-                                  its record.
+"""PreToolUse rules for entry.py.
 
 Rule A: the main session hands task work to a worker (deny_task_work). Rule B: a worker or subagent stays in its
 own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours); a subagent of the main session may
@@ -19,31 +7,17 @@ also write in the main checkout and in a linked worktree no brief names, both th
 marks a worker, `agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty: none), else
 the session's git top; owners come from git and the briefs (owners.py).
 
-Prints the hook's JSON answer or nothing, and always exits 0. Silent outside herdr (HERDR_ENV != 1), with "hooks":
-"off" in DATA_DIR/config.json, and on any unexpected error, so a broken hook never blocks the user's work.
 """
+import json
 import os
+import re
+import shlex
 import sys
-
-# The write hook fires on every edit: the main session's own returns here, before any import
-# (tests/herdr-parallel-worktree/hook_cost.py).
-NON_MAIN_ARGS = ("pre-tool-use-write",)
-ALL_ARGS = ("pre-tool-use", "session-start") + NON_MAIN_ARGS
-EVENT_OF_ARG = {"pre-tool-use": "PreToolUse", "pre-tool-use-write": "PreToolUse", "session-start": "SessionStart"}
-_RAW = None
-if __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in NON_MAIN_ARGS:
-    _RAW = sys.stdin.buffer.read()
-    if b'"agent_id"' not in _RAW and not os.environ.get("HERDR_PW_WORKER"):
-        sys.exit(0)
-
-import json  # noqa: E402
-import re  # noqa: E402
-import shlex  # noqa: E402
-import time  # noqa: E402
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import owners  # noqa: E402
-import tabs  # noqa: E402  (owners.py puts scripts/ on the path)
+import tabs  # noqa: E402
 
 SKILL = "herdr-parallel-worktree"
 WORKER_VAR = "HERDR_PW_WORKER"
@@ -102,36 +76,6 @@ def deny_not_yours(owner, worker, repo=None):
     else:
         text += " Stop and end your reply with this block, filled in:"
     return text + "\n\n" + handoff(owner, repo)
-
-
-ROLE_MAIN = (
-    "You are the orchestrator of this herdr session. Every task you hand to another agent, even a single ticket, "
-    "runs as a herdr worker: its own worktree and its own claude in the user's sidebar, where the user can watch it "
-    f"and step in. You start, follow and clean up those workers with the {SKILL} skill. Implementation subagents "
-    "belong inside the workers, not here: when another skill tells you to dispatch a subagent for a ticket or task, "
-    "that dispatch is a worker (see the skill's references/dispatch.md), and that skill's rules go into the worker's brief."
-)
-
-
-# Codex protects the Git common directory from sandboxed shell writes in linked worktrees.
-# The automatic reviewer on --approve-for-me can approve an escalation for the blocked command.
-ROLE_WORKER_SUFFIX = {
-    "codex": (" In your own linked worktree, the sandbox keeps `.git` read-only, so when `git add` or `git commit` "
-              "is blocked, request escalated permission (`sandbox_permissions=\"require_escalated\"`) for that command "
-              "and complete the commit yourself.")
-}
-
-
-def role_worker(name, agent=None):
-    return (f"You are herdr worker `{name}`. Your brief says where you work and what you may touch outside it. "
-            "Do not start workers or create worktrees: herdr runs you in a tab, and nested workers break it. "
-            "Do not write where another session works (another worker's worktree, a main checkout outside the "
-            "working directory your brief gives you, or a repository your brief does not list); anything needed "
-            "there goes back to the orchestrator in your "
-            "`## Result`, as a HERDR-HANDOFF block when it is code work. Never send anything to the orchestrator's "
-            "pane: it is the user's conversation. A step your brief tells you to take, such as sending a re-review "
-            "request to another tab, is yours to take. If your brief asks for something this rules out, say so in "
-            "your `## Result` instead of doing it.") + ROLE_WORKER_SUFFIX.get(agent, "")
 
 
 # `git [global options] worktree add` in command position, optionally behind VAR=value; matched on code_only().
@@ -374,15 +318,6 @@ def decide(event, env, probe=owners.probe, main_of=owners.main_checkout_of, refs
     args = event.get("tool_input") or {}
     who = actor(event, env)
     cwd = event.get("cwd") or os.getcwd()
-    if hook == "SessionStart":
-        if who not in ("main", "worker"):
-            return None                          # a subagent's own start, should one ever reach here
-        if who == "main":
-            home = probe(cwd)
-            if home and home.git_dir != home.common_dir:
-                return None                      # a plain claude in a linked worktree, e.g. one a plugin started
-        text = role_worker(env[WORKER_VAR]) if who == "worker" else ROLE_MAIN
-        return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
     if hook != "PreToolUse":
         return None
     if creates_worktree(tool, args):
@@ -446,9 +381,6 @@ def decide_agent(event, agent, env, tab, probe=owners.probe, main_of=owners.main
     if tab.get("session") and session != tab["session"]:
         return None                              # another run that inherited the worker's environment
     hook = event.get("hook_event_name") or event.get("hookEventName")
-    if hook == "SessionStart":
-        return ({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": role_worker(name, agent)}}
-                if agent == "codex" else None)
     if hook != "PreToolUse":
         return None
     if agent == "agy":                           # agy's cwd is its first workspace, not necessarily its home
@@ -478,35 +410,3 @@ def enabled():
     if os.environ.get("HERDR_ENV") != "1":
         return False
     return read_config(os.environ).get("hooks", "on") != "off"   # no or unreadable config: the default is on
-
-
-def main():
-    try:
-        args, agent = sys.argv[1:], None
-        if len(args) == 3 and args[0] == "--agent" and args[1] in ("codex", "agy"):
-            agent, args = args[1], args[2:]
-        if len(args) != 1 or args[0] not in ALL_ARGS or not enabled():
-            return
-        try:
-            event = json.loads(_RAW if _RAW is not None else sys.stdin.buffer.read())
-        except ValueError:
-            return
-        if agent:
-            if not os.environ.get(WORKER_VAR):
-                return
-            out = decide_agent(event, agent, os.environ, tabs.get(os.environ[WORKER_VAR]))
-            if out:
-                print(json.dumps(out))
-            return
-        if isinstance(event, dict) and not event.get("hook_event_name"):   # hand-written input: trust the argument
-            event["hook_event_name"] = EVENT_OF_ARG[args[0]]
-        out = decide(event, os.environ)
-        if out:
-            print(json.dumps(out))
-    except Exception:   # never block the user's work because of a hook bug
-        pass
-
-
-if __name__ == "__main__":
-    main()
-    sys.exit(0)

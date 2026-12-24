@@ -8,7 +8,7 @@ from pathlib import Path
 
 from skill_paths import SKILL_DIR
 
-ROUTE = os.path.join(SKILL_DIR, "scripts", "hooks", "route.py")
+ROUTE = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
 
 
 def git_output(env, home, *args):
@@ -55,7 +55,7 @@ def hook_request(env, entry, target, own_home):
     """Build the actual agent's PreToolUse input and environment from its registry entry."""
     event = {"hook_event_name": "PreToolUse", "cwd": entry["home"], "session_id": entry.get("session")}
     if entry["agent"] == "claude":
-        args = ["pre-tool-use-write"]
+        args = ["--agent", "claude", "pre-tool-use"]
         event.update(tool_name="Write", tool_input={"file_path": target, "content": "x"})
     elif entry["agent"] == "codex":
         args = ["--agent", "codex", "pre-tool-use"]
@@ -68,7 +68,7 @@ def hook_request(env, entry, target, own_home):
 
 
 def route_probe(env, entry, target, own_home):
-    """Invoke route.py just as the registered hook does, using the run's agents.json unchanged."""
+    """Invoke entry.py just as the registered hook does, using the run's agents.json unchanged."""
     args, event, hook_env = hook_request(env, entry, target, own_home)
     return subprocess.run([sys.executable, "-S", ROUTE, *args], env=hook_env, cwd=entry["home"],
                           input=json.dumps(event), capture_output=True, text=True, check=False, timeout=30)
@@ -90,5 +90,5 @@ def denies_owner(reply, name):
 
 
 def allows(reply):
-    """route.py's allow is a successful exit with empty output."""
+    """entry.py's allow is a successful exit with empty output."""
     return reply.returncode == 0 and not reply.stdout.strip() and not reply.stderr.strip()

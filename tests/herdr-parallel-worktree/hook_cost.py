@@ -59,14 +59,11 @@ def main():
             e.update(agent_id="a1", agent_type="general-purpose")
         return e
 
-    edit = command("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit")
+    edit = command("PreToolUse", HOOKS["PreToolUse"][0]["matcher"])
     rows = [
-        ("main Write (early exit)", ms(edit, write(os.path.join(home, "f.txt"), False), base), 40),
+        ("main Write", ms(edit, write(os.path.join(home, "f.txt"), False), base), 40),
         ("subagent Write into its own worktree", ms(edit, write(os.path.join(home, "f.txt"), True), base), 150),
         ("worker Write into another worktree", ms(edit, write(os.path.join(wt, "d1", "f.txt"), False), worker), 300),
-        ("SessionStart, main session (once per start)",
-         ms(command("SessionStart", None), {"hook_event_name": "SessionStart", "cwd": repo, "source": "startup"},
-            base), 150),
     ]
     subprocess.run(["rm", "-rf", tmp])
     bad = False
