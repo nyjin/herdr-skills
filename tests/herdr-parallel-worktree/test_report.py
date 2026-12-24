@@ -65,6 +65,7 @@ class ReportTest(unittest.TestCase):
 
     def test_claude_result_is_done(self):
         self.worker()
+        tabs.update("w", orchestrator_pane="A")
         transcript = os.path.join(self.tmp, "t.jsonl")
         with open(transcript, "w") as f:
             f.write(json.dumps({"type": "user", "message": {"content": "go"}}) + "\n")
@@ -74,6 +75,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(self.report("claude", "stop", fixture("claude-stop-result.json",
                                                                transcript_path=transcript)), "")
         [event] = self.events()
+        self.assertEqual(event["orchestrator_pane"], "A")
         self.assertEqual({k: event[k] for k in ("name", "agent", "kind", "excerpt", "session", "context_tokens",
                                                 "reason")},
                          {"name": "w", "agent": "claude", "kind": "done", "excerpt": "## Result\nready",

@@ -68,8 +68,9 @@ def claude_tokens(event):
     return None
 
 
-def write_event(name, agent, kind, reply, excerpt, session, tokens, reason):
+def write_event(tab, agent, kind, reply, excerpt, session, tokens, reason):
     import tabs
+    name = tab["name"]
     data = tabs.data_dir()
     now = time.time()
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)) + f"-{int(now % 1 * 1e6):06d}"
@@ -82,6 +83,7 @@ def write_event(name, agent, kind, reply, excerpt, session, tokens, reason):
     event = {"name": name, "agent": agent, "kind": kind,
              "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "result": result, "excerpt": excerpt,
              "session": session, "context_tokens": tokens, "reason": reason}
+    event["orchestrator_pane"] = tab.get("orchestrator_pane")
     path = os.path.join(events, f"{name}-{stamp}.json")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -127,5 +129,5 @@ def handle(agent, arg, event):
             return None
     if tab.get("background"):
         tabs.update(name, background=False)
-    write_event(name, agent, kind, reply, excerpt, session, tokens, reason)
+    write_event(tab, agent, kind, reply, excerpt, session, tokens, reason)
     return None

@@ -24,10 +24,10 @@ class PromptTest(unittest.TestCase):
             json.dump({"a": {"orchestrator_pane": "w0:p1"}, "b": {"orchestrator_pane": "w0:p1"},
                        "other": {"orchestrator_pane": "w0:p2"}, "legacy": {}}, f)
 
-    def event(self, name, stamp, kind):
+    def event(self, name, stamp, kind, **extra):
         path = os.path.join(self.events, f"{name}-{stamp}.json")
         with open(path, "w") as f:
-            json.dump({"name": name, "kind": kind, "time": stamp}, f)
+            json.dump({"name": name, "kind": kind, "time": stamp, **extra}, f)
 
     def prompt(self, event=None, **env):
         # Exercise the same dispatcher that sees worker reports and pre-tool events.
@@ -49,6 +49,11 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(output["hookEventName"], "UserPromptSubmit")
         self.assertEqual(output["additionalContext"].splitlines(), expected)
         self.assertEqual(len(os.listdir(self.events)), 5)
+
+    def test_name_reused_in_another_pane(self):
+        self.event("a", "01", "done", orchestrator_pane="other")
+        self.assertEqual(self.prompt(), "")
+        self.assertIn("- a: done", self.prompt(HERDR_PANE_ID="other"))
 
     def test_silent_without_unread_reports(self):
         self.event("other", "01", "done")

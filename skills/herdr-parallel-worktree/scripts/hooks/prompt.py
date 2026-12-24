@@ -5,15 +5,14 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from route import enabled
-from inbox import REPORT_KINDS, unseen_events, workers_of
+from inbox import reports_for
 
 
 def note(pane):
     """One line per owned worker, counting all its unread turn-end reports."""
     reports = defaultdict(list)
-    for _, _, event in unseen_events(workers_of(pane)):
-        if event.get("kind") in REPORT_KINDS:
-            reports[event["name"]].append(event)
+    for _, _, event in reports_for(pane):
+        reports[event["name"]].append(event)
     if not reports:
         return ""
     lines = ["Unread worker reports. Take them with wait.py without --name."]
