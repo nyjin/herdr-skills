@@ -9,11 +9,13 @@ from runs_fixture import RUNS_PY, RunsCase
 
 class CleanTest(RunsCase):
     def clean(self, wt, expected=0, **env):
+        name, branch = env.pop("name", "w"), env.pop("branch", "w")
         env = dict(self.env, TABS=json.dumps(self.tabs), OPEN_WS=json.dumps(self.open_ws), **env)
-        result = subprocess.run([sys.executable, RUNS_PY, "clean", "--root", self.repo, "--worktree", wt],
+        cmd = [sys.executable, RUNS_PY, "clean", "--root", self.repo, "--worktree", wt]
+        result = subprocess.run(cmd + ["--name", name, "--branch", branch],
                                 env=env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, expected, result.stderr or result.stdout)
-        return json.loads(result.stdout)
+        return json.loads(result.stdout) if result.stdout else {"error": result.stderr}
 
     def data_file(self, name, content):
         folder = os.path.join(self.data, "herdr-parallel-worktree")
@@ -104,6 +106,41 @@ class CleanTest(RunsCase):
         self.assertTrue(out["removed"])
         self.assertTrue(out["agy_trust_removed"])
         self.assertEqual(out["failures"][0]["stage"], "remove")
+
+    def test_nameless_selection_still_requires_the_branch(self):
+        wt = self.worker(worker_line=False, title=False, placement=None)
+        self.assertIsNone(self.scan()["workers"][0]["name"])
+        rejected = self.clean(wt, expected=1, name="", branch="other")
+        self.assertIn("scan again", rejected["error"])
+        self.assertTrue(self.clean(wt, name="")["removed"])
+
+    def test_empty_name_checks_only_path_and_branch_when_a_name_appears(self):
+        wt = self.worker()
+        self.assertTrue(self.clean(wt, name="")["removed"])
+
+    def test_stale_selection_never_runs_steps(self):
+        wt = self.worker()
+        self.events([{"run": "touch forbidden"}])
+        for name, branch in (("other", "w"), ("w", "other")):
+            out = self.clean(wt, expected=1, name=name, branch=branch)
+            self.assertIn("scan again", out["error"])
+        self.assertFalse(os.path.exists(os.path.join(wt, "forbidden")))
+        self.assertEqual(self.called("worktree", "remove"), [])
+
+    def test_step_changes_the_branch_and_owner(self):
+        """A clean tree on the wrong branch passes every dirty-file check.
+
+        The initial selection is valid, so a prompt or command can start normally.
+        A preexisting brief for the other branch becomes current during that command.
+        Re-reading only the tab record or only Git status would silently remove it.
+        """
+        wt = self.worker()
+        self.brief("other", wt, "other")
+        self.events([{"run": "git checkout -qb other"}])
+        out = self.clean(wt, expected=1)
+        self.assertIn("scan again", out["failures"][0]["error"])
+        self.assertEqual(self.git("branch", "--show-current", cwd=wt), "other")
+        self.assertEqual(self.called("worktree", "remove"), [])
 
     def test_recheck_blocks_a_dirty_worktree(self):
         wt = self.worker(placement="tab")

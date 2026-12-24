@@ -105,7 +105,10 @@ def fresh_session(agent, env, briefs, out):
 
 def remove_worktree(env, repo, out):
     """Clean the owner and companion tabs in one command; report the result and agy trust."""
-    rc, cleaned, err = script(env, "runs.py", "clean", "--root", repo, "--worktree", out["home"], timeout=300)
+    # Keep the identity from placement across the wait. Looking it up again here would
+    # hide reuse of a checkout between picking this worker and asking for its removal.
+    rc, cleaned, err = script(env, "runs.py", "clean", "--root", repo, "--worktree", out["home"],
+                              "--name", out["name"], "--branch", out["branch"], timeout=300)
     good = rc == 0 and bool((cleaned or {}).get("removed"))
     if out.get("agent") == "agy" and out.get("agy_trusted"):
         check("L7", "agy", "the trust entry is gone after runs.py clean",
