@@ -27,6 +27,8 @@ READ_ONLY_TAIL = (
     "test results and open issues. You are a read-only worker: do not commit, and write only in the owner's worker "
     "folder your brief gives. " + QUESTION + EXACT + "Do not push or open a pull request."
 )
+READ_ONLY_RESULT_TAIL = READ_ONLY_TAIL.replace("folder your brief gives.",
+                                               "folder your brief gives and the single result file named above.")
 RULES = ("Write only in the worktree or directory your brief gives you and the outside paths it lists. "
          "Return work elsewhere as a HERDR-HANDOFF block in `## Result`. Send nothing to the orchestrator's pane. "
          "Do not start workers or create worktrees.")
@@ -133,6 +135,22 @@ class FinalizeTest(unittest.TestCase):
             self.assertIn(RULES, self.read())
             self.assertNotIn("require_escalated", self.read())
 
+    def test_read_only_result_file_exception_survives_rerun(self):
+        """A missing marker makes the startup brief the first source of the fallback path.
+
+        A rerun gets just the registry mode. The earlier path is still binding, and both
+        copies of the write restriction must agree about its exception. Retaining even
+        one older read-only paragraph would leave a contradiction in the task.
+        """
+        self.write("brief.md", BRIEF)
+        self.run_script("--read-only", "--result-path", "/d/results/t.md")
+        first = self.read()
+        self.assertTrue(first.endswith(READ_ONLY_RESULT_TAIL + "\n"))
+        self.assertNotIn("folder your brief gives.", first)
+        self.assertIn("plus the one result file named above", first)
+        self.assertEqual(self.run_script("--mode", "tab-of").returncode, 0)
+        self.assertEqual(self.read(), first)
+
     def test_result_path_line_on_rerun_once(self):
         self.write("brief.md", BRIEF)
         line = "Also write your `## Result` or `## Question` section, as it stands, to /d/results/t.md."
@@ -142,7 +160,8 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         text = self.read()
         self.assertEqual(text.count(line), 1)
-        self.assertTrue(text.endswith(line + "\n\n" + RULES + "\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n"), text)
+        self.assertIn(line + "\n\nWrite only", text)
+        self.assertTrue(text.endswith(SUBAGENTS + "\n\n" + TAIL + "\n"), text)
         r = self.run_script("--result-path", "/d/results/u.md")   # a new path replaces it
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("/d/results/t.md", self.read())

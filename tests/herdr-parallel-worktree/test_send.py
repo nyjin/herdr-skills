@@ -89,10 +89,10 @@ class SendTest(unittest.TestCase):
         return home
 
     def test_file_finalizes_for_each_worker_mode(self):
-        from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, TAIL
+        from test_finalize import NO_BRANCH_TAIL, READ_ONLY_RESULT_TAIL, TAIL
 
         path = os.path.join(self.tmp, "followup.md")
-        for mode, tail in (("worktree", TAIL), ("tab-of", READ_ONLY_TAIL), ("dir", NO_BRANCH_TAIL)):
+        for mode, tail in (("worktree", TAIL), ("tab-of", READ_ONLY_RESULT_TAIL), ("dir", NO_BRANCH_TAIL)):
             with self.subTest(mode=mode):
                 # A fresh follow-up has no earlier ending to copy. The registry gives both agent and mode.
                 self.worker(mode=mode, agent="codex", hooks_live=False, result_path="/result.md")
@@ -103,9 +103,12 @@ class SendTest(unittest.TestCase):
                 # The owner can commit. A read-only tab can share that very checkout, so checking the path
                 # alone would give the shared tab permission guidance that conflicts with its closing lines.
                 self.assertEqual("require_escalated" in body, mode == "worktree")
+                self.assertIn("plus the one result file named above", body)
                 self.assertTrue(body.endswith(tail + "\n"))
                 self.assertNotIn("<!--", body)
                 self.assertIn("as it stands, to /result.md.", body)
+                # A send can fail after finalization. Repeating it must neither broaden the
+                # authorization to the results directory nor duplicate the report instruction.
                 self.send("--file", path)  # retry is idempotent
                 with open(path) as f:
                     self.assertEqual(f.read(), body)

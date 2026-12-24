@@ -14,7 +14,7 @@ Ends the brief with the optional result-file line, the instruction on subagents 
 evaluation subagents unless the brief asks for that review), and one closing paragraph: commit work on the branch,
 report under a line reading exactly ## Result or ## Question, and do not push or open a pull request. For --workdir
 the closing paragraph forbids commits and changes to git-tracked files; for --read-only it forbids commits and
-limits writes to the owner's worker folder.
+limits writes to the owner's worker folder. In all modes --result-path also permits that single report file.
 
 --mode worktree|tab-of|dir selects the closing paragraph directly, without rewriting the Environment section.
 It is used for follow-ups by send.py.
@@ -47,16 +47,20 @@ READ_ONLY_TAIL = (
     "test results and open issues. You are a read-only worker: do not commit, and write only in the owner's worker "
     "folder your brief gives. " + QUESTION + EXACT + LAST
 )
+# A report file is an exception to both the shared limits and the read-only closing.
+READ_ONLY_RESULT_TAIL = READ_ONLY_TAIL.replace("folder your brief gives.", "folder your brief gives and the "
+                                               "single result file named above.")
 SUBAGENTS = ("Use subagents for your own task as you need (searches, helpers), but start none to review, verify or "
              "evaluate your work unless a step of this brief asks for that review.")
 # every closing paragraph a rerun replaces, those without QUESTION or EXACT included
-TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
+TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL, READ_ONLY_RESULT_TAIL)
               for q in ("", QUESTION) for e in ("", EXACT))
 RESULT_LINE = "Also write your `## Result` or `## Question` section, as it stands, to "
 ROLE = "## Worker role"
 RULES = ("Write only in the worktree or directory your brief gives you and the outside paths it lists. "
          "Return work elsewhere as a HERDR-HANDOFF block in `## Result`. Send nothing to the orchestrator's pane. "
          "Do not start workers or create worktrees.")
+RESULT_RULES = RULES.replace("outside paths it lists.", "outside paths it lists, plus the one result file named above.")
 CODEX = ('In your own linked worktree, the sandbox keeps `.git` read-only, so when `git add` or `git commit` '
          'is blocked, request escalated permission (`sandbox_permissions="require_escalated"`) for that command '
          'and complete the commit yourself.')
@@ -192,10 +196,10 @@ def parse_args():
     ap.add_argument("--agent", choices=("claude", "codex", "agy"),
                     help="codex worktree owners get commit permission instructions")
     ap.add_argument("--result-path", metavar="PATH",
-                    help="where the worker also writes its ## Result or ## Question section itself")
+                    help="the one extra file the worker may write for its ## Result or ## Question, even read-only")
     ap.add_argument("--read-only", action="store_true",
                     help="for a read-only worker beside an owner: the closing paragraph tells it not to commit and "
-                         "to write only in the owner's folder (pass it again on later runs)")
+                         "to write only in the owner's folder and any result file (pass it again on later runs)")
     ap.add_argument("--mode", choices=("worktree", "tab-of", "dir"), help="select the closing paragraph")
     return ap.parse_args()
 
@@ -258,7 +262,7 @@ def brief_content(args, text):
         body = strip_comments(text)
     except ValueError as e:
         raise BriefError(f"{args.brief}: {e}") from e
-    endings = (*TAILS, SUBAGENTS, RULES, CODEX)
+    endings = (*TAILS, SUBAGENTS, RULES, RESULT_RULES, CODEX)
     body = "\n".join(l for l in body.splitlines() if l.strip() not in endings)
     lines = body.splitlines()
     result_line = next((l for l in lines if l.startswith(RESULT_LINE)), None)
@@ -266,6 +270,22 @@ def brief_content(args, text):
     if args.result_path:
         result_line = f"{RESULT_LINE}{args.result_path}."
     return lines, result_line
+
+
+def closing_lines(args, tail, result_line):
+    """Place the exception beside its path; the final sentence is start.py's completion signal."""
+    # A hookless worker must be able to deliver a question as well as a result.
+    # Keep the path on its own line so a later run can replace it independently of
+    # mode, without parsing a path out of prose or granting its parent directory.
+    if result_line:
+        yield result_line
+        yield RESULT_RULES
+    else:
+        yield RULES
+    if args.agent == "codex" and tail == TAIL:
+        yield CODEX
+    yield SUBAGENTS
+    yield READ_ONLY_RESULT_TAIL if result_line and tail == READ_ONLY_TAIL else tail
 
 
 def finalize_text(args, text):
@@ -276,8 +296,7 @@ def finalize_text(args, text):
     if problems:
         raise BriefError(f"{args.brief}: not finalized\n" + "\n".join(f"  - {p}" for p in problems))
     tail = closing_paragraph(args, lines)
-    rules = RULES + ("\n\n" + CODEX if args.agent == "codex" and tail == TAIL else "")
-    return body + ("\n\n" + result_line if result_line else "") + "\n\n" + rules + "\n\n" + SUBAGENTS + "\n\n" + tail + "\n"
+    return "\n\n".join([body, *closing_lines(args, tail, result_line)]) + "\n"
 
 
 def write_brief(path, body):

@@ -10,7 +10,7 @@ import unittest
 
 import fake_herdr
 from skill_paths import SKILL_DIR
-from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, SUBAGENTS, TAIL
+from test_finalize import NO_BRANCH_TAIL, READ_ONLY_RESULT_TAIL, READ_ONLY_TAIL, SUBAGENTS, TAIL
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 START = os.path.join(SCRIPTS, "start.py")
@@ -87,7 +87,9 @@ class StartFixture(unittest.TestCase):
     def assert_closing(self, brief, tail):
         with open(brief) as f:
             text = f.read()
+        if tail == READ_ONLY_TAIL and "Also write your `## Result`" in text:
+            tail = READ_ONLY_RESULT_TAIL
         self.assertTrue(text.endswith(SUBAGENTS + "\n\n" + tail + "\n"), text)
         self.assertEqual(text.count(SUBAGENTS), 1)
-        for candidate in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL):
+        for candidate in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL, READ_ONLY_RESULT_TAIL):
             self.assertEqual(text.count(candidate), int(candidate == tail))
