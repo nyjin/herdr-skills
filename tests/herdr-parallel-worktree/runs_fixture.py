@@ -20,6 +20,9 @@ import brief_files  # noqa: E402
 # `<ws>:p<n>` for tab `<ws>:t<n>`) answers `tab list`, `pane list` and `tab get`; `workspace get` reports $WS_STATUS
 # (default idle), per workspace $WS_STATUS_MAP ({workspace: status or null}), focused when listed in $FOCUSED_WS.
 # `agent list` reports $AGENTS. $HERDR_DOWN makes every call print something that is not JSON.
+# $AGENT_GET_ERROR fails a single command family while the scan can still reach herdr.
+# $TURN_KIND and $TURN_REASON are independent because an older hook could have left a
+# successful heading alongside a failure reason. A missing reason is the usual turn end.
 FAKE_HERDR = r"""#!/usr/bin/env python3
 import json, os, subprocess, sys
 args = sys.argv[1:]
@@ -53,6 +56,8 @@ if cmd == ["workspace", "get"]:
 if cmd == ["agent", "list"]:   # $AGENTS: [{"pane_id", "tab_id", "workspace_id", "cwd", "agent_status", "name"?}]
     out({"agents": json.loads(os.environ.get("AGENTS") or "[]")})
 if cmd == ["agent", "get"]:
+    if os.environ.get("AGENT_GET_ERROR"):
+        err(os.environ["AGENT_GET_ERROR"])
     agent = next((a for a in json.loads(os.environ.get("AGENTS") or "[]") if a.get("name") == args[2]), None)
     if not agent:
         err("agent_not_found")
@@ -111,7 +116,7 @@ class RunsCase(unittest.TestCase):
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", HOME=self.tmp,
                         HERDR_PW_AGY_SETTINGS=os.path.join(self.tmp, "agy-settings.json"))
         for k in ("HERDR_DOWN", "WS_STATUS", "WS_STATUS_MAP", "FOCUSED_WS", "TABS", "OPEN_WS", "AGENTS",
-                  "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+                  "CLAUDE_CONFIG_DIR", "CODEX_HOME", "AGENT_GET_ERROR", "TURN_KIND", "TURN_REASON"):
             self.env.pop(k, None)
         self.tabs, self.open_ws = [], {}
         self.repo = self.make_repo("repo")

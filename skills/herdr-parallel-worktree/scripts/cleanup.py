@@ -4,6 +4,7 @@ import subprocess
 
 import agy_trust
 import config
+import herdr_cli
 import sessions
 import steps
 
@@ -14,9 +15,21 @@ def recorded_entry(w):
 
 
 def own_agent(w):
+    """Look up the owner again at the point a cleanup prompt needs it.
+
+    A tab can close after scan, and the same name can come up in another checkout.
+    Only a definitive missing-agent reply, or an answer identifying a different
+    checkout, allows us to skip that prompt. Optional session clues are gathered
+    separately before this check and never authorize removal.
+    """
     if not w["name"]:
         return None
-    agent = sessions.herdr("agent", "get", w["name"]).get("agent") or {}
+    info, error = herdr_cli.call("agent", "get", w["name"], timeout=30)
+    if error == "agent_not_found":
+        return None
+    agent = (info or {}).get("agent")
+    if error or not agent:
+        raise steps.StepFailed(f"cannot check owner {w['name']}: {error or 'missing agent details'}")
     cwd = os.path.realpath(agent.get("cwd") or "/")
     return agent if os.path.commonpath([cwd, w["worktree"]]) == w["worktree"] else None
 
@@ -37,7 +50,7 @@ def reopen_clues(w):
 
 def cleanup_steps(w, out, wait_ms):
     worker = steps.Worker(w["name"] or "", w["worktree"], w["branch"], w["root"], out["agent"] or "")
-    event = config.load(worker.dir)["events"]["pre-cleanup"]
+    event = config.load_main(worker.root)["events"]["pre-cleanup"]
     opts = steps.Options(wait_ms, wait_last=True, take_reports=True,
                          agent_runs=lambda: (own_agent(w) or {}).get("agent_status") in steps.RUNNING,
                          results=out["steps"])
@@ -91,7 +104,7 @@ def clean(w, wait_ms, classify):
     out.update(agent=None, session=None, resume=None, steps=[], removed=False, agy_trust_removed=None, failures=[])
     try:
         out.update(reopen_clues(w))
-    except (OSError, ValueError):
+    except (OSError, ValueError, steps.StepFailed):
         out["agent"] = recorded_entry(w).get("agent")   # a disappearing or unreadable session store is no blocker
     checked_cleanup(w, out, wait_ms, classify)
     return out

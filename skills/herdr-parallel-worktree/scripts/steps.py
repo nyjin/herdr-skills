@@ -227,16 +227,26 @@ def prompt_step(worker, i, prepared, opts):
     return wait_turn(worker.name, since, opts.wait_ms, opts.take_reports) if waits else None
 
 
-def run_step(worker, i, prepared, opts):
-    """None, or {error, and reason and dialog for a refusal}: why step i failed."""
+def step_result(worker, index, prepared, opts):
+    """Decide whether a prompt can run inside the same failure boundary as the prompt itself.
+
+    An agent which has exited is a normal reason to skip a prompt. An unavailable server
+    cannot establish that the agent exited. Let that StepFailed halt the event before
+    the next step runs or a cleanup caller proceeds with removal.
+    """
+    _, kind, command = prepared[index]
     try:
-        run = prepared[i][1] == "run"
-        error = run_command(worker, prepared[i][2]) if run else prompt_step(worker, i, prepared, opts)
+        if kind == "run":
+            error = run_command(worker, command)
+        elif opts.agent_runs():
+            error = prompt_step(worker, index, prepared, opts)
+        else:
+            return {"result": "skipped", "error": "the worker's agent is not running"}
     except Refused as e:
-        return {"error": str(e), "reason": e.reason, **({"dialog": e.prompt} if e.prompt else {})}
+        return {"result": "failed", "error": str(e), "reason": e.reason, **({"dialog": e.prompt} if e.prompt else {})}
     except StepFailed as e:
         error = str(e)
-    return {"error": error} if error else None
+    return {"result": "failed", "error": error} if error else {"result": "ok"}
 
 
 def run_event(worker, event, steps, opts):
@@ -246,12 +256,7 @@ def run_event(worker, event, steps, opts):
     for i, (step, kind, _) in enumerate(prepared):
         entry = {"name": label(event, step, results), "kind": kind}
         results.append(entry)
-        if kind == "prompt" and not opts.agent_runs():
-            entry.update(result="skipped", error="the worker's agent is not running")
-            continue
-        failure = run_step(worker, i, prepared, opts)
-        entry["result"] = "failed" if failure else "ok"
-        if failure:
-            entry.update(failure)
+        entry.update(step_result(worker, i, prepared, opts))
+        if entry["result"] == "failed":
             return results, entry
     return results, None
