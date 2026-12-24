@@ -93,6 +93,13 @@ def main():
     args = sys.argv[1:]
     with open(os.path.join(d, "calls.jsonl"), "a") as f:
         f.write(json.dumps(args) + "\n")
+    if policy_path := os.environ.get("FAKE_HERDR_LIVE_POLICY"):
+        from live_guard import herdr_allowed
+        with open(policy_path) as f:
+            policy = json.load(f)
+        if not herdr_allowed(policy, args, downstream=True):
+            print(json.dumps({"error": {"code": "fixture_denied", "message": "outside live fixture"}}))
+            sys.exit(1)
     state_path = os.path.join(d, "state.json")
     state = {"workspaces": []}
     if os.path.exists(state_path):

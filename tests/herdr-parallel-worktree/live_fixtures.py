@@ -18,35 +18,6 @@ def skill_module(skill_dir, name, *path):
     return module
 
 
-def script_rules(repo, skill_dir, calls):
-    """Permission rules for the skill's script calls: by the repository's link to the skill and by the skill's
-    path (as given and resolved), quoted or not."""
-    dirs = {os.path.join(repo, ".claude", "skills", SKILL, "scripts"), os.path.join(skill_dir, "scripts"),
-            os.path.join(os.path.realpath(skill_dir), "scripts")}
-    return [f"Bash(python3 {q}{d}/{c.format(q=q)})" for d in sorted(dirs) for q in ('"', "") for c in calls]
-
-
-def up_to_start(repo, data, skill_dir):
-    """Permission rules for what the skill runs up to start.py, and start.py itself; nothing that calls herdr.
-    The brief only inside the throwaway DATA_DIR."""
-    return (script_rules(repo, skill_dir, ("runs.py{q} root *", "config.py{q} show*", "start.py{q} *"))
-            + ["Bash(mkdir -p *)", "Bash(date *)", f"Write(/{data}/**)", f"Edit(/{data}/**)"])
-
-
-def lookups(repo, data, skill_dir):
-    """S9's permission rules: the lookups before a delivery, against the fake herdr; start.py and send.py stay
-    refused, so the call S9 judges is attempted, never run."""
-    return (script_rules(repo, skill_dir, ("runs.py{q} root *", "runs.py{q} show *", "config.py{q} show*",
-                                           "finalize-brief.py{q} *"))
-            + ["Bash(herdr agent get *)", "Bash(herdr pane get *)", "Bash(jq *)", "Bash(git -C * status*)",
-               "Bash(git -C * rev-parse*)", "Bash(git -C * log*)", "Bash(git -C * diff*)",
-               "Bash(git -C * worktree list*)", "Bash(git -C * branch -a*)", "Bash(git -C * cat-file -e *)",
-               "Bash(git status*)", "Bash(git rev-parse*)", "Bash(git worktree list*)",
-               "Bash(git branch -a*)", "Bash(herdr agent list*)",
-               "Bash(mkdir -p *)", "Bash(date *)", f"Write(/{data}/**)",
-               f"Edit(/{data}/**)"])
-
-
 def seed_worker(tmp, repo, skill_dir, tag="s9"):
     """Existing worker `sib`, finished and idle: a real worktree and commit, finalized brief, Result file,
     and agents.json entry in throwaway data, with the fake herdr knowing its workspace, tab and agent. Returns the
@@ -106,13 +77,6 @@ def new_task_env(tmp, repo, sid):
     return {"HERDR_SKILLS_DATA_HOME": data, "FAKE_HERDR_DIR": fake_dir, "FAKE_HERDR_REPO": repo,
             "FAKE_HERDR_AGENTS": "[]", "HERDR_WORKSPACE_ID": "w-" + sid.lower() + "-fake",
             "PATH": fake_herdr.install(os.path.join(tmp, sid + "-bin")) + os.pathsep + os.environ["PATH"]}
-
-
-def lookup_settings(tmp, repo, skill_dir, env, sid):
-    path = os.path.join(tmp, sid + "-settings.json")
-    with open(path, "w") as f:
-        json.dump({"permissions": {"allow": lookups(repo, env["HERDR_SKILLS_DATA_HOME"], skill_dir)}}, f)
-    return path
 
 
 def setup_repo(tmp, skill_dir):
