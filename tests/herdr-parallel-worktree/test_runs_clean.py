@@ -39,6 +39,18 @@ class CleanTest(RunsCase):
         self.assertEqual(self.called("tab", "close"), [["tab", "close", "w1:t5"]])
         self.assertEqual(self.show("w")[0]["state"], "cleaned")
 
+    def test_incomplete_owner_lookup_is_retried_before_refusing_cleanup(self):
+        wt = self.worker(placement="tab")
+        self.events([{"prompt": "Stop service."}, {"run": "touch after"}])
+        base = {"name": "w", "agent": "claude", "pane_id": "w1:p5"}
+        for missing in ({"cwd": wt, "agent_status": "unknown"}, {"agent_status": "idle"}):
+            with self.subTest(missing=missing):
+                out = self.clean(wt, expected=1, AGENTS=json.dumps([{**base, **missing}]))
+                self.assertEqual(out["steps"][0]["result"], "failed")
+                self.assertFalse(out["removed"])
+                self.assertTrue(os.path.isdir(wt))
+                self.assertFalse(os.path.exists(os.path.join(wt, "after")))
+
     def test_unknown_agent_state_fails_prompt_and_keeps_worktree(self):
         """The list and workspace queries still work; only the lookup used by the prompt fails.
 
@@ -101,7 +113,8 @@ exec {shlex.quote(real_git)} "$@"
         agent = {"name": "w", "agent": "claude", "cwd": wt, "pane_id": "w1:p5", "agent_status": "idle",
                  "agent_session": {"value": "session-1"}}
         self.events([{"prompt": "Close the service."}, {"run": "test -f \"$HERDR_SKILLS_DATA_HOME/herdr-parallel-worktree/events/seen/w-turn.json\""}])
-        out = self.clean(wt, AGENTS=json.dumps([agent]))
+        out = self.clean(wt, AGENTS=json.dumps([agent]), PARTIAL_OWNER="1")
+        self.assertGreaterEqual(len(self.called("agent", "get", "w")), 3)
         self.assertEqual([s["result"] for s in out["steps"]], ["ok", "ok"])
         self.assertEqual(out["session"], "session-1")
         self.assertEqual(out["resume"], "claude --resume session-1")

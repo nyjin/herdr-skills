@@ -61,6 +61,11 @@ if cmd == ["agent", "get"]:
     agent = next((a for a in json.loads(os.environ.get("AGENTS") or "[]") if a.get("name") == args[2]), None)
     if not agent:
         err("agent_not_found")
+    # Reopening clues are collected first. The next get decides whether the prompt runs.
+    if os.environ.get("PARTIAL_OWNER"):
+        with open(os.environ["CALLS"]) as log:
+            if sum(json.loads(line)[:2] == cmd for line in log) == 2:
+                agent.pop("cwd")
     out({"agent": agent})
 if cmd == ["pane", "read"]:
     sys.exit(0)
@@ -116,7 +121,7 @@ class RunsCase(unittest.TestCase):
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", HOME=self.tmp,
                         HERDR_PW_AGY_SETTINGS=os.path.join(self.tmp, "agy-settings.json"))
         for k in ("HERDR_DOWN", "WS_STATUS", "WS_STATUS_MAP", "FOCUSED_WS", "TABS", "OPEN_WS", "AGENTS",
-                  "CLAUDE_CONFIG_DIR", "CODEX_HOME", "AGENT_GET_ERROR", "TURN_KIND", "TURN_REASON"):
+                  "CLAUDE_CONFIG_DIR", "CODEX_HOME", "AGENT_GET_ERROR", "TURN_KIND", "TURN_REASON", "PARTIAL_OWNER"):
             self.env.pop(k, None)
         self.tabs, self.open_ws = [], {}
         self.repo = self.make_repo("repo")

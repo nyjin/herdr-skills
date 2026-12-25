@@ -14,7 +14,7 @@ def recorded_entry(w):
     return entry if sessions.same(entry.get("home"), w["worktree"]) else {}
 
 
-def own_agent(w):
+def lookup_agent(w):
     """Look up the owner again at the point a cleanup prompt needs it.
 
     A tab can close after scan, and the same name can come up in another checkout.
@@ -30,7 +30,20 @@ def own_agent(w):
     agent = (info or {}).get("agent")
     if error or not agent:
         raise steps.StepFailed(f"cannot check owner {w['name']}: {error or 'missing agent details'}")
-    cwd = os.path.realpath(agent.get("cwd") or "/")
+    return agent
+
+
+def own_agent(w):
+    """Unknown cwd is unsafe to interpret as another checkout. Give herdr a second chance to fill it in."""
+    for _ in range(2):
+        agent = lookup_agent(w)
+        if not agent:
+            return None
+        if agent.get("cwd") and agent.get("agent_status") not in (None, "", "unknown"):
+            break
+    else:
+        raise steps.StepFailed(f"cannot determine owner {w['name']} status and cwd")
+    cwd = os.path.realpath(agent["cwd"])
     return agent if os.path.commonpath([cwd, w["worktree"]]) == w["worktree"] else None
 
 
