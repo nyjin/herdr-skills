@@ -404,6 +404,11 @@ class StartTest(StartFixture):
         self.start("r", "--draft", draft)
         self.assertFalse(os.path.exists(draft))
 
+    def test_inline_backticks_do_not_hide_steps_or_assumptions(self):
+        lines = ["```inline```", "## Steps", "1. Read.", "```python", "- Hidden", "Assumption: Hidden",
+                 "```", "- Run.", "~~~text", "Assumption: Also hidden", "~~~", "Assumption: Visible"]
+        self.assertEqual(start.brief_facts(lines), (["1. Read.", "- Run."], ["Assumption: Visible"]))
+
     def test_assumptions_accept_list_markers_only_at_the_start(self):
         lines = ["1. Assumption: One", "  12) Assumption: Two", "+ Assumption: Three", "Assumption: Four",
                  "1.Assumption: No space", "Note Assumption: Later", "1. Other"]

@@ -641,7 +641,7 @@ def brief_facts(lines):
                 fence = None
             continue
         marker = re.match(r"`{3,}|~{3,}", text)
-        if marker:
+        if marker and (text.startswith("~") or "`" not in text[marker.end():]):
             fence = marker[0]
             continue
         if re.match(r"^#{1,2}\s", text):
