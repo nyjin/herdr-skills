@@ -759,6 +759,20 @@ class HomeVariableTest(unittest.TestCase):
             self.assertIsNotNone(self.write("b", "x.py", cwd="/w/a"))
             self.assertIsNotNone(self.write("b", "x.py", cwd="/w/b", home=""))
 
+    def test_before_session_start_only_the_recorded_pane_can_use_the_home(self):
+        edit = event("Write", cwd="/w/b", file_path="result.md")
+        for mode in ("worktree", "dir"):
+            tab = dict(name="b", agent="claude", mode=mode, home="/w/b", session=None, pane="new")
+            with self.subTest(mode=mode), mock.patch.object(route.tabs, "get", return_value=tab):
+                current = dict(self.env("b"), HERDR_PANE_ID="new")
+                stale = dict(self.env("b"), HERDR_PANE_ID="old")
+                self.assertIsNone(decide_fake(edit, current, self.NAMES))
+                self.assertIn("/w/b", reason(decide_fake(edit, stale, self.NAMES)))
+                self.assertIsNotNone(decide_fake(edit, self.env("b"), self.NAMES))
+                # Once the marker arrives, the recorded session must match even in the same pane.
+                tab["session"] = "another-session"
+                self.assertIsNotNone(decide_fake(edit, current, self.NAMES))
+
     def test_wrong_record_cannot_grant_the_current_worktree(self):
         tab = dict(name="b", agent="claude", mode="worktree", home="/w/b", session="s")
         for change in (dict(name="other"), dict(agent="codex"), dict(session="old"), dict(mode="tab-of"),

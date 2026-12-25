@@ -286,7 +286,11 @@ def claude_home(env, event, probe, name_of):
     tab = tabs.get(name)
     if not tab or tab.get("agent") != "claude" or tab.get("name") != name:
         return None
-    if tab.get("session") and tab["session"] != event.get("session_id"):
+    # Before SessionStart records the session, the pane distinguishes launches reusing a name.
+    if tab.get("session"):
+        if tab["session"] != event.get("session_id"):
+            return None
+    elif not tab.get("pane") or tab["pane"] != env.get("HERDR_PANE_ID"):
         return None
     if tab.get("mode") == "worktree":
         return tab.get("home")
