@@ -702,13 +702,22 @@ class HomeVariableTest(unittest.TestCase):
             self.assertIn("/r", reason(self.write("writer", "/r/result.md", home="")))
             self.assertIsNotNone(decide_fake(event("Edit", sub=True, cwd="/w/a", file_path="x"), MAIN_ENV, self.NAMES))
 
-    def test_directory_in_a_linked_checkout_does_not_grant_the_main_checkout(self):
+    def test_directory_in_an_unclaimed_linked_checkout_owns_the_checkout(self):
         tab = dict(name="writer", agent="claude", session="s", mode="dir", home="/w/b/task")
         with mock.patch.object(route.tabs, "get", return_value=tab):
-            self.assertIsNone(self.write("writer", "/w/b/result.md", cwd="/r"))
+            self.assertIsNone(self.write("writer", "/w/b/result.md", cwd="/r", names={}))
             self.assertIn("/r", reason(self.write("writer", "result.md", cwd="/r")))
             tab["mode"] = "tab-of"
             self.assertIsNotNone(self.write("writer", "/w/b/result.md"))
+
+    def test_directory_inside_another_workers_checkout_grants_only_that_directory(self):
+        tab = dict(name="writer", agent="claude", session="s", mode="dir", home="/w/b/.ignored/task")
+        with mock.patch.object(route.tabs, "get", return_value=tab):
+            self.assertIsNone(self.write("writer", "result.md", cwd=tab["home"]))
+            for path in ("../../tracked.py", "/w/b/tracked.py", "/w/b/.ignored/task-other/x"):
+                with self.subTest(path=path):
+                    self.assertEqual(reason(self.write("writer", path, cwd=tab["home"])),
+                                     not_yours_worker(("worker", "b", "/w/b"), "/r"))
 
     @staticmethod
     def env(name, home=None):

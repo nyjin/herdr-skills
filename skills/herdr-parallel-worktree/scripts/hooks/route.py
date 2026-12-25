@@ -270,8 +270,19 @@ def creates_worktree(tool, args):
 HOME_VAR = "HERDR_PW_HOME"
 
 
-def claude_home(name, event, probe):
+def directory_home(directory, env, probe, name_of):
+    """A directory worker shares an unclaimed checkout, but only its assigned folder in another worker's tree."""
+    checkout = probe(directory)
+    if not checkout:
+        return None
+    if checkout.git_dir != checkout.common_dir and name_of(checkout.top, env) not in (None, env[WORKER_VAR]):
+        return directory
+    return checkout.top
+
+
+def claude_home(env, event, probe, name_of):
     """Resolve a missing home from the current Claude worker record, independent of cwd."""
+    name = env[WORKER_VAR]
     tab = tabs.get(name)
     if not tab or tab.get("agent") != "claude" or tab.get("name") != name:
         return None
@@ -280,17 +291,15 @@ def claude_home(name, event, probe):
     if tab.get("mode") == "worktree":
         return tab.get("home")
     if tab.get("mode") == "dir" and tab.get("home"):
-        checkout = probe(tab["home"])
-        return checkout.top if checkout else None
+        return directory_home(tab["home"], env, probe, name_of)
     return None
 
 
-def own_home(env, event, probe):
+def own_home(env, event, probe, name_of):
     """An explicit empty home keeps a read-only worker out of the registry fallback."""
-    name = env.get(WORKER_VAR)
-    if not name:
+    if not env.get(WORKER_VAR):
         return None
-    home = env[HOME_VAR] if HOME_VAR in env else claude_home(name, event, probe)
+    home = env[HOME_VAR] if HOME_VAR in env else claude_home(env, event, probe, name_of)
     return os.path.realpath(home) if home else None
 
 
@@ -302,7 +311,7 @@ def write_target(event, env, probe, main_of, name_of, named=owners.named):
     cwd = event.get("cwd") or os.getcwd()
     if who == "main" or not target:
         return None
-    home = own_home(env, event, probe)
+    home = own_home(env, event, probe, name_of)
     # The cwd identifies the repository for a subagent, but never grants the fast path below.
     seat = home or cwd
     here = probe(seat)
