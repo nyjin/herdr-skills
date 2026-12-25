@@ -641,9 +641,10 @@ def brief_facts(lines):
             continue
         if re.match(r"^#{1,2}\s", text):
             in_steps = text == "## Steps"
-        if in_steps and re.match(r"(?:[0-9]+[.)]|[-+*])\s+", text):
+        bullet = re.match(r"(?:[0-9]+[.)]|[-+*])\s+", text)
+        if in_steps and bullet:
             items.append(text)
-        assumption = re.sub(r"^[-+*]\s+", "", text)
+        assumption = text[bullet.end():] if bullet else text
         if assumption.startswith("Assumption:"):
             assumptions.append(assumption)
     return items, assumptions

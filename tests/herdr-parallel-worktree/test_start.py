@@ -403,6 +403,12 @@ class StartTest(StartFixture):
         self.start("r", "--draft", draft)
         self.assertFalse(os.path.exists(draft))
 
+    def test_assumptions_accept_list_markers_only_at_the_start(self):
+        lines = ["1. Assumption: One", "  12) Assumption: Two", "+ Assumption: Three", "Assumption: Four",
+                 "1.Assumption: No space", "Note Assumption: Later", "1. Other"]
+        self.assertEqual(start.brief_facts(lines)[1], ["Assumption: One", "Assumption: Two",
+                                                       "Assumption: Three", "Assumption: Four"])
+
     def test_start_reports_brief_and_source_changes_on_dialog(self):
         template = ("# [{name}] Task\n\nAssumption: Use HEAD.\n\n## Steps\n1. Read input.\n- Run tests.\n"
                     "More detail.\n\n## Rules\n* Assumption: Keep defaults.\n- Stay here.\n")
