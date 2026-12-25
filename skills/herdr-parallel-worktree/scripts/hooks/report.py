@@ -110,7 +110,7 @@ def handle(agent, arg, event):
         return None
     session = session_of(event)
     if arg == "session-start":
-        tabs.take_marker(name, session, int(time.time() * 1000))
+        tabs.take_marker(name, session)
         return None
     if tab.get("session") and session != tab["session"]:
         return None

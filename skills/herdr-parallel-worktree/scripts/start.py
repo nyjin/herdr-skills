@@ -24,20 +24,19 @@ tab; --force-replace replaces it anyway, once the user agreed. An absent agents.
 
 DATA_DIR/agents.json (DATA_DIR = ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree)
 is a JSON object keyed by worker name. Each entry records name, agent, model, effort, mode (worktree, dir, tab-of),
-pane, tab, workspace, placement, root (source checkout), home (worktree or directory), started_at and marker_until
-(milliseconds), session (the agent's session id, null until reported), hooks_live (true when the report hook
-takes the start marker, false on expiry, null while awaiting it). While starting is true, start.py is checking
-the opening screen. SessionStart can take the marker and wait.py defers expiry. Each launch attempt gets 20 seconds.
-For a start dialog the 20 seconds begin when wait.py first sees it clear. Reopened entries may omit placement
+pane, tab, workspace, placement, root (source checkout), home (worktree or directory), started_at (milliseconds),
+session (the agent's session id, null until reported) and hooks_live (true once SessionStart arrives, null until then).
+A start marker is accepted at any time. Reopened entries may omit placement
 and other start-only fields. orchestrator_pane and orchestrator_session identify the caller (when known).
 --replace refreshes those from the caller, or keeps the recorded identity when no caller pane is available.
 Optional wait/report state: reported, quiet, background
-(true while the worker's own background task runs), gone_told, approval_told, hooks_told.
+(true while the worker's own background task runs), gone_told, approval_told.
 
 Exit codes:
   0  started. JSON on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab, pane, home,
      branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status, agy_trusted,
-     recorded (["agents.json"]), hooks_live (null while pending),
+     recorded (["agents.json"]), hooks_live (true if the start marker arrived, false if the 20-second wait
+     after launch ended without it, null if a dialog deferred the check). A later marker still counts.
      steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start,
      error), task_sent and, when false, task_line; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
@@ -134,8 +133,7 @@ def hooks_registered(agent):
 
 def wait_for_marker(name):
     """Whether the worker's SessionStart hook took the start marker within HERDR_PW_MARKER_MS (default 20 s)."""
-    deadline = now_ms() + int(os.environ.get("HERDR_PW_MARKER_MS") or MARKER_MS)
-    deadline = min(deadline, tabs.get(name)["marker_until"])
+    deadline = tabs.get(name)["started_at"] + int(os.environ.get("HERDR_PW_MARKER_MS") or MARKER_MS)
     while True:
         if (tabs.get(name) or {}).get("hooks_live"):
             return True
@@ -411,7 +409,6 @@ def record_tab(a, s):
                  "pane": s.pane["pane"], "tab": s.pane["tab"], "workspace": s.placed["workspace"],
                  "placement": s.placed.get("placement"), "root": a.root or s.placed.get("root"), "home": s.home,
                  "started_at": started, "session": None,
-                 "marker_until": None, "starting": True,
                  "hooks_live": None, **orchestrator(s.old_entry if a.replace else None)})
     s.tab_recorded = True
 
@@ -419,8 +416,7 @@ def record_tab(a, s):
 def herdr_agent_start(name, agent, pane, argv):
     """(herdr's result, error) of `herdr agent start`, asked again while herdr finds the pane busy."""
     for attempt in range(4):
-        started = now_ms()
-        tabs.update(name, started_at=started, starting=True, marker_until=started + tabs.MARKER_WINDOW_MS)
+        tabs.update(name, started_at=now_ms())
         result, err = herdr("agent", "start", name, "--kind", agent, "--pane", pane, "--timeout", "20000",
                             "--", *argv)
         if err != "agent_pane_busy":
@@ -465,16 +461,6 @@ def visible_dialog(pane):
     question)."""
     visible = herdr_cli.pane_text(pane)
     return visible if dialogs.open_dialog(visible) else None
-
-
-def await_reports(a, s):
-    """A start dialog leaves the marker open until wait.py observes it close."""
-    if s.dialog is not None:
-        tabs.update(a.name, starting=False, marker_until=None)
-        return
-    tabs.update(a.name, starting=False)
-    if not wait_for_marker(a.name):
-        tabs.close_marker(a.name, now_ms())
 
 
 def worker(a, s):
@@ -555,7 +541,7 @@ def start(a, s):
     s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
     if s.dialog is None:
         s.dialog = visible_dialog(s.pane["pane"])
-    await_reports(a, s)
+    s.hooks_live = (tabs.get(a.name) or {}).get("hooks_live") if s.dialog is not None else wait_for_marker(a.name)
     s.recorded = ["agents.json"]
     post_start(a, s)
     try:
@@ -600,7 +586,7 @@ def report(a, s):
            "branch": a.branch, "base": s.base, "brief": a.brief,
            **{k: s.pane.get(k) for k in ("reused_root_tab", "reuse_skipped", "handlers", "still_running", "settled")},
            "status": s.status, "agy_trusted": s.trusted, "recorded": s.recorded,
-           "hooks_live": (tabs.get(a.name) or {}).get("hooks_live"),
+           "hooks_live": s.hooks_live,
            "steps": s.steps, "task_sent": s.task_sent}
     for key, value in (("failed_step", s.failed_step), ("task_line", None if s.task_sent else s.task_line),
                        ("notice_config", s.notice)):

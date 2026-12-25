@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from skill_paths import SKILL_DIR
 
@@ -45,9 +44,8 @@ class ReportTest(unittest.TestCase):
         else:
             os.environ["HERDR_SKILLS_DATA_HOME"] = self.old
 
-    def worker(self, agent="claude", session=None, marker_until=None):
-        tabs.record({"name": "w", "agent": agent, "session": session, "hooks_live": None,
-                     "marker_until": marker_until})
+    def worker(self, agent="claude", session=None):
+        tabs.record({"name": "w", "agent": agent, "session": session, "hooks_live": None})
 
     def report(self, agent, arg, event, **env):
         r = subprocess.run([sys.executable, "-S", REPORT, "--agent", agent, arg], input=json.dumps(event),
@@ -173,21 +171,24 @@ class ReportTest(unittest.TestCase):
 
     def test_start_records_marker_without_context(self):
         # The marker is a registry write only. Any stdout here would be visible to the agent.
-        self.worker(marker_until=int(time.time() * 1000) + 30000)
+        self.worker()
         self.assertEqual(self.report("claude", "session-start", {"session_id": "s"}), "")
         self.assertEqual(tabs.get("w")["session"], "s")
 
     def test_marker_once(self):
-        now = int(time.time() * 1000)
-        self.worker("codex", marker_until=now + 20000)
+        self.worker("codex")
         # The second event is a resume. It must neither claim the marker again nor supply role text.
         self.assertEqual(self.report("codex", "session-start", fixture("codex-session-start.json")), "")
         self.report("codex", "session-start", fixture("codex-session-start.json", session_id="other"))
         entry = tabs.get("w")
         self.assertEqual((entry["session"], entry["hooks_live"]), ("01a265c2-474c-7fc2-bfbd-24e453fd16df", True))
-        self.worker("agy", marker_until=now - 1)   # the start script stopped waiting
+
+    def test_session_start_after_launcher_return(self):
+        self.worker("agy")
+        tabs.update("w", started_at=1)
         self.assertEqual(self.report("agy", "session-start", fixture("agy-session-start.json")), "")
-        self.assertIsNone(tabs.get("w")["session"])
+        self.assertTrue(tabs.get("w")["hooks_live"])
+        self.assertTrue(tabs.get("w")["session"])
 
     def test_ask_is_denied_with_the_question_rule(self):
         self.worker()

@@ -21,15 +21,13 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
   Both wait modes consume a stopped report silently while the user views the worker's pane.
   Named waits also discard events older than the current session. An unnamed wait keeps earlier
   results for the pane that started the session, even if a different pane now uses that name.
-- {"name", "kind": "stopped", "reason": "report hooks are not live"} once per running session without a
-  start marker 20 seconds after start or after the first readable screen that shows a start dialog has cleared,
-  instead of "no report". An unreadable screen leaves the dialog pending. While start.py checks the opening
-  screen, a wait cannot expire the marker.
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.
 - {"name", "kind": "gone"} when herdr does not know the worker's agent three polls in a row; told once per absence.
 - {"name", "kind": "stopped", "reason": "no report"} when the worker has been idle or done for --grace-ms without
   a report, once per quiet spell, if it has not reported yet or was seen working during this wait; not while its
   own background task runs or the user views its pane.
+  Under the same conditions, a worker without its start marker returns "report hooks are not live" in place
+  of "no report". A later marker makes the hooks live for that session.
 - {"kind": "timeout"} after --timeout-ms.
 
 A name without an agents.json entry is watched for events only. Always exits 0.
@@ -44,7 +42,6 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "hooks"))
-import dialogs  # noqa: E402
 import herdr_cli  # noqa: E402
 import tabs  # noqa: E402
 from inbox import mark_seen, take_grouped, unseen_events, workers_of
@@ -78,15 +75,6 @@ def take_event(names):
             continue
         return event
     return None
-
-
-def hooks_dead(tab):
-    """True when the report hooks are known dead, or still unconfirmed after their marker's deadline."""
-    if tab.get("hooks_live") is False:
-        return True
-    if not tab or tab.get("starting"):
-        return False
-    return tab.get("hooks_live") is None and now_ms() > (tab.get("marker_until") or 0)
 
 
 def gone(name, tab, s, err):
@@ -130,8 +118,9 @@ def quiet_stop(name, tab, s, status, grace_ms):
     s.setdefault("since", now_ms())
     if now_ms() - s["since"] < grace_ms or not owes_report(tab, s) or focused(tab):
         return None
-    tabs.update(name, quiet=True)
-    return {"name": name, "kind": "stopped", "reason": "no report"}
+    current = tabs.update(name, quiet=True)
+    reason = "no report" if current and current.get("hooks_live") else "report hooks are not live"
+    return {"name": name, "kind": "stopped", "reason": reason}
 
 
 def check_worker(name, tab, state, grace_ms):
@@ -147,23 +136,7 @@ def check_worker(name, tab, state, grace_ms):
     dialog = approval(name, tab, info, status)
     if status == "blocked":
         return dialog
-    if tab.get("hooks_live") is True:
-        return quiet_stop(name, tab, s, status, grace_ms)
-    return marker_notice(name, tab)
-
-
-def marker_notice(name, tab):
-    """Report a missed start marker once, even across waits."""
-    if tab.get("starting"):
-        return None
-    if tab.get("marker_until") is None and tab.get("hooks_live") is None:
-        # Folder trust can look idle in herdr while the screen still asks for permission.
-        screen = herdr_cli.pane_text(tab.get("pane") or "")
-        if screen and not dialogs.open_dialog(screen):
-            tabs.update(name, marker_until=now_ms() + tabs.MARKER_WINDOW_MS)
-    elif hooks_dead(tab) and not tab.get("hooks_told") and tabs.claim_missing_marker(name, tab.get("started_at")):
-        return {"name": name, "kind": "stopped", "reason": "report hooks are not live"}
-    return None
+    return quiet_stop(name, tab, s, status, grace_ms)
 
 
 def worker_event(name, state, grace_ms, check_agent=True):

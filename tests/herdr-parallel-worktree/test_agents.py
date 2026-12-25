@@ -74,7 +74,8 @@ class AgentsTest(unittest.TestCase):
         os.makedirs(data)
         with open(os.path.join(data, "agents.json"), "w") as f:
             json.dump({"w": {"name": "w", "agent": "claude", "pane": "old", "session": "s0", "hooks_live": True,
-                             "marker_until": 1, "starting": True, "result_path": "/old.md", "result_seen": 1,
+                             "marker_until": 1, "starting": True, "hooks_told": True, "reported": True, "quiet": True,
+                             "result_path": "/old.md", "result_seen": 1,
                              "placement": "tab", "orchestrator_pane": "p0"}}, f)
         r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "claude",
                             "--worker", "w", "--pane", "w9:p1"], env=env, capture_output=True, text=True)
@@ -87,12 +88,14 @@ class AgentsTest(unittest.TestCase):
         with open(os.path.join(data, "agents.json")) as f:
             entry = json.load(f)["w"]
         self.assertEqual((entry["pane"], entry["session"], entry["hooks_live"]), ("w9:p1", None, None))
-        self.assertGreater(entry["marker_until"], 1)
-        self.assertNotIn("starting", entry)
+        self.assertFalse(entry["reported"])
+        self.assertFalse(entry["quiet"])
+        for old in ("marker_until", "starting", "hooks_told"):
+            self.assertNotIn(old, entry)
         self.assertNotIn("result_path", entry)
         self.assertNotIn("result_seen", entry)
         self.assertEqual((entry["placement"], entry["orchestrator_pane"]), ("tab", "p0"))
-        # codex and agy: no --settings, the marker is armed all the same
+        # codex and agy also start with a fresh session, without --settings
         r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "codex",
                             "--worker", "x", "--pane", "w9:p2"], env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)

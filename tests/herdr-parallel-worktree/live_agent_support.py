@@ -14,7 +14,7 @@ import dialogs
 
 TURN_MS = 600000
 DIALOG_S = 600    # how long the user has to answer a dialog
-MARKER_S = 20     # how long the start marker may take once a dialog at the start is answered
+MARKER_S = 20     # how long this live check polls for a marker after the user answers
 
 results = []
 dialog_seconds = [0.0]   # time spent waiting for the user at dialogs, which L8's timing leaves out
@@ -122,7 +122,7 @@ def marker_after_dialog(env, name, timeout_s=MARKER_S):
     deadline = time.time() + timeout_s
     while True:
         live = readonly.worker_entry(readonly.read_registry(env), name).get("hooks_live")
-        if live is not None or time.time() >= deadline:   # false is final: the hooks did not fire
+        if live or time.time() >= deadline:
             return bool(live)
         time.sleep(1)
 

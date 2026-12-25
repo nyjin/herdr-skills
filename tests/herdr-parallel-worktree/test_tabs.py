@@ -17,7 +17,7 @@ import tabs  # noqa: E402
 
 def entry(name, **over):
     e = {"name": name, "agent": "claude", "model": None, "effort": None, "mode": "worktree", "pane": "w1:p1",
-         "tab": "w1:t1", "home": "/wt", "started_at": 1000, "marker_until": 5000,
+         "tab": "w1:t1", "home": "/wt", "started_at": 1000,
          "session": None, "hooks_live": None}
     e.update(over)
     return e
@@ -31,16 +31,6 @@ class TabsTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_close_marker_only_when_none_arrived(self):
-        # start.py gives up waiting: a marker taken meanwhile stands
-        tabs.record(entry("a"))
-        self.assertTrue(tabs.close_marker("a", 9000))
-        self.assertEqual((tabs.get("a")["hooks_live"], tabs.get("a")["marker_until"]), (False, 9000))
-        self.assertFalse(tabs.take_marker("a", "s", 9000))
-        tabs.record(entry("b", hooks_live=True, session="s"))
-        self.assertFalse(tabs.close_marker("b", 9000))
-        self.assertTrue(tabs.get("b")["hooks_live"])
-
     def test_record_get_update_drop(self):
         self.assertIsNone(tabs.get("a"))
         tabs.record(entry("a"))
@@ -52,15 +42,12 @@ class TabsTest(unittest.TestCase):
         self.assertIsNone(tabs.get("a"))
         self.assertEqual(tabs.registry_path(), os.path.join(self.tmp, "herdr-parallel-worktree", "agents.json"))
 
-    def test_marker_taken_once_within_its_window(self):
-        tabs.record(entry("a"))
-        self.assertTrue(tabs.take_marker("a", "s1", 4000))
-        self.assertFalse(tabs.take_marker("a", "s2", 4500))
+    def test_first_marker_binds_the_session_even_after_a_missed_start(self):
+        tabs.record(entry("a", hooks_live=False))
+        self.assertTrue(tabs.take_marker("a", "s1"))
+        self.assertFalse(tabs.take_marker("a", "s2"))
         self.assertEqual((tabs.get("a")["session"], tabs.get("a")["hooks_live"]), ("s1", True))
-        tabs.record(entry("b"))
-        self.assertFalse(tabs.take_marker("b", "s3", 5001))
-        self.assertIsNone(tabs.get("b")["session"])
-        self.assertFalse(tabs.take_marker("nobody", "s4", 0))
+        self.assertFalse(tabs.take_marker("nobody", "s4"))
 
     def test_concurrent_records_keep_both(self):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import tabs\n"

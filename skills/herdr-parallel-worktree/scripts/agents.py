@@ -5,7 +5,7 @@ Usage:
   agents.py argv [--agent A] [--model M] [--effort E] [--arg=X]... [--root CHECKOUT] [--worker N --pane P]
                              the arguments after `--` in `herdr agent start ... --kind A`, as a JSON list, from the
                              config of CHECKOUT's repository. --worker (a worker reopened in pane P) also arms its
-                             reports: claude's --settings, and a fresh 20-second marker window in its agents.json entry.
+                             reports: claude's --settings, and a fresh session that accepts its first start marker at any time.
                              Reopening preserves placement and caller identity and removes legacy result_path and result_seen.
                              --arg replaces the configured args. An invalid config exits 1.
 
@@ -66,17 +66,13 @@ def claude_settings(name):
 
 
 def arm_worker(name, agent, pane):
-    """Reset the session and its notice state before a reopen.
-
-    Reuse placement and caller identity. A missed marker belongs to the previous agent session.
-    """
+    """Reset report state for a new session, keeping placement and caller identity."""
     now = int(time.time() * 1000)
     entry = tabs.get(name) or {"name": name, "mode": "worktree"}
-    entry.pop("result_path", None)
-    entry.pop("result_seen", None)
-    entry.pop("starting", None)
+    for obsolete in ("result_path", "result_seen", "starting", "marker_until", "hooks_told"):
+        entry.pop(obsolete, None)
     entry.update(agent=agent, pane=pane, session=None, hooks_live=None, started_at=now,
-                 marker_until=now + tabs.MARKER_WINDOW_MS, background=False, hooks_told=False)
+                 reported=False, quiet=False, background=False)
     tabs.record(entry)
 
 

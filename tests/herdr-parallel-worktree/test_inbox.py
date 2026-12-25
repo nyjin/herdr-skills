@@ -95,15 +95,17 @@ class InboxTest(unittest.TestCase):
         self.assertIsNone(self.owned_wait())
         self.assertEqual(wait.take_event(["a"])["kind"], "done")
 
-    def test_unnamed_wait_during_start_screen_check(self):
-        tabs.update("a", orchestrator_pane="w0:p1", starting=True, marker_until=1, hooks_live=None)
+    def test_unnamed_wait_uses_the_same_quiet_rule_without_a_marker(self):
+        tabs.update("a", orchestrator_pane="w0:p1", hooks_live=None)
         listed = {"agents": [{"name": "a"}]}
         active = {"agent": {"agent_status": "working"}}
-        with patch.object(wait.herdr_cli, "call", side_effect=[(listed, None), (active, None)]):
-            self.assertIsNone(wait.poll(None, {}, 0))
-        self.assertFalse(wait.hooks_dead(tabs.get("a")))
-        self.assertFalse(tabs.get("a").get("hooks_told"))
-        self.assertTrue(tabs.take_marker("a", "during-launch", 25000))
+        idle = {"agent": {"agent_status": "idle"}}
+        replies = [(listed, None), (active, None), (listed, None), (idle, None), ({"pane": {"focused": False}}, None)]
+        with patch.object(wait.herdr_cli, "call", side_effect=replies):
+            state = {}
+            self.assertIsNone(wait.poll(None, state, 0))
+            self.assertEqual(wait.poll(None, state, 0),
+                             {"name": "a", "kind": "stopped", "reason": "report hooks are not live"})
 
     def test_gone_again_after_recovery(self):
         state = {}
@@ -118,7 +120,6 @@ class InboxTest(unittest.TestCase):
         """A missing marker needs a running worker. Failed lookups must reach gone first.
 
         Start with a live session so the poll tracks the name even after the agent listing loses it.
-        Force the missed deadline before the individual lookups begin to fail.
         """
         tabs.update("a", orchestrator_pane="w0:p1")
         state = {}

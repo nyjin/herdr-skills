@@ -168,7 +168,7 @@ def reported(found, take_report):
 def reports_come(name):
     """Whether the turn's end will come as a report: live hooks, and no background task holding the report back."""
     tab = tabs.get(name) or {}
-    return not wait.hooks_dead(tab) and not tab.get("background")
+    return bool(tab.get("hooks_live")) and not tab.get("background")
 
 
 def turn_outcome(name, turn):

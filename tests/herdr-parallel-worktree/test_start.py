@@ -161,49 +161,34 @@ class StartTest(StartFixture):
         self.assertEqual(self.calls("agent", "prompt"), [])
 
     def test_missing_marker_never_requests_a_file(self):
-        """Expiry is final for this session. The brief and the first prompt are both possible delivery paths.
-
-        Inspect the output as well as the persisted entry. Consumers can reopen a recorded worker
-        without consulting the original launcher output.
-        """
+        """The launcher can time out before SessionStart reaches the registry."""
         out, brief = self.start("m")
         self.assertFalse(out["hooks_live"])
-        self.assertFalse(self.registry()["m"]["starting"])
+        self.assertIsNone(self.registry()["m"]["hooks_live"])
+        with patch.dict(os.environ, self.env):
+            self.assertTrue(start.tabs.take_marker("m", "late"))
+        self.assertTrue(self.registry()["m"]["hooks_live"])
         self.assertNotIn("result_path", out)
         self.assertNotIn("result_path", self.registry()["m"])
         self.assertEqual(self.calls("agent", "prompt"), [])
         with open(brief) as f:
             self.assertNotIn("Also write your", f.read())
 
-    def test_busy_pane_retry_gets_twenty_seconds(self):
+    def test_start_checks_for_twenty_seconds_after_launch(self):
         with patch.dict(os.environ, self.env):
-            start.tabs.record({"name": "retry", "session": None, "hooks_live": None})
+            os.environ.pop("HERDR_PW_MARKER_MS", None)
+            start.tabs.record({"name": "retry", "started_at": 5000, "session": None, "hooks_live": None})
+            with patch.object(start, "now_ms", side_effect=[24999, 25000]), patch.object(start.time, "sleep") as sleep:
+                self.assertFalse(start.wait_for_marker("retry"))
+            sleep.assert_called_once()
+            self.assertTrue(start.tabs.take_marker("retry", "after-timeout"))
 
-            def launch(*args):
-                entry = start.tabs.get("retry")
-                if entry["started_at"] == 1000:
-                    return None, "agent_pane_busy"
-                self.assertTrue(entry["starting"])
-                self.assertEqual(entry["marker_until"], 45000)
-                self.assertTrue(start.tabs.take_marker("retry", "session", 44999))
-                return {"status": "working"}, None
-
-            with (patch.object(start, "herdr", side_effect=launch), patch.object(start.time, "sleep"),
-                  patch.object(start, "now_ms", side_effect=[1000, 25000])):
-                start.herdr_agent_start("retry", "claude", "p", [])
-            self.assertEqual(start.tabs.get("retry")["session"], "session")
-
-    def test_dialog_keeps_marker_open(self):
-        """A folder trust screen can outlast the normal start deadline.
-
-        Keep the marker pending in the registry where both the hook and the next wait can see it.
-        A worker can read the brief immediately after trust, before that wait begins.
-        """
+    def test_dialog_skips_the_marker_wait(self):
+        """The user may take as long as needed to trust the folder."""
         screen = os.path.join(HERE, "fixtures", "screens", "codex-folder-trust.txt")
         out, brief = self.start("k", "--agent", "codex", expect=2, env={"FAKE_HERDR_SCREEN": screen})
         self.assertIsNone(out["hooks_live"])
-        self.assertIsNone(self.registry()["k"]["marker_until"])
-        self.assertFalse(self.registry()["k"]["starting"])
+        self.assertIsNone(self.registry()["k"]["hooks_live"])
         with open(brief) as f:
             self.assertNotIn("Also write your", f.read())
         self.assertEqual(self.calls("agent", "prompt"), [])
