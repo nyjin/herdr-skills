@@ -5,7 +5,8 @@ Usage:
   wait.py [--name N [--name M]...] [--timeout-ms 1800000] [--grace-ms 120000] [--poll-ms 2000]
 
 Without --name, watch the workers recorded for the caller's HERDR_PANE_ID whose agents herdr knows,
-in any state. Return unread turn-end reports first, including earlier sessions of those workers. Every done
+including those that disappear during this wait. Reports from closed tabs still count.
+Reports go to the pane recorded when written, even after a worker name is reused. Every done
 is returned; within a worker and session, only the latest question or stopped is returned, with
 "replaces" counting older question/stopped reports moved to events/seen/. Legacy entries need --name.
 
@@ -17,8 +18,9 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
   stopped: neither heading, or a stop failure. reason is null for an ordinary turn end, the agent's error or
   error_type (e.g. API error or usage limit; fallback "stop failure") on a stop failure, or agy's terminationReason
   and/or error when provided.
-  With --name, an event from before the tab started, or a `stopped` one while the user views the pane, is moved
-  without waking.
+  Both wait modes consume a stopped report silently while the user views the worker's pane.
+  Named waits also discard events older than the current session. An unnamed wait keeps earlier
+  results for the pane that started the session, even if a different pane now uses that name.
 - For a worker whose report hooks are not live, its result_path when written since it started or was last
   returned: an event of the same shape.
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.
@@ -28,6 +30,7 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
   own background task runs or the user views its pane.
 - {"kind": "timeout"} after --timeout-ms.
 
+An unnamed wait also checks owned result files after their tabs close.
 A name without an agents.json entry is watched for events only. Always exits 0.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
@@ -54,7 +57,9 @@ def now_ms():
 
 
 def focused(tab):
-    info, _ = herdr_cli.call("pane", "get", (tab or {}).get("pane") or "")
+    if not tab:
+        return False
+    info, _ = herdr_cli.call("pane", "get", tab.get("pane") or "")
     return bool(((info or {}).get("pane") or {}).get("focused"))
 
 
@@ -157,36 +162,43 @@ def check_worker(name, tab, state, grace_ms):
     return approval(name, tab, info, status) or quiet_stop(name, tab, s, status, grace_ms)
 
 
-def worker_event(name, state, grace_ms):
+def worker_event(name, state, grace_ms, check_agent=True):
     """The event the worker's result file or herdr's view of it gives, else None."""
     tab = tabs.get(name) or {}
     event = result_file_event(name, tab) if hooks_dead(tab) else None
-    if event or not tab:   # a worker never started (yet): only its events count
+    if not tab or not check_agent:   # a closed tab can still have a result file
         return event
-    return check_worker(name, tab, state, grace_ms)
+    return event or check_worker(name, tab, state, grace_ms)
 
 
-def running_workers():
-    """Owned workers known to herdr, irrespective of their state."""
+def owned_workers(state):
+    """For each owned worker, whether it also needs agent status checks.
+
+    A worker can finish writing its fallback file and close before agent list runs.
+    Keep its result path eligible without counting that closed tab as newly gone.
+
+    The first agent listing excludes closed tabs from status checks. A later
+    listing can lose an agent during the wait, so keep names already in state until
+    individual polls establish that the agent is gone. A pane transfer always wins.
+    """
     names = workers_of(os.environ.get("HERDR_PANE_ID"))
     if not names:
         return []
     info, _ = herdr_cli.call("agent", "list")
     known = {agent.get("name") for agent in ((info or {}).get("agents") or [])}
-    return [name for name in names if name in known]
+    return [(name, name in known or name in state) for name in names]
 
 
 def poll(names, state, grace_ms):
-    if names is None:
-        names = running_workers()
-        event = take_grouped(names)
-    else:
-        event = take_event(names)
-    for name in names:
+    event = take_event(names) if names is not None else take_grouped(os.environ.get("HERDR_PANE_ID"), focused)
+    if event:
+        return event
+    workers = owned_workers(state) if names is None else [(name, True) for name in names]
+    for name, check_agent in workers:
+        event = worker_event(name, state, grace_ms, check_agent)
         if event:
             return event
-        event = worker_event(name, state, grace_ms)
-    return event
+    return None
 
 
 def main(argv=None):

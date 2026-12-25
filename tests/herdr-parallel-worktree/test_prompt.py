@@ -8,7 +8,7 @@ import unittest
 
 from skill_paths import SKILL_DIR
 
-PROMPT = os.path.join(SKILL_DIR, "scripts", "hooks", "prompt.py")
+PROMPT = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
 
 
 class PromptTest(unittest.TestCase):
@@ -24,16 +24,30 @@ class PromptTest(unittest.TestCase):
             json.dump({"a": {"orchestrator_pane": "w0:p1"}, "b": {"orchestrator_pane": "w0:p1"},
                        "other": {"orchestrator_pane": "w0:p2"}, "legacy": {}}, f)
 
-    def event(self, name, stamp, kind):
+    def event(self, name, stamp, kind, **extra):
         path = os.path.join(self.events, f"{name}-{stamp}.json")
         with open(path, "w") as f:
-            json.dump({"name": name, "kind": kind, "time": stamp}, f)
+            json.dump({"name": name, "kind": kind, "time": stamp, **extra}, f)
 
     def prompt(self, event=None, **env):
-        r = subprocess.run([sys.executable, "-S", PROMPT, "claude"], env=dict(self.env, **env),
+        # Exercise the same dispatcher that sees worker reports and pre-tool events.
+        cmd = [sys.executable, "-S", PROMPT, "--agent", "claude", "user-prompt-submit"]
+        r = subprocess.run(cmd, env=dict(self.env, **env),
                            input=json.dumps(event or {}), capture_output=True, text=True, timeout=2, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
+
+    def test_pre_upgrade_prompt_registration(self):
+        """A user setting points at the installed path until the next registration.
+
+        Compare complete stdout, including the wrapper Claude expects around its note.
+        A forwarding command that merely exits successfully would hide unread reports.
+        """
+        self.event("a", "01", "done")
+        old = os.path.join(os.path.dirname(PROMPT), "prompt.py")
+        cmd = [sys.executable, "-S", old, "claude"]
+        r = subprocess.run(cmd, input="{}", text=True, capture_output=True, env=self.env, check=True)
+        self.assertEqual(r.stdout, self.prompt())
 
     def test_reminder_lists_latest_kind_time_and_count_per_worker(self):
         self.event("a", "01", "question")
@@ -47,6 +61,11 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(output["hookEventName"], "UserPromptSubmit")
         self.assertEqual(output["additionalContext"].splitlines(), expected)
         self.assertEqual(len(os.listdir(self.events)), 5)
+
+    def test_name_reused_in_another_pane(self):
+        self.event("a", "01", "done", orchestrator_pane="other")
+        self.assertEqual(self.prompt(), "")
+        self.assertIn("- a: done", self.prompt(HERDR_PANE_ID="other"))
 
     def test_silent_without_unread_reports(self):
         self.event("other", "01", "done")

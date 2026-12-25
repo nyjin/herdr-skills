@@ -29,10 +29,11 @@ class InboxTest(unittest.TestCase):
             tabs.record({"name": name, "agent": "claude", "hooks_live": True,
                          "started_at": int(time.time() * 1000) - 1000})
 
-    def event(self, name, stamp, kind="done", session="s1"):
+    def event(self, name, stamp, kind="done", **extra):
         path = os.path.join(self.events, f"{name}-{stamp}.json")
         with open(path, "w") as f:
-            json.dump({"name": name, "agent": "claude", "kind": kind, "session": session, "time": stamp}, f)
+            report = {"name": name, "agent": "claude", "kind": kind, "time": stamp, "session": "s1"}
+            json.dump({**report, **extra}, f)
         return path
 
     def owned_wait(self, *, known=("a", "b")):
@@ -56,6 +57,15 @@ class InboxTest(unittest.TestCase):
             self.event("a", f"20261212-010000-00000{i}", kind)
         self.assertEqual([self.owned_wait()["kind"] for _ in range(3)], ["done", "done", "stopped"])
 
+    def test_reused_name_routes_reports_to_original_pane(self):
+        tabs.update("a", orchestrator_pane="B", session="s2")
+        self.event("a", "01", orchestrator_pane="A")
+        self.event("a", "02", session="s2", orchestrator_pane="B")
+        for pane, session in (("B", "s2"), ("A", "s1")):
+            with patch.dict(os.environ, HERDR_PANE_ID=pane):
+                self.assertEqual(self.owned_wait()["session"], session)
+                self.assertIsNone(self.owned_wait())
+
     def test_sessions_under_one_name_keep_their_reports(self):
         tabs.update("a", orchestrator_pane="w0:p1", session="s2")
         old = self.event("a", "20261212-010000-000001", "question", session="s1")
@@ -65,17 +75,80 @@ class InboxTest(unittest.TestCase):
         first, second = self.owned_wait(), self.owned_wait()
         self.assertEqual([(e["session"], e["replaces"]) for e in (first, second)], [("s1", 0), ("s2", 0)])
 
-    def test_unnamed_wait_claims_only_running_workers_of_its_pane(self):
+    def test_unnamed_wait_also_claims_closed_workers_of_its_pane(self):
         tabs.update("a", orchestrator_pane="w0:p1", orchestrator_session="older")
         tabs.update("b", orchestrator_pane="w0:p2")
         tabs.record({"name": "legacy"})
         tabs.record({"name": "gone", "orchestrator_pane": "w0:p1"})
-        other = [self.event(name, "20261212-010000-000001") for name in ("b", "legacy", "gone")]
+        other = [self.event(name, "20261212-010000-000001") for name in ("b", "legacy")]
+        self.event("gone", "20261212-010000-000001")
+        self.assertEqual(self.owned_wait(known=("a", "b"))["name"], "gone")
         self.event("a", "20261212-010000-000002")
         self.assertEqual(self.owned_wait(known=("a", "b", "legacy"))["name"], "a")
         self.assertIsNone(self.owned_wait(known=("a", "b", "legacy")))
         self.assertTrue(all(os.path.exists(path) for path in other))
         self.assertEqual(wait.take_event(["legacy"])["kind"], "done")
+
+    def test_outside_start_cannot_be_claimed_by_a_later_owner(self):
+        tabs.update("a", orchestrator_pane="w0:p1")
+        self.event("a", "01", orchestrator_pane=None)
+        self.assertIsNone(self.owned_wait())
+        self.assertEqual(wait.take_event(["a"])["kind"], "done")
+
+    def test_closed_worker_delivers_its_fallback_once_to_its_own_pane(self):
+        """A worker with no marker can close between writing the file and the first poll.
+
+        A second pane shares the data folder but has no claim on this reply. Check it
+        first to catch accidental consumption before the rightful wait. Neither wait
+        should ask for a missing agent's status or start a disappearance counter.
+        """
+        path = os.path.join(self.events, "fallback.md")
+        tabs.update("a", orchestrator_pane="w0:p1", hooks_live=False, result_path=path)
+        with open(path, "w") as f:
+            f.write("## Result\nFinished.\n")
+        with patch.object(wait.herdr_cli, "call", return_value=({"agents": []}, None)) as cli:
+            with patch.dict(os.environ, HERDR_PANE_ID="w0:p2"):
+                self.assertIsNone(wait.poll(None, {}, 60000))
+            self.assertEqual(wait.poll(None, {}, 60000)["kind"], "done")
+            self.assertIsNone(wait.poll(None, {}, 60000))
+            self.assertTrue(all(c.args == ("agent", "list") for c in cli.call_args_list))
+
+    def test_worker_disappears_after_wait_starts(self):
+        tabs.update("a", orchestrator_pane="w0:p1")
+        state = {}
+        listed = {"agents": [{"name": "a"}]}
+        active = {"agent": {"agent_status": "working"}}
+        with patch.object(wait.herdr_cli, "call", side_effect=[(listed, None), (active, None)]):
+            self.assertIsNone(wait.poll(None, state, 60000))
+        # The list no longer includes a. Only its individual get replies count toward the threshold.
+        with patch.object(wait.herdr_cli, "call", return_value=(None, "agent_not_found")):
+            self.assertIsNone(wait.poll(None, state, 60000))
+            self.assertIsNone(wait.poll(None, state, 60000))
+            self.assertEqual(wait.poll(None, state, 60000)["kind"], "gone")
+
+    def test_focused_stop_cannot_supersede_a_pending_question(self):
+        """The user's focus suppresses a stop, while the question still needs a reply.
+
+        Use the same agent and session so both files would normally collapse into one.
+        The stop must be seen without taking the question with it, and must stay seen
+        after focus returns to the orchestrator. Neither report supersedes the other.
+        """
+        tabs.update("a", orchestrator_pane="w0:p1", session="s1")
+        self.event("a", "01", kind="question")
+        self.event("a", "02", kind="stopped")
+        with patch.object(wait, "focused", return_value=True):
+            answer = self.owned_wait()
+        self.assertEqual((answer["kind"], answer["replaces"]), ("question", 0))
+        with patch.object(wait, "focused", return_value=False):
+            self.assertIsNone(self.owned_wait())
+
+    def test_focused_stop_is_consumed_without_waking(self):
+        tabs.update("a", orchestrator_pane="w0:p1", session="s1")
+        self.event("a", "01", kind="stopped")
+        self.event("a", "02")
+        with patch.object(wait, "focused", return_value=True):
+            self.assertEqual(self.owned_wait()["kind"], "done")
+        self.assertIsNone(self.owned_wait())
 
     def test_unnamed_cli_returns_a_report_from_an_idle_worker(self):
         tabs.update("a", orchestrator_pane="w0:p1", session="s1")

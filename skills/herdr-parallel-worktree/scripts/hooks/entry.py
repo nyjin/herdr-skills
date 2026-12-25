@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Dispatch one herdr hook. Read JSON on stdin, emit a decision or reminder only when needed.
+
+Usage: entry.py --agent claude|codex|agy EVENT
+  pre-tool-use       worktree and write rules, Claude task dispatch, worker AskUserQuestion denial
+  user-prompt-submit Claude orchestrator's unread reports
+  session-start      record worker startup without adding context
+  stop               worker report (codex receives JSON)
+  stop-failure       Claude worker failure report
+
+HERDR_ENV=1 is required. HERDR_PW_WORKER identifies a worker, HERDR_PW_HOME its write area,
+and agent_id a Claude subagent. Setting hooks off disables routing and reminders only.
+"""
+import json
+import os
+import sys
+
+
+def pre_tool(agent, worker, event):
+    if agent == "claude" and event.get("tool_name") == "AskUserQuestion":
+        import report
+        return report.handle(agent, "ask", event)
+    import route
+    if not route.enabled():
+        return None
+    if agent == "claude":
+        event.setdefault("hook_event_name", "PreToolUse")
+        return route.decide(event, os.environ)
+    return route.decide_agent(event, agent, os.environ, route.tabs.get(worker))
+
+
+def dispatch(agent, arg, event):
+    worker = os.environ.get("HERDR_PW_WORKER")
+    if agent != "claude" and not worker:
+        return None
+    if arg == "pre-tool-use":
+        return pre_tool(agent, worker, event)
+    if event.get("agent_id"):
+        return None
+    if arg == "user-prompt-submit" and not worker:
+        import prompt
+        pane = os.environ.get("HERDR_PANE_ID")
+        return prompt.output(event, pane)
+    if worker and (arg in ("session-start", "stop") or (agent, arg) == ("claude", "stop-failure")):
+        import report
+        return report.handle(agent, arg, event)
+    return None
+
+
+def main(args):
+    if args == ["--help"]:
+        print(__doc__)
+        return
+    if len(args) != 3 or args[0] != "--agent" or args[1] not in ("claude", "codex", "agy"):
+        return
+    if os.environ.get("HERDR_ENV") != "1":
+        return
+    agent, arg = args[1:]
+    try:
+        event = json.load(sys.stdin)
+        if not isinstance(event, dict):
+            return
+        result = dispatch(agent, arg, event)
+        if result is not None or (agent, arg) == ("codex", "stop"):
+            print(json.dumps(result or {}))
+    except Exception:  # never interrupt a session on a malformed input or broken hook
+        return
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -89,19 +89,26 @@ class SendTest(unittest.TestCase):
         return home
 
     def test_file_finalizes_for_each_worker_mode(self):
-        from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, TAIL
+        from test_finalize import NO_BRANCH_TAIL, READ_ONLY_RESULT_TAIL, TAIL
 
         path = os.path.join(self.tmp, "followup.md")
-        for mode, tail in (("worktree", TAIL), ("tab-of", READ_ONLY_TAIL), ("dir", NO_BRANCH_TAIL)):
+        for mode, tail in (("worktree", TAIL), ("tab-of", READ_ONLY_RESULT_TAIL), ("dir", NO_BRANCH_TAIL)):
             with self.subTest(mode=mode):
-                self.worker(mode=mode, hooks_live=False, result_path="/result.md")
+                # A fresh follow-up has no earlier ending to copy. The registry gives both agent and mode.
+                self.worker(mode=mode, agent="codex", hooks_live=False, result_path="/result.md")
                 self.put(path, "## Goal\n<!-- comment -->\nContinue.\n")
                 self.assertTrue(self.send("--file", path)["sent"])
                 with open(path) as f:
                     body = f.read()
+                # The owner can commit. A read-only tab can share that very checkout, so checking the path
+                # alone would give the shared tab permission guidance that conflicts with its closing lines.
+                self.assertEqual("require_escalated" in body, mode == "worktree")
+                self.assertIn("plus the one result file named above", body)
                 self.assertTrue(body.endswith(tail + "\n"))
                 self.assertNotIn("<!--", body)
                 self.assertIn("as it stands, to /result.md.", body)
+                # A send can fail after finalization. Repeating it must neither broaden the
+                # authorization to the results directory nor duplicate the report instruction.
                 self.send("--file", path)  # retry is idempotent
                 with open(path) as f:
                     self.assertEqual(f.read(), body)
@@ -120,7 +127,8 @@ class SendTest(unittest.TestCase):
         # agy's Stop reports terminationReason NO_TOOL_CALL for every ordinary turn (fixtures/hook-inputs/agy-stop.json)
         import steps
         self.assertIsNone(steps.judged({"kind": "stopped", "reason": "NO_TOOL_CALL"}))
-        self.assertIn("rate limit", steps.judged({"kind": "stopped", "reason": "rate limit"}))
+        for kind in ("done", "stopped", "question"):
+            self.assertTrue(steps.judged({"kind": kind, "reason": "rate limit"}))
 
     def test_arrives_as(self):
         for text, how in (("a" * 800, "plain"), ("a" * 801, "pasted"), ("a\nb", "pasted")):

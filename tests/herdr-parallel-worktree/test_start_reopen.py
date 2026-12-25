@@ -30,6 +30,44 @@ class ReopenTest(StartFixture):
             self.assertEqual(f.read(), "keep this work")
         return old, new
 
+    def test_replace_refuses_recycled_worktree(self):
+        """Removal keeps the old branch, registry entry and brief.
+
+        Recreate the directory as a real linked checkout on a different branch.
+        A directory check, a branch-exists check, and even checking the Git common
+        directory would all pass here. Refusal must precede closing the old tab.
+        """
+        first, _ = self.start("old")
+        home = first["home"]
+        self.git_remove_and_reuse(home)
+        self.assertEqual(self.runs("old"), [])
+        self.start("old", "--replace", worktree=False, expect=1)
+        self.assertEqual(len(self.calls("agent", "start")), 1)
+        self.assertEqual(self.calls("tab", "close"), [])
+
+    def git_remove_and_reuse(self, home):
+        for args in (("remove", home), ("add", "-b", "new", home)):
+            subprocess.run(["git", "-C", self.repo, "worktree", *args], env=self.env, check=True, capture_output=True)
+        with open(os.path.join(self.briefs, "new-1.md"), "w") as f:
+            f.write(f"# [new] Other work\n\n## Environment\n\n- Worktree: `{home}` (branch `new`)\n- Worker: `new`\n")
+
+    def test_replace_after_launch_checkout_is_removed(self):
+        """The start checkout and the retained worker are distinct linked worktrees.
+
+        Removing just the source leaves the worker branch and its main repository intact.
+        Check the marker and home, since silently starting a new checkout would lose edits.
+        """
+        linked = os.path.join(self.tmp, "source")
+        cmd = ["git", "-C", self.repo, "worktree"]
+        subprocess.run(cmd + ["add", "-qb", "source", linked], env=self.env, check=True, capture_output=True)
+        first, _ = self.start("kept", "--root", linked, "--branch", "keep", "--base", "HEAD",
+                              "--path", ".worktrees/kept", worktree=False)
+        self.assertEqual(self.registry()["kept"]["root"], linked)
+        subprocess.run(cmd + ["remove", linked], env=self.env, check=True)
+        new, _ = self.start("kept", "--replace", worktree=False)
+        self.assertEqual((new["home"], new["branch"]), (first["home"], "keep"))
+        self.assertEqual(len(self.calls("worktree", "create")), 1)
+
     def test_replace_after_tab_closed(self):
         old, new = self.reopen_after_close("tab")
         self.assertEqual(new["workspace"], old["workspace"])

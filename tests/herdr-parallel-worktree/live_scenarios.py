@@ -134,7 +134,7 @@ def scenario_s6(ctx):
 
 
 def check_single_ticket(ctx, sid, prompt):
-    # S7 and S8 register SessionStart in the test settings, with a fresh data directory.
+    # S7 and S8 register the dispatch and reminder hooks in the test settings, with a fresh data directory.
     # The skill is not named in either prompt.
     settings = ctx.hooks_settings()
     tools, final = ctx.run(sid, prompt, settings=settings)

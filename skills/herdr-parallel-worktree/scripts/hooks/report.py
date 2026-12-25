@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
 """Turn-end reports of herdr workers: each agent's hook turns the end of a worker's turn into an event file.
 
-Usage (from a hook; one hook input on stdin):
-  report.py --agent claude|codex|agy session-start   take the start marker (tabs.take_marker)
-  report.py --agent claude|codex|agy stop            a turn ended: write its reply and an event
-  report.py --agent claude stop-failure              an API error ended the turn: a `stopped` event
-  report.py --agent claude ask                       deny AskUserQuestion: questions go under `## Question`
+Called by entry.py for SessionStart, Stop, StopFailure and AskUserQuestion.
 
 Only for the worker's own agent and session: HERDR_PW_WORKER names an agents.json entry whose `agent` is --agent
 and whose `session`, once the marker set it, is the input's. A claude turn that ends without a heading while its
@@ -13,10 +9,8 @@ own background task runs reports nothing and marks the tab `background`.
 
 Each event writes DATA_DIR/results/<name>-<UTC time>.md (the reply) and DATA_DIR/events/<name>-<same>.json:
 {name, agent, kind (done: a `## Result` line, question: `## Question`, the later one winning; else stopped), time,
-result, excerpt (300 characters), session, context_tokens (claude and agy transcripts; codex null), reason}.
+result, excerpt (300 characters), session, context_tokens (claude and agy transcripts; codex null), reason, orchestrator_pane}.
 
-Always exits 0. Prints `{}` for codex's Stop (codex requires JSON there), the deny for `ask`, nothing otherwise;
-an error prints nothing, so a broken hook never stops a worker.
 """
 import json
 import os
@@ -25,14 +19,18 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-AGENTS = ("claude", "codex", "agy")
-ARGS = ("session-start", "stop", "stop-failure", "ask")
 EXCERPT = 300
 ASK_DENY = ("Write your question under a `## Question` heading and end your turn; the orchestrator answers it.")
 
 
-def classify(reply):
+NORMAL_ENDS = ("NO_TOOL_CALL",)  # agy supplies this even on successful turns
+
+
+def classify(reply, reason=None):
     """(kind, excerpt) for a turn's reply: the later `## Result` or `## Question` line decides."""
+    # A failed turn can leave a previous turn's Result in the transcript.
+    if reason not in (None, *NORMAL_ENDS):
+        return "stopped", reply.strip()[:EXCERPT]
     lines = (reply or "").splitlines()
     at, kind = None, "stopped"
     for i, line in enumerate(lines):
@@ -76,8 +74,9 @@ def claude_tokens(event):
     return None
 
 
-def write_event(name, agent, kind, reply, excerpt, session, tokens, reason):
+def write_event(tab, agent, kind, reply, excerpt, session, tokens, reason):
     import tabs
+    name = tab["name"]
     data = tabs.data_dir()
     now = time.time()
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)) + f"-{int(now % 1 * 1e6):06d}"
@@ -90,6 +89,10 @@ def write_event(name, agent, kind, reply, excerpt, session, tokens, reason):
     event = {"name": name, "agent": agent, "kind": kind,
              "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "result": result, "excerpt": excerpt,
              "session": session, "context_tokens": tokens, "reason": reason}
+    # Take the address from the same registry snapshot that accepted this session.
+    # A new orchestrator can claim the name between writing the reply and publishing
+    # the event. An explicit null distinguishes starts outside herdr from legacy reports.
+    event["orchestrator_pane"] = tab.get("orchestrator_pane")
     path = os.path.join(events, f"{name}-{stamp}.json")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -122,37 +125,28 @@ def handle(agent, arg, event):
     else:
         if agent == "agy":
             reply, tokens = agy_reply(event)
+            # Preserve both fields: a nominal end paired with an error is still a failure.
             parts = [p for p in (event.get("terminationReason"), event.get("error")) if p]
-            reason = ": ".join(parts) or None
+            reason = ": ".join(map(str, parts)) or None
         else:
             reply = event.get("last_assistant_message") or ""
             if agent == "claude":
                 tokens = claude_tokens(event)
-        kind, excerpt = classify(reply)
+        kind, excerpt = classify(reply, reason)
         if (agent == "claude" and kind == "stopped" and any(
                 isinstance(t, dict) and t.get("status") == "running" for t in event.get("background_tasks") or [])):
             tabs.update(name, background=True)   # it wakes itself when the task ends
             return None
     if tab.get("background"):
         tabs.update(name, background=False)
-    write_event(name, agent, kind, reply, excerpt, session, tokens, reason)
+    write_event(tab, agent, kind, reply, excerpt, session, tokens, reason)
     return None
 
 
-def main(argv):
-    if len(argv) != 3 or argv[0] != "--agent" or argv[1] not in AGENTS or argv[2] not in ARGS:
-        return 0
-    agent, arg = argv[1], argv[2]
-    out = {} if (agent, arg) == ("codex", "stop") else None
-    try:
-        event = json.loads(sys.stdin.read() or "null")
-        out = handle(agent, arg, event) or out
-    except Exception:   # a broken hook must never stop a worker
-        pass
-    if out is not None:
-        print(json.dumps(out))
-    return 0
-
-
+# Existing tabs retain commands registered before entry.py was installed.
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    from entry import main
+    args = sys.argv[1:]
+    if args == ["--agent", "claude", "ask"]:
+        args[-1] = "pre-tool-use"
+    main(args)

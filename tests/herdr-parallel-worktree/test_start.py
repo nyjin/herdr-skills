@@ -145,13 +145,14 @@ class StartTest(StartFixture):
         self.assertEqual(settings, os.path.join(self.data, "herdr-parallel-worktree", "settings", "s.json"))
         with open(settings) as f:
             hooks = json.load(f)["hooks"]
-        report = os.path.join(SCRIPTS, "hooks", "report.py")
-        cmd = lambda arg: f'python3 -S "{report}" --agent claude {arg}'   # noqa: E731
+        # These four commands come from --settings even on a fresh install with no user hooks.
+        entry = os.path.join(SCRIPTS, "hooks", "entry.py")
+        cmd = lambda arg: f'python3 -S "{entry}" --agent claude {arg}'   # noqa: E731
         self.assertEqual({e: [(g.get("matcher"), [h["command"] for h in g["hooks"]]) for g in groups]
                           for e, groups in hooks.items()},
                          {"SessionStart": [(None, [cmd("session-start")])], "Stop": [(None, [cmd("stop")])],
                           "StopFailure": [(None, [cmd("stop-failure")])],
-                          "PreToolUse": [("AskUserQuestion", [cmd("ask")])]})
+                          "PreToolUse": [("AskUserQuestion", [cmd("pre-tool-use")])]})
         # the marker arrived while start.py waited: the reports are live, nothing more is sent
         self.assertTrue(out["hooks_live"])
         self.assertEqual(self.registry()["s"]["session"], "sess-1")
@@ -345,7 +346,7 @@ class StartTest(StartFixture):
         out, brief = self.start("g", "--agent", "agy")
         wt = os.path.join(self.repo, ".worktrees", "g")
         with open(brief) as f:
-            self.assertIn("## Worker role", f.read())   # agy's SessionStart adds no context
+            self.assertIn("HERDR-HANDOFF", f.read())
         self.assertTrue(out["agy_trusted"])
         with open(self.agy) as f:
             self.assertEqual(json.load(f), {"model": "Gemini 4 Neon (Medium)", "trustedWorkspaces": ["/x", wt]})

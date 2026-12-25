@@ -64,10 +64,10 @@ Then let the user pick:
 
 ## 3. Clean up each picked worker
 
-Map the numbers or options to the entries of the table that was shown, by `root` and `worktree` (a name can be `null`, and an old worker's name can repeat across repositories), and clean up each picked worker, one at a time:
+Map the numbers or options to the entries of the table that was shown, by `root` and `worktree` (a name can be `null`, passed as `--name ""` so `runs.py clean` matches by worktree and branch only, and an old worker's name can repeat across repositories), and clean up each picked worker, one at a time:
 
 ```bash
-python3 "<skill directory>/scripts/runs.py" clean --root "<root from scan>" --worktree "<worktree from scan>"
+python3 "<skill directory>/scripts/runs.py" clean --root "<root from scan>" --worktree "<worktree from scan>" --name "<name from scan>" --branch "<branch from scan>"
 ```
 
 Result and errors: `runs.py clean` (Commands, below). Its `pre-cleanup` steps (the ones the user and the repository set for this moment, such as stopping containers the worker started) may run a command such as `docker compose down`, or wait for a prompt's turn: give the Bash call a timeout that covers them.
@@ -98,4 +98,4 @@ The commands only this procedure uses, in the shape of SKILL.md, "Commands". The
 | Command | Does | Used in | Result (exit 0) | Errors |
 |---|---|---|---|---|
 | `runs.py scan` | lists the worker worktrees of one repository (`--root`, any checkout of it) or of every repository (`--all`): where each one's work stands, what git ignores in it and what blocks its cleanup | sections 1 and 2 | `workers`, `open_elsewhere`, `untracked_worktrees` (section 2) | 1: report what stderr says and stop |
-| `runs.py clean` | cleans up one picked worker: runs its `pre-cleanup` steps, then removes its worktree with its workspace or tabs (its read-only workers' included), and takes the worktree out of agy's trusted workspaces; returns its reopen clues | section 3, once per picked worker | it is removed: `agent`, `session` and `resume` for the report (section 4; each may be `null`); name a step whose `result` is `skipped` (a prompt step whose agent no longer runs there) | 1, the worktree is kept: report the stage and error from `failures` and leave the worker as it is; with nothing on stdout (an invalid repository or worktree), report what stderr says. 3, the worktree is removed but a later action failed (`failures`): report it; the worker counts as cleaned and `agent`, `session` and `resume` still go into the report |
+| `runs.py clean` | cleans up one picked worker: runs its `pre-cleanup` steps, then removes its worktree with its workspace or tabs (its read-only workers' included), and takes the worktree out of agy's trusted workspaces; returns its reopen clues | section 3, once per picked worker | it is removed: `agent`, `session` and `resume` for the report (section 4; each may be `null`); name a step whose `result` is `skipped` (a prompt step whose agent no longer runs there) | 1, the worker at that worktree is no longer the picked one (another name or branch): found before any step, nothing was done: tell the user, and scan again (section 1) before cleaning anything there; found after its steps ran (the owner changed during them), the JSON result on stdout lists the steps that ran and the failure, and the worktree stays: tell the user what ran, and scan again. 1, the worktree is kept: report the stage and error from `failures` and leave the worker as it is; with nothing on stdout (an invalid repository or worktree), report what stderr says. 3, the worktree is removed but a later action failed (`failures`): report it; the worker counts as cleaned and `agent`, `session` and `resume` still go into the report |

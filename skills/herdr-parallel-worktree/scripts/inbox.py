@@ -31,19 +31,55 @@ def workers_of(pane):
             and entry.get("orchestrator_pane") == pane]
 
 
-def unseen_events(names):
-    """[(stamp, path, event)] of the named workers, oldest first."""
+def event_at(path):
+    """Ignore corrupt files and ones another wait already took."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            event = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if isinstance(event, dict) and isinstance(event.get("name"), str):
+        return event
+    return None
+
+
+def unseen_events(names=None):
+    """Unread events in timestamp order, independent of the set of live tabs.
+
+    Names may contain hyphens. Reading the payload first gives the exact length of
+    the prefix to remove for ordering across workers. Never attribute a report from
+    a longer name to a worker whose name happens to be its prefix.
+    """
     found = []
-    for name in names:
-        for path in glob.glob(os.path.join(tabs.data_dir(), "events", f"{glob.escape(name)}-*.json")):
-            try:
-                with open(path, encoding="utf-8") as f:
-                    event = json.load(f)
-            except (OSError, ValueError):
-                continue
-            if isinstance(event, dict) and event.get("name") == name:
-                found.append((os.path.basename(path)[len(name) + 1:-5], path, event))
-    return sorted(found, key=lambda e: e[0])
+    for path in glob.glob(os.path.join(tabs.data_dir(), "events", "*.json")):
+        event = event_at(path)
+        if not event:
+            continue
+        name = event["name"]
+        if names is not None and name not in names:
+            continue
+        filename = os.path.basename(path)
+        if filename.startswith(name + "-"):
+            found.append((filename[len(name) + 1:-5], path, event))
+    return sorted(found, key=lambda item: item[0])
+
+
+def reports_for(pane):
+    """Use the pane at turn end, even after a worker name changes hands.
+
+    Only legacy files lack an address. A new file with an explicit null pane was
+    started outside an orchestrator. It must stay available for a named wait.
+    In particular, an unread result must survive replacement of the entire registry
+    entry. Grouping by session happens after delivery has been decided.
+    """
+    if not pane:
+        return
+    legacy = workers_of(pane)
+    for item in unseen_events():
+        event = item[2]
+        owner = event.get("orchestrator_pane", pane if event["name"] in legacy else None)
+        if owner == pane and event.get("kind") in REPORT_KINDS:
+            yield item
 
 
 def mark_seen(path):
@@ -57,13 +93,24 @@ def mark_seen(path):
     return True
 
 
-def pending_reports(names):
+def visible_reports(pane, focused):
+    """A stop seen by the user cannot replace a question the orchestrator still owes an answer to."""
+    for item in reports_for(pane):
+        _, path, event = item
+        if event["kind"] == "stopped" and focused(report_tab(event)):
+            if mark_seen(path):
+                record_delivery(event)
+            continue
+        yield item
+
+
+def pending_reports(pane, focused):
     """(stamp, path, event, superseded paths) for each report that must be returned, oldest first."""
     pending, groups = [], defaultdict(list)
-    for stamp, path, event in unseen_events(names):
+    for stamp, path, event in visible_reports(pane, focused):
         if event.get("kind") == "done":
             pending.append((stamp, path, event, []))
-        elif event.get("kind") in ("question", "stopped"):
+        else:  # reports_for has already restricted this stream to turn-end events
             groups[event["name"], event.get("agent"), event.get("session")].append((stamp, path, event))
     for group in groups.values():
         stamp, path, event = group[-1]
@@ -71,28 +118,42 @@ def pending_reports(names):
     return sorted(pending, key=lambda item: item[0])
 
 
-def claim_grouped(names):
+def report_tab(event):
+    """A previous session has no current pane and cannot change the new worker's quiet timer."""
+    tab = tabs.get(event["name"]) or {}
+    if event.get("orchestrator_pane", tab.get("orchestrator_pane")) != tab.get("orchestrator_pane"):
+        return {}
+    if (event.get("agent"), event.get("session")) != (tab.get("agent"), tab.get("session")):
+        return {}
+    return tab
+
+
+def record_delivery(event):
+    if not report_tab(event):
+        return
+    with suppress(OSError):  # deliver the report even when bookkeeping fails
+        tabs.update(event["name"], reported=True, quiet=False)
+
+
+def claim_grouped(pane, focused):
     """Claim one unread report, consuming older questions/stops only when the latest is claimed."""
-    for _, path, event, older in pending_reports(names):
+    for _, path, event, older in pending_reports(pane, focused):
         if not mark_seen(path):
             continue
         if event["kind"] != "done":
             event["replaces"] = sum(mark_seen(previous) for previous in older)
-        with suppress(OSError):  # the report must still reach the caller if bookkeeping fails
-            tab = tabs.get(event["name"]) or {}
-            if (event.get("agent"), event.get("session")) == (tab.get("agent"), tab.get("session")):
-                tabs.update(event["name"], reported=True, quiet=False)
+        record_delivery(event)
         return event
     return None
 
 
-def take_grouped(names):
+def take_grouped(pane, focused):
     """Serialize grouped waits so one cannot claim a report another is about to collapse."""
-    if not names:
+    if not pane:
         return None
     try:
         with open(os.path.join(tabs.data_dir(), "events.lock"), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            return claim_grouped(names)
+            return claim_grouped(pane, focused)
     except OSError:
         return None

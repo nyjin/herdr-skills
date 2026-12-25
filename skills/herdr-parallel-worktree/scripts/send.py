@@ -4,6 +4,7 @@
 Usage:
   send.py --name N (--text T | --file PATH) [--wait-ms 600000]
 
+Codex worktree owners receive commit escalation guidance in file briefs.
 --text sends T; --file finalizes PATH in place, selecting the closing paragraph from N's mode in agents.json
 (worktree, tab-of, dir; a recorded worker is required), adding its result-file line when reports are unavailable.
 It then sends "[N] Follow-up: read PATH and follow it.". A blocked worker or a dialog on its screen is refused;
@@ -47,6 +48,7 @@ def finalize_file(name, path):
     if mode not in ("worktree", "tab-of", "dir"):
         raise steps.StepFailed(f"no worker mode for {name} in {tabs.registry_path()}")
     args = [sys.executable, os.path.join(HERE, "finalize-brief.py"), path, "--mode", mode]
+    args.extend(["--agent", entry.get("agent", "claude")])
     if not entry.get("hooks_live") and entry.get("result_path"):
         args += ["--result-path", entry["result_path"]]
     result = subprocess.run(args, capture_output=True, text=True, check=False)

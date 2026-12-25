@@ -7,6 +7,7 @@ import unittest
 from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ENTRY = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
 ROUTE_PATH = os.path.join(SKILL_DIR, "scripts", "hooks", "route.py")
 
 spec = importlib.util.spec_from_file_location("route", ROUTE_PATH)
@@ -519,16 +520,6 @@ class AgentGuardTest(unittest.TestCase):
         self.assertIsNone(self.decide(e, "codex", dict(self.CODEX_TAB, session="another")))
         self.assertIsNone(self.decide(e, "codex", None))
 
-    def test_codex_session_start_role(self):
-        out = self.decide(agent_fixture("codex-session-start.json", cwd="/w/a"), "codex", self.CODEX_TAB)
-        # A sandbox denial while committing is recoverable with command-level escalation.
-        # Check the hook's entire role, including the instruction to finish the commit.
-        sentence = (" In your own linked worktree, the sandbox keeps `.git` read-only, so when `git add` or `git commit` "
-                    "is blocked, request escalated permission (`sandbox_permissions=\"require_escalated\"`) for that command "
-                    "and complete the commit yourself.")
-        self.assertEqual(out, {"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                                      "additionalContext": route.role_worker("w1") + sentence}})
-
 
 class ParsingFixTest(unittest.TestCase):
     def decide(self, command):
@@ -567,14 +558,20 @@ class PostToolUseTest(unittest.TestCase):
 
 
 class EntryPointTest(unittest.TestCase):
-    """Run route.py as Claude Code does: JSON on stdin, decision on stdout, always exit 0."""
+    """Run the installed guard commands with JSON on stdin and decisions on stdout.
+
+    Reloading a script takes effect immediately. User settings and worker settings
+    can be older than that script, so exercise the old command lines as well as
+    registrations generated for a fresh install. Only the old start notification
+    is intentionally silent. No invocation may read the user's real settings.
+    """
 
     def run_route(self, arg, payload, env_extra, data_home):
         env = {k: v for k, v in os.environ.items()
                if k not in ("HERDR_ENV", "HERDR_PW_WORKER", "HERDR_WORKSPACE_ID")}
         env.update(env_extra)
         env["HERDR_SKILLS_DATA_HOME"] = data_home
-        r = subprocess.run([_sys.executable, ROUTE_PATH, arg], input=payload, capture_output=True,
+        r = subprocess.run([_sys.executable, ENTRY, "--agent", "claude", arg], input=payload, capture_output=True,
                            text=True, env=env, timeout=10)
         self.assertEqual(r.returncode, 0)
         return r.stdout
@@ -585,6 +582,16 @@ class EntryPointTest(unittest.TestCase):
 
     def tearDown(self):
         subprocess.run(["rm", "-rf", self.data], check=False)
+
+    def test_pre_upgrade_guards(self):
+        env = dict(os.environ, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=self.data)
+        cmd = [_sys.executable, "-S", ROUTE_PATH]
+        for arg in ("pre-tool-use", "pre-tool-use-write"):
+            r = subprocess.run(cmd + [arg], input=self.payload, text=True, capture_output=True, env=env, check=True)
+            self.assertIn("deny", r.stdout)
+        # A second code path must never add a role or claim the report hook's marker.
+        old = subprocess.run(cmd + ["session-start"], input="{}", text=True, capture_output=True, env=env, check=True)
+        self.assertEqual(old.stdout, "")
 
     def test_denies_inside_herdr(self):
         out = self.run_route("pre-tool-use", self.payload, {"HERDR_ENV": "1"}, self.data)
@@ -621,7 +628,7 @@ class EntryPointTest(unittest.TestCase):
         self.assertEqual(self.run_route("post-tool-use", _json.dumps(e), {"HERDR_ENV": "1"}, self.data), "")
 
     def test_agent_argument_reads_the_registry(self):
-        # route.py --agent agy pre-tool-use, as agy's registered hook runs it: the worker's record gives its home
+        # entry.py --agent agy pre-tool-use, as agy's registered hook runs it: the worker's record gives its home
         home, other = os.path.join(self.data, "home"), os.path.join(self.data, "other")
         g = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "-C", home]
         subprocess.run(["git", "init", "-q", home], check=True)
@@ -636,81 +643,14 @@ class EntryPointTest(unittest.TestCase):
         e["toolCall"]["args"]["Path"] = os.path.join(other, "f.txt")
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
         env.update(HERDR_ENV="1", HERDR_PW_WORKER="w1", HERDR_SKILLS_DATA_HOME=self.data)
-        r = subprocess.run([_sys.executable, ROUTE_PATH, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
+        r = subprocess.run([_sys.executable, ENTRY, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
                            capture_output=True, text=True, env=env, timeout=10)
         self.assertEqual(r.returncode, 0)
         self.assertEqual(_json.loads(r.stdout)["decision"], "deny")
         env["HERDR_PW_WORKER"] = "nobody"   # not a recorded worker of this agent: nothing
-        r = subprocess.run([_sys.executable, ROUTE_PATH, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
+        r = subprocess.run([_sys.executable, ENTRY, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
                            capture_output=True, text=True, env=env, timeout=10)
         self.assertEqual(r.stdout, "")
-
-    START = _json.dumps({"session_id": "s", "cwd": "/r", "hook_event_name": "SessionStart",
-                                 "source": "startup"})
-
-    def test_session_start_inside_herdr(self):
-        out = self.run_route("session-start", self.START, {"HERDR_ENV": "1"}, self.data)
-        self.assertEqual(_json.loads(out)["hookSpecificOutput"]["additionalContext"], route.ROLE_MAIN)
-        out = self.run_route("session-start", self.START, {"HERDR_ENV": "1", "HERDR_PW_WORKER": "w1"},
-                             self.data)
-        self.assertEqual(_json.loads(out)["hookSpecificOutput"]["additionalContext"], route.role_worker("w1"))
-
-    def test_session_start_silent_outside_herdr_or_when_off(self):
-        self.assertEqual(self.run_route("session-start", self.START, {}, self.data), "")
-        os.makedirs(os.path.join(self.data, "herdr-parallel-worktree"))
-        with open(os.path.join(self.data, "herdr-parallel-worktree", "config.json"), "w") as f:
-            f.write('{"hooks": "off"}')
-        self.assertEqual(self.run_route("session-start", self.START, {"HERDR_ENV": "1"}, self.data), "")
-
-
-class SessionStartTest(unittest.TestCase):
-    """Inside herdr a session learns its role when it starts; the hooks only correct it afterwards."""
-
-    def start(self, env, sub=False, cwd="/r"):
-        e = {"session_id": "s", "cwd": cwd, "hook_event_name": "SessionStart", "source": "startup",
-             "transcript_path": "/tmp/t.jsonl"}
-        if sub:
-            e.update(agent_id="a1", agent_type="general-purpose")
-        return route.decide(e, env, fake_probe)
-
-    def context(self, out):
-        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SessionStart")
-        return out["hookSpecificOutput"]["additionalContext"]
-
-    def test_main_session_is_the_orchestrator(self):
-        self.assertEqual(self.context(self.start(MAIN_ENV)), route.ROLE_MAIN)
-
-    def test_worker_is_named(self):
-        self.assertEqual(self.context(self.start(WORKER_ENV)), route.role_worker("w1"))
-        self.assertNotIn("require_escalated", route.role_worker("w1"))
-
-    def test_a_plain_session_in_a_linked_worktree_gets_nothing(self):
-        # e.g. the claude a herdr plugin's layout starts in a worker's workspace: it is not the orchestrator
-        self.assertIsNone(self.start(MAIN_ENV, cwd="/w/a"))
-        self.assertIsNone(self.start(MAIN_ENV, cwd="/w/a/src"))
-        self.assertEqual(self.context(self.start(MAIN_ENV, cwd="/x")), route.ROLE_MAIN)   # outside git
-        self.assertEqual(self.context(self.start(WORKER_ENV, cwd="/w/a")), route.role_worker("w1"))
-
-    def test_subagents_get_nothing(self):
-        self.assertIsNone(self.start(MAIN_ENV, sub=True))
-        self.assertIsNone(self.start(WORKER_ENV, sub=True))
-
-    def test_role_texts(self):
-        # A single ticket is handed off too, and another skill's "dispatch a subagent" is a worker here
-        self.assertIn("even a single ticket", route.ROLE_MAIN)
-        self.assertIn(route.SKILL, route.ROLE_MAIN)
-        self.assertIn("that dispatch is a worker", route.ROLE_MAIN)
-        self.assertIn("references/dispatch.md", route.ROLE_MAIN)
-        w = route.role_worker("w1")
-        self.assertIn("`w1`", w)
-        self.assertIn("HERDR-HANDOFF", w)
-        self.assertIn("orchestrator's pane", w)
-        self.assertIn("brief tells you to take", w)
-        self.assertIn("nested workers", w)
-        self.assertIn("a main checkout outside the working directory your brief gives you", w)
-        for m in (route.ROLE_MAIN, w):
-            self.assertNotIn("confirm", m.lower())
-            self.assertNotIn("`!", m)
 
 
 class HomeVariableTest(unittest.TestCase):
@@ -902,46 +842,27 @@ class OtherRepositoryTest(unittest.TestCase):
         self.assertEqual(reason(self.run_it("/r/f")), not_yours_worker(("main-checkout", None, "/r"), "/r"))
 
 
-class EarlyExitTest(unittest.TestCase):
-    """The hook that fires on every edit stops before importing json for the main session."""
+class EntryInputTest(unittest.TestCase):
+    """The shared matcher must still handle dispatch and malformed input."""
 
-    def run_route(self, arg, payload, extra_env=None):
-        env = {k: v for k, v in os.environ.items() if k not in ("HERDR_ENV", "HERDR_PW_WORKER")}
-        env.update({"HERDR_ENV": "1", "HERDR_SKILLS_DATA_HOME": NO_DATA}, **(extra_env or {}))
-        r = subprocess.run([_sys.executable, "-S", "-X", "importtime", ROUTE_PATH, arg], input=payload,
-                           capture_output=True, text=True, env=env, timeout=30)
+    def run_entry(self, payload):
+        env = dict(os.environ, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=NO_DATA, HERDR_PW_WORKER="")
+        cmd = [_sys.executable, "-S", ENTRY, "--agent", "claude", "pre-tool-use"]
+        r = subprocess.run(cmd, input=payload, capture_output=True, text=True, env=env, timeout=30)
         self.assertEqual(r.returncode, 0)
-        imported = {line.split("|")[-1].strip() for line in r.stderr.splitlines() if "|" in line}
-        return r.stdout, imported
+        return r.stdout
 
-    def test_main_session_stops_before_json(self):
-        payload = _json.dumps(event("Write", file_path="/w/b/f.py"))
-        for arg in route.NON_MAIN_ARGS:
-            with self.subTest(arg=arg):
-                out, imported = self.run_route(arg, payload)
-                self.assertEqual(out, "")
-                self.assertNotIn("json", imported)
-
-    def test_subagent_or_worker_goes_on(self):
-        sub = _json.dumps(event("Write", sub=True, file_path="/w/b/f.py"))
-        self.assertIn("json", self.run_route("pre-tool-use-write", sub)[1])
-        main = _json.dumps(event("Write", file_path="/w/b/f.py"))
-        self.assertIn("json", self.run_route("pre-tool-use-write", main, {"HERDR_PW_WORKER": "w1"})[1])
-
-    def test_main_arguments_never_stop_early(self):
+    def test_main_dispatch(self):
         payload = _json.dumps(event("Agent", prompt="x", isolation="worktree"))
-        out, imported = self.run_route("pre-tool-use", payload)
-        self.assertIn("deny", out)
+        self.assertIn("deny", self.run_entry(payload))
 
     def test_empty_or_broken_input(self):
         for payload in ("", "\x00\xff not json"):
-            for arg in ("pre-tool-use-write", "pre-tool-use"):
-                with self.subTest(payload=payload, arg=arg):
-                    self.assertEqual(self.run_route(arg, payload)[0], "")
+            self.assertEqual(self.run_entry(payload), "")
 
 
 class RemovedArgsTest(unittest.TestCase):
-    """A registration naming an argument route.py does not have exits silently."""
+    """A registration naming an argument entry.py does not have exits silently."""
     def test_removed_arguments_exit_silently(self):
         cases = {"post-tool-use": _json.dumps(event("Skill", hook="PostToolUse", skill="other:dispatch")),
                  "post-tool-use-bash": _json.dumps(event("Bash", sub=True, hook="PostToolUse", command="ls")),
@@ -950,7 +871,7 @@ class RemovedArgsTest(unittest.TestCase):
                                                     "prompt": "/superpowers:subagent-driven-development"})}
         for arg, payload in cases.items():
             with self.subTest(arg=arg):
-                r = subprocess.run([_sys.executable, "-S", ROUTE_PATH, arg],
+                r = subprocess.run([_sys.executable, "-S", ENTRY, "--agent", "claude", arg],
                                    input=payload,
                                    capture_output=True, text=True, timeout=10,
                                    env=dict({k: v for k, v in os.environ.items() if k != "HERDR_PW_WORKER"},
@@ -1107,7 +1028,6 @@ class RemovedSkillNoteTest(unittest.TestCase):
     def test_no_skill_specific_routing(self):
         for name in ("DISPATCH_SKILLS", "GUIDE", "note_dispatch_skill"):
             self.assertFalse(hasattr(route, name), name)
-        self.assertNotIn("post-tool-use", route.ALL_ARGS)
         for skill in ("other:dispatch", "superpowers:subagent-driven-development"):
             for sub, env in ((False, MAIN_ENV), (True, MAIN_ENV), (False, WORKER_ENV)):
                 with self.subTest(skill=skill, sub=sub, env=env):

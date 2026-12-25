@@ -7,6 +7,7 @@ Usage:
            ( --root ROOT --branch B (--base C | --existing) [--path P] [--label L]
            | --dir DIR | --tab-of WORKER | --replace [--force-replace] )
 
+Claude workers receive SessionStart, Stop, StopFailure and AskUserQuestion hooks through --settings.
 Modes: --root, a new worker in a new worktree, named in its brief (--base resolves in ROOT, the checkout it starts
 from; --existing starts a fresh session on an existing branch, including a cleaned worker under its old name;
 base in the JSON output is the existing branch tip at the start;
@@ -15,7 +16,8 @@ by name; a relative --path resolves against the main checkout; --label names her
 W, another tab in recorded worker W's worktree; --replace, a fresh session in the recorded worker's directory
 or worktree (base: null), placed again if its former tab or workspace is closed. Only --root and
 --dir fire pre-start and post-start. A name a herdr agent has is refused (--replace takes its own), and --root also
-refuses a name whose brief names a worktree that still exists. --replace refuses, and leaves the tab open, while the
+refuses a name whose brief names a worktree that still exists. A replacement owner must still hold the
+worktree on the branch in its brief. --replace refuses, and leaves the tab open, while the
 agent is working or blocked, its own background task runs (agents.json `background`) or the user is looking at its
 tab; --force-replace replaces it anyway, once the user agreed. An absent agents.json entry fails with
 "no tab named <name> is recorded in <registry path>".
@@ -106,7 +108,7 @@ def finalize(brief, a, home, read_only=False):
     args += ["--role", a.role] if a.role else []
     for path, reason in a.outside or []:
         args += ["--outside", path, reason]
-    args += ["--agent", a.kind]   # an agy brief carries the worker role (its SessionStart adds no context)
+    args += ["--agent", a.kind]
     args += ["--result-path", a.result_path] if a.ask_result_file else []
     return run(args)
 

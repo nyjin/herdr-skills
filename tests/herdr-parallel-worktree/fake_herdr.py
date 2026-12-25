@@ -25,9 +25,9 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_STARTED_ONLY  set: `agent get` knows only the names `agent start` started (agent_not_found otherwise)
   FAKE_HERDR_AGENTS    a JSON list of agents ({name?, agent, agent_status, cwd, agent_session}): `agent list` lists
                        them and `agent get` finds one by name (agent_not_found otherwise)
-  FAKE_HERDR_SESSION_START  a session id: `agent start` runs the skill's report.py session-start hook for the
+  FAKE_HERDR_SESSION_START  a session id: `agent start` runs the skill's entry.py session-start hook for the
                        agent, as the agent's own SessionStart hook would (HERDR_PW_WORKER = the agent's name)
-  FAKE_HERDR_TURN_END  a reply: `agent prompt` (and `agent start`) runs the skill's report.py stop hook with it as the
+  FAKE_HERDR_TURN_END  a reply: `agent prompt` (and `agent start`) runs the skill's entry.py stop hook with it as the
                        turn's last message, in that session, as the agent's Stop hook would at its turn's end
   FAKE_HERDR_WAIT_TURN_END  a reply: `agent wait` reports it the same way, as the end of the turn it waited for
 
@@ -63,10 +63,10 @@ def calls(fake_dir):
 
 
 def report_hook(agent, name, arg, event):
-    """Run the skill's report.py hook as the worker's agent would."""
-    report = os.path.join(SKILL_DIR, "scripts", "hooks", "report.py")
+    """Run the skill's entry.py hook as the worker's agent would."""
+    report = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
     subprocess.run([sys.executable, "-S", report, "--agent", agent, arg], input=json.dumps(event), text=True,
-                   env=dict(os.environ, HERDR_PW_WORKER=name))
+                   env=dict(os.environ, HERDR_ENV="1", HERDR_PW_WORKER=name))
 
 
 def recorded_agent(name):

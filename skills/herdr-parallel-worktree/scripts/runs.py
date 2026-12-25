@@ -6,7 +6,7 @@ Usage:
   runs.py scan (--root ROOT | --all) [--fetch]
                                           {workers, open_elsewhere, untracked_worktrees}: each worker worktree with
                                           its work state, ignored files and what blocks cleanup, by status
-  runs.py clean --root ROOT --worktree PATH [--wait-ms 600000]
+  runs.py clean --root ROOT --worktree PATH --name NAME --branch BRANCH [--wait-ms 600000]
                                           clean one picked worker from scan (owner only)
   runs.py show --root ROOT [--name N]     the workers of ROOT's repository: open ones first, newest first; exits 1
                                           when herdr cannot say where an open one is
@@ -60,15 +60,22 @@ scan:
   untracked_worktrees entries are {root, path, branch} for linked worktrees no brief names.
 
 clean:
-  Clean the picked worker identified by scan's root and worktree. Recheck blockers, collect reopen clues, run
+  Clean the picked worker identified by root, worktree, name and branch from scan.
+  Verify the owner and branch before steps and again before removal. For a null owner pass --name "";
+  only the path and branch must match in that case. Recheck blockers, collect reopen clues, run
   pre-cleanup steps, recheck blockers and remove the worktree and its workspace or named tabs, then remove
   its agy trust entry. --wait-ms is the timeout for sending and waiting for each prompt step; prompts are
   skipped when the worker's own agent is absent. The branch and briefs remain.
   JSON: {name, root, worktree, branch, agent, session (id), resume (agent's resume command), steps
   (list of {name, kind, result: ok | skipped | failed, error?, reason?, dialog?}), removed (bool),
   agy_trust_removed (bool or null), failures (list of {stage, error})}. Missing agent/session/resume are null.
-  Exit 0: removed successfully. Exit 1: worktree kept, failure described in JSON (stderr for invalid repository
-  or worktree selection). Exit 3: worktree removed but a later action failed; failures describes it.
+  Exit 0: removed successfully.
+  Exit 1: worktree kept. An invalid root or stale selection before the first step writes a diagnostic
+  to stderr only. Scan again before retrying with a new selection.
+  A step may change the owner or branch even when it returns success. If the final identity check fails,
+  stdout contains the JSON above: removed=false, the original selection, the steps already run and a
+  failure with stage "check". Inspect the steps before retrying; their effects can survive this refusal.
+  Exit 3: worktree removed but a later action failed; failures describes it.
 
 show:
   Each entry has name, names, root, branch, worktree, state (open or cleaned), brief (path), summary, base,
@@ -81,6 +88,7 @@ DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-paralle
 """
 import argparse
 import datetime
+import functools
 import json
 import os
 import shlex
@@ -628,19 +636,44 @@ def own_agent(w):
     return there if w["name"] and there.get("name") == w["name"] else None
 
 
-def clean_classify(w):
-    # Unlike a single scan, the worktree and its agents can change while pre-cleanup runs.
+def selected_worker(root, path, name, branch):
+    """Find the checkout the user picked, independent of its displayed status or scan order.
+
+    Root and path are canonical paths from the selection. The root scopes the Git listing;
+    taking the branch from the current brief would allow a new checkout to authorize itself.
+    A null owner is represented on the command line by the empty string. In that case use
+    the current entry for placement, without allowing a companion name as an alternate owner.
+    """
+    workers, _ = open_workers(root, owners.worktree_briefs())
+    return next((w for w in workers if w["worktree"] == path and w["branch"] == branch
+                 and (not name or w["name"] == name)), None)
+
+
+def clean_classify(w, *, name, after_steps):
+    # A step can replace a checkout without leaving a dirty file. Recheck both Git and the briefs.
     HERDR.clear()
-    return classify(w)
+    # Classification supplies the actual removal command, including which workspace or
+    # tabs to close. Use the current companions and workspace, not the scan's cached command.
+    current = selected_worker(w["root"], w["worktree"], name, w["branch"])
+    if not current:
+        reason = "the picked owner or branch changed; scan again"
+        if not after_steps:
+            die(reason)
+        return {"remove_command": None}, [reason]
+    return classify(current)
 
 
 def cmd_clean(a):
     root, path = norm_root(a.root), os.path.realpath(a.worktree)
-    workers, _ = open_workers(root, owners.worktree_briefs())
-    w = next((w for w in workers if w["worktree"] == path), None)
-    if w is None:
-        die(f"{a.worktree}: no owner worktree from scan in {root}")
-    out = cleanup.clean(w, a.wait_ms, clean_classify)
+    # Reject a stale pick before even looking for a session to resume. No cleanup
+    # prompt may reach a worker that took over the path between scan and clean.
+    w = selected_worker(root, path, a.name, a.branch)
+    if not w:
+        die(f"{a.worktree}: expected owner {a.name} on branch {a.branch} in {root}; scan again")
+    # Keep the caller's original name constraint for both passes, even for the empty
+    # string. A worker line can appear in a formerly anonymous brief during cleanup.
+    # That does not give us permission to follow the old branch to another checkout.
+    out = cleanup.clean(w, a.wait_ms, functools.partial(clean_classify, name=a.name))
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 3 if out["removed"] and out["failures"] else 0 if out["removed"] else 1
 
@@ -688,6 +721,8 @@ def main():
     s.add_argument("--fetch", action="store_true", help="fetch and prune remote refs before checking merge and push status")
     s = sub.add_parser("clean")
     s.add_argument("--root", required=True, help="the root from the picked scan entry")
+    s.add_argument("--name", required=True, help="the owner name from scan (empty string for null)")
+    s.add_argument("--branch", required=True, help="the branch from the picked scan entry")
     s.add_argument("--worktree", required=True, help="the worktree from the picked scan entry")
     s.add_argument("--wait-ms", type=int, default=600000, help="prompt wait timeout in milliseconds")
     s = sub.add_parser("show"); s.add_argument("--root", required=True); s.add_argument("--name")

@@ -202,8 +202,7 @@ def merge(cfg, layer):
             apply_step(cfg["events"][event], step)
 
 
-def layers(root):
-    main = main_checkout(root)
+def layers(main):
     return [("built-in", BUILT_IN), ("user", os.path.join(tabs.data_dir(), "config.json")),
             ("repository", repo_config_path(main) if main else None)]
 
@@ -216,10 +215,19 @@ def require_built_in():
 def load(root=None):
     """The merged config for the repository holding `root` (None: no repository layer), with `files` naming each
     layer's file. ConfigError names the invalid file."""
+    return load_main(main_checkout(root))
+
+
+def load_main(main):
+    """Merge settings for a main checkout the caller has already verified.
+
+    Cleanup already resolved the selected repository. A second Git lookup during removal could
+    lose the repository's mandatory steps if it timed out.
+    """
     cfg = {"agents": {a: {"args": [], "model": None, "effort": None} for a in AGENTS}, "defaultAgent": None,
            "hooks": None, "events": {e: [] for e in EVENTS}, "initialized": False, "files": {}}
     require_built_in()
-    for layer, path in layers(root):
+    for layer, path in layers(main):
         cfg["files"][layer] = path
         if path:
             merge(cfg, read_layer(layer, path))

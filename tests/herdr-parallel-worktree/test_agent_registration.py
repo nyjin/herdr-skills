@@ -47,20 +47,24 @@ class AgentHooksTest(unittest.TestCase):
             return json.load(f)
 
     def cmd(self, script, agent, arg):
-        return (f'[ -n "$HERDR_PW_WORKER" ] || exit 0; python3 -S "{self.SKILL}/scripts/hooks/{script}" '
+        return GUARD + (f'[ -n "$HERDR_PW_WORKER" ] || exit 0; python3 -S "{self.SKILL}/scripts/hooks/{script}" '
                 f"--agent {agent} {arg}")
 
     def test_on_removes_stale_skill_hook_and_keeps_unrelated_hooks(self):
         ours = {"matcher": "Skill", "hooks": [{"type": "command",
                  "command": GUARD + f'python3 -S "{self.SKILL}/scripts/hooks/route.py" post-tool-use'}]}
         other = {"matcher": "Skill", "hooks": [{"type": "command", "command": "other"}]}
-        for groups in ([ours], [ours, other]):
+        # Upgrade both the original split matchers and manually merged groups.
+        # A user command may share a matcher with a command that is being retired.
+        mixed = {"matcher": "Skill", "hooks": ours["hooks"] + other["hooks"]}
+        for groups in ([ours], [ours, other], [mixed]):
             with self.subTest(groups=groups):
                 with open(self.claude, "w") as f:
-                    json.dump({"hooks": {"PostToolUse": groups}}, f)
+                    old = {"PostToolUse": groups, "SessionStart": [ours], "PreToolUse": [ours] * 3}
+                    json.dump({"hooks": old}, f)
                 self.manage("on")
                 expected = manage.hook_entries(self.SKILL)
-                if other in groups:
+                if groups != [ours]:
                     expected["PostToolUse"] = [other]
                 self.assertEqual(self.load(self.claude), {"hooks": expected})
                 self.manage("on")
@@ -69,21 +73,22 @@ class AgentHooksTest(unittest.TestCase):
     def test_codex_entries(self):
         os.makedirs(os.path.dirname(self.codex))
         other_prompt = {"hooks": [{"type": "command", "command": "other-prompt"}]}
+        # The old codex start had two commands: a role and a marker. Reinstalling must leave just the marker.
         stale_prompt = {"hooks": [{"type": "command",
                                    "command": f'python3 -S "{self.SKILL}/scripts/hooks/prompt.py" codex'}]}
         with open(self.codex, "w") as f:
             json.dump({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}],
+                                 "SessionStart": [stale_prompt] * 2,
                                  "UserPromptSubmit": [stale_prompt, other_prompt]}, "x": 1}, f)
         self.install("codex")
         self.manage("on")
         data = self.load(self.codex)
         c = lambda *a: {"type": "command", "command": self.cmd(*a)}   # noqa: E731
         self.assertEqual(data, {"x": 1, "hooks": {
-            "Stop": [{"hooks": [{"type": "command", "command": "other"}]}, {"hooks": [c("report.py", "codex", "stop")]}],
-            "SessionStart": [{"hooks": [c("route.py", "codex", "session-start")]},
-                             {"hooks": [c("report.py", "codex", "session-start")]}],
+            "Stop": [{"hooks": [{"type": "command", "command": "other"}]}, {"hooks": [c("entry.py", "codex", "stop")]}],
+            "SessionStart": [{"hooks": [c("entry.py", "codex", "session-start")]}],
             "UserPromptSubmit": [other_prompt],
-            "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [c("route.py", "codex", "pre-tool-use")]}]}})
+            "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [c("entry.py", "codex", "pre-tool-use")]}]}})
         self.assertTrue(os.path.exists(self.codex + ".herdr-pw.bak"))
         self.assertEqual(self.load(self.codex + ".herdr-pw.bak")["x"], 1)
 
@@ -100,9 +105,9 @@ class AgentHooksTest(unittest.TestCase):
         data = self.load(self.agy)
         c = lambda *a: {"type": "command", "command": self.cmd(*a)}   # noqa: E731
         self.assertEqual(data, dict(other, **{"herdr-parallel-worktree": {
-            "SessionStart": [c("report.py", "agy", "session-start")],
-            "Stop": [c("report.py", "agy", "stop")],
-            "PreToolUse": [{"matcher": "*", "hooks": [c("route.py", "agy", "pre-tool-use")]}]}}))
+            "SessionStart": [c("entry.py", "agy", "session-start")],
+            "Stop": [c("entry.py", "agy", "stop")],
+            "PreToolUse": [{"matcher": "*", "hooks": [c("entry.py", "agy", "pre-tool-use")]}]}}))
         # the backup is the file before the skill's first change, written once
         self.assertEqual(self.load(self.agy + ".herdr-pw.bak"), before)
         self.manage("remove")

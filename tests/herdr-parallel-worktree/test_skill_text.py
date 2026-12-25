@@ -88,10 +88,11 @@ class SkillTextTest(unittest.TestCase):
         events = set(manage.hook_entries(SKILL_DIR))
         hooks_md = read(HOOKS_MD)
         docs = {p: read(p) for p in (SKILL_MD, os.path.join(REPO, "README.md"), os.path.join(REPO, "README.ko.md"))}
-        guards = re.search(r"scripts/hooks/route.py`, for (\w+) and (\w+)", hooks_md)
-        self.assertIsNotNone(guards)
-        self.assertIn("(`UserPromptSubmit` for claude; `scripts/hooks/prompt.py`)", hooks_md)
-        self.assertEqual(set(guards.groups()) | {"UserPromptSubmit"}, events)
+        # The next bullet describes per-worker settings, which have a separate SessionStart marker.
+        settings = re.search(r"^- claude's user settings .*?: (.+)$", hooks_md, re.MULTILINE)
+        self.assertIsNotNone(settings)
+        self.assertEqual(set(re.findall(r"`([A-Z]\w+)`", settings.group(1))), events)
+        self.assertIn("(`UserPromptSubmit` for claude).", hooks_md)
         for name in ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit"):
             with self.subTest(name=name):
                 if name not in events:

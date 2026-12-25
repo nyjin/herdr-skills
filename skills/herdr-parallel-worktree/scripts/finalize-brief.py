@@ -8,11 +8,13 @@ Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [
 Strips HTML comments outside code blocks (the filling guidance in assets/brief-template.md) and writes the
 sections its options give.
 Rejects remaining {{...}} placeholders, [NEEDS CLARIFICATION markers and empty sections, naming the lines to fix.
+Every closing includes write limits, HERDR-HANDOFF, pane and nesting rules.
+Codex worktree owners get git escalation guidance.
 Ends the brief with the optional result-file line, the instruction on subagents (no review, verification or
 evaluation subagents unless the brief asks for that review), and one closing paragraph: commit work on the branch,
 report under a line reading exactly ## Result or ## Question, and do not push or open a pull request. For --workdir
 the closing paragraph forbids commits and changes to git-tracked files; for --read-only it forbids commits and
-limits writes to the owner's worker folder.
+limits writes to the owner's worker folder. In all modes --result-path also permits that single report file.
 
 --mode worktree|tab-of|dir selects the closing paragraph directly, without rewriting the Environment section.
 It is used for follow-ups by send.py.
@@ -45,14 +47,23 @@ READ_ONLY_TAIL = (
     "test results and open issues. You are a read-only worker: do not commit, and write only in the owner's worker "
     "folder your brief gives. " + QUESTION + EXACT + LAST
 )
+# A report file is an exception to both the shared limits and the read-only closing.
+READ_ONLY_RESULT_TAIL = READ_ONLY_TAIL.replace("folder your brief gives.", "folder your brief gives and the "
+                                               "single result file named above.")
 SUBAGENTS = ("Use subagents for your own task as you need (searches, helpers), but start none to review, verify or "
              "evaluate your work unless a step of this brief asks for that review.")
 # every closing paragraph a rerun replaces, those without QUESTION or EXACT included
-TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
+TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL, READ_ONLY_RESULT_TAIL)
               for q in ("", QUESTION) for e in ("", EXACT))
 RESULT_LINE = "Also write your `## Result` or `## Question` section, as it stands, to "
 ROLE = "## Worker role"
-TITLE = re.compile(r"^# \[([^\]]+)\]")
+RULES = ("Write only in the worktree or directory your brief gives you and the outside paths it lists. "
+         "Return work elsewhere as a HERDR-HANDOFF block in `## Result`. Send nothing to the orchestrator's pane. "
+         "Do not start workers or create worktrees.")
+RESULT_RULES = RULES.replace("outside paths it lists.", "outside paths it lists, plus the one result file named above.")
+CODEX = ('In your own linked worktree, the sandbox keeps `.git` read-only, so when `git add` or `git commit` '
+         'is blocked, request escalated permission (`sandbox_permissions="require_escalated"`) for that command '
+         'and complete the commit yourself.')
 WORKDIR_LINE = "- Working directory: "
 FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 
@@ -183,12 +194,12 @@ def parse_args():
     ap.add_argument("--outside", nargs=2, action="append", metavar=("PATH", "REASON"),
                     help="an absolute path outside the worktree the worker may use, and why (repeatable)")
     ap.add_argument("--agent", choices=("claude", "codex", "agy"),
-                    help="agy: write the Worker role section (agy's SessionStart adds no context); others remove it")
+                    help="codex worktree owners get commit permission instructions")
     ap.add_argument("--result-path", metavar="PATH",
-                    help="where the worker also writes its ## Result or ## Question section itself")
+                    help="the one extra file the worker may write for its ## Result or ## Question, even read-only")
     ap.add_argument("--read-only", action="store_true",
                     help="for a read-only worker beside an owner: the closing paragraph tells it not to commit and "
-                         "to write only in the owner's folder (pass it again on later runs)")
+                         "to write only in the owner's folder and any result file (pass it again on later runs)")
     ap.add_argument("--mode", choices=("worktree", "tab-of", "dir"), help="select the closing paragraph")
     return ap.parse_args()
 
@@ -229,19 +240,6 @@ def read_text(path, description):
         raise BriefError(f"{path}: cannot read {description}: {e.strerror}") from e
 
 
-def worker_role(args, lines):
-    if args.agent != "agy":
-        return None
-    title = next((m.group(1) for l in lines if (m := TITLE.match(l))), None)
-    if not title:
-        raise BriefError(f'{args.brief}: --agent agy needs the title "# [<name>] ..." to name the worker')
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
-    import route
-    return [ROLE, "", route.role_worker(title), "",
-            "A HERDR-HANDOFF block has this format (end your `## Result` with it, filled in):", "",
-            "```text", route.handoff(None), "```"]
-
-
 def replace_environment(args, lines):
     kept = next((l for l in section(lines, "## Environment") if l.startswith(WORKDIR_LINE)), None)
     env = environment_block(args, kept)
@@ -252,24 +250,28 @@ def replace_environment(args, lines):
     lines[at:at] = ([""] if at else []) + env + [""]
 
 
-def insert_role(lines, role):
-    if not role:
-        return
-    at = next((i for i, l in enumerate(lines) if l == "## Environment"), None)
-    if at is not None:
-        at = section_end(lines, at)
-    else:
-        at = next((i + 1 for i, l in enumerate(lines) if l.startswith("# ")), 0)
-    lines[at:at] = [""] + role + [""]
-
-
 def replace_sections(args, lines):
-    role = worker_role(args, lines)
-    if args.agent:
-        drop_section(lines, ROLE)
+    drop_section(lines, ROLE)
     if not args.mode:
         replace_environment(args, lines)
-    insert_role(lines, role)
+
+
+def previous_result(body):
+    """Recognize a file instruction only as part of the generated closing paragraphs.
+
+    A follow-up can quote the instruction in prose or in a fenced example. In particular,
+    a body ending in that sentence acquires a plain RULES paragraph on the first run.
+    Only RESULT_RULES is evidence that the earlier run actually granted the exception.
+    """
+    parts = body.rstrip().rsplit("\n\n", 5)
+    if parts[-1] not in TAILS or parts[-2:-1] != [SUBAGENTS]:
+        return None
+    if parts[-3:-2] == [CODEX]:
+        parts.pop(-3)
+    if len(parts) < 4 or parts[-3] != RESULT_RULES:
+        return None
+    line = parts[-4]
+    return line if line.startswith(RESULT_LINE) and "\n" not in line else None
 
 
 def brief_content(args, text):
@@ -278,13 +280,30 @@ def brief_content(args, text):
         body = strip_comments(text)
     except ValueError as e:
         raise BriefError(f"{args.brief}: {e}") from e
-    body = "\n".join(l for l in body.splitlines() if l.strip() not in TAILS and l.strip() != SUBAGENTS)
-    lines = body.splitlines()
-    result_line = next((l for l in lines if l.startswith(RESULT_LINE)), None)
-    lines = [l for l in lines if not l.startswith(RESULT_LINE)]
+    result_line = previous_result(body)
+    if result_line:
+        body = body[:body.rindex(result_line)]
+    endings = (*TAILS, SUBAGENTS, RULES, RESULT_RULES, CODEX)
+    lines = [l for l in body.splitlines() if l.strip() not in endings]
     if args.result_path:
         result_line = f"{RESULT_LINE}{args.result_path}."
     return lines, result_line
+
+
+def closing_lines(args, tail, result_line):
+    """Place the exception beside its path; the final sentence is start.py's completion signal."""
+    # A hookless worker must be able to deliver a question as well as a result.
+    # Keep the path on its own line so a later run can replace it independently of
+    # mode, without parsing a path out of prose or granting its parent directory.
+    if result_line:
+        yield result_line
+        yield RESULT_RULES
+    else:
+        yield RULES
+    if args.agent == "codex" and tail == TAIL:
+        yield CODEX
+    yield SUBAGENTS
+    yield READ_ONLY_RESULT_TAIL if result_line and tail == READ_ONLY_TAIL else tail
 
 
 def finalize_text(args, text):
@@ -295,7 +314,7 @@ def finalize_text(args, text):
     if problems:
         raise BriefError(f"{args.brief}: not finalized\n" + "\n".join(f"  - {p}" for p in problems))
     tail = closing_paragraph(args, lines)
-    return body + ("\n\n" + result_line if result_line else "") + "\n\n" + SUBAGENTS + "\n\n" + tail + "\n"
+    return "\n\n".join([body, *closing_lines(args, tail, result_line)]) + "\n"
 
 
 def write_brief(path, body):
