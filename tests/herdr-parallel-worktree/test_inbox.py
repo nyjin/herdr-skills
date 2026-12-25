@@ -136,8 +136,8 @@ class InboxTest(unittest.TestCase):
             trust = f.read()
         for worked in (False, True):
             with self.subTest(worked=worked):
-                tabs.update("a", pane="w1:p1", start_dialog=True, session=None, hooks_live=None, quiet=False)
-                state = {"a": {"worked": False, "since": -120000}}
+                tabs.update("a", pane="w1:p1", start_dialog=False, session=None, hooks_live=None, quiet=False)
+                state = {}
                 agent = {"agent_status": "idle"}
                 with (patch.object(wait.herdr_cli, "call", return_value=({"agent": agent}, None)),
                       patch.object(wait.herdr_cli, "pane_text", side_effect=[trust, "", trust, "Task complete"]) as read,
@@ -148,6 +148,8 @@ class InboxTest(unittest.TestCase):
                         agent["agent_status"] = status
                         return wait.poll(["a"], state, 120000)
 
+                    self.assertIsNone(poll(-120000))
+                    tabs.update("a", start_dialog=True)
                     for ms in (0, 120000, 240000):
                         self.assertIsNone(poll(ms))
                     self.assertFalse(tabs.get("a").get("quiet"))
@@ -169,6 +171,46 @@ class InboxTest(unittest.TestCase):
               patch.object(wait.herdr_cli, "pane_text", return_value="Ready"),
               patch.object(wait, "focused", return_value=False)):
             self.assertEqual(wait.poll(["a"], {}, 0)["reason"], "report hooks are not live")
+
+    def test_replacement_gets_its_whole_grace_in_an_unnamed_wait(self):
+        listed = {"agents": [{"name": "a"}]}
+        idle = {"agent": {"agent_status": "idle"}}
+        for change in ({"started_at": 121000}, {"tab": "t2"}, {"started_at": 121000, "tab": "t2"}):
+            with self.subTest(change=change):
+                tabs.update("a", orchestrator_pane="w0:p1", tab="t1", started_at=1000, hooks_live=True,
+                            session="old", quiet=False, reported=True)
+                state = {}
+                with (patch.object(wait.herdr_cli, "call", side_effect=[(listed, None), (idle, None)] * 5),
+                      patch.object(wait, "focused", return_value=False),
+                      patch.object(wait, "now_ms") as clock):
+                    clock.return_value = 2000
+                    self.assertIsNone(wait.poll(None, state, 120000))
+                    clock.return_value = 122000
+                    self.assertIsNone(wait.poll(None, state, 120000))
+                    tabs.update("a", session=None, reported=False, hooks_live=None, **change)
+                    self.assertIsNone(wait.poll(None, state, 120000))
+                    self.assertTrue(tabs.take_marker("a", "new"))
+                    clock.return_value = 241999
+                    self.assertIsNone(wait.poll(None, state, 120000))
+                    clock.return_value = 242000
+                    self.assertEqual(wait.poll(None, state, 120000)["reason"], "no report")
+
+    def test_work_counts_only_for_the_start_that_was_seen_working(self):
+        for change in ({}, {"started_at": 2000}, {"tab": "t2"}):
+            with self.subTest(change=change):
+                tabs.update("a", tab="t1", started_at=1000, quiet=False, reported=True)
+                working = {"agent": {"agent_status": "working"}}
+                done = {"agent": {"agent_status": "done"}}
+                with (patch.object(wait.herdr_cli, "call", side_effect=[(working, None), (done, None)]),
+                      patch.object(wait, "focused", return_value=False)):
+                    state = {}
+                    self.assertIsNone(wait.poll(["a"], state, 0))
+                    tabs.update("a", **change)
+                    notice = wait.poll(["a"], state, 0)
+                    if change:
+                        self.assertIsNone(notice)
+                    else:
+                        self.assertEqual(notice["reason"], "no report")
 
     def test_gone_again_after_recovery(self):
         state = {}

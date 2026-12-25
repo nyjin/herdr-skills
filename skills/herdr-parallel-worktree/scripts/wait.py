@@ -29,7 +29,7 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
   a report, once per quiet spell, if it has not reported yet or was seen working during this wait; not while its
   own background task runs or the user views its pane.
   A dialog seen by start.py does not count toward --grace-ms. The first idle or done poll after it clears
-  starts the quiet spell.
+  starts the quiet spell. A change of started_at or tab resets the grace period and work history for that name.
   Under the same conditions, a worker without its start marker returns "report hooks are not live" in place
   of "no report". A later marker makes the hooks live for that session.
 - {"kind": "timeout"} after --timeout-ms.
@@ -144,7 +144,11 @@ def quiet_stop(name, tab, s, status, grace_ms):
 def check_worker(name, tab, state, grace_ms):
     """The event herdr's view of a started worker gives, else None."""
     info, err = herdr_cli.call("agent", "get", name)
-    s = state.setdefault(name, {"worked": False})
+    # A replacement can keep the name or even the tab. A late SessionStart belongs to the same launch.
+    launch = (tab.get("started_at"), tab.get("tab"))
+    if state.get(name, {}).get("launch") != launch:
+        state[name] = {"launch": launch, "worked": False}
+    s = state[name]
     if err:   # gone only when herdr keeps saying so: a passing error must not drop a worker
         return gone(name, tab, s, err)
     s["errors"] = 0
