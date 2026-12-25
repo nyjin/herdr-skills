@@ -4,8 +4,8 @@
 Rule A: the main session hands task work to a worker (deny_task_work). Rule B: a worker or subagent stays in its
 own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours); a subagent of the main session may
 write only in the main checkout and linked worktrees no brief names, wherever they run. HERDR_PW_WORKER
-marks a worker, `agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty or
-absent: none); owners come from git and the briefs (owners.py).
+marks a worker, `agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty: none).
+For a directory worker the recorded directory determines the checkout. Owners come from git and the briefs (owners.py).
 
 """
 import json
@@ -269,9 +269,25 @@ def creates_worktree(tool, args):
 HOME_VAR = "HERDR_PW_HOME"
 
 
-def own_home(env):
-    """Only a worker and its subagents inherit a recorded worktree."""
-    home = env.get(WORKER_VAR) and env.get(HOME_VAR)
+def claude_home(name, event, probe):
+    """A directory worker owns the checkout containing its assigned directory, even after a cd."""
+    tab = tabs.get(name)
+    if not tab or tab.get("agent") != "claude" or tab.get("name") != name:
+        return None
+    if tab.get("session") and tab["session"] != event.get("session_id"):
+        return None
+    if tab.get("mode") == "dir" and tab.get("home"):
+        checkout = probe(tab["home"])
+        return checkout.top if checkout else None
+    return None
+
+
+def own_home(env, event, probe):
+    """An explicit empty home keeps a read-only worker out of the registry fallback."""
+    name = env.get(WORKER_VAR)
+    if not name:
+        return None
+    home = env[HOME_VAR] if HOME_VAR in env else claude_home(name, event, probe)
     return os.path.realpath(home) if home else None
 
 
@@ -283,7 +299,7 @@ def write_target(event, env, probe, main_of, name_of, named=owners.named):
     cwd = event.get("cwd") or os.getcwd()
     if who == "main" or not target:
         return None
-    home = own_home(env)
+    home = own_home(env, event, probe)
     # The cwd identifies the repository for a subagent, but never grants the fast path below.
     seat = home or cwd
     here = probe(seat)

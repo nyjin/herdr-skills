@@ -672,8 +672,31 @@ class EntryPointTest(unittest.TestCase):
 
 class HomeVariableTest(unittest.TestCase):
     """HERDR_PW_HOME is the worker's own worktree: set, empty (a tab beside another worker's worktree, the reviewer
-    in the implementer's) or absent (a --dir worker, or one started before the variable: the session's git top)."""
+    in the implementer's) or absent (look up the recorded worker)."""
     NAMES = {"/w/a": "p-impl", "/w/b": "b"}
+
+    def setUp(self):
+        # Keep writes without a home variable away from the user's agents.json.
+        data = mock.patch.dict(os.environ, HERDR_SKILLS_DATA_HOME=NO_DATA)
+        data.start()
+        self.addCleanup(data.stop)
+
+    def test_directory_worker_owns_the_recorded_checkout_even_after_cd(self):
+        tab = dict(name="writer", agent="claude", session="s", mode="dir", home="/r/.ignored/task")
+        with mock.patch.object(route.tabs, "get", return_value=tab):
+            self.assertIsNone(self.write("writer", "/r/result.md"))
+            self.assertIsNone(self.write("writer", "result.md", cwd=tab["home"]))
+            self.assertIn("/w/a", reason(self.write("writer", "result.md", cwd="/w/a")))
+            self.assertIn("/r", reason(self.write("writer", "/r/result.md", home="")))
+            self.assertIsNotNone(decide_fake(event("Edit", sub=True, cwd="/w/a", file_path="x"), MAIN_ENV, self.NAMES))
+
+    def test_directory_in_a_linked_checkout_does_not_grant_the_main_checkout(self):
+        tab = dict(name="writer", agent="claude", session="s", mode="dir", home="/w/b/task")
+        with mock.patch.object(route.tabs, "get", return_value=tab):
+            self.assertIsNone(self.write("writer", "/w/b/result.md", cwd="/r"))
+            self.assertIn("/r", reason(self.write("writer", "result.md", cwd="/r")))
+            tab["mode"] = "tab-of"
+            self.assertIsNotNone(self.write("writer", "/w/b/result.md"))
 
     @staticmethod
     def env(name, home=None):
