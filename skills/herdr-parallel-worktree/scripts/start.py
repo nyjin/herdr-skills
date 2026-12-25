@@ -39,6 +39,9 @@ Exit codes:
      branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status, agy_trusted,
      recorded (["agents.json"]), hooks_live (true if the start marker arrived, false if the 20-second wait
      after launch ended without it, null if a dialog deferred the check). A later marker still counts.
+     brief_steps (numbered and bulleted lines under ## Steps), assumptions (Assumption: lines throughout the brief),
+     uncommitted (source git status --porcelain lines), gitignore_missing (true if the main checkout does not
+     ignore the new worktree path). Without --root, uncommitted is [] and gitignore_missing is false.
      steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start,
      error), task_sent and, when false, task_line; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
@@ -58,6 +61,7 @@ import re
 import shlex
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -80,6 +84,7 @@ from start_location import (
     checked_out_base,
     close_if_labelled,
     herdr,
+    git,
     home_branch,
     now_ms,
     place,
@@ -548,6 +553,7 @@ def start(a, s):
     prepare_home(a, s)
     if a.existing:
         s.base = checked_out_base(s.home)
+    s.facts = start_facts(a, s.home)
     pre_start(a, s)
     s.pane = open_tab(a, s, reuse_root=bool(a.root or a.replace))
     s.made.append(f"tab {s.pane['tab']}")
@@ -598,6 +604,45 @@ def roll_back(a, s, error):
               file=sys.stderr)
 
 
+def brief_facts(lines):
+    items, assumptions = [], []
+    in_steps = False
+    fence = None
+    for line in lines:
+        text = line.strip()
+        if fence:
+            if text.startswith(fence) and not text.strip(fence[0]):
+                fence = None
+            continue
+        marker = re.match(r"`{3,}|~{3,}", text)
+        if marker:
+            fence = marker[0]
+            continue
+        if re.match(r"^#{1,2}\s", text):
+            in_steps = text == "## Steps"
+        if in_steps and re.match(r"(?:[0-9]+[.)]|[-+*])\s+", text):
+            items.append(text)
+        assumption = re.sub(r"^[-+*]\s+", "", text)
+        if assumption.startswith("Assumption:"):
+            assumptions.append(assumption)
+    return items, assumptions
+
+
+def start_facts(a, home):
+    """Read the finalized brief and source checkout before the worker starts."""
+    with open(a.brief, encoding="utf-8") as brief:
+        items, assumptions = brief_facts(brief)
+    facts = {"brief_steps": items, "assumptions": assumptions, "uncommitted": [], "gitignore_missing": False}
+    if a.root:
+        # The first column of porcelain status can be a space. run() strips it.
+        status = subprocess.run(["git", "-C", a.root, "status", "--porcelain"], capture_output=True, text=True)
+        facts["uncommitted"] = status.stdout.splitlines()
+        if a.repository:
+            rc, _, _ = git(a.repository, "check-ignore", "-q", "--", home)
+            facts["gitignore_missing"] = rc == 1
+    return facts
+
+
 def report(a, s):
     """Print the start's JSON object; the exit code: 2 while a dialog holds the start, 4 when the task was not sent
     after the post-start steps, else 0."""
@@ -608,7 +653,7 @@ def report(a, s):
            **{k: s.pane.get(k) for k in ("reused_root_tab", "reuse_skipped", "handlers", "still_running", "settled")},
            "status": s.status, "agy_trusted": s.trusted, "recorded": s.recorded,
            "hooks_live": s.hooks_live,
-           "steps": s.steps, "task_sent": s.task_sent}
+           **s.facts, "steps": s.steps, "task_sent": s.task_sent}
     for key, value in (("failed_step", s.failed_step), ("task_line", None if s.task_sent else s.task_line),
                        ("notice_config", s.notice)):
         if value:

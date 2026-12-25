@@ -403,6 +403,41 @@ class StartTest(StartFixture):
         self.start("r", "--draft", draft)
         self.assertFalse(os.path.exists(draft))
 
+    def test_start_reports_brief_and_source_changes_on_dialog(self):
+        template = ("# [{name}] Task\n\nAssumption: Use HEAD.\n\n## Steps\n1. Read input.\n- Run tests.\n"
+                    "More detail.\n\n## Rules\n* Assumption: Keep defaults.\n- Stay here.\n")
+        with open(os.path.join(self.repo, "input"), "w") as f:
+            f.write("original")
+        for cmd in (["add", "input"], ["commit", "-qm", "input"]):
+            subprocess.run(["git", "-C", self.repo, *cmd], env=self.env, check=True)
+        with open(os.path.join(self.repo, "input"), "a") as f:
+            f.write("changed")
+        with patch("start_fixture.BRIEF", template):
+            out, _ = self.start("facts", expect=2, env={"FAKE_HERDR_AGENT_START": "blocked"})
+        self.assertEqual(out["brief_steps"], ["1. Read input.", "- Run tests."])
+        self.assertEqual(out["assumptions"], ["Assumption: Use HEAD.", "Assumption: Keep defaults."])
+        self.assertEqual(out["uncommitted"], [" M input", "?? .worktrees/"])
+        self.assertTrue(out["gitignore_missing"])
+        self.assertEqual(out["steps"], {"pre-start": [], "post-start": []})
+
+    def test_start_reports_clean_checkout_with_excluded_worktree(self):
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("\n.worktrees/\n")
+        out, _ = self.start("clean")
+        self.assertEqual(out["brief_steps"], [])
+        self.assertEqual(out["assumptions"], [])
+        self.assertEqual(out["uncommitted"], [])
+        self.assertFalse(out["gitignore_missing"])
+
+    def test_dir_start_skips_checkout_facts(self):
+        open(os.path.join(self.repo, "dirty"), "w").close()
+        with patch("start_fixture.BRIEF", "# Task\n\n## Steps\n* Read input.\n- Assumption: Local.\n"):
+            out, _ = self.start("local", "--dir", self.repo, worktree=False)
+        self.assertEqual(out["brief_steps"], ["* Read input.", "- Assumption: Local."])
+        self.assertEqual(out["assumptions"], ["Assumption: Local."])
+        self.assertEqual(out["uncommitted"], [])
+        self.assertFalse(out["gitignore_missing"])
+
     def test_start_fills_the_template_title_literally(self):
         summary = "Check `echo $HOME` and $1"
         brief = self.brief("title")
