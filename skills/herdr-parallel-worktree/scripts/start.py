@@ -19,7 +19,8 @@ or worktree (base: null), placed again if its former tab or workspace is closed.
 refuses a name whose brief names a worktree that still exists. A replacement owner must still hold the
 worktree on the branch in its brief. --replace refuses, and leaves the tab open, while the
 agent is working or blocked, its own background task runs (agents.json `background`) or the user is looking at its
-tab; --force-replace replaces it anyway, once the user agreed. An absent agents.json entry fails with
+tab. For an agy worker still shown as working after its report, --replace checks again every 0.5 s for up to 5 s.
+--force-replace replaces it anyway, once the user agreed. An absent agents.json entry fails with
 "no tab named <name> is recorded in <registry path>".
 
 DATA_DIR/agents.json (DATA_DIR = ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree)
@@ -92,6 +93,8 @@ LAST_LINE = "Do not push or open a pull request."   # the closing paragraph's la
 RUNNING = ("working", "idle", "done")
 MARKER_MS = 20000          # how long start.py waits for the start marker
 STEP_WAIT_MS = 600000   # how long a post-start prompt step's turn may take
+AGY_REPLACE_POLL_S = 0.5
+AGY_REPLACE_TIMEOUT_S = 5
 ROOT_ONLY = ("branch", "base", "existing", "path", "label")
 
 
@@ -269,15 +272,28 @@ def replace_blockers(status, entry, focused):
         + (["the user is looking at its tab"] if focused else [])
 
 
-def check_replaceable(a):
-    """Failed, leaving the tab open, when the worker --replace names may not be replaced now (--force-replace:
-    the user agreed)."""
-    entry = recorded_tab(a.name)
-    info, err = herdr("agent", "get", a.name)
+def replacement_status(name, tab):
+    info, err = herdr("agent", "get", name)
     if err and err != "agent_not_found":   # not found: its agent exited
-        raise Failed(f"cannot tell whether {a.name} is working (herdr: {err}); its tab {entry['tab']} was not closed")
-    blockers = replace_blockers(((info or {}).get("agent") or {}).get("agent_status"), tabs.get(a.name) or {},
-                                entry["focused"])
+        raise Failed(f"cannot tell whether {name} is working (herdr: {err}); its tab {tab} was not closed")
+    return ((info or {}).get("agent") or {}).get("agent_status")
+
+
+def check_replaceable(a, clock=time):
+    """Leave the tab open on refusal unless the user agreed to --force-replace."""
+    entry = recorded_tab(a.name)
+    status = replacement_status(a.name, entry["tab"])
+    if entry.get("agent") == "agy" and status == "working" and not a.force_replace:
+        # herdr can still show agy working briefly after its turn-end report.
+        deadline = clock.monotonic() + AGY_REPLACE_TIMEOUT_S
+        while status == "working":
+            remaining = deadline - clock.monotonic()
+            if remaining <= 0:
+                break
+            clock.sleep(min(AGY_REPLACE_POLL_S, remaining))
+            status = replacement_status(a.name, entry["tab"])
+        entry = recorded_tab(a.name)   # the user may have focused the tab during the wait
+    blockers = replace_blockers(status, tabs.get(a.name) or {}, entry["focused"])
     if blockers and not a.force_replace:
         raise Failed(f"{a.name} is not replaced: {'; '.join(blockers)}, and its tab {entry['tab']} was not closed. "
                      "Wait for its report, or ask the user; once they agree, --force-replace replaces it anyway.")

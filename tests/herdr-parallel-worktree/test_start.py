@@ -8,7 +8,8 @@ import shlex
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
 
 from skill_paths import SKILL_DIR
 from start_fixture import START, StartFixture
@@ -526,6 +527,26 @@ class StartTest(StartFixture):
         self.assertEqual((len(run), run[0]["pane"]), (1, new["pane"]))
         self.assertEqual(self.registry()["p-impl"]["pane"], new["pane"])
         self.assertEqual(self.registry()["p-impl"]["model"], "fable")
+
+    def test_replace_waits_only_for_working_agy(self):
+        for agent, polls, final in (("agy", 2, "idle"), ("agy", 10, "idle"), ("agy", 10, "working"),
+                                    ("claude", 0, "working"), ("codex", 0, "working")):
+            with self.subTest(agent=agent, polls=polls, final=final):
+                args = SimpleNamespace(name="busy", force_replace=False)
+                entry = {"agent": agent, "tab": "t", "focused": False}
+                clock = Mock()
+                clock.monotonic.side_effect = lambda: clock.sleep.call_count * 0.5
+                replies = [({"agent": {"agent_status": status}}, None) for status in ["working"] * polls + [final]]
+                with patch.object(start, "recorded_tab", return_value=entry), \
+                     patch.object(start.tabs, "get", return_value=entry), \
+                     patch.object(start, "herdr", side_effect=replies) as get:
+                    if final == "idle":
+                        start.check_replaceable(args, clock)
+                    else:
+                        with self.assertRaisesRegex(start.Failed, "busy is not replaced: its agent is working"):
+                            start.check_replaceable(args, clock)
+                    self.assertEqual(get.call_args_list, [call("agent", "get", "busy")] * (polls + 1))
+                    self.assertEqual(clock.sleep.call_args_list, [call(0.5)] * polls)
 
     def test_replace_blockers_boundaries(self):
         # the rule references/deliver.md gives: a worker is not replaced while its agent's turn runs or waits on a
