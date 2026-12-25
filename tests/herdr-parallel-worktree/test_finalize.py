@@ -11,7 +11,9 @@ from skill_paths import SKILL_DIR
 SCRIPT = os.path.join(SKILL_DIR, "scripts", "finalize-brief.py")
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")
-EXACT = "The heading is a line that reads exactly `## Result` or `## Question`. "
+# report.py uses the last matching heading, so a second heading can change the reported outcome.
+ONE = "End with one of these two headings, never both. "
+EXACT = ONE + "The heading is a line that reads exactly `## Result` or `## Question`. "
 TAIL = (
     "When the work is done, commit any changes you made to this branch, and end your final response "
     "with a `## Result` heading that covers the change summary, test results and open issues. "
@@ -101,6 +103,10 @@ class FinalizeTest(unittest.TestCase):
         text = self.read()
         self.assertTrue(text.endswith(TAIL + "\n"), text)
         self.assertNotIn(OLD_TAIL, text)
+        # The last version specified the exact heading but still let workers include both.
+        self.write("brief.md", BRIEF + "\n" + TAIL.replace(ONE, "") + "\n")
+        self.run_script("--worktree", "/w/a")
+        self.assertEqual(self.read().count("Do not push"), 1)
         self.write("brief.md", BRIEF + "\n" + PREVIOUS_TAIL + "\n")
         self.run_script("--worktree", "/w/a")
         self.assertEqual(self.read().count("Do not push"), 1)   # a brief finalized before is replaced, not doubled
