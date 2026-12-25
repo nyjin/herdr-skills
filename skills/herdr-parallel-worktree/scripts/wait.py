@@ -19,18 +19,21 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
   error_type (e.g. API error or usage limit; fallback "stop failure") on a stop failure, or agy's terminationReason
   and/or error when provided.
   Both wait modes consume a stopped report silently while the user views the worker's pane.
+  A report from the current start counts even when SessionStart has not arrived. Until the session id is known,
+  an unnamed wait uses the report file's modification time against started_at to decide whether it counts.
   Named waits also discard events older than the current session. An unnamed wait keeps earlier
   results for the pane that started the session, even if a different pane now uses that name.
-- For a worker whose report hooks are not live, its result_path when written since it started or was last
-  returned: an event of the same shape.
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.
-- {"name", "kind": "gone"} when herdr does not know the worker's agent three polls in a row; told once.
+- {"name", "kind": "gone"} when herdr does not know the worker's agent three polls in a row; told once per absence.
 - {"name", "kind": "stopped", "reason": "no report"} when the worker has been idle or done for --grace-ms without
   a report, once per quiet spell, if it has not reported yet or was seen working during this wait; not while its
   own background task runs or the user views its pane.
+  A dialog seen by start.py does not count toward --grace-ms. The first idle or done poll after it clears
+  starts the quiet spell. A change of started_at or tab resets the grace period and work history for that name.
+  Under the same conditions, a worker without its start marker returns "report hooks are not live" in place
+  of "no report". A later marker makes the hooks live for that session.
 - {"kind": "timeout"} after --timeout-ms.
 
-An unnamed wait also checks owned result files after their tabs close.
 A name without an agents.json entry is watched for events only. Always exits 0.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
@@ -43,11 +46,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "hooks"))
+import dialogs  # noqa: E402
 import herdr_cli  # noqa: E402
 import tabs  # noqa: E402
 from inbox import mark_seen, take_grouped, unseen_events, workers_of
-from report import classify  # noqa: E402
-
 
 GONE_AFTER = 3   # polls in a row on which herdr no longer knows the agent
 
@@ -61,23 +63,6 @@ def focused(tab):
         return False
     info, _ = herdr_cli.call("pane", "get", tab.get("pane") or "")
     return bool(((info or {}).get("pane") or {}).get("focused"))
-
-
-def result_file_event(name, tab):
-    path = tab.get("result_path")
-    try:
-        mtime = int(os.path.getmtime(path) * 1000)
-        with open(path, encoding="utf-8") as f:
-            reply = f.read()
-    except (OSError, TypeError):
-        return None
-    if mtime <= max(tab.get("started_at") or 0, tab.get("result_seen") or 0):
-        return None
-    tabs.update(name, result_seen=mtime, reported=True, quiet=False)
-    kind, excerpt = classify(reply)
-    return {"name": name, "agent": tab.get("agent"), "kind": kind,
-            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(mtime / 1000)), "result": path,
-            "excerpt": excerpt, "session": tab.get("session"), "context_tokens": None, "reason": None}
 
 
 def take_event(names):
@@ -95,13 +80,6 @@ def take_event(names):
             continue
         return event
     return None
-
-
-def hooks_dead(tab):
-    """True when the report hooks are known dead, or still unconfirmed after their marker's deadline."""
-    if tab.get("hooks_live") is False:
-        return True
-    return bool(tab) and tab.get("hooks_live") is None and now_ms() > (tab.get("marker_until") or 0)
 
 
 def gone(name, tab, s, err):
@@ -131,6 +109,15 @@ def owes_report(tab, s):
     return not tab.get("background") and not tab.get("quiet") and (s["worked"] or not tab.get("reported"))
 
 
+def start_dialog_open(name, tab):
+    """Only recheck a dialog observed at launch. A failed screen read cannot confirm that it closed."""
+    screen = herdr_cli.pane_text(tab["pane"])
+    if not screen or dialogs.open_dialog(screen):
+        return True
+    tabs.update(name, start_dialog=False)
+    return False
+
+
 def quiet_stop(name, tab, s, status, grace_ms):
     """Track the worker's quiet spell; the stopped event once it lasts grace_ms without a report, else None."""
     if status == "working":
@@ -142,40 +129,48 @@ def quiet_stop(name, tab, s, status, grace_ms):
     if status not in ("idle", "done"):
         s.pop("since", None)
         return None
+    if tab.get("start_dialog"):
+        s.pop("since", None)  # the wait may have polled before start.py recorded the dialog
+        if start_dialog_open(name, tab):
+            return None
     s.setdefault("since", now_ms())
     if now_ms() - s["since"] < grace_ms or not owes_report(tab, s) or focused(tab):
         return None
-    tabs.update(name, quiet=True)
-    return {"name": name, "kind": "stopped", "reason": "no report"}
+    current = tabs.update(name, quiet=True)
+    reason = "no report" if current and current.get("hooks_live") else "report hooks are not live"
+    return {"name": name, "kind": "stopped", "reason": reason}
 
 
 def check_worker(name, tab, state, grace_ms):
     """The event herdr's view of a started worker gives, else None."""
     info, err = herdr_cli.call("agent", "get", name)
-    s = state.setdefault(name, {"worked": False})
+    # A replacement can keep the name or even the tab. A late SessionStart belongs to the same launch.
+    launch = (tab.get("started_at"), tab.get("tab"))
+    if state.get(name, {}).get("launch") != launch:
+        state[name] = {"launch": launch, "worked": False}
+    s = state[name]
     if err:   # gone only when herdr keeps saying so: a passing error must not drop a worker
         return gone(name, tab, s, err)
     s["errors"] = 0
     if tab.get("gone_told"):
         tabs.update(name, gone_told=False)
     status = ((info or {}).get("agent") or {}).get("agent_status")
-    return approval(name, tab, info, status) or quiet_stop(name, tab, s, status, grace_ms)
+    dialog = approval(name, tab, info, status)
+    if status == "blocked":
+        return dialog
+    return quiet_stop(name, tab, s, status, grace_ms)
 
 
 def worker_event(name, state, grace_ms, check_agent=True):
-    """The event the worker's result file or herdr's view of it gives, else None."""
-    tab = tabs.get(name) or {}
-    event = result_file_event(name, tab) if hooks_dead(tab) else None
-    if not tab or not check_agent:   # a closed tab can still have a result file
-        return event
-    return event or check_worker(name, tab, state, grace_ms)
+    """Check a recorded worker while its agent is in scope."""
+    tab = tabs.get(name)
+    if tab and check_agent:
+        return check_worker(name, tab, state, grace_ms)
+    return None
 
 
 def owned_workers(state):
-    """For each owned worker, whether it also needs agent status checks.
-
-    A worker can finish writing its fallback file and close before agent list runs.
-    Keep its result path eligible without counting that closed tab as newly gone.
+    """For each owned worker, whether it needs an agent status check.
 
     The first agent listing excludes closed tabs from status checks. A later
     listing can lose an agent during the wait, so keep names already in state until

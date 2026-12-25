@@ -5,7 +5,8 @@ Usage:
   agents.py argv [--agent A] [--model M] [--effort E] [--arg=X]... [--root CHECKOUT] [--worker N --pane P]
                              the arguments after `--` in `herdr agent start ... --kind A`, as a JSON list, from the
                              config of CHECKOUT's repository. --worker (a worker reopened in pane P) also arms its
-                             reports: claude's --settings, and a fresh start marker window in its agents.json entry.
+                             reports: claude's --settings, and a fresh session that accepts its first start marker at any time.
+                             Reopening preserves placement and caller identity and removes legacy result_path and result_seen.
                              --arg replaces the configured args. An invalid config exits 1.
 
 Claude worker settings attach entry.py for SessionStart, Stop, StopFailure and PreToolUse (AskUserQuestion).
@@ -25,7 +26,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
 import tabs  # noqa: E402
 
-MARKER_WINDOW_MS = 40000   # herdr agent start waits up to 20 s; the SessionStart hook comes within that
 
 AGENTS = config.AGENTS
 
@@ -66,11 +66,14 @@ def claude_settings(name):
 
 
 def arm_worker(name, agent, pane):
+    """Reset report state for a new session, keeping placement and caller identity."""
     now = int(time.time() * 1000)
-    entry = tabs.get(name) or {"name": name, "mode": "worktree",
-                               "result_path": os.path.join(tabs.data_dir(), "results", f"{name}.md")}
+    entry = tabs.get(name) or {"name": name, "mode": "worktree"}
+    for obsolete in ("result_path", "result_seen", "starting", "marker_until", "hooks_told"):
+        entry.pop(obsolete, None)
+    entry.pop("start_dialog", None)
     entry.update(agent=agent, pane=pane, session=None, hooks_live=None, started_at=now,
-                 marker_until=now + MARKER_WINDOW_MS, background=False)
+                 reported=False, quiet=False, background=False)
     tabs.record(entry)
 
 

@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Turn herdr-parallel-worktree's hooks on or off, or remove them.
 
-Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installed>
+Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installed> [--agent codex|agy]
 
 - on: replaces old groups with one entry.py command per event. Claude gets PreToolUse and UserPromptSubmit.
   Codex and agy workers get SessionStart, Stop and PreToolUse for agents on PATH. Sets "hooks": "on"
   in DATA_DIR/config.json. Claude worker settings come from start.py on each launch.
 - off: sets "hooks": "off"; the guards and prompt reminders stay silent, while worker report hooks keep reporting.
 - remove: sets "off" and unregisters every skill hook, including those of agents no longer installed.
-- status: reports the switch, registration of each agent, and prompt reminder registration.
+- status: reports the switch, both SessionStart and Stop for each worker agent, and prompt reminder registration.
+  The registered command must use an absolute path to entry.py. A symlink to the same file is accepted.
+  If SessionStart or Stop is not a list, status names the file and key on stderr and exits 1.
+  status --agent reads only that agent's hook file and prints just its registration, e.g. {"codex": true}.
 Claude's hooks are in ~/.claude/settings.json ($HERDR_PW_CLAUDE_SETTINGS), codex's in ~/.codex/hooks.json
 ($HERDR_PW_CODEX_HOOKS), agy's in ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS).
 Every settings change keeps what it does not own and backs the file up first.
@@ -179,13 +182,55 @@ def save_agent_file(path, data):
     write_json(path, data)
 
 
-def agent_registered(agent):
-    """Registration of worker hooks, excluding any obsolete orchestrator prompt entries."""
-    data = read_json(agent_file(agent), {})
-    hooks = data.get(GROUP if agent == "agy" else "hooks") if isinstance(data, dict) else None
+def same_report_command(entry, expected):
+    """Compare the entire command, allowing a filesystem alias only for entry.py."""
+    if not isinstance(entry, dict) or entry.keys() != expected.keys() or entry.get("type") != expected["type"]:
+        return False
+    command_text = entry.get("command")
+    if not isinstance(command_text, str):
+        return False
+    path = command_text.partition('python3 -S "')[2].partition('"')[0]
+    wanted = expected["command"].partition('python3 -S "')[2].partition('"')[0]
+    if not os.path.isabs(path) or command_text.replace(f'"{path}"', f'"{wanted}"', 1) != expected["command"]:
+        return False
+    try:
+        return path == wanted or os.path.samefile(path, wanted)
+    except OSError:
+        return False
+
+
+def report_registered(agent, groups, required):
+    """Codex wraps the command in a hooks group. Agy stores the command directly."""
+    for group in groups:
+        if agent == "codex":
+            if not isinstance(group, dict) or set(group) != {"hooks"}:
+                continue
+            commands = group["hooks"]
+            if not isinstance(commands, list) or len(commands) != 1:
+                continue
+            group = commands[0]
+        if same_report_command(group, required):
+            return True
+    return False
+
+
+def agent_registered(agent, skill_dir):
+    """Both worker report entries must be registered.
+
+    Match the commands for this installation. A tool guard or a hook from another copy of the skill
+    cannot establish that the worker will send reports to this installation.
+    """
+    path, data = load_agent_file(agent)
+    group = GROUP if agent == "agy" else "hooks"
+    hooks = data.get(group)
     if not isinstance(hooks, dict):
         return False
-    return any(_ours(g) for event in ("SessionStart", "Stop", "PreToolUse") for g in hooks.get(event, []))
+    events = (("SessionStart", "session-start"), ("Stop", "stop"))
+    for event, _ in events:
+        if not isinstance(hooks.get(event, []), list):
+            die(f"{path}: {group}.{event} must be a list. Correct the value and run manage.py on.")
+    return all(report_registered(agent, hooks.get(event, []), command(skill_dir, agent, action))
+               for event, action in events)
 
 
 def prompt_registered():
@@ -214,8 +259,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("action", choices=["on", "off", "remove", "status"])
     p.add_argument("--skill-dir", required=True)
+    p.add_argument("--agent", choices=AGENT_FILES, metavar="AGENT", help="check just this worker agent (status only)")
     a = p.parse_args()
     skill_dir = os.path.abspath(os.path.expanduser(a.skill_dir))
+    if a.agent:
+        if a.action != "status":
+            p.error("--agent requires status")
+        print(json.dumps({a.agent: agent_registered(a.agent, skill_dir)}))
+        return
     out = {"config": data_config()}
 
     if a.action in ("on", "off", "remove"):
@@ -241,7 +292,7 @@ def main():
     cfg = read_json(data_config(), {})
     out["mode"] = cfg.get("hooks", "on") if isinstance(cfg, dict) else "on"
     out["registered_in_settings"] = registered()
-    out.update({agent: agent_registered(agent) for agent in AGENT_FILES})
+    out.update({agent: agent_registered(agent, skill_dir) for agent in AGENT_FILES})
     out["prompt_hooks"] = {"claude": prompt_registered()}
     out["codex_trust"] = CODEX_TRUST
     print(json.dumps(out, ensure_ascii=False, indent=2))

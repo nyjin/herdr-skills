@@ -709,7 +709,7 @@ class HomeVariableTest(unittest.TestCase):
                          not_yours_worker(("main-checkout", None, "/r"), "/r"))
 
     def test_paths_outside_git_pass_for_every_home(self):
-        # result_path, an --outside path, the briefs folder, a scratch file
+        # an --outside path, the briefs folder, a scratch file
         for path in ("/x/data/results/p-rev.md", "/x/briefs/plan/verdict.md", "/x/scratch/n.txt"):
             for home in ("/w/a", "", None):
                 with self.subTest(path=path, home=home):

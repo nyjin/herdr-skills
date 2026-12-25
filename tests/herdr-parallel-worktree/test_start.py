@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 from skill_paths import SKILL_DIR
 from start_fixture import START, StartFixture
@@ -19,6 +20,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, SCRIPTS)
 import agents  # noqa: E402
 import fake_herdr  # noqa: E402
+import start  # noqa: E402
 
 
 class StartTest(StartFixture):
@@ -155,45 +157,78 @@ class StartTest(StartFixture):
                           "PreToolUse": [("AskUserQuestion", [cmd("pre-tool-use")])]})
         # the marker arrived while start.py waited: the reports are live, nothing more is sent
         self.assertTrue(out["hooks_live"])
+        self.assertFalse(self.registry()["s"].get("start_dialog"))
         self.assertEqual(self.registry()["s"]["session"], "sess-1")
         self.assertEqual(self.calls("agent", "prompt"), [])
 
-    def test_no_marker_sends_the_result_path_line(self):
+    def test_missing_marker_never_requests_a_file(self):
+        """The launcher can time out before SessionStart reaches the registry."""
         out, brief = self.start("m")
-        result = os.path.join(self.data, "herdr-parallel-worktree", "results", "m.md")
-        line = f"Also write your `## Result` or `## Question` section, as it stands, to {result}."
-        self.assertEqual((out["hooks_live"], out["result_path"]), (False, result))
-        self.assertEqual(self.calls("agent", "prompt"), [["agent", "prompt", "m", line]])
-        tab = self.registry()["m"]
-        self.assertEqual((tab["hooks_live"], tab["result_path"]), (False, result))
-        self.assertLessEqual(tab["marker_until"], int(__import__("time").time() * 1000))   # closed on giving up
+        self.assertFalse(out["hooks_live"])
+        self.assertIsNone(self.registry()["m"]["hooks_live"])
+        with patch.dict(os.environ, self.env):
+            self.assertTrue(start.tabs.take_marker("m", "late"))
+        self.assertTrue(self.registry()["m"]["hooks_live"])
+        self.assertNotIn("result_path", out)
+        self.assertNotIn("result_path", self.registry()["m"])
+        self.assertEqual(self.calls("agent", "prompt"), [])
         with open(brief) as f:
-            self.assertIn(line, f.read())
+            self.assertNotIn("Also write your", f.read())
 
-    def test_dialog_with_codex_hooks_puts_the_result_line_in_the_brief(self):
-        # codex asks for folder trust once per repository; its hooks may not be trusted yet either
-        codex = os.path.join(self.tmp, "bin", "codex")
-        open(codex, "a").close()
-        os.chmod(codex, 0o755)
-        subprocess.run([sys.executable, os.path.join(SCRIPTS, "hooks", "manage.py"), "on",
-                        "--skill-dir", os.path.dirname(SCRIPTS)], env=self.env, check=True,
-                       capture_output=True)
+    def test_start_checks_for_twenty_seconds_after_launch(self):
+        with patch.dict(os.environ, self.env):
+            os.environ.pop("HERDR_PW_MARKER_MS", None)
+            start.tabs.record({"name": "retry", "started_at": 5000, "session": None, "hooks_live": None})
+            with patch.object(start, "now_ms", side_effect=[24999, 25000]), patch.object(start.time, "sleep") as sleep:
+                self.assertFalse(start.wait_for_marker("retry"))
+            sleep.assert_called_once()
+            self.assertTrue(start.tabs.take_marker("retry", "after-timeout"))
+
+    def test_dialog_skips_the_marker_wait(self):
+        """The user may take as long as needed to trust the folder."""
         screen = os.path.join(HERE, "fixtures", "screens", "codex-folder-trust.txt")
         out, brief = self.start("k", "--agent", "codex", expect=2, env={"FAKE_HERDR_SCREEN": screen})
+        self.assertIsNone(out["hooks_live"])
+        self.assertIsNone(self.registry()["k"]["hooks_live"])
         with open(brief) as f:
-            self.assertIn("as it stands, to " + out["result_path"], f.read())
+            self.assertNotIn("Also write your", f.read())
         self.assertEqual(self.calls("agent", "prompt"), [])
 
-    def test_unregistered_codex_hooks_go_in_the_brief(self):
-        # no codex hooks registered: the brief asks for the result file before the worker reads it, so no wait and
-        # nothing sent
-        out, brief = self.start("c", "--agent", "codex", env={"FAKE_HERDR_SESSION_START": "x"})
-        self.assertEqual(out["hooks_live"], False)
-        self.assertEqual(self.calls("agent", "prompt"), [])
-        with open(brief) as f:
-            self.assertIn("as it stands, to " + out["result_path"], f.read())
-        self.assertIsNone(self.registry()["c"]["session"])
-        self.assertNotIn("--settings", self.calls("agent", "start")[0])
+    def test_only_the_selected_agents_hook_file_is_read(self):
+        for path in (self.agy_hooks, self.env["HERDR_PW_CLAUDE_SETTINGS"]):
+            with open(path, "w") as f:
+                f.write("invalid JSON")
+        self.start("valid", "--agent", "codex", env={"FAKE_HERDR_SESSION_START": "ok"})
+        self.start("bad", "--agent", "agy", expect=1, error=f"cannot read {self.agy_hooks}: Expecting value")
+        self.assertNotIn("bad", self.registry())
+
+    def test_malformed_report_event_names_the_file_key_and_repair(self):
+        for agent, path, group in (("codex", self.codex_hooks, "hooks"), ("agy", self.agy_hooks, "herdr-parallel-worktree")):
+            for event, bad in (("SessionStart", 1), ("Stop", None), ("Stop", {}), ("SessionStart", "bad")):
+                with self.subTest(agent=agent, event=event, bad=bad):
+                    with open(path, "w") as f:
+                        json.dump({group: {event: bad}}, f)
+                    error = f"{path}: {group}.{event} must be a list. Correct the value and run manage.py on."
+                    self.start("broken", "--agent", agent, expect=1, error=error)
+        self.assertEqual(self.registry(), {})
+        self.assertEqual(self.calls("agent", "start"), [])
+
+    def test_missing_registration_refused_before_start(self):
+        """Exercise the installed groups with either report entry removed, leaving the tool guard intact."""
+        for agent, path, group in (("codex", self.codex_hooks, "hooks"), ("agy", self.agy_hooks, "herdr-parallel-worktree")):
+            with open(path) as f:
+                data = json.load(f)
+            for event in ("SessionStart", "Stop"):
+                with open(path, "w") as f:
+                    json.dump({group: {k: v for k, v in data[group].items() if k != event}}, f)
+                self.start("missing", "--agent", agent, expect=1, error="manage.py on")
+            os.unlink(path)
+            # Missing files must give the same repair as a partial registration, before any worktree exists.
+            self.start("absent", "--agent", agent, expect=1, error="manage.py on")
+            self.assertFalse(os.path.exists(os.path.join(self.repo, ".worktrees", "absent")))
+        self.assertEqual(self.registry(), {})
+        self.assertEqual(self.calls("agent", "start"), [])
+
 
     def test_from_a_linked_worktree(self):
         # the worker starts from the session's checkout (its HEAD and branch); a relative convention path
@@ -257,6 +292,7 @@ class StartTest(StartFixture):
         screen = os.path.join(HERE, "fixtures", "screens", "claude-add-dir-trust.txt")
         out, _ = self.start("y", expect=2, env={"FAKE_HERDR_AGENT_START": "idle", "FAKE_HERDR_SCREEN": screen})
         self.assertEqual(out["status"], "idle")
+        self.assertTrue(self.registry()["y"]["start_dialog"])
         self.assertIn("Is this a directory you created or one you trust?", out["dialog"])
         self.assertEqual(self.runs("y")[0]["state"], "open")
 
@@ -579,7 +615,8 @@ class StartTest(StartFixture):
         keys = {k for o in outs for k in o} | {k for o in outs for st in o["steps"]["post-start"] for k in st}
         values = set(start.RUNNING) | {report.classify(r)[0] for r in ("## Result", "## Question", "")} \
             | {"true", "false", "null"}
-        self.assertTrue({"notice_config", "result_line_sent", "dialog"} & keys)
+        self.assertIn("dialog", keys)
+        self.assertNotIn("result_line_sent", keys)
         self.assertEqual(read - keys - values, set())
 
 

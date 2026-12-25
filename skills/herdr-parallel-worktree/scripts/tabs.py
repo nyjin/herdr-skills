@@ -3,10 +3,13 @@
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree, read at each call.
 
 An entry: name, agent, model, effort, mode ("worktree" | "dir" | "tab-of"), pane, tab, workspace, placement, root
-(the checkout a worktree worker started from), home (its worktree or directory), result_path, started_at and
-marker_until (ms), session and hooks_live (None until the SessionStart hook takes the start marker),
+(the checkout a worktree worker started from), home (its worktree or directory), started_at (ms),
+session and hooks_live (None until the SessionStart hook takes the start marker),
 orchestrator_pane and orchestrator_session (the caller of start.py), and the
-wait state: reported, quiet, background, gone_told, approval_told, result_seen.
+wait state: start_dialog (an opening dialog still pending), reported, quiet, background, gone_told, approval_told.
+
+The first SessionStart for a recorded worker sets session and hooks_live, even after start.py
+has returned or wait.py has reported a quiet spell. Reopening resets both for the new session.
 
 Writes hold an exclusive flock on agents.json.lock and replace the file atomically.
 """
@@ -70,25 +73,13 @@ def update(name, **fields):
         return entries[name]
 
 
-def take_marker(name, session, now_ms):
-    """The start marker: the first session that reports for this worker while start.py waits (now_ms <=
-    marker_until) is the worker's own. Returns whether this call took it."""
+def take_marker(name, session):
+    """Accept the first SessionStart regardless of how long the worker took to launch."""
     with _locked() as entries:
-        e = entries.get(name)
-        if not e or e.get("session") is not None or now_ms > (e.get("marker_until") or 0):
+        entry = entries.get(name)
+        if not entry or entry.get("session") is not None or entry.get("hooks_live"):
             return False
-        e.update(session=session, hooks_live=True)
-        return True
-
-
-def close_marker(name, now_ms):
-    """start.py stopped waiting for the start marker: when none arrived (hooks_live still None), the reports are not
-    live and the marker window closes. Returns whether this call closed it; a marker taken meanwhile stands."""
-    with _locked() as entries:
-        e = entries.get(name)
-        if not e or e.get("hooks_live") is not None:
-            return False
-        e.update(hooks_live=False, marker_until=now_ms)
+        entry.update(session=session, hooks_live=True)
         return True
 
 

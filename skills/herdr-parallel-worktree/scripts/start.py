@@ -24,23 +24,27 @@ tab; --force-replace replaces it anyway, once the user agreed. An absent agents.
 
 DATA_DIR/agents.json (DATA_DIR = ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree)
 is a JSON object keyed by worker name. Each entry records name, agent, model, effort, mode (worktree, dir, tab-of),
-pane, tab, workspace, placement, root (source checkout), home (worktree or directory), started_at and marker_until
-(milliseconds), session (the agent's session id, null until reported), hooks_live (true when the report hook
-takes the start marker, false when reports are unavailable, null while awaiting the marker), and result_path
-(the file the worker writes when hooks are unavailable). Entries first created by a reopen may omit placement
+pane, tab, workspace, placement, root (source checkout), home (worktree or directory), started_at (milliseconds),
+session (the agent's session id, null until reported) and hooks_live (true once SessionStart arrives, null until then).
+A start marker is accepted at any time. Reopened entries may omit placement
 and other start-only fields. orchestrator_pane and orchestrator_session identify the caller (when known).
 --replace refreshes those from the caller, or keeps the recorded identity when no caller pane is available.
-Optional wait/report state: reported, quiet, background
-(true while the worker's own background task runs), gone_told, approval_told, result_seen (mtime in milliseconds).
+Optional wait/report state: start_dialog (true while the opening dialog is pending), reported, quiet, background
+(true while the worker's own background task runs), gone_told, approval_told.
 
 Exit codes:
   0  started. JSON on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab, pane, home,
      branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status, agy_trusted,
-     recorded (["agents.json"]), hooks_live (false: the worker writes result_path itself; null: a dialog holds it),
-     result_path, steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start,
-     error), task_sent and, when false, task_line; result_line_sent; notice_config on the repository's first worker.
+     recorded (["agents.json"]), hooks_live (true if the start marker arrived, false if the 20-second wait
+     after launch ended without it, null if a dialog deferred the check). A later marker still counts.
+     steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start,
+     error), task_sent and, when false, task_line; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
+     wait.py excludes this dialog from the quiet spell even when herdr shows the worker as idle.
   4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
+  1  missing SessionStart or Stop for codex or agy (run manage.py on). Only the selected agent is checked.
+     If its hook file cannot be read, stderr names the file and the error. If a report event is not a list,
+     correct the named key in that file and run manage.py on.
   1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr (including herdr's
      reason if it refuses an untrusted repository). Nothing is recorded; the message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
      whether the tab it was to replace was already closed.
@@ -86,9 +90,7 @@ from start_location import (
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 LAST_LINE = "Do not push or open a pull request."   # the closing paragraph's last sentence (finalize-brief.py)
 RUNNING = ("working", "idle", "done")
-MARKER_MS = 15000          # how long start.py waits for the start marker
-MARKER_WINDOW_MS = 20000   # how long after the start a SessionStart counts as the worker's own
-DIALOG_WINDOW_MS = 600000  # the same, when a dialog holds the start until the user answers it
+MARKER_MS = 20000          # how long start.py waits for the start marker
 STEP_WAIT_MS = 600000   # how long a post-start prompt step's turn may take
 ROOT_ONLY = ("branch", "base", "existing", "path", "label")
 
@@ -109,7 +111,6 @@ def finalize(brief, a, home, read_only=False):
     for path, reason in a.outside or []:
         args += ["--outside", path, reason]
     args += ["--agent", a.kind]
-    args += ["--result-path", a.result_path] if a.ask_result_file else []
     return run(args)
 
 
@@ -121,20 +122,19 @@ def hooks_registered(agent):
     """claude gets its report hooks through --settings; codex and agy only once `manage.py on` ran."""
     if agent == "claude":
         return True
-    rc, out, _ = run([sys.executable, os.path.join(HERE, "hooks", "manage.py"), "status",
-                      "--skill-dir", os.path.dirname(HERE)])
+    rc, out, err = run([sys.executable, os.path.join(HERE, "hooks", "manage.py"), "status",
+                        "--agent", agent, "--skill-dir", os.path.dirname(HERE)])
+    if rc:
+        raise Failed(err)
     try:
-        return rc == 0 and bool(json.loads(out).get(agent))
-    except ValueError:
-        return False
+        return json.loads(out)[agent]
+    except (ValueError, KeyError, TypeError) as e:
+        raise Failed(f"invalid hook status for {agent}: {e}") from e
 
 
 def wait_for_marker(name):
-    """Whether the worker's SessionStart hook took the start marker within HERDR_PW_MARKER_MS (default 15 s)."""
-    deadline = now_ms() + int(os.environ.get("HERDR_PW_MARKER_MS") or MARKER_MS)
-    entry = tabs.get(name) or {}
-    if (entry.get("marker_until") or 0) < deadline:
-        tabs.update(name, marker_until=deadline)
+    """Whether the worker's SessionStart hook took the start marker within HERDR_PW_MARKER_MS (default 20 s)."""
+    deadline = tabs.get(name)["started_at"] + int(os.environ.get("HERDR_PW_MARKER_MS") or MARKER_MS)
     while True:
         if (tabs.get(name) or {}).get("hooks_live"):
             return True
@@ -196,7 +196,7 @@ def config_root(a):
 
 
 def set_up_agent(a, s):
-    """Load the config; settle the agent, its model and effort, the result path, and whether its hooks report."""
+    """Load the config; settle the agent, its model and effort, whether its hooks report."""
     try:
         s.cfg = config.load(config_root(a))
         for event in ("pre-start", "post-start"):   # read prompt files before anything is made
@@ -206,9 +206,8 @@ def set_up_agent(a, s):
     s.agent = a.kind = a.agent or s.cfg["defaultAgent"]
     s.model = a.model or s.cfg["agents"][s.agent]["model"]
     s.effort = a.effort or s.cfg["agents"][s.agent]["effort"]
-    a.result_path = os.path.join(tabs.data_dir(), "results", f"{a.name}.md")
-    s.hooks = hooks_registered(s.agent)
-    a.ask_result_file = not s.hooks   # the brief asks for the result file before the worker reads it
+    if not hooks_registered(s.agent):
+        raise Failed(f"{s.agent} report hooks are not registered. Run manage.py on.")
 
 
 def check_name_free(name):
@@ -410,15 +409,15 @@ def record_tab(a, s):
     tabs.record({"name": a.name, "agent": s.agent, "model": s.model, "effort": s.effort, "mode": s.mode,
                  "pane": s.pane["pane"], "tab": s.pane["tab"], "workspace": s.placed["workspace"],
                  "placement": s.placed.get("placement"), "root": a.root or s.placed.get("root"), "home": s.home,
-                 "result_path": a.result_path, "started_at": started,
-                 "marker_until": started + MARKER_WINDOW_MS if s.hooks else None, "session": None,
-                 "hooks_live": None if s.hooks else False, **orchestrator(s.old_entry if a.replace else None)})
+                 "started_at": started, "session": None,
+                 "hooks_live": None, **orchestrator(s.old_entry if a.replace else None)})
     s.tab_recorded = True
 
 
 def herdr_agent_start(name, agent, pane, argv):
     """(herdr's result, error) of `herdr agent start`, asked again while herdr finds the pane busy."""
     for attempt in range(4):
+        tabs.update(name, started_at=now_ms())
         result, err = herdr("agent", "start", name, "--kind", agent, "--pane", pane, "--timeout", "20000",
                             "--", *argv)
         if err != "agent_pane_busy":
@@ -463,30 +462,6 @@ def visible_dialog(pane):
     question)."""
     visible = herdr_cli.pane_text(pane)
     return visible if dialogs.open_dialog(visible) else None
-
-
-def ask_for_result_file(a, s):
-    a.ask_result_file = True
-    finalize_home(a, s)
-
-
-def await_reports(a, s):
-    """Make sure the worker's result comes back: through its report hooks or, when they are not live, through the
-    result file. Returns whether the result-file line was sent, or None when none was needed."""
-    if not s.hooks:
-        return None
-    if s.dialog is not None:   # the agent starts once the user answers: keep the marker open
-        tabs.update(a.name, marker_until=now_ms() + DIALOG_WINDOW_MS)
-        if s.agent != "claude":   # codex hooks may be untrusted too: the brief, read after the dialog, asks
-            ask_for_result_file(a, s)
-        return None
-    if wait_for_marker(a.name) or not tabs.close_marker(a.name, now_ms()):
-        return None
-    # registered is not live (not trusted, or skipped): the worker writes its section to the file itself
-    ask_for_result_file(a, s)
-    rc, _, _ = run([sys.executable, script("send.py"), "--name", a.name, "--text", result_line(a.result_path),
-                    "--wait-ms", "2000"])
-    return rc == 0
 
 
 def worker(a, s):
@@ -567,7 +542,10 @@ def start(a, s):
     s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
     if s.dialog is None:
         s.dialog = visible_dialog(s.pane["pane"])
-    s.line_sent = await_reports(a, s)
+    if s.dialog is not None:
+        s.hooks_live = tabs.update(a.name, start_dialog=True).get("hooks_live")
+    else:
+        s.hooks_live = wait_for_marker(a.name)
     s.recorded = ["agents.json"]
     post_start(a, s)
     try:
@@ -612,14 +590,12 @@ def report(a, s):
            "branch": a.branch, "base": s.base, "brief": a.brief,
            **{k: s.pane.get(k) for k in ("reused_root_tab", "reuse_skipped", "handlers", "still_running", "settled")},
            "status": s.status, "agy_trusted": s.trusted, "recorded": s.recorded,
-           "hooks_live": (tabs.get(a.name) or {}).get("hooks_live"), "result_path": a.result_path,
+           "hooks_live": s.hooks_live,
            "steps": s.steps, "task_sent": s.task_sent}
     for key, value in (("failed_step", s.failed_step), ("task_line", None if s.task_sent else s.task_line),
                        ("notice_config", s.notice)):
         if value:
             out[key] = value
-    if s.line_sent is not None:
-        out["result_line_sent"] = s.line_sent
     if s.dialog is not None:
         out["dialog"] = s.dialog
     print(json.dumps(out, ensure_ascii=False))
@@ -657,10 +633,6 @@ def main(argv=None):
         roll_back(a, s, e)
         return 1
     return report(a, s)
-
-
-def result_line(path):   # finalize-brief.py --result-path writes the same line
-    return f"Also write your `## Result` or `## Question` section, as it stands, to {path}."
 
 
 def line_of(text):

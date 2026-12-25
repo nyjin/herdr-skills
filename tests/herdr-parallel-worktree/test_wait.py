@@ -38,7 +38,6 @@ class WaitTest(unittest.TestCase):
                         else os.environ.pop("HERDR_SKILLS_DATA_HOME", None))
         for name in ("a", "b"):
             tabs.record({"name": name, "agent": "claude", "pane": f"w1:p{name}", "hooks_live": True,
-                         "result_path": os.path.join(self.data, "results", f"{name}.md"),
                          "started_at": int(time.time() * 1000) - 1000})
 
     def event(self, name, stamp, kind="done"):
@@ -77,6 +76,8 @@ class WaitTest(unittest.TestCase):
         self.assertEqual(self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="blocked"), {"kind": "timeout"})
 
     def test_gone(self):
+        """Without a live agent, a missing marker gives way to the usual disappearance check."""
+        tabs.update("a", hooks_live=False)
         self.assertEqual(self.wait("a", FAKE_HERDR_AGENT_GET="agent_not_found"), {"name": "a", "kind": "gone"})
         # told once: the next wait that still names it does not return it again
         self.assertEqual(self.wait("a", timeout=500, FAKE_HERDR_AGENT_GET="agent_not_found"), {"kind": "timeout"})
@@ -107,25 +108,44 @@ class WaitTest(unittest.TestCase):
         tabs.update("a", background=True)
         self.assertEqual(self.wait("a", timeout=500, grace=200), {"kind": "timeout"})
 
-    def test_result_path_counts_when_hooks_are_not_live(self):
-        tabs.update("a", hooks_live=False)
-        result = tabs.get("a")["result_path"]
-        os.makedirs(os.path.dirname(result))
-        with open(result, "w") as f:
-            f.write("work\n\n## Question\nWhich port?\n")
-        out = self.wait("a")
-        self.assertEqual((out["name"], out["kind"], out["excerpt"], out["result"]),
-                         ("a", "question", "## Question\nWhich port?", result))
-        self.assertEqual(self.wait("a", timeout=300), {"kind": "timeout"})   # the same writing counts once
+    def test_missing_marker_uses_the_quiet_grace_and_can_arrive_later(self):
+        # An old registry and reply can survive an upgrade. Only a hook delivers a reply.
+        path = os.path.join(self.tmp, "worker.md")
+        with open(path, "w") as f:
+            f.write("## Result\nold reply")
+        tabs.update("a", hooks_live=None, result_path=path)
+        idle = {"FAKE_HERDR_AGENT_STATUS": "idle"}
+        self.assertEqual(self.wait("a", timeout=300, grace=3000, **idle), {"kind": "timeout"})
+        self.assertEqual(self.wait("a", grace=100, **idle),
+                         {"name": "a", "kind": "stopped", "reason": "report hooks are not live"})
+        self.assertEqual(self.wait("a", grace=0, timeout=300, **idle), {"kind": "timeout"})
+        self.assertTrue(tabs.take_marker("a", "late"))
+        self.assertEqual(self.wait("a", grace=0, timeout=300, **idle), {"kind": "timeout"})
+        self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="working")
+        self.assertEqual(self.wait("a", grace=0, **idle)["reason"], "no report")
 
-    def test_not_live_after_the_marker_window(self):
-        # hooks_live never set (a dialog held the start) and the marker window is over: the result file counts
-        tabs.update("a", hooks_live=None, marker_until=int(time.time() * 1000) - 1)
-        result = tabs.get("a")["result_path"]
-        os.makedirs(os.path.dirname(result))
-        with open(result, "w") as f:
-            f.write("## Result\nok\n")
-        self.assertEqual(self.wait("a")["kind"], "done")
+    def test_missing_marker_respects_quiet_stop_exclusions(self):
+        tabs.update("a", hooks_live=None)
+        for env in ({"FAKE_HERDR_AGENT_STATUS": "working"}, {"FAKE_HERDR_FOCUSED": "1"}):
+            with self.subTest(env=env):
+                self.assertEqual(self.wait("a", timeout=400, grace=0, **env), {"kind": "timeout"})
+        tabs.update("a", background=True)
+        self.assertEqual(self.wait("a", timeout=400, grace=0), {"kind": "timeout"})
+        tabs.update("a", background=False, reported=True)
+        self.assertEqual(self.wait("a", timeout=400, grace=0), {"kind": "timeout"})
+
+    def test_unmarked_worker_can_stop_again_after_work(self):
+        tabs.update("a", hooks_live=None)
+        for _ in range(2):
+            self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="working")
+            stop = self.wait("a", grace=0, FAKE_HERDR_AGENT_STATUS="done")
+            self.assertEqual(stop["reason"], "report hooks are not live")
+            self.assertEqual(self.wait("a", grace=0, timeout=300), {"kind": "timeout"})
+
+    def test_missing_marker_does_not_preempt_approval(self):
+        tabs.update("a", hooks_live=None)
+        self.assertEqual(self.wait("a", grace=0, FAKE_HERDR_AGENT_STATUS="blocked")["kind"], "approval")
+        self.assertEqual(self.wait("a", grace=0)["reason"], "report hooks are not live")
 
     def test_quiet_while_focused_does_not_wake(self):
         # the user is working in the worker's tab: its quiet turn is theirs

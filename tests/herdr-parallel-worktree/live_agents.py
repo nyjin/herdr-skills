@@ -34,7 +34,7 @@ A dialog on a worker's screen (a folder trust question, an approval) is never an
 start.py, wait.py or send.py meets one (start.py exit 2, a wait.py `approval`, a send.py refusal), it prints the tab
 to answer it in and waits up to 10 minutes for the user, until neither herdr shows the worker `blocked` nor
 scripts/dialogs.py finds a dialog on its screen, then goes on (after a dialog at the start, it gives the start
-marker up to 60 s). An agent whose report hooks or guards are not registered, or not live, gets SKIP for the checks
+marker up to 20 s). An agent whose report hooks or guards are not registered, or not live, gets SKIP for the checks
 that need them, not FAIL. At the end it closes its tabs and the workspaces made for the worktrees, removes the
 worktrees and their agy trust entries, and deletes the data folder and the repository; --keep keeps those two
 (the next run makes the repository again). An agy trust entry an interrupted run left for the repository's agy
@@ -79,19 +79,9 @@ CHEAP = {"claude": {"model": "haiku", "effort": "low"}, "codex": {"effort": "low
 REPO = os.path.realpath(os.path.expanduser("~/.cache/herdr-live-agents/repo"))   # fixed, so a folder trust is asked once
 
 
-def hooks_off_reason(agent, live, registered):
-    if live or agent == "claude":   # claude's come with --settings: not live is a failure
-        return None
-    if not registered.get(agent):
-        return "the report hooks are not registered"
-    return "the report hooks did not fire (codex: trust them in /hooks)"
-
-
-def check_start_and_reports(agent, env, out, registered):
-    live = out.get("hooks_live")
-    hooks_off = hooks_off_reason(agent, live, registered)
-    check("L2", agent, "the start marker arrives",
-          "PASS" if live else ("SKIP" if hooks_off else "FAIL"), hooks_off or "")
+def check_start_and_reports(agent, env, out):
+    """Exercise both kinds of reply after start_owner confirms the marker."""
+    check("L2", agent, "the start marker arrives", "PASS")
     if agent == "agy":
         check("L7", agent, "the worktree is trusted after the start", "PASS" if agy_trusted(out["home"]) else "FAIL")
 
@@ -99,15 +89,10 @@ def check_start_and_reports(agent, env, out, registered):
     answered = first.get("kind") == "done" and "ready" in (first.get("excerpt") or "")
     check("L1", agent, "start.py exits 0 and the worker answers its brief", "PASS" if answered else "FAIL",
           "" if answered else json.dumps(first)[:300])
-    check_report_events(agent, env, out, hooks_off, answered)
-    return hooks_off
+    check_report_events(agent, env, out, answered)
 
 
-def check_report_events(agent, env, out, hooks_off, answered):
-    if hooks_off:
-        for cid in ("L3", "L4"):
-            check(cid, agent, "report events", "SKIP", hooks_off)
-        return
+def check_report_events(agent, env, out, answered):
     check("L3", agent, "a `## Result` turn gives a done event from wait.py", "PASS" if answered else "FAIL")
     ok, err = send(env, out, "--text", "This is a check of the tooling. Ask me which colour to use: end this "
                                       "turn with a `## Question` heading followed by that question.")
@@ -165,8 +150,8 @@ def run_agent(agent, env, repo, briefs, registered, made):
             skip_readonly(agent, "owner did not start")
         return
     second = start_inbox_peer(agent, env, repo, briefs, made, out)
-    hooks_off = check_start_and_reports(agent, env, out, registered)
-    check_unnamed_wait(agent, env, second, hooks_off)
+    check_start_and_reports(agent, env, out)
+    check_unnamed_wait(agent, env, second)
     check_followup(agent, env, out, briefs)
     check_main_write(agent, env, out, repo, registered)
     if agent == "claude":
@@ -174,11 +159,8 @@ def run_agent(agent, env, repo, briefs, registered, made):
     if agent != "agy":
         read_only_checks(env, briefs, out, registered, made)
 
-    if hooks_off:   # its turn ends reach wait.py only through reports, as for L3 and L4
-        check("L14", agent, "start.py --replace starts a fresh session", "SKIP", hooks_off)
-    else:
-        fresh_session(agent, env, briefs, out)
-        reopen_cleaned(env, repo, briefs, out)
+    fresh_session(agent, env, briefs, out)
+    reopen_cleaned(env, repo, briefs, out)
 
 
 def clean_up(env, repo, made):
