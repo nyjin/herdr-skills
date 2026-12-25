@@ -95,6 +95,18 @@ class InboxTest(unittest.TestCase):
         self.assertIsNone(self.owned_wait())
         self.assertEqual(wait.take_event(["a"])["kind"], "done")
 
+    def test_closed_worker_delivers_its_fallback_once_to_its_own_pane(self):
+        path = os.path.join(self.events, "fallback.md")
+        tabs.update("a", orchestrator_pane="w0:p1", hooks_live=False, result_path=path)
+        with open(path, "w") as f:
+            f.write("## Result\nFinished.\n")
+        with patch.object(wait.herdr_cli, "call", return_value=({"agents": []}, None)) as cli:
+            with patch.dict(os.environ, HERDR_PANE_ID="w0:p2"):
+                self.assertIsNone(wait.poll(None, {}, 60000))
+            self.assertEqual(wait.poll(None, {}, 60000)["kind"], "done")
+            self.assertIsNone(wait.poll(None, {}, 60000))
+            self.assertTrue(all(c.args == ("agent", "list") for c in cli.call_args_list))
+
     def test_worker_disappears_after_wait_starts(self):
         tabs.update("a", orchestrator_pane="w0:p1")
         state = {}
