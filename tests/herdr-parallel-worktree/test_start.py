@@ -158,42 +158,50 @@ class StartTest(StartFixture):
         self.assertEqual(self.registry()["s"]["session"], "sess-1")
         self.assertEqual(self.calls("agent", "prompt"), [])
 
-    def test_no_marker_sends_the_result_path_line(self):
-        out, brief = self.start("m")
-        result = os.path.join(self.data, "herdr-parallel-worktree", "results", "m.md")
-        line = f"Also write your `## Result` or `## Question` section, as it stands, to {result}."
-        self.assertEqual((out["hooks_live"], out["result_path"]), (False, result))
-        self.assertEqual(self.calls("agent", "prompt"), [["agent", "prompt", "m", line]])
-        tab = self.registry()["m"]
-        self.assertEqual((tab["hooks_live"], tab["result_path"]), (False, result))
-        self.assertLessEqual(tab["marker_until"], int(__import__("time").time() * 1000))   # closed on giving up
-        with open(brief) as f:
-            self.assertIn(line, f.read())
+    def test_missing_marker_never_requests_a_file(self):
+        """Expiry is final for this session. The brief and the first prompt are both possible delivery paths.
 
-    def test_dialog_with_codex_hooks_puts_the_result_line_in_the_brief(self):
-        # codex asks for folder trust once per repository; its hooks may not be trusted yet either
-        codex = os.path.join(self.tmp, "bin", "codex")
-        open(codex, "a").close()
-        os.chmod(codex, 0o755)
-        subprocess.run([sys.executable, os.path.join(SCRIPTS, "hooks", "manage.py"), "on",
-                        "--skill-dir", os.path.dirname(SCRIPTS)], env=self.env, check=True,
-                       capture_output=True)
+        Inspect the output as well as the persisted entry. Consumers can reopen a recorded worker
+        without consulting the original launcher output.
+        """
+        out, brief = self.start("m")
+        self.assertFalse(out["hooks_live"])
+        self.assertNotIn("result_path", out)
+        self.assertNotIn("result_path", self.registry()["m"])
+        self.assertEqual(self.calls("agent", "prompt"), [])
+        with open(brief) as f:
+            self.assertNotIn("Also write your", f.read())
+
+    def test_dialog_keeps_marker_open(self):
+        """A folder trust screen can outlast the normal start deadline.
+
+        Keep the marker pending in the registry where both the hook and the next wait can see it.
+        A worker can read the brief immediately after trust, before that wait begins.
+        """
         screen = os.path.join(HERE, "fixtures", "screens", "codex-folder-trust.txt")
         out, brief = self.start("k", "--agent", "codex", expect=2, env={"FAKE_HERDR_SCREEN": screen})
+        self.assertIsNone(out["hooks_live"])
+        self.assertIsNone(self.registry()["k"]["marker_until"])
         with open(brief) as f:
-            self.assertIn("as it stands, to " + out["result_path"], f.read())
+            self.assertNotIn("Also write your", f.read())
         self.assertEqual(self.calls("agent", "prompt"), [])
 
-    def test_unregistered_codex_hooks_go_in_the_brief(self):
-        # no codex hooks registered: the brief asks for the result file before the worker reads it, so no wait and
-        # nothing sent
-        out, brief = self.start("c", "--agent", "codex", env={"FAKE_HERDR_SESSION_START": "x"})
-        self.assertEqual(out["hooks_live"], False)
-        self.assertEqual(self.calls("agent", "prompt"), [])
-        with open(brief) as f:
-            self.assertIn("as it stands, to " + out["result_path"], f.read())
-        self.assertIsNone(self.registry()["c"]["session"])
-        self.assertNotIn("--settings", self.calls("agent", "start")[0])
+    def test_missing_registration_refused_before_start(self):
+        """Exercise the installed groups with either report entry removed, leaving the tool guard intact."""
+        for agent, path, group in (("codex", self.codex_hooks, "hooks"), ("agy", self.agy_hooks, "herdr-parallel-worktree")):
+            with open(path) as f:
+                data = json.load(f)
+            for event in ("SessionStart", "Stop"):
+                with open(path, "w") as f:
+                    json.dump({group: {k: v for k, v in data[group].items() if k != event}}, f)
+                self.start("missing", "--agent", agent, expect=1, error="manage.py on")
+            os.unlink(path)
+            # Missing files must give the same repair as a partial registration, before any worktree exists.
+            self.start("absent", "--agent", agent, expect=1, error="manage.py on")
+            self.assertFalse(os.path.exists(os.path.join(self.repo, ".worktrees", "absent")))
+        self.assertEqual(self.registry(), {})
+        self.assertEqual(self.calls("agent", "start"), [])
+
 
     def test_from_a_linked_worktree(self):
         # the worker starts from the session's checkout (its HEAD and branch); a relative convention path
@@ -579,7 +587,8 @@ class StartTest(StartFixture):
         keys = {k for o in outs for k in o} | {k for o in outs for st in o["steps"]["post-start"] for k in st}
         values = set(start.RUNNING) | {report.classify(r)[0] for r in ("## Result", "## Question", "")} \
             | {"true", "false", "null"}
-        self.assertTrue({"notice_config", "result_line_sent", "dialog"} & keys)
+        self.assertIn("dialog", keys)
+        self.assertNotIn("result_line_sent", keys)
         self.assertEqual(read - keys - values, set())
 
 

@@ -95,31 +95,19 @@ class InboxTest(unittest.TestCase):
         self.assertIsNone(self.owned_wait())
         self.assertEqual(wait.take_event(["a"])["kind"], "done")
 
-    def test_closed_worker_delivers_its_fallback_once_to_its_own_pane(self):
-        """A worker with no marker can close between writing the file and the first poll.
-
-        A second pane shares the data folder but has no claim on this reply. Check it
-        first to catch accidental consumption before the rightful wait. Neither wait
-        should ask for a missing agent's status or start a disappearance counter.
-        """
-        path = os.path.join(self.events, "fallback.md")
-        tabs.update("a", orchestrator_pane="w0:p1", hooks_live=False, result_path=path)
-        with open(path, "w") as f:
-            f.write("## Result\nFinished.\n")
-        with patch.object(wait.herdr_cli, "call", return_value=({"agents": []}, None)) as cli:
-            with patch.dict(os.environ, HERDR_PANE_ID="w0:p2"):
-                self.assertIsNone(wait.poll(None, {}, 60000))
-            self.assertEqual(wait.poll(None, {}, 60000)["kind"], "done")
-            self.assertIsNone(wait.poll(None, {}, 60000))
-            self.assertTrue(all(c.args == ("agent", "list") for c in cli.call_args_list))
-
     def test_worker_disappears_after_wait_starts(self):
+        """A missing marker needs a running worker. Failed lookups must reach gone first.
+
+        Start with a live session so the poll tracks the name even after the agent listing loses it.
+        Force the missed deadline before the individual lookups begin to fail.
+        """
         tabs.update("a", orchestrator_pane="w0:p1")
         state = {}
         listed = {"agents": [{"name": "a"}]}
         active = {"agent": {"agent_status": "working"}}
         with patch.object(wait.herdr_cli, "call", side_effect=[(listed, None), (active, None)]):
             self.assertIsNone(wait.poll(None, state, 60000))
+        tabs.update("a", hooks_live=False)
         # The list no longer includes a. Only its individual get replies count toward the threshold.
         with patch.object(wait.herdr_cli, "call", return_value=(None, "agent_not_found")):
             self.assertIsNone(wait.poll(None, state, 60000))

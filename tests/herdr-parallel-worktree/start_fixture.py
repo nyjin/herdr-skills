@@ -10,7 +10,7 @@ import unittest
 
 import fake_herdr
 from skill_paths import SKILL_DIR
-from test_finalize import NO_BRANCH_TAIL, READ_ONLY_RESULT_TAIL, READ_ONLY_TAIL, SUBAGENTS, TAIL
+from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, SUBAGENTS, TAIL
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 START = os.path.join(SCRIPTS, "start.py")
@@ -46,6 +46,12 @@ class StartFixture(unittest.TestCase):
         os.makedirs(self.repo)
         for cmd in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "init"]):
             subprocess.run(["git", "-C", self.repo, *cmd], env=self.env, check=True)
+        for agent in ("codex", "agy"):
+            binary = os.path.join(self.tmp, "bin", agent)
+            open(binary, "a").close()
+            os.chmod(binary, 0o755)
+        subprocess.run([sys.executable, os.path.join(SCRIPTS, "hooks", "manage.py"), "on",
+                        "--skill-dir", SKILL_DIR], env=self.env, check=True, capture_output=True)
 
     def config(self, obj):
         with open(os.path.join(self.data, "herdr-parallel-worktree", "config.json"), "w") as f:
@@ -60,13 +66,15 @@ class StartFixture(unittest.TestCase):
             f.write(BRIEF.format(name=name))
         return path
 
-    def start(self, name, *extra, worktree=True, expect=0, env=None):
+    def start(self, name, *extra, worktree=True, expect=0, env=None, error=None):
         brief = self.brief(name)
         where = (["--root", self.repo, "--branch", f"b-{name}", "--base", "HEAD", "--path", f".worktrees/{name}"]
                  if worktree else [])
         r = subprocess.run([sys.executable, START, "--name", name, "--summary", f"Task {name}", "--brief", brief,
                             *where, *extra], env=dict(self.env, **(env or {})), capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, expect, r.stderr)
+        if error:
+            self.assertIn(error, r.stderr)
         return (json.loads(r.stdout) if r.stdout.strip() else None), brief
 
     def calls(self, *prefix):
@@ -87,9 +95,7 @@ class StartFixture(unittest.TestCase):
     def assert_closing(self, brief, tail):
         with open(brief) as f:
             text = f.read()
-        if tail == READ_ONLY_TAIL and "Also write your `## Result`" in text:
-            tail = READ_ONLY_RESULT_TAIL
         self.assertTrue(text.endswith(SUBAGENTS + "\n\n" + tail + "\n"), text)
         self.assertEqual(text.count(SUBAGENTS), 1)
-        for candidate in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL, READ_ONLY_RESULT_TAIL):
+        for candidate in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL):
             self.assertEqual(text.count(candidate), int(candidate == tail))

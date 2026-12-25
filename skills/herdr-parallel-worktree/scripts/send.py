@@ -6,7 +6,7 @@ Usage:
 
 Codex worktree owners receive commit escalation guidance in file briefs.
 --text sends T; --file finalizes PATH in place, selecting the closing paragraph from N's mode in agents.json
-(worktree, tab-of, dir; a recorded worker is required), adding its result-file line when reports are unavailable.
+(worktree, tab-of, dir; a recorded worker is required).
 It then sends "[N] Follow-up: read PATH and follow it.". A blocked worker or a dialog on its screen is refused;
 a working one is waited for up to --wait-ms, then sent to either way.
 Prints {"sent", "bytes", "arrives_as" ("pasted" for a newline or over 800 characters, else "plain"), "status_before",
@@ -49,8 +49,6 @@ def finalize_file(name, path):
         raise steps.StepFailed(f"no worker mode for {name} in {tabs.registry_path()}")
     args = [sys.executable, os.path.join(HERE, "finalize-brief.py"), path, "--mode", mode]
     args.extend(["--agent", entry.get("agent", "claude")])
-    if not entry.get("hooks_live") and entry.get("result_path"):
-        args += ["--result-path", entry["result_path"]]
     result = subprocess.run(args, capture_output=True, text=True, check=False)
     if result.returncode:
         raise steps.StepFailed(result.stderr.strip())

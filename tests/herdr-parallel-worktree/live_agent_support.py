@@ -14,7 +14,7 @@ import dialogs
 
 TURN_MS = 600000
 DIALOG_S = 600    # how long the user has to answer a dialog
-MARKER_S = 60     # how long the start marker may take once a dialog at the start is answered
+MARKER_S = 20     # how long the start marker may take once a dialog at the start is answered
 
 results = []
 dialog_seconds = [0.0]   # time spent waiting for the user at dialogs, which L8's timing leaves out
@@ -105,6 +105,18 @@ def brief(briefs, name, ask="end this turn with a `## Result` heading followed b
     return path
 
 
+def reports_unavailable(rc, out, err):
+    """A refused worker has no output. For a started worker use the marker after any dialog.
+
+    Only the registration error names the repair command. Keep other launch failures visible,
+    especially a dialog left unanswered. Once the start succeeds the tab must be cleaned up even
+    if its hook never ran. The caller records it before consulting this function.
+    """
+    if rc == 1:
+        return "manage.py on" in err
+    return rc == 0 and not (out or {}).get("hooks_live")
+
+
 def marker_after_dialog(env, name, timeout_s=MARKER_S):
     """hooks_live from the registry once the agent started behind the dialog: start.py's output had none."""
     deadline = time.time() + timeout_s
@@ -116,7 +128,7 @@ def marker_after_dialog(env, name, timeout_s=MARKER_S):
 
 
 def result_text(event):
-    """The event's excerpt and its result file (the report hook's copy, or the worker's own result_path)."""
+    """The event's excerpt and its result file (the report hook's copy)."""
     try:
         with open(event.get("result") or "", encoding="utf-8") as f:
             text = f.read()

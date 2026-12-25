@@ -8,7 +8,7 @@ Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installe
   in DATA_DIR/config.json. Claude worker settings come from start.py on each launch.
 - off: sets "hooks": "off"; the guards and prompt reminders stay silent, while worker report hooks keep reporting.
 - remove: sets "off" and unregisters every skill hook, including those of agents no longer installed.
-- status: reports the switch, registration of each agent, and prompt reminder registration.
+- status: reports the switch, both SessionStart and Stop for each worker agent, and prompt reminder registration.
 Claude's hooks are in ~/.claude/settings.json ($HERDR_PW_CLAUDE_SETTINGS), codex's in ~/.codex/hooks.json
 ($HERDR_PW_CODEX_HOOKS), agy's in ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS).
 Every settings change keeps what it does not own and backs the file up first.
@@ -179,13 +179,18 @@ def save_agent_file(path, data):
     write_json(path, data)
 
 
-def agent_registered(agent):
-    """Registration of worker hooks, excluding any obsolete orchestrator prompt entries."""
+def agent_registered(agent, skill_dir):
+    """Both worker report entries must be registered.
+
+    Match the commands for this installation. A tool guard or a hook from another copy of the skill
+    cannot establish that the worker will send reports to this installation.
+    """
     data = read_json(agent_file(agent), {})
     hooks = data.get(GROUP if agent == "agy" else "hooks") if isinstance(data, dict) else None
     if not isinstance(hooks, dict):
         return False
-    return any(_ours(g) for event in ("SessionStart", "Stop", "PreToolUse") for g in hooks.get(event, []))
+    required = agent_hook_entries(agent, skill_dir)
+    return all(required[event][0] in (hooks.get(event) or []) for event in ("SessionStart", "Stop"))
 
 
 def prompt_registered():
@@ -241,7 +246,7 @@ def main():
     cfg = read_json(data_config(), {})
     out["mode"] = cfg.get("hooks", "on") if isinstance(cfg, dict) else "on"
     out["registered_in_settings"] = registered()
-    out.update({agent: agent_registered(agent) for agent in AGENT_FILES})
+    out.update({agent: agent_registered(agent, skill_dir) for agent in AGENT_FILES})
     out["prompt_hooks"] = {"claude": prompt_registered()}
     out["codex_trust"] = CODEX_TRUST
     print(json.dumps(out, ensure_ascii=False, indent=2))

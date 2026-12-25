@@ -17,7 +17,7 @@ import tabs  # noqa: E402
 
 def entry(name, **over):
     e = {"name": name, "agent": "claude", "model": None, "effort": None, "mode": "worktree", "pane": "w1:p1",
-         "tab": "w1:t1", "home": "/wt", "result_path": None, "started_at": 1000, "marker_until": 5000,
+         "tab": "w1:t1", "home": "/wt", "started_at": 1000, "marker_until": 5000,
          "session": None, "hooks_live": None}
     e.update(over)
     return e
@@ -36,7 +36,7 @@ class TabsTest(unittest.TestCase):
         tabs.record(entry("a"))
         self.assertTrue(tabs.close_marker("a", 9000))
         self.assertEqual((tabs.get("a")["hooks_live"], tabs.get("a")["marker_until"]), (False, 9000))
-        self.assertFalse(tabs.take_marker("a", "s", 9500))
+        self.assertFalse(tabs.take_marker("a", "s", 9000))
         tabs.record(entry("b", hooks_live=True, session="s"))
         self.assertFalse(tabs.close_marker("b", 9000))
         self.assertTrue(tabs.get("b")["hooks_live"])

@@ -10,6 +10,7 @@ from live_agent_support import (
     brief,
     check,
     marker_after_dialog,
+    reports_unavailable,
     result_text,
     run,
     script,
@@ -40,6 +41,18 @@ def after_dialog(env, out, rc):
     return rc
 
 
+def skip_unavailable(cid, agent, rc, out, err):
+    """Skip a session before waiting on a report that cannot arrive.
+
+    A refusal has only stderr. A dialog may instead leave the marker pending until the user answers it.
+    The caller has already recorded any tab it must clean up.
+    """
+    if reports_unavailable(rc, out, err):
+        check(cid, agent, "worker reports", "SKIP", err or "report hooks are not live")
+        return True
+    return False
+
+
 def start_owner(agent, env, repo, briefs, made, suffix=""):
     name = f"live-{agent}{suffix}"
     if agent == "agy":   # a trust entry an interrupted run left would pass as the user's own, and L7 means nothing
@@ -53,6 +66,8 @@ def start_owner(agent, env, repo, briefs, made, suffix=""):
     if out:
         made.append(out)
     rc = after_dialog(env, out, rc)
+    if skip_unavailable("L1", agent, rc, out, err):
+        return None
     if rc != 0:
         check("L1", agent, "start.py exits 0", "FAIL", f"exit {rc}: {err[-300:] or (out or {}).get('dialog', '')}")
         return None
@@ -90,6 +105,8 @@ def fresh_session(agent, env, briefs, out):
     if new:
         out.update(new)
     rc = after_dialog(env, new, rc)
+    if skip_unavailable("L14", agent, rc, new, err):
+        return
     if rc != 0:
         check("L14", agent, "start.py --replace exits 0", "FAIL",
               f"exit {rc}: {err[-300:] or (new or {}).get('dialog', '')}")
@@ -131,6 +148,8 @@ def reopen_cleaned(env, repo, briefs, out):
     if new:
         out.update(new)
     rc = after_dialog(env, new, rc)
+    if skip_unavailable("L15", agent, rc, new, err):
+        return
     event = wait(env, out) if rc == 0 else {}
     good = rc == 0 and event.get("kind") == "done"
     new_session = event.get("session")

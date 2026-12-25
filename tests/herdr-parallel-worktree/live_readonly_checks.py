@@ -11,6 +11,7 @@ from live_agent_support import (
     brief,
     check,
     marker_after_dialog,
+    reports_unavailable,
     run,
     script,
     send,
@@ -36,6 +37,11 @@ def skip_readonly(agent, reason, ids=READ_ONLY_CHECKS):
 
 
 def start_readonly(env, briefs, owner, folder, made):
+    """Start the reviewer only for checks that can observe its replies.
+
+    Record a created tab before checking the marker so cleanup includes skipped reviewers.
+    An owner with working reports can still have a reviewer waiting for folder trust.
+    """
     agent, name = owner["agent"], owner["name"] + "-rev"
     path = brief(briefs, name)
     rc, reviewer, err = script(env, "start.py", "--tab-of", owner["name"], "--name", name,
@@ -47,6 +53,9 @@ def start_readonly(env, briefs, owner, folder, made):
     if rc == 2 and reviewer and answered_by_user(env, reviewer, reviewer.get("dialog")):
         rc = 0
         reviewer["hooks_live"] = marker_after_dialog(env, name)
+    if reports_unavailable(rc, reviewer, err):
+        skip_readonly(agent, err or "report hooks are not live")
+        return None
     mode = readonly.entry_mode(readonly.read_registry(env), name)
     tail = readonly.read_only_tail(Path(path).read_text(encoding="utf-8"))
     good = rc == 0 and reviewer and mode == "tab-of" and tail

@@ -21,8 +21,8 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
   Both wait modes consume a stopped report silently while the user views the worker's pane.
   Named waits also discard events older than the current session. An unnamed wait keeps earlier
   results for the pane that started the session, even if a different pane now uses that name.
-- For a worker whose report hooks are not live, its result_path when written since it started or was last
-  returned: an event of the same shape.
+- {"name", "kind": "stopped", "reason": "report hooks are not live"} once per running session without a
+  start marker 20 seconds after start or after the first poll that sees a start dialog clear, instead of "no report".
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.
 - {"name", "kind": "gone"} when herdr does not know the worker's agent three polls in a row; told once.
 - {"name", "kind": "stopped", "reason": "no report"} when the worker has been idle or done for --grace-ms without
@@ -30,7 +30,6 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
   own background task runs or the user views its pane.
 - {"kind": "timeout"} after --timeout-ms.
 
-An unnamed wait also checks owned result files after their tabs close.
 A name without an agents.json entry is watched for events only. Always exits 0.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
@@ -43,11 +42,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "hooks"))
+import dialogs  # noqa: E402
 import herdr_cli  # noqa: E402
 import tabs  # noqa: E402
 from inbox import mark_seen, take_grouped, unseen_events, workers_of
-from report import classify  # noqa: E402
-
 
 GONE_AFTER = 3   # polls in a row on which herdr no longer knows the agent
 
@@ -61,23 +59,6 @@ def focused(tab):
         return False
     info, _ = herdr_cli.call("pane", "get", tab.get("pane") or "")
     return bool(((info or {}).get("pane") or {}).get("focused"))
-
-
-def result_file_event(name, tab):
-    path = tab.get("result_path")
-    try:
-        mtime = int(os.path.getmtime(path) * 1000)
-        with open(path, encoding="utf-8") as f:
-            reply = f.read()
-    except (OSError, TypeError):
-        return None
-    if mtime <= max(tab.get("started_at") or 0, tab.get("result_seen") or 0):
-        return None
-    tabs.update(name, result_seen=mtime, reported=True, quiet=False)
-    kind, excerpt = classify(reply)
-    return {"name": name, "agent": tab.get("agent"), "kind": kind,
-            "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(mtime / 1000)), "result": path,
-            "excerpt": excerpt, "session": tab.get("session"), "context_tokens": None, "reason": None}
 
 
 def take_event(names):
@@ -156,26 +137,36 @@ def check_worker(name, tab, state, grace_ms):
     if err:   # gone only when herdr keeps saying so: a passing error must not drop a worker
         return gone(name, tab, s, err)
     s["errors"] = 0
-    if tab.get("gone_told"):
-        tabs.update(name, gone_told=False)
     status = ((info or {}).get("agent") or {}).get("agent_status")
-    return approval(name, tab, info, status) or quiet_stop(name, tab, s, status, grace_ms)
+    dialog = approval(name, tab, info, status)
+    if status == "blocked":
+        return dialog
+    if tab.get("hooks_live") is True:
+        return quiet_stop(name, tab, s, status, grace_ms)
+    return marker_notice(name, tab)
+
+
+def marker_notice(name, tab):
+    """Report a missed start marker once, even across waits."""
+    if tab.get("marker_until") is None and tab.get("hooks_live") is None:
+        # Folder trust can look idle in herdr while the screen still asks for permission.
+        if not dialogs.open_dialog(herdr_cli.pane_text(tab.get("pane") or "")):
+            tabs.update(name, marker_until=now_ms() + tabs.MARKER_WINDOW_MS)
+    elif hooks_dead(tab) and not tab.get("hooks_told") and tabs.claim_missing_marker(name, tab.get("started_at")):
+        return {"name": name, "kind": "stopped", "reason": "report hooks are not live"}
+    return None
 
 
 def worker_event(name, state, grace_ms, check_agent=True):
-    """The event the worker's result file or herdr's view of it gives, else None."""
-    tab = tabs.get(name) or {}
-    event = result_file_event(name, tab) if hooks_dead(tab) else None
-    if not tab or not check_agent:   # a closed tab can still have a result file
-        return event
-    return event or check_worker(name, tab, state, grace_ms)
+    """Check a recorded worker while its agent is in scope."""
+    tab = tabs.get(name)
+    if tab and check_agent:
+        return check_worker(name, tab, state, grace_ms)
+    return None
 
 
 def owned_workers(state):
-    """For each owned worker, whether it also needs agent status checks.
-
-    A worker can finish writing its fallback file and close before agent list runs.
-    Keep its result path eligible without counting that closed tab as newly gone.
+    """For each owned worker, whether it needs an agent status check.
 
     The first agent listing excludes closed tabs from status checks. A later
     listing can lose an agent during the wait, so keep names already in state until

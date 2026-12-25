@@ -3,10 +3,15 @@
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree, read at each call.
 
 An entry: name, agent, model, effort, mode ("worktree" | "dir" | "tab-of"), pane, tab, workspace, placement, root
-(the checkout a worktree worker started from), home (its worktree or directory), result_path, started_at and
-marker_until (ms), session and hooks_live (None until the SessionStart hook takes the start marker),
+(the checkout a worktree worker started from), home (its worktree or directory), started_at and
+marker_until (ms, null during a start dialog), session and hooks_live (None until the SessionStart hook takes the start marker),
 orchestrator_pane and orchestrator_session (the caller of start.py), and the
-wait state: reported, quiet, background, gone_told, approval_told, result_seen.
+wait state: reported, quiet, background, gone_told, approval_told, hooks_told.
+
+The start command records the deadline before launching the agent. SessionStart takes the marker;
+wait.py may extend a pending window after a start dialog. A reopen arms a new session in the same
+entry. Each wait checks the agent before reporting a missing marker. Only a running agent can
+receive that notice, and only once for the recorded start.
 
 Writes hold an exclusive flock on agents.json.lock and replace the file atomically.
 """
@@ -14,6 +19,9 @@ import contextlib
 import fcntl
 import json
 import os
+
+
+MARKER_WINDOW_MS = 20000
 
 
 def data_dir(env=None):
@@ -71,19 +79,52 @@ def update(name, **fields):
 
 
 def take_marker(name, session, now_ms):
-    """The start marker: the first session that reports for this worker while start.py waits (now_ms <=
-    marker_until) is the worker's own. Returns whether this call took it."""
+    """Accept the first SessionStart through the deadline, including during a start dialog.
+
+    A null deadline leaves the marker open until wait.py sees the dialog clear. The hook can run
+    between the user's answer and that poll. Once closed, the window must reject even a marker
+    timestamped in the same millisecond as the close.
+    """
     with _locked() as entries:
         e = entries.get(name)
-        if not e or e.get("session") is not None or now_ms > (e.get("marker_until") or 0):
+        if not e or e.get("session") is not None or e.get("hooks_live") is False:
+            return False
+        # The user may answer while there is no wait process. Accept the resulting hook even
+        # before a caller has polled the agent and set the post-dialog deadline.
+        if now_ms > (e.get("marker_until") or float("inf")):
             return False
         e.update(session=session, hooks_live=True)
         return True
 
 
+def claim_missing_marker(name, started_at):
+    """Only one wait may announce a failed session, even if another wait or replacement races it.
+
+    The name alone can refer to a fresh worker by the time the status poll returns. Compare the
+    start time under the same lock as take_marker so a successful marker always wins.
+    Store only the acknowledgement here. The notice belongs to the waiting caller.
+    Two orchestrators can wait on the same name, for example after a pane transfer.
+    Both can have read the entry before either poll returned from herdr.
+    """
+    with _locked() as entries:
+        entry = entries.get(name)
+        if not entry or entry.get("started_at") != started_at:
+            return False
+        if entry.get("hooks_live") or entry.get("hooks_told"):
+            return False
+        # Unlike a quiet stop, a missed marker cannot recur after another working turn.
+        # Keep the flag through task sends. Only arming a fresh session should reset it.
+        entry.update(hooks_live=False, hooks_told=True)
+        return True
+
+
 def close_marker(name, now_ms):
-    """start.py stopped waiting for the start marker: when none arrived (hooks_live still None), the reports are not
-    live and the marker window closes. Returns whether this call closed it; a marker taken meanwhile stands."""
+    """Close the marker window unless a hook already took the marker.
+
+    The synchronous start can time out just as the hook writes the registry. Test and set hooks_live
+    together so the start command never undoes an accepted marker. Keep the closing timestamp for
+    callers inspecting the session deadline. The waiting orchestrator still needs its own notification.
+    """
     with _locked() as entries:
         e = entries.get(name)
         if not e or e.get("hooks_live") is not None:
