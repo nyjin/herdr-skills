@@ -457,6 +457,26 @@ class StartTest(StartFixture):
         self.assertNotIn("uncommitted_error", out)
         self.assertFalse(out["gitignore_missing"])
 
+    def test_ignore_rules_follow_real_worktree_paths(self):
+        args = SimpleNamespace(root=self.repo, repository=self.repo, brief=self.brief("alias"))
+        os.makedirs(os.path.join(self.repo, "actual", "job"))
+        os.symlink("actual", os.path.join(self.repo, "alias"))
+        home = os.path.join(self.repo, "alias", "job")
+        self.assertTrue(start.start_facts(args, home, [])["gitignore_missing"])
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("\n/actual/job/\n")
+        self.assertFalse(start.start_facts(args, home, [])["gitignore_missing"])
+
+    def test_ignore_query_error_is_distinct_from_external_worktree(self):
+        args = SimpleNamespace(root=self.repo, repository=self.repo, brief=self.brief("outside"))
+        with patch.object(start, "git", return_value=(128, "", "bad rules")) as query:
+            outside = start.start_facts(args, self.repo + "-other", [])
+            query.assert_not_called()
+            self.assertFalse(outside["gitignore_missing"])
+            self.assertNotIn("gitignore_error", outside)
+            inside = start.start_facts(args, os.path.join(self.repo, "job"), [])
+            self.assertEqual(inside["gitignore_error"], "bad rules")
+
     def test_dir_start_skips_checkout_facts(self):
         open(os.path.join(self.repo, "dirty"), "w").close()
         with patch("start_fixture.BRIEF", "# Task\n\n## Steps\n* Read input.\n- Assumption: Local.\n"):

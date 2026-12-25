@@ -42,7 +42,8 @@ Exit codes:
      brief_steps (numbered and bulleted lines under ## Steps), assumptions (Assumption: lines throughout the brief),
      uncommitted (source git status --porcelain lines). If status fails, the worker still starts: uncommitted
      is null (unknown) and uncommitted_error gives the reason.
-     gitignore_missing (true if the main checkout does not ignore the new worktree path).
+     gitignore_missing (true for an unignored worktree inside the main checkout, false outside it).
+     If git check-ignore fails, gitignore_error gives the reason and gitignore_missing is false.
      Without --root, uncommitted is [] and gitignore_missing is false.
      steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start,
      error), task_sent and, when false, task_line; notice_config on the repository's first worker.
@@ -678,11 +679,19 @@ def source_changes(root):
 def start_facts(a, home, uncommitted):
     with open(a.brief, encoding="utf-8") as brief:
         items, assumptions = brief_facts(brief)
-    missing = False
-    if a.root and a.repository:
-        rc, _, _ = git(a.repository, "check-ignore", "-q", "--", home)
-        missing = rc == 1
-    return {"brief_steps": items, "assumptions": assumptions, "uncommitted": uncommitted, "gitignore_missing": missing}
+    facts = {"brief_steps": items, "assumptions": assumptions, "uncommitted": uncommitted, "gitignore_missing": False}
+    if not (a.root and a.repository):
+        return facts
+    main = os.path.realpath(a.repository)
+    target = os.path.realpath(home)
+    if os.path.commonpath([main, target]) != main:
+        return facts   # outside the checkout, so no ignore rule is needed
+    rc, _, error = git(main, "check-ignore", "-q", "--", os.path.relpath(target, main))
+    if rc in (0, 1):
+        facts["gitignore_missing"] = rc == 1
+    else:
+        facts["gitignore_error"] = error or f"git check-ignore exited with {rc}"
+    return facts
 
 
 def report(a, s):
