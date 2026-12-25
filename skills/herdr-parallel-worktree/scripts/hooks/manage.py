@@ -10,6 +10,7 @@ Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installe
 - remove: sets "off" and unregisters every skill hook, including those of agents no longer installed.
 - status: reports the switch, both SessionStart and Stop for each worker agent, and prompt reminder registration.
   The registered command must use an absolute path to entry.py. A symlink to the same file is accepted.
+  If SessionStart or Stop is not a list, status names the file and key on stderr and exits 1.
   status --agent reads only that agent's hook file and prints just its registration, e.g. {"codex": true}.
 Claude's hooks are in ~/.claude/settings.json ($HERDR_PW_CLAUDE_SETTINGS), codex's in ~/.codex/hooks.json
 ($HERDR_PW_CODEX_HOOKS), agy's in ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS).
@@ -219,12 +220,17 @@ def agent_registered(agent, skill_dir):
     Match the commands for this installation. A tool guard or a hook from another copy of the skill
     cannot establish that the worker will send reports to this installation.
     """
-    _, data = load_agent_file(agent)
-    hooks = data.get(GROUP if agent == "agy" else "hooks")
+    path, data = load_agent_file(agent)
+    group = GROUP if agent == "agy" else "hooks"
+    hooks = data.get(group)
     if not isinstance(hooks, dict):
         return False
-    return all(report_registered(agent, hooks.get(event) or [], command(skill_dir, agent, action))
-               for event, action in (("SessionStart", "session-start"), ("Stop", "stop")))
+    events = (("SessionStart", "session-start"), ("Stop", "stop"))
+    for event, _ in events:
+        if not isinstance(hooks.get(event, []), list):
+            die(f"{path}: {group}.{event} must be a list. Correct the value and run manage.py on.")
+    return all(report_registered(agent, hooks.get(event, []), command(skill_dir, agent, action))
+               for event, action in events)
 
 
 def prompt_registered():

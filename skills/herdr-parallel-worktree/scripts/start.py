@@ -43,7 +43,8 @@ Exit codes:
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
   4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
   1  missing SessionStart or Stop for codex or agy (run manage.py on). Only the selected agent is checked.
-     If its hook file cannot be read, stderr names the file and the error.
+     If its hook file cannot be read, stderr names the file and the error. If a report event is not a list,
+     correct the named key in that file and run manage.py on.
   1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr (including herdr's
      reason if it refuses an untrusted repository). Nothing is recorded; the message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
      whether the tab it was to replace was already closed.

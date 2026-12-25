@@ -216,6 +216,17 @@ class StartTest(StartFixture):
         self.start("bad", "--agent", "agy", expect=1, error=f"cannot read {self.agy_hooks}: Expecting value")
         self.assertNotIn("bad", self.registry())
 
+    def test_malformed_report_event_names_the_file_key_and_repair(self):
+        for agent, path, group in (("codex", self.codex_hooks, "hooks"), ("agy", self.agy_hooks, "herdr-parallel-worktree")):
+            for event, bad in (("SessionStart", 1), ("Stop", None), ("Stop", {}), ("SessionStart", "bad")):
+                with self.subTest(agent=agent, event=event, bad=bad):
+                    with open(path, "w") as f:
+                        json.dump({group: {event: bad}}, f)
+                    error = f"{path}: {group}.{event} must be a list. Correct the value and run manage.py on."
+                    self.start("broken", "--agent", agent, expect=1, error=error)
+        self.assertEqual(self.registry(), {})
+        self.assertEqual(self.calls("agent", "start"), [])
+
     def test_missing_registration_refused_before_start(self):
         """Exercise the installed groups with either report entry removed, leaving the tool guard intact."""
         for agent, path, group in (("codex", self.codex_hooks, "hooks"), ("agy", self.agy_hooks, "herdr-parallel-worktree")):
