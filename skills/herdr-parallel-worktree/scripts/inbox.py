@@ -93,10 +93,21 @@ def mark_seen(path):
     return True
 
 
-def pending_reports(pane):
+def visible_reports(pane, focused):
+    """A stop seen by the user cannot replace a question the orchestrator still owes an answer to."""
+    for item in reports_for(pane):
+        _, path, event = item
+        if event["kind"] == "stopped" and focused(report_tab(event)):
+            if mark_seen(path):
+                record_delivery(event)
+            continue
+        yield item
+
+
+def pending_reports(pane, focused):
     """(stamp, path, event, superseded paths) for each report that must be returned, oldest first."""
     pending, groups = [], defaultdict(list)
-    for stamp, path, event in reports_for(pane):
+    for stamp, path, event in visible_reports(pane, focused):
         if event.get("kind") == "done":
             pending.append((stamp, path, event, []))
         else:  # reports_for has already restricted this stream to turn-end events
@@ -107,30 +118,31 @@ def pending_reports(pane):
     return sorted(pending, key=lambda item: item[0])
 
 
-def reported_tab(event):
+def report_tab(event):
     """A previous session has no current pane and cannot change the new worker's quiet timer."""
     tab = tabs.get(event["name"]) or {}
     if event.get("orchestrator_pane", tab.get("orchestrator_pane")) != tab.get("orchestrator_pane"):
         return {}
     if (event.get("agent"), event.get("session")) != (tab.get("agent"), tab.get("session")):
         return {}
+    return tab
+
+
+def record_delivery(event):
+    if not report_tab(event):
+        return
     with suppress(OSError):  # deliver the report even when bookkeeping fails
         tabs.update(event["name"], reported=True, quiet=False)
-    return tab
 
 
 def claim_grouped(pane, focused):
     """Claim one unread report, consuming older questions/stops only when the latest is claimed."""
-    for _, path, event, older in pending_reports(pane):
+    for _, path, event, older in pending_reports(pane, focused):
         if not mark_seen(path):
             continue
         if event["kind"] != "done":
             event["replaces"] = sum(mark_seen(previous) for previous in older)
-        # As with named waits, consume a focused stop. Leaving it pending would cause
-        # a delayed wake after the user has already dealt with the stop.
-        tab = reported_tab(event)
-        if event["kind"] == "stopped" and focused(tab):
-            continue
+        record_delivery(event)
         return event
     return None
 

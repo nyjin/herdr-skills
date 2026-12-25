@@ -96,6 +96,12 @@ class InboxTest(unittest.TestCase):
         self.assertEqual(wait.take_event(["a"])["kind"], "done")
 
     def test_closed_worker_delivers_its_fallback_once_to_its_own_pane(self):
+        """A worker with no marker can close between writing the file and the first poll.
+
+        A second pane shares the data folder but has no claim on this reply. Check it
+        first to catch accidental consumption before the rightful wait. Neither wait
+        should ask for a missing agent's status or start a disappearance counter.
+        """
         path = os.path.join(self.events, "fallback.md")
         tabs.update("a", orchestrator_pane="w0:p1", hooks_live=False, result_path=path)
         with open(path, "w") as f:
@@ -119,6 +125,22 @@ class InboxTest(unittest.TestCase):
             self.assertIsNone(wait.poll(None, state, 60000))
             self.assertIsNone(wait.poll(None, state, 60000))
             self.assertEqual(wait.poll(None, state, 60000)["kind"], "gone")
+
+    def test_focused_stop_cannot_supersede_a_pending_question(self):
+        """The user's focus suppresses a stop, while the question still needs a reply.
+
+        Use the same agent and session so both files would normally collapse into one.
+        The stop must be seen without taking the question with it, and must stay seen
+        after focus returns to the orchestrator. Neither report supersedes the other.
+        """
+        tabs.update("a", orchestrator_pane="w0:p1", session="s1")
+        self.event("a", "01", kind="question")
+        self.event("a", "02", kind="stopped")
+        with patch.object(wait, "focused", return_value=True):
+            answer = self.owned_wait()
+        self.assertEqual((answer["kind"], answer["replaces"]), ("question", 0))
+        with patch.object(wait, "focused", return_value=False):
+            self.assertIsNone(self.owned_wait())
 
     def test_focused_stop_is_consumed_without_waking(self):
         tabs.update("a", orchestrator_pane="w0:p1", session="s1")
