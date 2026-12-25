@@ -132,6 +132,10 @@ class WaitTest(unittest.TestCase):
         screen = os.path.join(HERE, "fixtures", "screens", "claude-add-dir-trust.txt")
         self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="idle", FAKE_HERDR_SCREEN=screen)
         self.assertIsNone(tabs.get("a")["marker_until"])
+        # A failed pane read between two views of the trust question must not arm the deadline.
+        self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="idle", FAKE_HERDR_SCREEN=screen + ".missing")
+        self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="idle", FAKE_HERDR_SCREEN=screen)
+        self.assertIsNone(tabs.get("a")["marker_until"])
         before = int(time.time() * 1000)
         self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="working")
         deadline = tabs.get("a")["marker_until"]

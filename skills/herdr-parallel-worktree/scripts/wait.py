@@ -22,7 +22,8 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
   Named waits also discard events older than the current session. An unnamed wait keeps earlier
   results for the pane that started the session, even if a different pane now uses that name.
 - {"name", "kind": "stopped", "reason": "report hooks are not live"} once per running session without a
-  start marker 20 seconds after start or after the first poll that sees a start dialog clear, instead of "no report".
+  start marker 20 seconds after start or after the first readable screen that shows a start dialog has cleared,
+  instead of "no report". An unreadable screen leaves the dialog pending.
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.
 - {"name", "kind": "gone"} when herdr does not know the worker's agent three polls in a row; told once per absence.
 - {"name", "kind": "stopped", "reason": "no report"} when the worker has been idle or done for --grace-ms without
@@ -152,7 +153,8 @@ def marker_notice(name, tab):
     """Report a missed start marker once, even across waits."""
     if tab.get("marker_until") is None and tab.get("hooks_live") is None:
         # Folder trust can look idle in herdr while the screen still asks for permission.
-        if not dialogs.open_dialog(herdr_cli.pane_text(tab.get("pane") or "")):
+        screen = herdr_cli.pane_text(tab.get("pane") or "")
+        if screen and not dialogs.open_dialog(screen):
             tabs.update(name, marker_until=now_ms() + tabs.MARKER_WINDOW_MS)
     elif hooks_dead(tab) and not tab.get("hooks_told") and tabs.claim_missing_marker(name, tab.get("started_at")):
         return {"name": name, "kind": "stopped", "reason": "report hooks are not live"}
