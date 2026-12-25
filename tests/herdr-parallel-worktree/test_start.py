@@ -428,13 +428,21 @@ class StartTest(StartFixture):
         self.assertTrue(out["gitignore_missing"])
         self.assertEqual(out["steps"], {"pre-start": [], "post-start": []})
 
-    def test_status_failure_reports_unknown_and_still_starts(self):
+    def stub_git_status(self, command):
         wrapper = os.path.join(self.tmp, "bin", "git")
         with open(wrapper, "w") as f:
             f.write('#!/bin/sh\nif [ "$3" = status ] && [ "$4" = --porcelain ]; then\n'
-                    '  echo "cannot read index" >&2\n  exit 128\nfi\n'
-                    f'exec {shlex.quote(shutil.which("git"))} "$@"\n')
+                    f'  {command}\nfi\nexec {shlex.quote(shutil.which("git"))} "$@"\n')
         os.chmod(wrapper, 0o755)
+
+    def test_unquoted_git_paths_keep_non_utf8_bytes(self):
+        # Simulate core.quotePath=false even on filesystems that require UTF-8 names.
+        self.stub_git_status(r"printf '?? bad-\377\n?? 한글\n'; exit 0")
+        out, _ = self.start("bytes")
+        self.assertCountEqual(out["uncommitted"], [r'?? "bad-\377"', "?? 한글"])
+
+    def test_status_failure_reports_unknown_and_still_starts(self):
+        self.stub_git_status('echo "cannot read index" >&2; exit 128')
         out, _ = self.start("unknown")
         self.assertIsNone(out["uncommitted"])
         self.assertEqual(out["uncommitted_error"], "cannot read index")

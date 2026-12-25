@@ -654,16 +654,25 @@ def brief_facts(lines):
     return items, assumptions
 
 
+def porcelain_line(line):
+    """Keep readable paths intact and quote non-UTF-8 bytes as Git does."""
+    try:
+        return line.decode("utf-8")
+    except UnicodeDecodeError:
+        path = "".join(chr(b) if 32 <= b < 127 and b not in b'"\\' else f"\\{b:03o}" for b in line[3:])
+        return f'{line[:3].decode("ascii")}"{path}"'
+
+
 def source_changes(root):
     """Capture changes before creating the worktree adds its own untracked directory."""
     # The first column of porcelain status can be a space. run() strips it.
     try:
-        status = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True)
+        status = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True)
     except OSError as error:
         return None, str(error)
     if status.returncode:
-        return None, status.stderr.strip() or f"git status exited with {status.returncode}"
-    return status.stdout.splitlines(), None
+        return None, status.stderr.decode("utf-8", errors="backslashreplace").strip() or f"git status exited with {status.returncode}"
+    return [porcelain_line(line) for line in status.stdout.splitlines()], None
 
 
 def start_facts(a, home, uncommitted):
