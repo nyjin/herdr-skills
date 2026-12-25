@@ -2,7 +2,7 @@
 
 Use this when a `HERDR-HANDOFF` block names a worker as its `owner:`, when the user asks to give more work to a worker they already have ("give this to proj-101 too"), or when a read-only worker's report goes to the owner or its next look to itself (SKILL.md, "Workers"). The work goes to that worker, in its own worktree; never start a second worker for it, except for a new plan, which gets an owner of its own (SKILL.md step 1). First decide whether it goes into the worker's running session or into a fresh one (below).
 
-More work for a running worker is work that starts (SKILL.md, "Deciding and stopping"). Afterwards, report the worker's name, the goal, the steps and the assumptions you delivered, so the user can correct it through that worker.
+More work for a running worker is work that starts (SKILL.md, "Deciding and stopping"). Afterwards, report yourself the worker's name, the goal, the steps and the assumptions you delivered, so the user can correct it through that worker.
 
 ## Same session or a fresh one
 

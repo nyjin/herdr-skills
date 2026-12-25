@@ -4,7 +4,7 @@ Default worker brief template for herdr-parallel-worktree.
 - How to fill it: these comments, and the rules that span the brief in the skill's references/brief-filling.md.
 - Guidance written as HTML comments is for filling only and is stripped from the final brief.
 - Keep the user's words: do not rename or paraphrase tool names, commands, skill names, ticket keys or file paths. A renamed tool is one the worker cannot find.
-- Reserved placeholders: {{name}} is the task name; {{summary}} is the one-line task summary, the same sentence as start.py's --summary. The orchestrator fills both before the start.
+- Reserved placeholders: {{name}} is the task name; {{summary}} is the one-line task summary, the same sentence as start.py's --summary. start.py fills both in the title from --name and --summary.
 - Delete a section that would be empty; never leave one with "none". Finalizing rejects a section with no content.
 - The Environment and Worker role sections, the line on subagents and the closing paragraph (commit, result report, no push) are written by the skill. Do not write them here.
 - Section titles and content may be in any language.
