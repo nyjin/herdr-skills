@@ -996,6 +996,38 @@ class NestedWorktreeTest(unittest.TestCase):
     def tearDownClass(cls):
         subprocess.run(["rm", "-rf", cls.tmp], check=False)
 
+    def test_directory_worker_scope_follows_the_brief_path(self):
+        import brief_files
+        folder = os.path.join(self.wb, ".ignored", "task")
+        os.makedirs(folder, exist_ok=True)
+        for form in ("absent", "path-only", "full", "reused-tab-name"):
+            with self.subTest(form=form), tempfile.TemporaryDirectory() as data:
+                env = dict(MAIN_ENV, HERDR_SKILLS_DATA_HOME=data, HERDR_PW_WORKER="reviewer")
+                tab = dict(name="reviewer", agent="claude", mode="dir", session="s", home=folder)
+                if form == "path-only":
+                    brief_files.write_brief(data, "unused", self.wb, None, worker_line=False, title=False)
+                if form in ("full", "reused-tab-name"):
+                    brief_files.write_brief(data, "owner", self.wb, "b", mtime=1)
+                if form == "reused-tab-name":
+                    # The tab ended. Its brief remains, but the new directory worker replaced its registry entry.
+                    brief_files.write_brief(data, "reviewer", self.wb, "b", mtime=2)
+                with mock.patch.dict(os.environ, env):
+                    route.tabs.record(tab)
+                    lookup = mock.Mock(wraps=owners.owner_name)
+                    edit = event("Edit", cwd=folder, file_path="result.md")
+                    self.assertIsNone(route.decide(edit, env, name_of=lookup))
+                    lookup.assert_not_called()
+                    edit["tool_input"]["file_path"] = "../../tracked.py"
+                    out = route.decide(edit, env, name_of=lookup)
+                    if form == "absent":
+                        self.assertIsNone(out)
+                        lookup.assert_not_called()
+                    else:
+                        lookup.assert_called_once_with(self.wb, env)
+                        owner = {"path-only": None, "full": "owner", "reused-tab-name": "reviewer"}[form]
+                        expected = ("worker" if owner else "none", owner, self.wb)
+                        self.assertEqual(reason(out), not_yours_worker(expected, self.repo))
+
     def test_r4_subagent_write_into_a_nested_worker_worktree_is_denied(self):
         out = route.decide(event("Write", sub=True, cwd=self.repo, file_path=os.path.join(self.wa, "f.py")),
                            self.main_env)

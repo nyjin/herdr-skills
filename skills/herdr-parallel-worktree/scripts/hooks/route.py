@@ -270,17 +270,17 @@ def creates_worktree(tool, args):
 HOME_VAR = "HERDR_PW_HOME"
 
 
-def directory_home(directory, env, probe, name_of):
-    """A directory worker shares an unclaimed checkout, but only its assigned folder in another worker's tree."""
+def directory_home(directory, env, probe, named):
+    """Any brief naming a linked checkout limits a directory worker to its assigned folder."""
     checkout = probe(directory)
     if not checkout:
         return None
-    if checkout.git_dir != checkout.common_dir and name_of(checkout.top, env) not in (None, env[WORKER_VAR]):
+    if checkout.git_dir != checkout.common_dir and named(checkout.top, env):
         return directory
     return checkout.top
 
 
-def claude_home(env, event, probe, name_of):
+def claude_home(env, event, probe, named):
     """Resolve a missing home from the current Claude worker record, independent of cwd."""
     name = env[WORKER_VAR]
     tab = tabs.get(name)
@@ -295,15 +295,15 @@ def claude_home(env, event, probe, name_of):
     if tab.get("mode") == "worktree":
         return tab.get("home")
     if tab.get("mode") == "dir" and tab.get("home"):
-        return directory_home(tab["home"], env, probe, name_of)
+        return directory_home(tab["home"], env, probe, named)
     return None
 
 
-def own_home(env, event, probe, name_of):
+def own_home(env, event, probe, named):
     """An explicit empty home keeps a read-only worker out of the registry fallback."""
     if not env.get(WORKER_VAR):
         return None
-    home = env[HOME_VAR] if HOME_VAR in env else claude_home(env, event, probe, name_of)
+    home = env[HOME_VAR] if HOME_VAR in env else claude_home(env, event, probe, named)
     return os.path.realpath(home) if home else None
 
 
@@ -315,7 +315,7 @@ def write_target(event, env, probe, main_of, name_of, named=owners.named):
     cwd = event.get("cwd") or os.getcwd()
     if who == "main" or not target:
         return None
-    home = own_home(env, event, probe, name_of)
+    home = own_home(env, event, probe, named)
     # The cwd identifies the repository for a subagent, but never grants the fast path below.
     seat = home or cwd
     here = probe(seat)
