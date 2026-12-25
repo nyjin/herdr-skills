@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""A stand-in for the herdr CLI in live tests, so a real `claude -p` run never touches the user's herdr.
+"""A stand-in for the herdr CLI in unit tests.
 
 Records every call and answers, in the shapes herdr prints, `workspace get`, `workspace list`, `worktree
 list` (the space herdr knows for the repository), `worktree open` (idempotent, like herdr's `already_open`) and
-`workspace close`. The hooks call no herdr command; it plays through the skill's worker start (`worktree create` makes a real git worktree,
+`workspace close`. It plays through the skill's worker start (`worktree create` makes a real git worktree,
 `plugin log list` (no plugins), `tab create`, `tab list`, `pane list`, `pane process-info`, `pane run`, `agent start`, `agent wait`,
 `agent read`, ...) without running any agent. Anything else is recorded
 and fails, which is enough to see that it was attempted.
@@ -93,13 +93,6 @@ def main():
     args = sys.argv[1:]
     with open(os.path.join(d, "calls.jsonl"), "a") as f:
         f.write(json.dumps(args) + "\n")
-    if policy_path := os.environ.get("FAKE_HERDR_LIVE_POLICY"):
-        from live_guard import herdr_allowed
-        with open(policy_path) as f:
-            policy = json.load(f)
-        if not herdr_allowed(policy, args, downstream=True):
-            print(json.dumps({"error": {"code": "fixture_denied", "message": "outside live fixture"}}))
-            sys.exit(1)
     state_path = os.path.join(d, "state.json")
     state = {"workspaces": []}
     if os.path.exists(state_path):
