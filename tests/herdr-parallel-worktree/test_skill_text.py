@@ -218,6 +218,19 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("in the scan's order (by status)", show)
         self.assertIn("in the same order", show)
 
+    def test_replace_refusals_in_the_command_and_state_rows(self):
+        text = read(SKILL_MD)
+        commands = section(text, "Commands")
+        replace = next(row for row in commands.splitlines() if row.startswith("| `start.py --replace` |"))
+        self.assertIn('while worker state `working` or `blocked`, condition "being viewed" or "own background task": '
+                      'it says why and leaves the old tab open', replace)
+        states = section(text, "States").splitlines()
+        background = 'condition "own background task": its `agents.json` entry has `background: true`'
+        for label in ("`working`", "`blocked`", background):
+            with self.subTest(state=label):
+                row = next((line for line in states if line.startswith(f"| {label} |")), "")
+                self.assertIn("`start.py --replace` refuses", row)
+
     def test_deliver_sends_a_separate_task_to_a_fresh_session(self):
         # user decision: more of a worker's task continues its session; a separate task starts a fresh one under the
         # same name with start.py --replace. Check for local changes before the new session starts.
