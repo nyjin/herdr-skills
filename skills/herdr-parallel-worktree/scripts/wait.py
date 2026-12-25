@@ -23,7 +23,8 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
   results for the pane that started the session, even if a different pane now uses that name.
 - {"name", "kind": "stopped", "reason": "report hooks are not live"} once per running session without a
   start marker 20 seconds after start or after the first readable screen that shows a start dialog has cleared,
-  instead of "no report". An unreadable screen leaves the dialog pending.
+  instead of "no report". An unreadable screen leaves the dialog pending. While start.py checks the opening
+  screen, a wait cannot expire the marker.
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.
 - {"name", "kind": "gone"} when herdr does not know the worker's agent three polls in a row; told once per absence.
 - {"name", "kind": "stopped", "reason": "no report"} when the worker has been idle or done for --grace-ms without
@@ -83,7 +84,9 @@ def hooks_dead(tab):
     """True when the report hooks are known dead, or still unconfirmed after their marker's deadline."""
     if tab.get("hooks_live") is False:
         return True
-    return bool(tab) and tab.get("hooks_live") is None and now_ms() > (tab.get("marker_until") or 0)
+    if not tab or tab.get("starting"):
+        return False
+    return tab.get("hooks_live") is None and now_ms() > (tab.get("marker_until") or 0)
 
 
 def gone(name, tab, s, err):
@@ -151,6 +154,8 @@ def check_worker(name, tab, state, grace_ms):
 
 def marker_notice(name, tab):
     """Report a missed start marker once, even across waits."""
+    if tab.get("starting"):
+        return None
     if tab.get("marker_until") is None and tab.get("hooks_live") is None:
         # Folder trust can look idle in herdr while the screen still asks for permission.
         screen = herdr_cli.pane_text(tab.get("pane") or "")

@@ -74,7 +74,7 @@ class AgentsTest(unittest.TestCase):
         os.makedirs(data)
         with open(os.path.join(data, "agents.json"), "w") as f:
             json.dump({"w": {"name": "w", "agent": "claude", "pane": "old", "session": "s0", "hooks_live": True,
-                             "marker_until": 1, "result_path": "/old.md", "result_seen": 1,
+                             "marker_until": 1, "starting": True, "result_path": "/old.md", "result_seen": 1,
                              "placement": "tab", "orchestrator_pane": "p0"}}, f)
         r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "claude",
                             "--worker", "w", "--pane", "w9:p1"], env=env, capture_output=True, text=True)
@@ -88,6 +88,7 @@ class AgentsTest(unittest.TestCase):
             entry = json.load(f)["w"]
         self.assertEqual((entry["pane"], entry["session"], entry["hooks_live"]), ("w9:p1", None, None))
         self.assertGreater(entry["marker_until"], 1)
+        self.assertNotIn("starting", entry)
         self.assertNotIn("result_path", entry)
         self.assertNotIn("result_seen", entry)
         self.assertEqual((entry["placement"], entry["orchestrator_pane"]), ("tab", "p0"))

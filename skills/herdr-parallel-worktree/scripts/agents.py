@@ -74,6 +74,7 @@ def arm_worker(name, agent, pane):
     entry = tabs.get(name) or {"name": name, "mode": "worktree"}
     entry.pop("result_path", None)
     entry.pop("result_seen", None)
+    entry.pop("starting", None)
     entry.update(agent=agent, pane=pane, session=None, hooks_live=None, started_at=now,
                  marker_until=now + tabs.MARKER_WINDOW_MS, background=False, hooks_told=False)
     tabs.record(entry)

@@ -4,7 +4,8 @@ DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-paralle
 
 An entry: name, agent, model, effort, mode ("worktree" | "dir" | "tab-of"), pane, tab, workspace, placement, root
 (the checkout a worktree worker started from), home (its worktree or directory), started_at and
-marker_until (ms, null during a start dialog), session and hooks_live (None until the SessionStart hook takes the start marker),
+marker_until (ms, null during a start dialog), starting (true until the opening screen is checked),
+session and hooks_live (None until the SessionStart hook takes the start marker),
 orchestrator_pane and orchestrator_session (the caller of start.py), and the
 wait state: reported, quiet, background, gone_told, approval_told, hooks_told.
 
@@ -79,7 +80,7 @@ def update(name, **fields):
 
 
 def take_marker(name, session, now_ms):
-    """Accept the first SessionStart through the deadline, including during a start dialog.
+    """Accept SessionStart while the launcher checks the screen, then through the final deadline.
 
     A null deadline leaves the marker open until wait.py sees the dialog clear. The hook can run
     between the user's answer and that poll. Once closed, the window must reject even a marker
@@ -91,7 +92,7 @@ def take_marker(name, session, now_ms):
             return False
         # The user may answer while there is no wait process. Accept the resulting hook even
         # before a caller has polled the agent and set the post-dialog deadline.
-        if now_ms > (e.get("marker_until") or float("inf")):
+        if not e.get("starting") and now_ms > (e.get("marker_until") or float("inf")):
             return False
         e.update(session=session, hooks_live=True)
         return True
@@ -110,7 +111,7 @@ def claim_missing_marker(name, started_at):
         entry = entries.get(name)
         if not entry or entry.get("started_at") != started_at:
             return False
-        if entry.get("hooks_live") or entry.get("hooks_told"):
+        if entry.get("starting") or entry.get("hooks_live") or entry.get("hooks_told"):
             return False
         # Unlike a quiet stop, a missed marker cannot recur after another working turn.
         # Keep the flag through task sends. Only arming a fresh session should reset it.

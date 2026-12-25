@@ -95,6 +95,16 @@ class InboxTest(unittest.TestCase):
         self.assertIsNone(self.owned_wait())
         self.assertEqual(wait.take_event(["a"])["kind"], "done")
 
+    def test_unnamed_wait_during_start_screen_check(self):
+        tabs.update("a", orchestrator_pane="w0:p1", starting=True, marker_until=1, hooks_live=None)
+        listed = {"agents": [{"name": "a"}]}
+        active = {"agent": {"agent_status": "working"}}
+        with patch.object(wait.herdr_cli, "call", side_effect=[(listed, None), (active, None)]):
+            self.assertIsNone(wait.poll(None, {}, 0))
+        self.assertFalse(wait.hooks_dead(tabs.get("a")))
+        self.assertFalse(tabs.get("a").get("hooks_told"))
+        self.assertTrue(tabs.take_marker("a", "during-launch", 25000))
+
     def test_gone_again_after_recovery(self):
         state = {}
         for _ in range(2):

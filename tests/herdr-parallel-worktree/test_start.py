@@ -168,6 +168,7 @@ class StartTest(StartFixture):
         """
         out, brief = self.start("m")
         self.assertFalse(out["hooks_live"])
+        self.assertFalse(self.registry()["m"]["starting"])
         self.assertNotIn("result_path", out)
         self.assertNotIn("result_path", self.registry()["m"])
         self.assertEqual(self.calls("agent", "prompt"), [])
@@ -182,6 +183,7 @@ class StartTest(StartFixture):
                 entry = start.tabs.get("retry")
                 if entry["started_at"] == 1000:
                     return None, "agent_pane_busy"
+                self.assertTrue(entry["starting"])
                 self.assertEqual(entry["marker_until"], 45000)
                 self.assertTrue(start.tabs.take_marker("retry", "session", 44999))
                 return {"status": "working"}, None
@@ -201,6 +203,7 @@ class StartTest(StartFixture):
         out, brief = self.start("k", "--agent", "codex", expect=2, env={"FAKE_HERDR_SCREEN": screen})
         self.assertIsNone(out["hooks_live"])
         self.assertIsNone(self.registry()["k"]["marker_until"])
+        self.assertFalse(self.registry()["k"]["starting"])
         with open(brief) as f:
             self.assertNotIn("Also write your", f.read())
         self.assertEqual(self.calls("agent", "prompt"), [])
