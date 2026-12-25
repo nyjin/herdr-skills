@@ -26,7 +26,7 @@ DATA_DIR/agents.json (DATA_DIR = ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-
 is a JSON object keyed by worker name. Each entry records name, agent, model, effort, mode (worktree, dir, tab-of),
 pane, tab, workspace, placement, root (source checkout), home (worktree or directory), started_at and marker_until
 (milliseconds), session (the agent's session id, null until reported), hooks_live (true when the report hook
-takes the start marker, false on expiry, null while awaiting it). The window ends 20 seconds after start
+takes the start marker, false on expiry, null while awaiting it). Each agent start attempt gets a fresh 20 seconds. The window ends 20 seconds after launch
 or after a start dialog closes. Entries first created by a reopen may omit placement
 and other start-only fields. orchestrator_pane and orchestrator_session identify the caller (when known).
 --replace refreshes those from the caller, or keeps the recorded identity when no caller pane is available.
@@ -406,7 +406,7 @@ def record_tab(a, s):
                  "pane": s.pane["pane"], "tab": s.pane["tab"], "workspace": s.placed["workspace"],
                  "placement": s.placed.get("placement"), "root": a.root or s.placed.get("root"), "home": s.home,
                  "started_at": started, "session": None,
-                 "marker_until": started + tabs.MARKER_WINDOW_MS,
+                 "marker_until": None,
                  "hooks_live": None, **orchestrator(s.old_entry if a.replace else None)})
     s.tab_recorded = True
 
@@ -414,6 +414,8 @@ def record_tab(a, s):
 def herdr_agent_start(name, agent, pane, argv):
     """(herdr's result, error) of `herdr agent start`, asked again while herdr finds the pane busy."""
     for attempt in range(4):
+        started = now_ms()
+        tabs.update(name, started_at=started, marker_until=started + tabs.MARKER_WINDOW_MS)
         result, err = herdr("agent", "start", name, "--kind", agent, "--pane", pane, "--timeout", "20000",
                             "--", *argv)
         if err != "agent_pane_busy":

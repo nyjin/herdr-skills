@@ -8,6 +8,7 @@ import shlex
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 from skill_paths import SKILL_DIR
 from start_fixture import START, StartFixture
@@ -19,6 +20,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, SCRIPTS)
 import agents  # noqa: E402
 import fake_herdr  # noqa: E402
+import start  # noqa: E402
 
 
 class StartTest(StartFixture):
@@ -171,6 +173,23 @@ class StartTest(StartFixture):
         self.assertEqual(self.calls("agent", "prompt"), [])
         with open(brief) as f:
             self.assertNotIn("Also write your", f.read())
+
+    def test_busy_pane_retry_gets_twenty_seconds(self):
+        with patch.dict(os.environ, self.env):
+            start.tabs.record({"name": "retry", "session": None, "hooks_live": None})
+
+            def launch(*args):
+                entry = start.tabs.get("retry")
+                if entry["started_at"] == 1000:
+                    return None, "agent_pane_busy"
+                self.assertEqual(entry["marker_until"], 45000)
+                self.assertTrue(start.tabs.take_marker("retry", "session", 44999))
+                return {"status": "working"}, None
+
+            with (patch.object(start, "herdr", side_effect=launch), patch.object(start.time, "sleep"),
+                  patch.object(start, "now_ms", side_effect=[1000, 25000])):
+                start.herdr_agent_start("retry", "claude", "p", [])
+            self.assertEqual(start.tabs.get("retry")["session"], "session")
 
     def test_dialog_keeps_marker_open(self):
         """A folder trust screen can outlast the normal start deadline.
