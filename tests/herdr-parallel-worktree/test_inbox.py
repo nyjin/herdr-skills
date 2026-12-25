@@ -95,6 +95,15 @@ class InboxTest(unittest.TestCase):
         self.assertIsNone(self.owned_wait())
         self.assertEqual(wait.take_event(["a"])["kind"], "done")
 
+    def test_gone_again_after_recovery(self):
+        state = {}
+        for _ in range(2):
+            with patch.object(wait.herdr_cli, "call", return_value=(None, "agent_not_found")):
+                events = [wait.poll(["a"], state, 60000) for _ in range(4)]
+            self.assertEqual(events, [None, None, {"name": "a", "kind": "gone"}, None])
+            with patch.object(wait.herdr_cli, "call", return_value=({"agent": {"agent_status": "working"}}, None)):
+                self.assertIsNone(wait.poll(["a"], state, 60000))
+
     def test_worker_disappears_after_wait_starts(self):
         """A missing marker needs a running worker. Failed lookups must reach gone first.
 

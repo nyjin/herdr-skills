@@ -24,7 +24,7 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
 - {"name", "kind": "stopped", "reason": "report hooks are not live"} once per running session without a
   start marker 20 seconds after start or after the first poll that sees a start dialog clear, instead of "no report".
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.
-- {"name", "kind": "gone"} when herdr does not know the worker's agent three polls in a row; told once.
+- {"name", "kind": "gone"} when herdr does not know the worker's agent three polls in a row; told once per absence.
 - {"name", "kind": "stopped", "reason": "no report"} when the worker has been idle or done for --grace-ms without
   a report, once per quiet spell, if it has not reported yet or was seen working during this wait; not while its
   own background task runs or the user views its pane.
@@ -137,6 +137,8 @@ def check_worker(name, tab, state, grace_ms):
     if err:   # gone only when herdr keeps saying so: a passing error must not drop a worker
         return gone(name, tab, s, err)
     s["errors"] = 0
+    if tab.get("gone_told"):
+        tabs.update(name, gone_told=False)
     status = ((info or {}).get("agent") or {}).get("agent_status")
     dialog = approval(name, tab, info, status)
     if status == "blocked":
