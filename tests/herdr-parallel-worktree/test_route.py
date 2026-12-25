@@ -18,7 +18,9 @@ owners = route.owners
 # HERDR_SKILLS_DATA_HOME points nowhere, so decide() never reads the real briefs or agents.json
 NO_DATA = "/nonexistent/herdr-skills-test"
 MAIN_ENV = {"HERDR_ENV": "1", "HERDR_SKILLS_DATA_HOME": NO_DATA}
-WORKER_ENV = {"HERDR_ENV": "1", "HERDR_PW_WORKER": "w1", "HERDR_SKILLS_DATA_HOME": NO_DATA}
+TAB_ENV = dict(MAIN_ENV, HERDR_PW_WORKER="w1")
+WORKER_ENV = {"HERDR_ENV": "1", "HERDR_PW_WORKER": "w1", "HERDR_PW_HOME": "/w/a",
+              "HERDR_SKILLS_DATA_HOME": NO_DATA}
 
 # A fake repository: main checkout /r, linked worktrees /w/a and /w/b, and /x outside git.
 FAKE = {top: owners.Checkout(*info) for top, info in {
@@ -410,7 +412,8 @@ class GitProbeTest(unittest.TestCase):
                                                         os.path.realpath(self.repo)))
 
     def test_worker_write_into_real_main_checkout(self):
-        out = route.decide(event("Write", cwd=self.wt, file_path=os.path.join(self.repo, "f.py")), WORKER_ENV)
+        out = route.decide(event("Write", cwd=self.wt, file_path=os.path.join(self.repo, "f.py")),
+                           dict(WORKER_ENV, HERDR_PW_HOME=self.wt))
         self.assertEqual(reason(out), not_yours_worker(("main-checkout", None, os.path.realpath(self.repo)),
                                                        os.path.realpath(self.repo)))
 
@@ -447,7 +450,8 @@ class AgentGuardTest(unittest.TestCase):
     CODEX_TAB = {"name": "w1", "agent": "codex", "home": "/w/a", "session": None}
     AGY_TAB = {"name": "w1", "agent": "agy", "home": "/w/a", "session": None}
 
-    def decide(self, event, agent, tab, env=WORKER_ENV):
+    # Exercise the registry fallback unless the caller supplies the worker environment.
+    def decide(self, event, agent, tab, env=TAB_ENV):
         return route.decide_agent(event, agent, env, tab, fake_probe, main_of=lambda p: "/r", refs=fake_refs,
                                   name_of=lambda top, env: None)
 
@@ -690,9 +694,11 @@ class HomeVariableTest(unittest.TestCase):
         self.assertEqual(reason(self.write("p-rev", "/w/a/x.py", home="", names={})),
                          not_yours_worker(("none", None, "/w/a"), "/r"))
 
-    def test_absent_variable_is_the_sessions_git_top(self):
-        self.assertIsNone(self.write("p-impl", "/w/a/x.py"))
-        self.assertEqual(reason(self.write("p-impl", "/w/b/x.py")), not_yours_worker(("worker", "b", "/w/b"), "/r"))
+    def test_absent_home_does_not_grant_ownership(self):
+        # Even a matching worker name cannot establish the session's write area.
+        # A read-only tab can share both the owner's cwd and its repository.
+        self.assertEqual(reason(self.write("b", "x.py", cwd="/w/b")),
+                         not_yours_worker(("worker", "b", "/w/b"), "/r"))
 
     def test_the_owner_is_looked_up_only_on_a_deny(self):
         def name_of(top, env):
@@ -909,11 +915,19 @@ class NestedWorktreeTest(unittest.TestCase):
                            self.main_env)
         self.assertEqual(reason(out), not_yours_sub(("worker", "a", self.wa), self.repo))
 
+    def test_subagent_edit_from_inside_each_checkout(self):
+        # The relative target follows cwd. Only a brief naming the checkout should block the edit.
+        edit = event("Edit", sub=True, cwd=self.wa, file_path="f.py")
+        self.assertEqual(reason(route.decide(edit, self.main_env)), not_yours_sub(("worker", "a", self.wa), self.repo))
+        # The second linked checkout has no brief, so the orchestrator may use it.
+        self.assertIsNone(route.decide(dict(edit, cwd=self.wb), self.main_env))
+        self.assertIsNone(route.decide(dict(edit, cwd=self.repo), self.main_env))
+
     def test_r4_nested_unrecorded_worktree_belongs_to_orchestrator(self):
         out = route.decide(event("Edit", sub=True, cwd=self.repo, file_path=os.path.join(self.wb, "x", "f.py")),
                            self.main_env)
         self.assertIsNone(out)
-        worker = dict(self.main_env, HERDR_PW_WORKER="a")
+        worker = dict(self.main_env, HERDR_PW_WORKER="a", HERDR_PW_HOME=self.wa)
         out = route.decide(event("Edit", cwd=self.wa, file_path=os.path.join(self.wb, "f.py")), worker)
         self.assertEqual(reason(out), not_yours_worker(("none", None, self.wb), self.repo))
 
@@ -940,7 +954,7 @@ class NestedWorktreeTest(unittest.TestCase):
                                              file_path=os.path.join(self.repo, "src", "f.py")), self.main_env))
         # a worker inside .worktrees writing its own tree
         self.assertIsNone(route.decide(event("Write", cwd=self.wa, file_path=os.path.join(self.wa, "g.py")),
-                                       dict(self.main_env, HERDR_PW_WORKER="a")))
+                                       dict(self.main_env, HERDR_PW_WORKER="a", HERDR_PW_HOME=self.wa)))
 
     def test_handoff_repo_is_filled_for_a_worker_owner(self):
         # the block must name the worker's repository, not the worktree a subagent would copy from the message

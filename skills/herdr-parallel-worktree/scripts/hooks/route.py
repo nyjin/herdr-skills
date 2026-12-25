@@ -3,9 +3,9 @@
 
 Rule A: the main session hands task work to a worker (deny_task_work). Rule B: a worker or subagent stays in its
 own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours); a subagent of the main session may
-also write in the main checkout and in a linked worktree no brief names, both the main session's. HERDR_PW_WORKER
-marks a worker, `agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty: none), else
-the session's git top; owners come from git and the briefs (owners.py).
+write only in the main checkout and linked worktrees no brief names, wherever they run. HERDR_PW_WORKER
+marks a worker, `agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty or
+absent: none); owners come from git and the briefs (owners.py).
 
 """
 import json
@@ -269,17 +269,10 @@ def creates_worktree(tool, args):
 HOME_VAR = "HERDR_PW_HOME"
 
 
-def own_home(env, cwd_top):
-    """The worktree the writer may write in: HERDR_PW_HOME when set (empty: none, a tab beside another worker's
-    worktree), else the session's git top."""
-    if HOME_VAR not in env:
-        return cwd_top
-    return os.path.realpath(env[HOME_VAR]) if env[HOME_VAR] else None
-
-
-def writer_seat(env, cwd):
-    """Where the writer's repository is read from: its HERDR_PW_HOME, else its session's directory."""
-    return env.get(HOME_VAR) or cwd
+def own_home(env):
+    """Only a worker and its subagents inherit a recorded worktree."""
+    home = env.get(WORKER_VAR) and env.get(HOME_VAR)
+    return os.path.realpath(home) if home else None
 
 
 def write_target(event, env, probe, main_of, name_of, named=owners.named):
@@ -290,11 +283,12 @@ def write_target(event, env, probe, main_of, name_of, named=owners.named):
     cwd = event.get("cwd") or os.getcwd()
     if who == "main" or not target:
         return None
-    seat = writer_seat(env, cwd)
+    home = own_home(env)
+    # The cwd identifies the repository for a subagent, but never grants the fast path below.
+    seat = home or cwd
     here = probe(seat)
     if not here:
         return None                              # the session's own directory is unknown: fail open
-    home = own_home(env, os.path.realpath(here.top))
     path = os.path.normpath(os.path.join(cwd, os.path.expanduser(target)))
     rp = os.path.realpath(path)
     if home and owners.inside(rp, home) and not owners.nested_root(rp, home):
@@ -371,6 +365,13 @@ def normalize(event, agent):
     return []
 
 
+def worker_environment(env, tab):
+    """Use the registry for older launches missing the home variable.
+    An explicit empty home denies ownership even when the registry gives a directory for relative paths.
+    """
+    return dict(env, HERDR_PW_HOME=env.get(HOME_VAR, tab.get("home")))
+
+
 def decide_agent(event, agent, env, tab, probe=owners.probe, main_of=owners.main_checkout_of, refs=None,
                  name_of=owners.owner_name):
     """The worker rules for a codex or agy worker (`tab`: its agents.json entry), in that agent's format, or None."""
@@ -383,7 +384,9 @@ def decide_agent(event, agent, env, tab, probe=owners.probe, main_of=owners.main
     hook = event.get("hook_event_name") or event.get("hookEventName")
     if hook != "PreToolUse":
         return None
-    if agent == "agy":                           # agy's cwd is its first workspace, not necessarily its home
+    env = worker_environment(env, tab)
+    if agent == "agy":
+        # Agy's first workspace can be the briefs folder outside git.
         home = env.get(HOME_VAR) or tab.get("home")
         if not home:
             return None
