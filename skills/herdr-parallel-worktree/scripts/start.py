@@ -279,8 +279,13 @@ def replace_blockers(status, entry, focused):
         + (["the user is looking at its tab"] if focused else [])
 
 
-def replacement_status(name, tab):
-    info, err = herdr("agent", "get", name)
+def replacement_status(name, tab, timeout=None):
+    if timeout is None:
+        info, err = herdr("agent", "get", name)
+    else:
+        info, err = herdr_cli.call("agent", "get", name, timeout=timeout)
+        if err == herdr_cli.UNAVAILABLE:
+            return "working"   # could not confirm that the worker settled
     if err and err != "agent_not_found":   # not found: its agent exited
         raise Failed(f"cannot tell whether {name} is working (herdr: {err}); its tab {tab} was not closed")
     return ((info or {}).get("agent") or {}).get("agent_status")
@@ -299,7 +304,13 @@ def check_replaceable(a, clock=time):
             if remaining <= 0:
                 break
             clock.sleep(min(AGY_REPLACE_POLL_S, remaining))
-            status = replacement_status(a.name, entry["tab"])
+            remaining = deadline - clock.monotonic()
+            if remaining <= 0:
+                break
+            observed = replacement_status(a.name, entry["tab"], timeout=remaining)
+            if clock.monotonic() > deadline:
+                break
+            status = observed
         entry = recorded_tab(a.name)   # the user may have focused the tab during the wait
     refuse_busy(a, entry, status)
 
@@ -395,7 +406,7 @@ def close_replaced(a, s):
     elif old and old != s.pane["tab"]:
         if a.recheck_agy:
             entry = recorded_tab(a.name)
-            refuse_busy(a, entry, replacement_status(a.name, old))
+            refuse_busy(a, entry, replacement_status(a.name, old, timeout=AGY_REPLACE_POLL_S))
         s.replaced_closed = close_if_labelled(old, a.name)
 
 

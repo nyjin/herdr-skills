@@ -576,7 +576,7 @@ class StartTest(StartFixture):
         self.assertEqual(self.registry()["p-impl"]["model"], "fable")
 
     def test_replace_waits_only_for_working_agy(self):
-        for agent, polls, final in (("agy", 2, "idle"), ("agy", 10, "idle"), ("agy", 10, "working"),
+        for agent, polls, final in (("agy", 2, "idle"), ("agy", 9, "idle"), ("agy", 9, "working"),
                                     ("claude", 0, "working"), ("codex", 0, "working")):
             with self.subTest(agent=agent, polls=polls, final=final):
                 args = SimpleNamespace(name="busy", force_replace=False)
@@ -586,14 +586,35 @@ class StartTest(StartFixture):
                 replies = [({"agent": {"agent_status": status}}, None) for status in ["working"] * polls + [final]]
                 with patch.object(start, "recorded_tab", return_value=entry), \
                      patch.object(start.tabs, "get", return_value=entry), \
-                     patch.object(start, "herdr", side_effect=replies) as get:
+                     patch.object(start, "herdr", return_value=replies[0]) as get, \
+                     patch.object(start.herdr_cli, "call", side_effect=replies[1:]) as poll:
                     if final == "idle":
                         start.check_replaceable(args, clock)
                     else:
                         with self.assertRaisesRegex(start.Failed, "busy is not replaced: its agent is working"):
                             start.check_replaceable(args, clock)
-                    self.assertEqual(get.call_args_list, [call("agent", "get", "busy")] * (polls + 1))
-                    self.assertEqual(clock.sleep.call_args_list, [call(0.5)] * polls)
+                    get.assert_called_once_with("agent", "get", "busy")
+                    self.assertEqual(poll.call_args_list, [call("agent", "get", "busy", timeout=5 - i * 0.5)
+                                                          for i in range(1, polls + 1)])
+                    self.assertEqual(clock.sleep.call_args_list, [call(0.5)] * (10 if final == "working" and polls else polls))
+
+    def test_agy_poll_deadline(self):
+        for arrival in (4.99, 5.0, 5.01):
+            with self.subTest(arrival=arrival):
+                args = SimpleNamespace(name="busy", force_replace=False)
+                entry = {"agent": "agy", "tab": "t", "focused": False}
+                clock = Mock()
+                clock.monotonic.side_effect = [0, 0, 0.5, arrival]
+                with patch.object(start, "recorded_tab", return_value=entry), \
+                     patch.object(start.tabs, "get", return_value=entry), \
+                     patch.object(start, "herdr", return_value=({"agent": {"agent_status": "working"}}, None)), \
+                     patch.object(start.herdr_cli, "call", return_value=({"agent": {"agent_status": "idle"}}, None)) as poll:
+                    if arrival <= 5:
+                        start.check_replaceable(args, clock)
+                    else:
+                        with self.assertRaisesRegex(start.Failed, "its agent is working"):
+                            start.check_replaceable(args, clock)
+                    poll.assert_called_once_with("agent", "get", "busy", timeout=4.5)
 
     def test_agy_resumes_before_old_tab_closes(self):
         for final in ("working", "blocked", "idle"):
