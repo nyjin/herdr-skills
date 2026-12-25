@@ -70,6 +70,24 @@ class AgentHooksTest(unittest.TestCase):
                 self.manage("on")
                 self.assertEqual(self.load(self.claude), {"hooks": expected})
 
+    def test_registered_through_a_skill_link(self):
+        self.install("codex", "agy")
+        self.SKILL = os.path.join(self.tmp, "linked skill")
+        os.symlink(SKILL_DIR, self.SKILL)
+        self.manage("on")
+        self.SKILL = os.path.realpath(SKILL_DIR)
+        status = self.manage("status")
+        self.assertTrue(status["codex"])
+        self.assertTrue(status["agy"])
+        for path in (self.codex, self.agy):
+            with open(path) as f:
+                raw = f.read()
+            with open(path, "w") as f:
+                f.write(raw.replace("|| exit 0", "|| exit 1"))
+        status = self.manage("status")
+        self.assertFalse(status["codex"])
+        self.assertFalse(status["agy"])
+
     def test_codex_entries(self):
         os.makedirs(os.path.dirname(self.codex))
         other_prompt = {"hooks": [{"type": "command", "command": "other-prompt"}]}

@@ -9,6 +9,7 @@ Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installe
 - off: sets "hooks": "off"; the guards and prompt reminders stay silent, while worker report hooks keep reporting.
 - remove: sets "off" and unregisters every skill hook, including those of agents no longer installed.
 - status: reports the switch, both SessionStart and Stop for each worker agent, and prompt reminder registration.
+  The registered command may reach the same entry.py through a symlink.
 Claude's hooks are in ~/.claude/settings.json ($HERDR_PW_CLAUDE_SETTINGS), codex's in ~/.codex/hooks.json
 ($HERDR_PW_CODEX_HOOKS), agy's in ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS).
 Every settings change keeps what it does not own and backs the file up first.
@@ -179,6 +180,38 @@ def save_agent_file(path, data):
     write_json(path, data)
 
 
+def same_report_command(entry, expected):
+    """Compare the entire command, allowing a filesystem alias only for entry.py."""
+    if not isinstance(entry, dict) or entry.keys() != expected.keys() or entry.get("type") != expected["type"]:
+        return False
+    command_text = entry.get("command")
+    if not isinstance(command_text, str):
+        return False
+    path = command_text.partition('python3 -S "')[2].partition('"')[0]
+    wanted = expected["command"].partition('python3 -S "')[2].partition('"')[0]
+    if not path or command_text.replace(f'"{path}"', f'"{wanted}"', 1) != expected["command"]:
+        return False
+    try:
+        return path == wanted or os.path.samefile(path, wanted)
+    except OSError:
+        return False
+
+
+def report_registered(agent, groups, required):
+    """Codex wraps the command in a hooks group. Agy stores the command directly."""
+    for group in groups:
+        if agent == "codex":
+            if not isinstance(group, dict) or set(group) != {"hooks"}:
+                continue
+            commands = group["hooks"]
+            if not isinstance(commands, list) or len(commands) != 1:
+                continue
+            group = commands[0]
+        if same_report_command(group, required):
+            return True
+    return False
+
+
 def agent_registered(agent, skill_dir):
     """Both worker report entries must be registered.
 
@@ -189,8 +222,8 @@ def agent_registered(agent, skill_dir):
     hooks = data.get(GROUP if agent == "agy" else "hooks") if isinstance(data, dict) else None
     if not isinstance(hooks, dict):
         return False
-    required = agent_hook_entries(agent, skill_dir)
-    return all(required[event][0] in (hooks.get(event) or []) for event in ("SessionStart", "Stop"))
+    return all(report_registered(agent, hooks.get(event) or [], command(skill_dir, agent, action))
+               for event, action in (("SessionStart", "session-start"), ("Stop", "stop")))
 
 
 def prompt_registered():
