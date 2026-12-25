@@ -122,14 +122,29 @@ def reopen_place(a, entry):
     return dict(placed, worktree=entry["home"], root=entry.get("root"), mode=entry.get("mode"))
 
 
+def recorded_repository(entry, briefs):
+    """The original launch directory may have been a short-lived linked checkout.
+
+    Prefer the main repository named in the owner's latest brief for this home.
+    Older briefs without a Repository line can still use the recorded root.
+    """
+    home = os.path.realpath(entry["home"])
+    for brief in reversed(briefs):
+        if brief["name"] == entry["name"] and os.path.realpath(brief["worktree"]) == home:
+            return brief.get("repository") or entry.get("root") or home
+    return None
+
+
 def require_owner(entry):
     """A path can be recycled after cleanup. Check both the linked checkout and the name on this branch."""
     home = os.path.realpath(entry["home"])
     # Query the original repository. A different clone can have the same path and branch.
     # The first entry is the main checkout, never a worker worktree.
-    worktrees = owners.worktree_list(entry.get("root") or home)
+    briefs = owners.worktree_briefs()
+    repo = recorded_repository(entry, briefs)
+    worktrees = owners.worktree_list(repo) if repo else []
     branch = next((w["branch"] for w in worktrees[1:] if w["path"] == home), None)
-    matching = owners.naming(owners.worktree_briefs(), home, branch)
+    matching = owners.naming(briefs, home, branch)
     if owners.main_name(matching) != entry["name"]:
         raise Failed(f"{home}: that worktree now belongs to another worker or is gone; "
                      "use --existing to reopen a cleaned worker")

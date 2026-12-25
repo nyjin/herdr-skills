@@ -51,6 +51,23 @@ class ReopenTest(StartFixture):
         with open(os.path.join(self.briefs, "new-1.md"), "w") as f:
             f.write(f"# [new] Other work\n\n## Environment\n\n- Worktree: `{home}` (branch `new`)\n- Worker: `new`\n")
 
+    def test_replace_after_launch_checkout_is_removed(self):
+        """The start checkout and the retained worker are distinct linked worktrees.
+
+        Removing just the source leaves the worker branch and its main repository intact.
+        Check the marker and home, since silently starting a new checkout would lose edits.
+        """
+        linked = os.path.join(self.tmp, "source")
+        cmd = ["git", "-C", self.repo, "worktree"]
+        subprocess.run(cmd + ["add", "-qb", "source", linked], env=self.env, check=True, capture_output=True)
+        first, _ = self.start("kept", "--root", linked, "--branch", "keep", "--base", "HEAD",
+                              "--path", ".worktrees/kept", worktree=False)
+        self.assertEqual(self.registry()["kept"]["root"], linked)
+        subprocess.run(cmd + ["remove", linked], env=self.env, check=True)
+        new, _ = self.start("kept", "--replace", worktree=False)
+        self.assertEqual((new["home"], new["branch"]), (first["home"], "keep"))
+        self.assertEqual(len(self.calls("worktree", "create")), 1)
+
     def test_replace_after_tab_closed(self):
         old, new = self.reopen_after_close("tab")
         self.assertEqual(new["workspace"], old["workspace"])
