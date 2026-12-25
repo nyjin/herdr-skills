@@ -513,6 +513,19 @@ class AgentGuardTest(unittest.TestCase):
         self.assertEqual(self.decide(e, "agy", self.AGY_TAB, dict(WORKER_ENV, HERDR_PW_HOME=""))["decision"],
                          "deny")
 
+    def test_read_only_tab_uses_the_owner_directory_without_owning_it(self):
+        # Both agents may start outside git. Relative paths still refer to the owner's worktree.
+        patch = "*** Begin Patch\n*** Add File: f.py\n+x\n*** End Patch"
+        codex = agent_fixture("codex-pretooluse-apply-patch.json", cwd="/r", tool_input={"command": patch})
+        agy = agent_fixture("agy-pretooluse-write-file.json", cwd="/x/briefs")
+        agy["toolCall"]["args"]["Path"] = "f.py"
+        for agent, edit, tab in (("codex", codex, self.CODEX_TAB), ("agy", agy, self.AGY_TAB)):
+            for env in (TAB_ENV, dict(TAB_ENV, HERDR_PW_HOME="")):
+                with self.subTest(agent=agent, home=env.get("HERDR_PW_HOME")):
+                    out = self.decide(edit, agent, dict(tab, mode="tab-of"), env)
+                    self.assertIn("/w/a", str(out))
+            self.assertIsNone(self.decide(dict(edit, cwd="/w/a"), agent, dict(tab, mode="worktree")))
+
     def test_agy_prompt_text_is_not_read(self):
         e = agent_fixture("agy-pretooluse-write-file.json", lastUserInput="write /w/b/f.py and git worktree add ../x -b x")
         e["toolCall"]["args"]["Path"] = "/w/a/a.txt"

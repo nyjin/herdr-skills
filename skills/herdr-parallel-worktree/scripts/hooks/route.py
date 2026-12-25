@@ -369,6 +369,8 @@ def worker_environment(env, tab):
     """Use the registry for older launches missing the home variable.
     An explicit empty home denies ownership even when the registry gives a directory for relative paths.
     """
+    if tab.get("mode") == "tab-of":
+        return dict(env, HERDR_PW_HOME="")
     return dict(env, HERDR_PW_HOME=env.get(HOME_VAR, tab.get("home")))
 
 
@@ -385,7 +387,7 @@ def decide_agent(event, agent, env, tab, probe=owners.probe, main_of=owners.main
     if hook != "PreToolUse":
         return None
     env = worker_environment(env, tab)
-    if agent == "agy":
+    if agent == "agy" or tab.get("mode") == "tab-of":
         # Agy's first workspace can be the briefs folder outside git.
         home = env.get(HOME_VAR) or tab.get("home")
         if not home:
