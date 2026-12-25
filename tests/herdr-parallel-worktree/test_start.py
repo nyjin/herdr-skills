@@ -157,6 +157,7 @@ class StartTest(StartFixture):
                           "PreToolUse": [("AskUserQuestion", [cmd("pre-tool-use")])]})
         # the marker arrived while start.py waited: the reports are live, nothing more is sent
         self.assertTrue(out["hooks_live"])
+        self.assertFalse(self.registry()["s"].get("start_dialog"))
         self.assertEqual(self.registry()["s"]["session"], "sess-1")
         self.assertEqual(self.calls("agent", "prompt"), [])
 
@@ -291,6 +292,7 @@ class StartTest(StartFixture):
         screen = os.path.join(HERE, "fixtures", "screens", "claude-add-dir-trust.txt")
         out, _ = self.start("y", expect=2, env={"FAKE_HERDR_AGENT_START": "idle", "FAKE_HERDR_SCREEN": screen})
         self.assertEqual(out["status"], "idle")
+        self.assertTrue(self.registry()["y"]["start_dialog"])
         self.assertIn("Is this a directory you created or one you trust?", out["dialog"])
         self.assertEqual(self.runs("y")[0]["state"], "open")
 

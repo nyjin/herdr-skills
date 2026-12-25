@@ -29,7 +29,7 @@ session (the agent's session id, null until reported) and hooks_live (true once 
 A start marker is accepted at any time. Reopened entries may omit placement
 and other start-only fields. orchestrator_pane and orchestrator_session identify the caller (when known).
 --replace refreshes those from the caller, or keeps the recorded identity when no caller pane is available.
-Optional wait/report state: reported, quiet, background
+Optional wait/report state: start_dialog (true while the opening dialog is pending), reported, quiet, background
 (true while the worker's own background task runs), gone_told, approval_told.
 
 Exit codes:
@@ -40,6 +40,7 @@ Exit codes:
      steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start,
      error), task_sent and, when false, task_line; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
+     wait.py excludes this dialog from the quiet spell even when herdr shows the worker as idle.
   4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
   1  missing SessionStart or Stop for codex or agy (run manage.py on). Only the selected agent is checked.
      If its hook file cannot be read, stderr names the file and the error. If a report event is not a list,
@@ -541,7 +542,10 @@ def start(a, s):
     s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
     if s.dialog is None:
         s.dialog = visible_dialog(s.pane["pane"])
-    s.hooks_live = (tabs.get(a.name) or {}).get("hooks_live") if s.dialog is not None else wait_for_marker(a.name)
+    if s.dialog is not None:
+        s.hooks_live = tabs.update(a.name, start_dialog=True).get("hooks_live")
+    else:
+        s.hooks_live = wait_for_marker(a.name)
     s.recorded = ["agents.json"]
     post_start(a, s)
     try:

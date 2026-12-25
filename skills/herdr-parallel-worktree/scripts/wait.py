@@ -28,6 +28,8 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
 - {"name", "kind": "stopped", "reason": "no report"} when the worker has been idle or done for --grace-ms without
   a report, once per quiet spell, if it has not reported yet or was seen working during this wait; not while its
   own background task runs or the user views its pane.
+  A dialog seen by start.py does not count toward --grace-ms. The first idle or done poll after it clears
+  starts the quiet spell.
   Under the same conditions, a worker without its start marker returns "report hooks are not live" in place
   of "no report". A later marker makes the hooks live for that session.
 - {"kind": "timeout"} after --timeout-ms.
@@ -44,6 +46,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "hooks"))
+import dialogs  # noqa: E402
 import herdr_cli  # noqa: E402
 import tabs  # noqa: E402
 from inbox import mark_seen, take_grouped, unseen_events, workers_of
@@ -106,6 +109,15 @@ def owes_report(tab, s):
     return not tab.get("background") and not tab.get("quiet") and (s["worked"] or not tab.get("reported"))
 
 
+def start_dialog_open(name, tab):
+    """Only recheck a dialog observed at launch. A failed screen read cannot confirm that it closed."""
+    screen = herdr_cli.pane_text(tab["pane"])
+    if not screen or dialogs.open_dialog(screen):
+        return True
+    tabs.update(name, start_dialog=False)
+    return False
+
+
 def quiet_stop(name, tab, s, status, grace_ms):
     """Track the worker's quiet spell; the stopped event once it lasts grace_ms without a report, else None."""
     if status == "working":
@@ -117,6 +129,10 @@ def quiet_stop(name, tab, s, status, grace_ms):
     if status not in ("idle", "done"):
         s.pop("since", None)
         return None
+    if tab.get("start_dialog"):
+        s.pop("since", None)  # the wait may have polled before start.py recorded the dialog
+        if start_dialog_open(name, tab):
+            return None
     s.setdefault("since", now_ms())
     if now_ms() - s["since"] < grace_ms or not owes_report(tab, s) or focused(tab):
         return None

@@ -71,6 +71,7 @@ def arm_worker(name, agent, pane):
     entry = tabs.get(name) or {"name": name, "mode": "worktree"}
     for obsolete in ("result_path", "result_seen", "starting", "marker_until", "hooks_told"):
         entry.pop(obsolete, None)
+    entry.pop("start_dialog", None)
     entry.update(agent=agent, pane=pane, session=None, hooks_live=None, started_at=now,
                  reported=False, quiet=False, background=False)
     tabs.record(entry)

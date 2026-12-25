@@ -6,7 +6,7 @@ An entry: name, agent, model, effort, mode ("worktree" | "dir" | "tab-of"), pane
 (the checkout a worktree worker started from), home (its worktree or directory), started_at (ms),
 session and hooks_live (None until the SessionStart hook takes the start marker),
 orchestrator_pane and orchestrator_session (the caller of start.py), and the
-wait state: reported, quiet, background, gone_told, approval_told.
+wait state: start_dialog (an opening dialog still pending), reported, quiet, background, gone_told, approval_told.
 
 The first SessionStart for a recorded worker sets session and hooks_live, even after start.py
 has returned or wait.py has reported a quiet spell. Reopening resets both for the new session.

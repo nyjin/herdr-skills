@@ -130,6 +130,46 @@ class InboxTest(unittest.TestCase):
             self.assertEqual(wait.poll(None, state, 0),
                              {"name": "a", "kind": "stopped", "reason": "report hooks are not live"})
 
+    def test_idle_trust_screen_does_not_start_the_quiet_timer(self):
+        screen = os.path.join(os.path.dirname(__file__), "fixtures", "screens", "claude-add-dir-trust.txt")
+        with open(screen) as f:
+            trust = f.read()
+        for worked in (False, True):
+            with self.subTest(worked=worked):
+                tabs.update("a", pane="w1:p1", start_dialog=True, session=None, hooks_live=None, quiet=False)
+                state = {"a": {"worked": False, "since": -120000}}
+                agent = {"agent_status": "idle"}
+                with (patch.object(wait.herdr_cli, "call", return_value=({"agent": agent}, None)),
+                      patch.object(wait.herdr_cli, "pane_text", side_effect=[trust, "", trust, "Task complete"]) as read,
+                      patch.object(wait, "focused", return_value=False),
+                      patch.object(wait, "now_ms") as clock):
+                    def poll(ms, status="idle"):
+                        clock.return_value = ms
+                        agent["agent_status"] = status
+                        return wait.poll(["a"], state, 120000)
+
+                    for ms in (0, 120000, 240000):
+                        self.assertIsNone(poll(ms))
+                    self.assertFalse(tabs.get("a").get("quiet"))
+                    self.assertNotIn("since", state["a"])
+                    self.assertTrue(tabs.take_marker("a", "trusted"))
+                    if worked:
+                        self.assertIsNone(poll(241000, "working"))
+                    self.assertIsNone(poll(242000, "done"))
+                    self.assertIsNone(poll(361999, "done"))
+                    self.assertEqual(poll(362000, "done")["reason"], "no report")
+                    self.assertIsNone(poll(362001, "done"))
+                    self.assertEqual(read.call_count, 4)
+                    self.assertFalse(tabs.get("a")["start_dialog"])
+
+    def test_dialog_can_close_without_a_start_marker(self):
+        tabs.update("a", start_dialog=True, pane="w1:p1", hooks_live=None)
+        agent = {"agent": {"agent_status": "idle"}}
+        with (patch.object(wait.herdr_cli, "call", return_value=(agent, None)),
+              patch.object(wait.herdr_cli, "pane_text", return_value="Ready"),
+              patch.object(wait, "focused", return_value=False)):
+            self.assertEqual(wait.poll(["a"], {}, 0)["reason"], "report hooks are not live")
+
     def test_gone_again_after_recovery(self):
         state = {}
         for _ in range(2):
