@@ -595,6 +595,27 @@ class StartTest(StartFixture):
                     self.assertEqual(get.call_args_list, [call("agent", "get", "busy")] * (polls + 1))
                     self.assertEqual(clock.sleep.call_args_list, [call(0.5)] * polls)
 
+    def test_agy_resumes_before_old_tab_closes(self):
+        for final in ("working", "blocked", "idle"):
+            with self.subTest(final=final):
+                args = SimpleNamespace(name="busy", replace=True, force_replace=False, old_tab={"tab": "old"})
+                state = SimpleNamespace(pane={"tab": "new"})
+                entry = {"agent": "agy", "tab": "old", "focused": False}
+                clock = Mock()
+                clock.monotonic.return_value = 0
+                with patch.object(start, "recorded_tab", return_value=entry), \
+                     patch.object(start.tabs, "get", return_value=entry), \
+                     patch.object(start, "replacement_status", side_effect=["working", "idle", final]), \
+                     patch.object(start, "close_if_labelled") as close:
+                    start.check_replaceable(args, clock)
+                    if final == "idle":
+                        start.close_replaced(args, state)
+                        close.assert_called_once_with("old", "busy")
+                    else:
+                        with self.assertRaisesRegex(start.Failed, "its agent is " + final):
+                            start.close_replaced(args, state)
+                        close.assert_not_called()
+
     def test_replace_blockers_boundaries(self):
         # the rule references/deliver.md gives: a worker is not replaced while its agent's turn runs or waits on a
         # dialog, while its own background task runs, or while the user looks at its tab

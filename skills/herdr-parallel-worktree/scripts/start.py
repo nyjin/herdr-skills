@@ -195,6 +195,7 @@ def parse(argv):
         a.dir = os.path.abspath(a.dir)
     a.brief = os.path.abspath(a.brief)
     a.repository = None   # the main checkout of the worktree, known once it is placed (prepare_home)
+    a.recheck_agy = False
     a.old_tab = None   # the recorded tab --replace replaces, once placed (place_beside)
     return a
 
@@ -291,6 +292,7 @@ def check_replaceable(a, clock=time):
     status = replacement_status(a.name, entry["tab"])
     if entry.get("agent") == "agy" and status == "working" and not a.force_replace:
         # herdr can still show agy working briefly after its turn-end report.
+        a.recheck_agy = True
         deadline = clock.monotonic() + AGY_REPLACE_TIMEOUT_S
         while status == "working":
             remaining = deadline - clock.monotonic()
@@ -299,6 +301,10 @@ def check_replaceable(a, clock=time):
             clock.sleep(min(AGY_REPLACE_POLL_S, remaining))
             status = replacement_status(a.name, entry["tab"])
         entry = recorded_tab(a.name)   # the user may have focused the tab during the wait
+    refuse_busy(a, entry, status)
+
+
+def refuse_busy(a, entry, status):
     blockers = replace_blockers(status, tabs.get(a.name) or {}, entry["focused"])
     if blockers and not a.force_replace:
         raise Failed(f"{a.name} is not replaced: {'; '.join(blockers)}, and its tab {entry['tab']} was not closed. "
@@ -387,6 +393,9 @@ def close_replaced(a, s):
     if a.replace and a.old_tab.get("tab_missing"):
         s.replaced_closed = True
     elif old and old != s.pane["tab"]:
+        if a.recheck_agy:
+            entry = recorded_tab(a.name)
+            refuse_busy(a, entry, replacement_status(a.name, old))
         s.replaced_closed = close_if_labelled(old, a.name)
 
 
