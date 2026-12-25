@@ -7,7 +7,7 @@ Default worker brief template for herdr-parallel-worktree.
 - Reserved placeholders: {{name}} is the task name; {{summary}} is the one-line task summary, the same sentence as start.py's --summary. start.py fills both in the title from --name and --summary.
 - Delete a section that would be empty; never leave one with "none". Finalizing rejects a section with no content.
 - The Environment and Worker role sections, the line on subagents and the closing paragraph (commit, result report, no push) are written by the skill. Do not write them here.
-- Section titles and content may be in any language.
+- Section titles and content may be in any language, except the steps section's heading: it stays `## Steps`, and each step starts with a number or a bullet.
 -->
 # [{{name}}] {{summary}}
 
