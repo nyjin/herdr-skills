@@ -550,10 +550,11 @@ def start(a, s):
     set_up_agent(a, s)
     precheck(a, s.cfg)
     s.base, s.start = resolve_source(a) if a.root else (None, None)
+    uncommitted = source_changes(a.root) if a.root else []
     prepare_home(a, s)
     if a.existing:
         s.base = checked_out_base(s.home)
-    s.facts = start_facts(a, s.home)
+    s.facts = start_facts(a, s.home, uncommitted)
     pre_start(a, s)
     s.pane = open_tab(a, s, reuse_root=bool(a.root or a.replace))
     s.made.append(f"tab {s.pane['tab']}")
@@ -628,19 +629,21 @@ def brief_facts(lines):
     return items, assumptions
 
 
-def start_facts(a, home):
-    """Read the finalized brief and source checkout before the worker starts."""
+def source_changes(root):
+    """Capture changes before creating the worktree adds its own untracked directory."""
+    # The first column of porcelain status can be a space. run() strips it.
+    status = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True)
+    return status.stdout.splitlines()
+
+
+def start_facts(a, home, uncommitted):
     with open(a.brief, encoding="utf-8") as brief:
         items, assumptions = brief_facts(brief)
-    facts = {"brief_steps": items, "assumptions": assumptions, "uncommitted": [], "gitignore_missing": False}
-    if a.root:
-        # The first column of porcelain status can be a space. run() strips it.
-        status = subprocess.run(["git", "-C", a.root, "status", "--porcelain"], capture_output=True, text=True)
-        facts["uncommitted"] = status.stdout.splitlines()
-        if a.repository:
-            rc, _, _ = git(a.repository, "check-ignore", "-q", "--", home)
-            facts["gitignore_missing"] = rc == 1
-    return facts
+    missing = False
+    if a.root and a.repository:
+        rc, _, _ = git(a.repository, "check-ignore", "-q", "--", home)
+        missing = rc == 1
+    return {"brief_steps": items, "assumptions": assumptions, "uncommitted": uncommitted, "gitignore_missing": missing}
 
 
 def report(a, s):

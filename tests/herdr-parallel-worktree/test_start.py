@@ -412,11 +412,12 @@ class StartTest(StartFixture):
             subprocess.run(["git", "-C", self.repo, *cmd], env=self.env, check=True)
         with open(os.path.join(self.repo, "input"), "a") as f:
             f.write("changed")
+        open(os.path.join(self.repo, "notes"), "w").close()
         with patch("start_fixture.BRIEF", template):
             out, _ = self.start("facts", expect=2, env={"FAKE_HERDR_AGENT_START": "blocked"})
         self.assertEqual(out["brief_steps"], ["1. Read input.", "- Run tests."])
         self.assertEqual(out["assumptions"], ["Assumption: Use HEAD.", "Assumption: Keep defaults."])
-        self.assertEqual(out["uncommitted"], [" M input", "?? .worktrees/"])
+        self.assertEqual(out["uncommitted"], [" M input", "?? notes"])
         self.assertTrue(out["gitignore_missing"])
         self.assertEqual(out["steps"], {"pre-start": [], "post-start": []})
 
