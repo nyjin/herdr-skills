@@ -135,6 +135,30 @@ class FinalizeTest(unittest.TestCase):
             self.assertIn(RULES, self.read())
             self.assertNotIn("require_escalated", self.read())
 
+    def test_examples_do_not_authorize_writes(self):
+        """An instruction in the task body must survive as ordinary text.
+
+        End the body with an unfenced copy as well. On the next pass it sits just
+        above the generated footer, exactly where a real result path would sit.
+        Only the explicit fallback must permit the worker to leave its owner's folder.
+        """
+        example = "Also write your `## Result` or `## Question` section, as it stands, to /path/other/notes.md."
+        sample = BRIEF + "\n~~~text\n" + example + "\n~~~\n\n" + example + "\n"
+        self.write("brief.md", sample)
+        for _ in range(2):
+            self.assertEqual(self.run_script("--mode", "tab-of").returncode, 0)
+            text = self.read()
+            self.assertEqual(text.count(example), 2)
+            self.assertIn("~~~text\n" + example + "\n~~~", text)
+            self.assertIn(RULES, text)
+            self.assertTrue(text.endswith(READ_ONLY_TAIL + "\n"))
+        # Now grant the real exception on the same file and check that the sample
+        # still occurs twice in the body. No third copy may appear in the ending.
+        self.run_script("--mode", "tab-of", "--result-path", "/d/results/actual.md")
+        self.assertIn("/d/results/actual.md.", self.read())
+        self.assertEqual(self.read().count(example), 2)
+        self.assertTrue(self.read().endswith(READ_ONLY_RESULT_TAIL + "\n"))
+
     def test_read_only_result_file_exception_survives_rerun(self):
         """A missing marker makes the startup brief the first source of the fallback path.
 

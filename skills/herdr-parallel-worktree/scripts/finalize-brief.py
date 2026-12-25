@@ -256,17 +256,35 @@ def replace_sections(args, lines):
         replace_environment(args, lines)
 
 
+def previous_result(body):
+    """Recognize a file instruction only as part of the generated closing paragraphs.
+
+    A follow-up can quote the instruction in prose or in a fenced example. In particular,
+    a body ending in that sentence acquires a plain RULES paragraph on the first run.
+    Only RESULT_RULES is evidence that the earlier run actually granted the exception.
+    """
+    parts = body.rstrip().rsplit("\n\n", 5)
+    if parts[-1] not in TAILS or parts[-2:-1] != [SUBAGENTS]:
+        return None
+    if parts[-3:-2] == [CODEX]:
+        parts.pop(-3)
+    if len(parts) < 4 or parts[-3] != RESULT_RULES:
+        return None
+    line = parts[-4]
+    return line if line.startswith(RESULT_LINE) and "\n" not in line else None
+
+
 def brief_content(args, text):
     """Remove earlier closing lines and keep the result-file line for the new ending."""
     try:
         body = strip_comments(text)
     except ValueError as e:
         raise BriefError(f"{args.brief}: {e}") from e
+    result_line = previous_result(body)
+    if result_line:
+        body = body[:body.rindex(result_line)]
     endings = (*TAILS, SUBAGENTS, RULES, RESULT_RULES, CODEX)
-    body = "\n".join(l for l in body.splitlines() if l.strip() not in endings)
-    lines = body.splitlines()
-    result_line = next((l for l in lines if l.startswith(RESULT_LINE)), None)
-    lines = [l for l in lines if not l.startswith(RESULT_LINE)]
+    lines = [l for l in body.splitlines() if l.strip() not in endings]
     if args.result_path:
         result_line = f"{RESULT_LINE}{args.result_path}."
     return lines, result_line
