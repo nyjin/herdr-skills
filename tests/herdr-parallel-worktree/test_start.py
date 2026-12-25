@@ -680,15 +680,34 @@ class StartTest(StartFixture):
                 with patch.object(start, "recorded_tab", return_value=entry), \
                      patch.object(start.tabs, "get", return_value=entry), \
                      patch.object(start, "replacement_status", side_effect=["working", "idle", final]), \
-                     patch.object(start, "close_if_labelled") as close:
+                     patch.object(start, "herdr", return_value=({"tab": {"label": "busy"}}, None)) as query:
                     start.check_replaceable(args, clock)
                     if final == "idle":
                         start.close_replaced(args, state)
-                        close.assert_called_once_with("old", "busy")
+                        query.assert_called_with("tab", "close", "old")
                     else:
                         with self.assertRaisesRegex(start.Failed, "its agent is " + final):
                             start.close_replaced(args, state)
-                        close.assert_not_called()
+                        query.assert_not_called()
+
+    def test_last_tab_reply_can_refuse_replacement(self):
+        for status, focused in (("working", False), ("blocked", False), ("idle", True), ("idle", False)):
+            with self.subTest(status=status, focused=focused):
+                args = SimpleNamespace(name="busy", replace=True, force_replace=False, old_tab={"tab": "old"},
+                                       recheck_agy=False)
+                state = SimpleNamespace(pane={"tab": "new"}, replaced_closed=False)
+                tab = {"label": "busy", "agent_status": status, "focused": focused}
+                with patch.object(start, "herdr", return_value=({"tab": tab}, None)) as query, \
+                     patch.object(start.tabs, "get", return_value={}):
+                    if focused or status != "idle":
+                        with self.assertRaisesRegex(start.Failed, "its tab old was not closed"):
+                            start.close_replaced(args, state)
+                        query.assert_called_once_with("tab", "get", "old")
+                        self.assertFalse(state.replaced_closed)
+                    else:
+                        start.close_replaced(args, state)
+                        query.assert_called_with("tab", "close", "old")
+                        self.assertTrue(state.replaced_closed)
 
     def test_replace_blockers_boundaries(self):
         # the rule references/deliver.md gives: a worker is not replaced while its agent's turn runs or waits on a

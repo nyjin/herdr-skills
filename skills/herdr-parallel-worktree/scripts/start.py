@@ -85,7 +85,6 @@ from inbox import orchestrator
 from start_location import (
     Failed,
     checked_out_base,
-    close_if_labelled,
     herdr,
     git,
     home_branch,
@@ -315,13 +314,13 @@ def check_replaceable(a, clock=time):
                 break
             status = observed
         entry = recorded_tab(a.name)   # the user may have focused the tab during the wait
-    refuse_busy(a, entry, status)
+    refuse_busy(a, entry["tab"], entry["focused"], status)
 
 
-def refuse_busy(a, entry, status):
-    blockers = replace_blockers(status, tabs.get(a.name) or {}, entry["focused"])
+def refuse_busy(a, tab, focused, status):
+    blockers = replace_blockers(status, tabs.get(a.name) or {}, focused)
     if blockers and not a.force_replace:
-        raise Failed(f"{a.name} is not replaced: {'; '.join(blockers)}, and its tab {entry['tab']} was not closed. "
+        raise Failed(f"{a.name} is not replaced: {'; '.join(blockers)}, and its tab {tab} was not closed. "
                      "Wait for its report, or ask the user; once they agree, --force-replace replaces it anyway.")
 
 
@@ -409,8 +408,13 @@ def close_replaced(a, s):
     elif old and old != s.pane["tab"]:
         if a.recheck_agy:
             entry = recorded_tab(a.name)
-            refuse_busy(a, entry, replacement_status(a.name, old, timeout=AGY_REPLACE_POLL_S))
-        s.replaced_closed = close_if_labelled(old, a.name)
+            status = replacement_status(a.name, old, timeout=AGY_REPLACE_POLL_S)
+            refuse_busy(a, old, entry["focused"], status)
+        info, _ = herdr("tab", "get", old)
+        tab = (info or {}).get("tab") or {}
+        if tab.get("label") == a.name:   # herdr may have reused the id after a restart
+            refuse_busy(a, old, tab.get("focused"), tab.get("agent_status"))
+            s.replaced_closed = herdr("tab", "close", old)[1] is None
 
 
 def show_brief(pane, brief):
