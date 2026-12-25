@@ -71,8 +71,8 @@ def cleanup_steps(w, out, wait_ms):
     return f"{failed['name']}: {failed['error']}" if failed else None
 
 
-def cleanup_blocked(w, classify):
-    facts, blockers = classify(w)
+def cleanup_blocked(w, classify, *, after_steps=False):
+    facts, blockers = classify(w, after_steps=after_steps)
     return facts["remove_command"], "; ".join(blockers) if blockers else None
 
 
@@ -105,7 +105,7 @@ def checked_cleanup(w, out, wait_ms, classify):
     if error:
         out["failures"].append({"stage": "pre-cleanup", "error": error})
         return
-    command, blocked = cleanup_blocked(w, classify)
+    command, blocked = cleanup_blocked(w, classify, after_steps=bool(out["steps"]))
     if blocked:
         out["failures"].append({"stage": "check", "error": blocked})
         return

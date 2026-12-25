@@ -69,8 +69,13 @@ clean:
   JSON: {name, root, worktree, branch, agent, session (id), resume (agent's resume command), steps
   (list of {name, kind, result: ok | skipped | failed, error?, reason?, dialog?}), removed (bool),
   agy_trust_removed (bool or null), failures (list of {stage, error})}. Missing agent/session/resume are null.
-  Exit 0: removed successfully. Exit 1: worktree kept, failure described in JSON (stderr for invalid repository
-  or worktree selection). Exit 3: worktree removed but a later action failed; failures describes it.
+  Exit 0: removed successfully.
+  Exit 1: worktree kept. An invalid root or stale selection before the first step writes a diagnostic
+  to stderr only. Scan again before retrying with a new selection.
+  A step may change the owner or branch even when it returns success. If the final identity check fails,
+  stdout contains the JSON above: removed=false, the original selection, the steps already run and a
+  failure with stage "check". Inspect the steps before retrying; their effects can survive this refusal.
+  Exit 3: worktree removed but a later action failed; failures describes it.
 
 show:
   Each entry has name, names, root, branch, worktree, state (open or cleaned), brief (path), summary, base,
@@ -644,14 +649,17 @@ def selected_worker(root, path, name, branch):
                  and (not name or w["name"] == name)), None)
 
 
-def clean_classify(w, *, name):
+def clean_classify(w, *, name, after_steps):
     # A step can replace a checkout without leaving a dirty file. Recheck both Git and the briefs.
     HERDR.clear()
     # Classification supplies the actual removal command, including which workspace or
     # tabs to close. Use the current companions and workspace, not the scan's cached command.
     current = selected_worker(w["root"], w["worktree"], name, w["branch"])
     if not current:
-        return {"remove_command": None}, ["the picked owner or branch changed; scan again"]
+        reason = "the picked owner or branch changed; scan again"
+        if not after_steps:
+            die(reason)
+        return {"remove_command": None}, [reason]
     return classify(current)
 
 

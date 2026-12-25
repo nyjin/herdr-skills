@@ -18,7 +18,10 @@ class CleanTest(RunsCase):
         result = subprocess.run(cmd + ["--name", name, "--branch", branch],
                                 env=env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, expected, result.stderr or result.stdout)
-        return json.loads(result.stdout) if result.stdout else {"error": result.stderr}
+        if not result.stdout:
+            self.assertTrue(result.stderr.strip())
+            return {"error": result.stderr}
+        return json.loads(result.stdout)
 
     def data_file(self, name, content):
         folder = os.path.join(self.data, "herdr-parallel-worktree")
@@ -196,6 +199,7 @@ exec {shlex.quote(real_git)} "$@"
         self.events([{"run": "touch forbidden"}])
         for name, branch in (("other", "w"), ("w", "other")):
             out = self.clean(wt, expected=1, name=name, branch=branch)
+            self.assertEqual(set(out), {"error"})  # refusal before a step is stderr only
             self.assertIn("scan again", out["error"])
         self.assertFalse(os.path.exists(os.path.join(wt, "forbidden")))
         self.assertEqual(self.called("worktree", "remove"), [])
@@ -211,6 +215,9 @@ exec {shlex.quote(real_git)} "$@"
         self.brief("other", wt, "other")
         self.events([{"run": "git checkout -qb other"}])
         out = self.clean(wt, expected=1)
+        self.assertEqual([step["result"] for step in out["steps"]], ["ok"])
+        self.assertFalse(out["removed"])
+        self.assertEqual(out["failures"][0]["stage"], "check")
         self.assertIn("scan again", out["failures"][0]["error"])
         self.assertEqual(self.git("branch", "--show-current", cwd=wt), "other")
         self.assertEqual(self.called("worktree", "remove"), [])
