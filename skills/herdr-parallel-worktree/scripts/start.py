@@ -7,6 +7,7 @@ Usage:
            ( --root ROOT --branch B (--base C | --existing) [--path P] [--label L]
            | --dir DIR | --tab-of WORKER | --replace [--force-replace] )
 
+In the brief title, --name fills {{name}} and --summary fills {{summary}}. Fill all other placeholders before starting.
 Claude workers receive SessionStart, Stop, StopFailure and AskUserQuestion hooks through --settings.
 Modes: --root, a new worker in a new worktree, named in its brief (--base resolves in ROOT, the checkout it starts
 from; --existing starts a fresh session on an existing branch, including a cleaned worker under its old name;
@@ -108,12 +109,12 @@ def finalize(brief, a, home, read_only=False):
     if a.dir:
         args += ["--workdir", home]
     else:
-        args += ["--worktree", home] + (["--branch", a.branch] if a.branch else []) + ["--name", a.name]
+        args += ["--worktree", home] + (["--branch", a.branch] if a.branch else [])
         args += ["--repository", a.repository] if a.repository else []
     args += ["--role", a.role] if a.role else []
     for path, reason in a.outside or []:
         args += ["--outside", path, reason]
-    args += ["--agent", a.kind]
+    args += ["--name", a.name, f"--summary={a.summary}", "--agent", a.kind]
     return run(args)
 
 
@@ -150,7 +151,7 @@ def parse(argv):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True)
     p.add_argument("--summary", required=True, help="one line: what the worker is for")
-    p.add_argument("--brief", required=True, help="the filled brief; finalized in place")
+    p.add_argument("--brief", required=True, help="the brief to finalize in place")
     p.add_argument("--agent", choices=agents.AGENTS, help="default: the config's defaultAgent")
     p.add_argument("--model")
     p.add_argument("--effort")

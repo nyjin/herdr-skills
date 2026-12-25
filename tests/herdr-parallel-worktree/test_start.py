@@ -403,6 +403,17 @@ class StartTest(StartFixture):
         self.start("r", "--draft", draft)
         self.assertFalse(os.path.exists(draft))
 
+    def test_start_fills_the_template_title_literally(self):
+        summary = "Check `echo $HOME` and $1"
+        brief = self.brief("title")
+        with open(brief, "w") as f:
+            f.write("<!-- guidance -->\n\n# [{{name}}] {{summary}}\n\n## Goal\nDo it.\n")
+        r = subprocess.run([sys.executable, START, "--name", "title", "--summary", summary, "--brief", brief,
+                            "--dir", self.repo], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(brief) as f:
+            self.assertEqual(f.readline(), f"# [title] {summary}\n")
+
     def test_nothing_is_made_when_a_check_fails(self):
         with open(os.path.join(self.briefs, "bad.md"), "w") as f:
             f.write("# [x] Task\n\n## Goal\n{{goal}}\n")

@@ -69,6 +69,24 @@ class FinalizeTest(unittest.TestCase):
     def run_script(self, *args):
         return subprocess.run([sys.executable, SCRIPT, self.brief, *args], capture_output=True, text=True)
 
+    def test_title_with_one_placeholder(self):
+        for title in ("# [{{name}}] Task", "# [t] {{summary}}"):
+            with self.subTest(title=title):
+                self.write("brief.md", title + "\n\n## Goal\ndone\n")
+                r = self.run_script("--name", "t", "--summary", "Task")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertTrue(self.read().startswith("# [t] Task\n"))
+
+    def test_only_title_placeholders_are_filled(self):
+        for text, remaining in (("# [{{name}}] {{other}}", "{{other}}"),
+                                ("# Title\n\n## Goal\n{{name}} and {{summary}}", "{{name}} and {{summary}}")):
+            with self.subTest(text=text):
+                self.write("brief.md", text)
+                r = self.run_script("--name", "t", "--summary", "Task")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("unfilled placeholder", r.stderr)
+                self.assertIn(remaining, r.stderr)
+
     def test_environment_follows_the_title(self):
         self.write("brief.md", BRIEF)
         r = self.run_script(*ENV_ARGS)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Finalize a filled worker brief.
 
-Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--repository PATH] [--name NAME]
+Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--repository PATH] [--name NAME] [--summary TEXT]
                          [--workdir PATH] [--outside PATH REASON]... [--agent claude|codex|agy]
                          [--read-only] [--mode MODE]
 
@@ -184,7 +184,8 @@ def parse_args():
     ap.add_argument("--branch", metavar="NAME", help="the worker's branch, written after the worktree path")
     ap.add_argument("--repository", metavar="PATH",
                     help="the main checkout of the worktree's repository, written below the worktree path")
-    ap.add_argument("--name", metavar="NAME", help="the worker's name, written below the worktree path")
+    ap.add_argument("--summary", help="fills {{summary}} in the title")
+    ap.add_argument("--name", metavar="NAME", help="fills {{name}} in the title and records the worker below the worktree path")
     ap.add_argument("--workdir", metavar="PATH",
                     help="for a worker without a worktree: the directory it works in; the closing paragraph then "
                          "tells it not to commit (kept on later runs)")
@@ -271,8 +272,20 @@ def closing_lines(args, tail):
     yield tail
 
 
+def fill_title(args, lines):
+    values = {"{{name}}": args.name, "{{summary}}": args.summary}
+    supplied = {key: value for key, value in values.items() if value is not None}
+    for i, line in enumerate(lines):
+        if not line.strip():
+            continue
+        if line.startswith("# "):
+            lines[i] = re.sub(r"{{name}}|{{summary}}", lambda m: supplied.get(m[0], m[0]), line)
+        break
+
+
 def finalize_text(args, text):
     lines = brief_content(args, text)
+    fill_title(args, lines)
     replace_sections(args, lines)
     body = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
     problems = check(body)
