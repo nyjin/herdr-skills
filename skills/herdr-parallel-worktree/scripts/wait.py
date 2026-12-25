@@ -19,6 +19,8 @@ What ends the wait, checked every --poll-ms (named waits keep their original eve
   error_type (e.g. API error or usage limit; fallback "stop failure") on a stop failure, or agy's terminationReason
   and/or error when provided.
   Both wait modes consume a stopped report silently while the user views the worker's pane.
+  A report from the current start counts even when SessionStart has not arrived. Until the session id is known,
+  an unnamed wait uses the report file's modification time against started_at to decide whether it counts.
   Named waits also discard events older than the current session. An unnamed wait keeps earlier
   results for the pane that started the session, even if a different pane now uses that name.
 - {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.

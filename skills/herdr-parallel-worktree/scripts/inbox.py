@@ -98,8 +98,7 @@ def visible_reports(pane, focused):
     for item in reports_for(pane):
         _, path, event = item
         if event["kind"] == "stopped" and focused(report_tab(event)):
-            if mark_seen(path):
-                record_delivery(event)
+            claim_report(path, event)
             continue
         yield item
 
@@ -118,31 +117,40 @@ def pending_reports(pane, focused):
     return sorted(pending, key=lambda item: item[0])
 
 
-def report_tab(event):
+def report_tab(event, path=None):
     """A previous session has no current pane and cannot change the new worker's quiet timer."""
     tab = tabs.get(event["name"]) or {}
     if event.get("orchestrator_pane", tab.get("orchestrator_pane")) != tab.get("orchestrator_pane"):
         return {}
-    if (event.get("agent"), event.get("session")) != (tab.get("agent"), tab.get("session")):
+    if event.get("agent") != tab.get("agent"):
         return {}
-    return tab
+    if path and tab.get("session") is None:
+        # Codex can trust Stop alone. Use the named wait's start boundary until SessionStart identifies the session.
+        with suppress(OSError):
+            if os.path.getmtime(path) * 1000 >= (tab.get("started_at") or 0):
+                return tab
+        return {}
+    return tab if event.get("session") == tab.get("session") else {}
 
 
-def record_delivery(event):
-    if not report_tab(event):
-        return
-    with suppress(OSError):  # deliver the report even when bookkeeping fails
-        tabs.update(event["name"], reported=True, quiet=False)
+def claim_report(path, event):
+    """Only the wait that claims the file can count it toward the current start."""
+    tab = report_tab(event, path)
+    if not mark_seen(path):
+        return False
+    if tab:
+        with suppress(OSError):  # deliver the report even when bookkeeping fails
+            tabs.update(event["name"], reported=True, quiet=False)
+    return True
 
 
 def claim_grouped(pane, focused):
     """Claim one unread report, consuming older questions/stops only when the latest is claimed."""
     for _, path, event, older in pending_reports(pane, focused):
-        if not mark_seen(path):
+        if not claim_report(path, event):
             continue
         if event["kind"] != "done":
             event["replaces"] = sum(mark_seen(previous) for previous in older)
-        record_delivery(event)
         return event
     return None
 

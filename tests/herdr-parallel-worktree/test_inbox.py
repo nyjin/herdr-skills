@@ -66,6 +66,29 @@ class InboxTest(unittest.TestCase):
                 self.assertEqual(self.owned_wait()["session"], session)
                 self.assertIsNone(self.owned_wait())
 
+    def test_stop_only_codex_counts_the_current_report_without_a_marker(self):
+        tabs.update("a", agent="codex", orchestrator_pane="w0:p1", hooks_live=None, session=None, started_at=10000)
+        for stamp, mtime, current in (("01", 9.999, False), ("02", 10, True)):
+            with self.subTest(stamp=stamp):
+                path = self.event("a", stamp, agent="codex", session="stop-only")
+                os.utime(path, (mtime, mtime))
+                self.assertEqual(self.owned_wait()["kind"], "done")
+                self.assertEqual(bool(tabs.get("a").get("reported")), current)
+                agent = {"agent": {"agent_status": "done"}}
+                with (patch.object(wait.herdr_cli, "call", return_value=(agent, None)),
+                      patch.object(wait, "focused", return_value=False)):
+                    notice = wait.worker_event("a", {}, 0)
+                self.assertEqual(notice is None, current)
+        self.assertIsNone(tabs.get("a")["session"])
+        self.assertIsNone(tabs.get("a")["hooks_live"])
+        self.assertTrue(tabs.take_marker("a", "stop-only"))
+
+    def test_other_session_cannot_satisfy_the_current_turn(self):
+        tabs.update("a", orchestrator_pane="w0:p1", session="current")
+        self.event("a", "01", session="other")
+        self.assertEqual(self.owned_wait()["kind"], "done")
+        self.assertFalse(tabs.get("a").get("reported"))
+
     def test_sessions_under_one_name_keep_their_reports(self):
         tabs.update("a", orchestrator_pane="w0:p1", session="s2")
         old = self.event("a", "20261212-010000-000001", "question", session="s1")
