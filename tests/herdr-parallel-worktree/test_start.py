@@ -5,6 +5,7 @@ Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-wor
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import unittest
@@ -427,6 +428,17 @@ class StartTest(StartFixture):
         self.assertTrue(out["gitignore_missing"])
         self.assertEqual(out["steps"], {"pre-start": [], "post-start": []})
 
+    def test_status_failure_reports_unknown_and_still_starts(self):
+        wrapper = os.path.join(self.tmp, "bin", "git")
+        with open(wrapper, "w") as f:
+            f.write('#!/bin/sh\nif [ "$3" = status ] && [ "$4" = --porcelain ]; then\n'
+                    '  echo "cannot read index" >&2\n  exit 128\nfi\n'
+                    f'exec {shlex.quote(shutil.which("git"))} "$@"\n')
+        os.chmod(wrapper, 0o755)
+        out, _ = self.start("unknown")
+        self.assertIsNone(out["uncommitted"])
+        self.assertEqual(out["uncommitted_error"], "cannot read index")
+
     def test_start_reports_clean_checkout_with_excluded_worktree(self):
         with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
             f.write("\n.worktrees/\n")
@@ -434,6 +446,7 @@ class StartTest(StartFixture):
         self.assertEqual(out["brief_steps"], [])
         self.assertEqual(out["assumptions"], [])
         self.assertEqual(out["uncommitted"], [])
+        self.assertNotIn("uncommitted_error", out)
         self.assertFalse(out["gitignore_missing"])
 
     def test_dir_start_skips_checkout_facts(self):
@@ -443,6 +456,7 @@ class StartTest(StartFixture):
         self.assertEqual(out["brief_steps"], ["* Read input.", "- Assumption: Local."])
         self.assertEqual(out["assumptions"], ["Assumption: Local."])
         self.assertEqual(out["uncommitted"], [])
+        self.assertNotIn("uncommitted_error", out)
         self.assertFalse(out["gitignore_missing"])
 
     def test_start_fills_the_template_title_literally(self):

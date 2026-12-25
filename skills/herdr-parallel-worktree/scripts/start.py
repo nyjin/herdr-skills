@@ -40,8 +40,10 @@ Exit codes:
      recorded (["agents.json"]), hooks_live (true if the start marker arrived, false if the 20-second wait
      after launch ended without it, null if a dialog deferred the check). A later marker still counts.
      brief_steps (numbered and bulleted lines under ## Steps), assumptions (Assumption: lines throughout the brief),
-     uncommitted (source git status --porcelain lines), gitignore_missing (true if the main checkout does not
-     ignore the new worktree path). Without --root, uncommitted is [] and gitignore_missing is false.
+     uncommitted (source git status --porcelain lines). If status fails, the worker still starts: uncommitted
+     is null (unknown) and uncommitted_error gives the reason.
+     gitignore_missing (true if the main checkout does not ignore the new worktree path).
+     Without --root, uncommitted is [] and gitignore_missing is false.
      steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start,
      error), task_sent and, when false, task_line; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
@@ -570,11 +572,13 @@ def start(a, s):
     set_up_agent(a, s)
     precheck(a, s.cfg)
     s.base, s.start = resolve_source(a) if a.root else (None, None)
-    uncommitted = source_changes(a.root) if a.root else []
+    uncommitted, status_error = source_changes(a.root) if a.root else ([], None)
     prepare_home(a, s)
     if a.existing:
         s.base = checked_out_base(s.home)
     s.facts = start_facts(a, s.home, uncommitted)
+    if status_error:
+        s.facts["uncommitted_error"] = status_error
     pre_start(a, s)
     s.pane = open_tab(a, s, reuse_root=bool(a.root or a.replace))
     s.made.append(f"tab {s.pane['tab']}")
@@ -653,8 +657,13 @@ def brief_facts(lines):
 def source_changes(root):
     """Capture changes before creating the worktree adds its own untracked directory."""
     # The first column of porcelain status can be a space. run() strips it.
-    status = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True)
-    return status.stdout.splitlines()
+    try:
+        status = subprocess.run(["git", "-C", root, "status", "--porcelain"], capture_output=True, text=True)
+    except OSError as error:
+        return None, str(error)
+    if status.returncode:
+        return None, status.stderr.strip() or f"git status exited with {status.returncode}"
+    return status.stdout.splitlines(), None
 
 
 def start_facts(a, home, uncommitted):
