@@ -406,13 +406,16 @@ def decide_agent(event, agent, env, tab, probe=owners.probe, main_of=owners.main
     if hook != "PreToolUse":
         return None
     env = worker_environment(env, tab)
-    if agent == "agy" or tab.get("mode") == "tab-of":
+    if agent == "agy":
         # Agy's first workspace can be the briefs folder outside git.
         home = env.get(HOME_VAR) or tab.get("home")
         if not home:
             return None
         event = dict(event, cwd=home)
     for e in normalize(event, agent):
+        # Codex paths are absolute after normalization. The owner directory now only identifies the repository.
+        if tab.get("mode") == "tab-of" and tab.get("home") and e["tool_name"] == "Write":
+            e["cwd"] = tab["home"]
         out = decide(e, env, probe, main_of=main_of, refs=refs, name_of=name_of)
         if out and out.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
             text = out["hookSpecificOutput"]["permissionDecisionReason"]

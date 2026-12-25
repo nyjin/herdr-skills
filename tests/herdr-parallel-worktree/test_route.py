@@ -514,9 +514,9 @@ class AgentGuardTest(unittest.TestCase):
                          "deny")
 
     def test_read_only_tab_uses_the_owner_directory_without_owning_it(self):
-        # Both agents may start outside git. Relative paths still refer to the owner's worktree.
+        # Agy can start outside git. Codex resolves relative paths against the input cwd.
         patch = "*** Begin Patch\n*** Add File: f.py\n+x\n*** End Patch"
-        codex = agent_fixture("codex-pretooluse-apply-patch.json", cwd="/r", tool_input={"command": patch})
+        codex = agent_fixture("codex-pretooluse-apply-patch.json", cwd="/w/a", tool_input={"command": patch})
         agy = agent_fixture("agy-pretooluse-write-file.json", cwd="/x/briefs")
         agy["toolCall"]["args"]["Path"] = "f.py"
         for agent, edit, tab in (("codex", codex, self.CODEX_TAB), ("agy", agy, self.AGY_TAB)):
@@ -525,6 +525,18 @@ class AgentGuardTest(unittest.TestCase):
                     out = self.decide(edit, agent, dict(tab, mode="tab-of"), env)
                     self.assertIn("/w/a", str(out))
             self.assertIsNone(self.decide(dict(edit, cwd="/w/a"), agent, dict(tab, mode="worktree")))
+
+    def test_codex_read_only_patch_from_a_subdirectory(self):
+        tab = dict(self.CODEX_TAB, mode="tab-of")
+        for env in (TAB_ENV, dict(TAB_ENV, HERDR_PW_HOME="")):
+            for path in ("../f.py", "/w/a/f.py"):
+                with self.subTest(path=path, home=env.get("HERDR_PW_HOME")):
+                    patch = f"*** Begin Patch\n*** Update File: {path}\n@@\n-x\n+y\n*** End Patch"
+                    edit = agent_fixture("codex-pretooluse-apply-patch.json", cwd="/w/a/src",
+                                         tool_input={"command": patch})
+                    self.assertIn("/w/a", reason(self.decide(edit, "codex", tab, env)))
+            # An absolute target is still checked when cwd cannot identify the repository.
+            self.assertIn("/w/a", reason(self.decide(dict(edit, cwd="/x"), "codex", tab, env)))
 
     def test_agy_prompt_text_is_not_read(self):
         e = agent_fixture("agy-pretooluse-write-file.json", lastUserInput="write /w/b/f.py and git worktree add ../x -b x")
