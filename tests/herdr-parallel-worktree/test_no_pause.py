@@ -42,7 +42,6 @@ class NoPauseTest(unittest.TestCase):
     def test_the_rule_and_its_report_are_stated(self):
         with open(os.path.join(SKILL_DIR, "SKILL.md"), encoding="utf-8") as f:
             text = f.read()
-        self.assertIn("**Do not ask before starting**, except as Deciding and stopping says", text)
         self.assertIn("- Ask the user anything before work starts but what Deciding and stopping sends to them", text)
         self.assertIn("report in one message", text)
         deciding = section(text, "Deciding and stopping")

@@ -1,6 +1,6 @@
 # Running another skill's per-task dispatch as workers
 
-Inside herdr, each agent another skill hands a task to runs as a worker the user can watch, not as a hidden subagent. That skill's steps stay its own, its reviews and limits included: follow them as written, with workers where it says subagents, and keep its ledger (progress file, task list) yourself, where that skill keeps it. Start each worker without asking the user first, then tell them in a few lines what you started (where it landed, the tab, branch, worktree and brief path) and carry on.
+Inside herdr, each agent another skill hands a task to runs as a worker the user can watch, not as a hidden subagent. That skill's steps stay its own, its reviews and limits included: follow them as written, with workers where it says subagents, and keep its ledger (progress file, task list) yourself, where that skill keeps it. Start each worker as SKILL.md, "Deciding and stopping" says, then tell them in a few lines what you started (where it landed, the tab, branch, worktree and brief path) and carry on.
 
 ## 1. When this applies
 
@@ -27,7 +27,8 @@ Agent, model and effort come as SKILL.md step 1 says: what the dispatch names (t
 - **Instructions**: the dispatch's prompt becomes the brief by its content, not its form, whoever wrote it (another skill, or you in a dispatch the hook stopped). When its content lets the worker do the task in its place, it goes as it stands, with no template: write it with the Write tool under the title `# [<worker name>] <the dispatch's description>`. Before the worker starts, correct any line that contradicts its place and what it may do there:
   - work outside its worktree or directory and the outside paths its brief lists (the hooks stop a worker that writes in the main checkout or in a worktree that is not its own);
   - forbidding what its place requires (an owner commits on its branch);
-  - asking what its place forbids (a read-only worker writing or committing in the owner's worktree, a reviewer subagent the user did not ask for).
+  - asking what its place forbids (a read-only worker writing or committing in the owner's worktree, a reviewer subagent the user did not ask for);
+  - contradicting the closing lines `start.py` adds (for example, ending with both report headings).
 
   Add what the task lacks, such as a file the task asks the worker to write (a report, a verdict), placed in the owner's worker folder (SKILL.md step 2; the owner's first brief is the one it is named after). When a reader's prompt asks for its verdict only as the final reply, add one line naming a file there for it. Anything every worker must read that is not committed at the base (a spec written after it, for example) goes there too. The hook's saved draft stays as written: corrections go into the brief only.
 - **Environment**: `start.py` finalizes each brief with the worker's worktree and branch, `--role` and `--outside "<worker folder>" "worker folder"`, as SKILL.md step 3 says.

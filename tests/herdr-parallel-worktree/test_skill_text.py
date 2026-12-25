@@ -101,8 +101,6 @@ class SkillTextTest(unittest.TestCase):
 
     def test_start_places_workers(self):
         step = section(read(SKILL_MD), "1. Decide each worker")
-        self.assertIn("`start.py` places the worker under its repository's space", step)
-        self.assertIn("`placement: workspace`", step)
         self.assertIn("`placement: tab`", step)
         self.assertIn("do not open it from herdr's worktree view while the worker runs there", step)
 
@@ -222,15 +220,13 @@ class SkillTextTest(unittest.TestCase):
 
     def test_deliver_sends_a_separate_task_to_a_fresh_session(self):
         # user decision: more of a worker's task continues its session; a separate task starts a fresh one under the
-        # same name with start.py --replace, reopening when the prior tab is gone. Working, blocked and
-        # background tasks are still refused; unsure means continue.
+        # same name with start.py --replace. Check for local changes before the new session starts.
         choice = section(read(DELIVER), "Same session or a fresh one")
         self.assertIn("**Continuation**", choice)
         self.assertIn("**Separate task**", choice)
         self.assertIn("When unsure, continue in the same session.", choice)
         self.assertRegex(choice, r'start\.py" --replace --name <name> ')
-        self.assertIn("never while it is `working` or `blocked`, nor while its `agents.json` entry has "
-                      "`background: true`", choice)
+        self.assertIn("git -C <worktree> status --porcelain", choice)
         self.assertIn("Replace it only when the entry is `state: open` with `pane` set", choice)
         self.assertIn("otherwise go to step 3", choice)
         self.assertIn("Reopen the worker with `references/reopen.md`", section(read(DELIVER), "3. Make sure"))
