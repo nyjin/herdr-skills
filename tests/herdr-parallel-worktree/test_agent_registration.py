@@ -70,6 +70,20 @@ class AgentHooksTest(unittest.TestCase):
                 self.manage("on")
                 self.assertEqual(self.load(self.claude), {"hooks": expected})
 
+    def test_relative_report_paths_do_not_depend_on_the_checkers_directory(self):
+        self.install("codex", "agy")
+        self.SKILL = os.path.realpath(SKILL_DIR)
+        self.manage("on")
+        relative = os.path.relpath(self.SKILL)
+        for path in (self.codex, self.agy):
+            with open(path) as f:
+                raw = f.read()
+            with open(path, "w") as f:
+                f.write(raw.replace(self.SKILL, relative))
+        status = self.manage("status")
+        self.assertFalse(status["codex"])
+        self.assertFalse(status["agy"])
+
     def test_registered_through_a_skill_link(self):
         self.install("codex", "agy")
         self.SKILL = os.path.join(self.tmp, "linked skill")

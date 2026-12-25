@@ -9,7 +9,7 @@ Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installe
 - off: sets "hooks": "off"; the guards and prompt reminders stay silent, while worker report hooks keep reporting.
 - remove: sets "off" and unregisters every skill hook, including those of agents no longer installed.
 - status: reports the switch, both SessionStart and Stop for each worker agent, and prompt reminder registration.
-  The registered command may reach the same entry.py through a symlink.
+  The registered command must use an absolute path to entry.py. A symlink to the same file is accepted.
   status --agent reads only that agent's hook file and prints just its registration, e.g. {"codex": true}.
 Claude's hooks are in ~/.claude/settings.json ($HERDR_PW_CLAUDE_SETTINGS), codex's in ~/.codex/hooks.json
 ($HERDR_PW_CODEX_HOOKS), agy's in ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS).
@@ -190,7 +190,7 @@ def same_report_command(entry, expected):
         return False
     path = command_text.partition('python3 -S "')[2].partition('"')[0]
     wanted = expected["command"].partition('python3 -S "')[2].partition('"')[0]
-    if not path or command_text.replace(f'"{path}"', f'"{wanted}"', 1) != expected["command"]:
+    if not os.path.isabs(path) or command_text.replace(f'"{path}"', f'"{wanted}"', 1) != expected["command"]:
         return False
     try:
         return path == wanted or os.path.samefile(path, wanted)
