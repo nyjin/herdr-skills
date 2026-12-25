@@ -730,6 +730,21 @@ class HomeVariableTest(unittest.TestCase):
         self.assertEqual(reason(self.write("p-rev", "/w/a/x.py", home="", names={})),
                          not_yours_worker(("none", None, "/w/a"), "/r"))
 
+    def test_older_claude_worker_owns_only_its_recorded_worktree(self):
+        tab = dict(name="b", agent="claude", mode="worktree", home="/w/b", session="s")
+        with mock.patch.object(route.tabs, "get", return_value=tab):
+            self.assertIsNone(self.write("b", "/w/b/x.py", cwd="/w/a"))
+            self.assertIsNone(self.write("b", "x.py", cwd="/w/b", sub=True))
+            self.assertIsNotNone(self.write("b", "x.py", cwd="/w/a"))
+            self.assertIsNotNone(self.write("b", "x.py", cwd="/w/b", home=""))
+
+    def test_wrong_record_cannot_grant_the_current_worktree(self):
+        tab = dict(name="b", agent="claude", mode="worktree", home="/w/b", session="s")
+        for change in (dict(name="other"), dict(agent="codex"), dict(session="old"), dict(mode="tab-of"),
+                       dict(home=None)):
+            with self.subTest(change=change), mock.patch.object(route.tabs, "get", return_value=dict(tab, **change)):
+                self.assertIn("/w/b", reason(self.write("b", "x.py", cwd="/w/b")))
+
     def test_absent_home_does_not_grant_ownership(self):
         # Even a matching worker name cannot establish the session's write area.
         # A read-only tab can share both the owner's cwd and its repository.

@@ -5,7 +5,8 @@ Rule A: the main session hands task work to a worker (deny_task_work). Rule B: a
 own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours); a subagent of the main session may
 write only in the main checkout and linked worktrees no brief names, wherever they run. HERDR_PW_WORKER
 marks a worker, `agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty: none).
-For a directory worker the recorded directory determines the checkout. Owners come from git and the briefs (owners.py).
+Without the variable, the worker record gives its worktree or the directory whose checkout it owns.
+Owners come from git and the briefs (owners.py).
 
 """
 import json
@@ -270,12 +271,14 @@ HOME_VAR = "HERDR_PW_HOME"
 
 
 def claude_home(name, event, probe):
-    """A directory worker owns the checkout containing its assigned directory, even after a cd."""
+    """Resolve a missing home from the current Claude worker record, independent of cwd."""
     tab = tabs.get(name)
     if not tab or tab.get("agent") != "claude" or tab.get("name") != name:
         return None
     if tab.get("session") and tab["session"] != event.get("session_id"):
         return None
+    if tab.get("mode") == "worktree":
+        return tab.get("home")
     if tab.get("mode") == "dir" and tab.get("home"):
         checkout = probe(tab["home"])
         return checkout.top if checkout else None
