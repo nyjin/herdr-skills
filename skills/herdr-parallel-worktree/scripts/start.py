@@ -41,7 +41,8 @@ Exit codes:
      error), task_sent and, when false, task_line; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
   4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
-  1  failure, including missing SessionStart or Stop for codex or agy (run manage.py on).
+  1  missing SessionStart or Stop for codex or agy (run manage.py on). Only the selected agent is checked.
+     If its hook file cannot be read, stderr names the file and the error.
   1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr (including herdr's
      reason if it refuses an untrusted repository). Nothing is recorded; the message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
      whether the tab it was to replace was already closed.
@@ -119,12 +120,14 @@ def hooks_registered(agent):
     """claude gets its report hooks through --settings; codex and agy only once `manage.py on` ran."""
     if agent == "claude":
         return True
-    rc, out, _ = run([sys.executable, os.path.join(HERE, "hooks", "manage.py"), "status",
-                      "--skill-dir", os.path.dirname(HERE)])
+    rc, out, err = run([sys.executable, os.path.join(HERE, "hooks", "manage.py"), "status",
+                        "--agent", agent, "--skill-dir", os.path.dirname(HERE)])
+    if rc:
+        raise Failed(err)
     try:
-        return rc == 0 and bool(json.loads(out).get(agent))
-    except ValueError:
-        return False
+        return json.loads(out)[agent]
+    except (ValueError, KeyError, TypeError) as e:
+        raise Failed(f"invalid hook status for {agent}: {e}") from e
 
 
 def wait_for_marker(name):

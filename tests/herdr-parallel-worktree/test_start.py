@@ -205,6 +205,14 @@ class StartTest(StartFixture):
             self.assertNotIn("Also write your", f.read())
         self.assertEqual(self.calls("agent", "prompt"), [])
 
+    def test_only_the_selected_agents_hook_file_is_read(self):
+        for path in (self.agy_hooks, self.env["HERDR_PW_CLAUDE_SETTINGS"]):
+            with open(path, "w") as f:
+                f.write("invalid JSON")
+        self.start("valid", "--agent", "codex", env={"FAKE_HERDR_SESSION_START": "ok"})
+        self.start("bad", "--agent", "agy", expect=1, error=f"cannot read {self.agy_hooks}: Expecting value")
+        self.assertNotIn("bad", self.registry())
+
     def test_missing_registration_refused_before_start(self):
         """Exercise the installed groups with either report entry removed, leaving the tool guard intact."""
         for agent, path, group in (("codex", self.codex_hooks, "hooks"), ("agy", self.agy_hooks, "herdr-parallel-worktree")):

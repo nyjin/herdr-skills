@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn herdr-parallel-worktree's hooks on or off, or remove them.
 
-Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installed>
+Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installed> [--agent codex|agy]
 
 - on: replaces old groups with one entry.py command per event. Claude gets PreToolUse and UserPromptSubmit.
   Codex and agy workers get SessionStart, Stop and PreToolUse for agents on PATH. Sets "hooks": "on"
@@ -10,6 +10,7 @@ Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installe
 - remove: sets "off" and unregisters every skill hook, including those of agents no longer installed.
 - status: reports the switch, both SessionStart and Stop for each worker agent, and prompt reminder registration.
   The registered command may reach the same entry.py through a symlink.
+  status --agent reads only that agent's hook file and prints just its registration, e.g. {"codex": true}.
 Claude's hooks are in ~/.claude/settings.json ($HERDR_PW_CLAUDE_SETTINGS), codex's in ~/.codex/hooks.json
 ($HERDR_PW_CODEX_HOOKS), agy's in ~/.gemini/config/hooks.json ($HERDR_PW_AGY_HOOKS).
 Every settings change keeps what it does not own and backs the file up first.
@@ -218,8 +219,8 @@ def agent_registered(agent, skill_dir):
     Match the commands for this installation. A tool guard or a hook from another copy of the skill
     cannot establish that the worker will send reports to this installation.
     """
-    data = read_json(agent_file(agent), {})
-    hooks = data.get(GROUP if agent == "agy" else "hooks") if isinstance(data, dict) else None
+    _, data = load_agent_file(agent)
+    hooks = data.get(GROUP if agent == "agy" else "hooks")
     if not isinstance(hooks, dict):
         return False
     return all(report_registered(agent, hooks.get(event) or [], command(skill_dir, agent, action))
@@ -252,8 +253,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("action", choices=["on", "off", "remove", "status"])
     p.add_argument("--skill-dir", required=True)
+    p.add_argument("--agent", choices=AGENT_FILES, metavar="AGENT", help="check just this worker agent (status only)")
     a = p.parse_args()
     skill_dir = os.path.abspath(os.path.expanduser(a.skill_dir))
+    if a.agent:
+        if a.action != "status":
+            p.error("--agent requires status")
+        print(json.dumps({a.agent: agent_registered(a.agent, skill_dir)}))
+        return
     out = {"config": data_config()}
 
     if a.action in ("on", "off", "remove"):
