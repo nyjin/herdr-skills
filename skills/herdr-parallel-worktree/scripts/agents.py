@@ -6,6 +6,7 @@ Usage:
                              the arguments after `--` in `herdr agent start ... --kind A`, as a JSON list, from the
                              config of CHECKOUT's repository. --worker (a worker reopened in pane P) also arms its
                              reports: claude's --settings, and a fresh 20-second marker window in its agents.json entry.
+                             Reopening preserves placement and caller identity and removes legacy result_path and result_seen.
                              --arg replaces the configured args. An invalid config exits 1.
 
 Claude worker settings attach entry.py for SessionStart, Stop, StopFailure and PreToolUse (AskUserQuestion).
@@ -71,6 +72,8 @@ def arm_worker(name, agent, pane):
     """
     now = int(time.time() * 1000)
     entry = tabs.get(name) or {"name": name, "mode": "worktree"}
+    entry.pop("result_path", None)
+    entry.pop("result_seen", None)
     entry.update(agent=agent, pane=pane, session=None, hooks_live=None, started_at=now,
                  marker_until=now + tabs.MARKER_WINDOW_MS, background=False, hooks_told=False)
     tabs.record(entry)
