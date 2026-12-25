@@ -10,7 +10,7 @@ One schema (`references/config.schema.json`), read from three layers and merged 
 | user | `DATA_DIR/config.json` | what the user changes; may be absent |
 | repository | `DATA_DIR/repos/<key>/config.json` | what differs for one repository, and `initialized`. `<key>` is the repository's main checkout path with every character outside `[A-Za-z0-9]` replaced by `-` |
 
-`DATA_DIR` is `${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree/`. It does not depend on how the skill was installed, so settings survive skill updates, and per-repository settings live there too, never in the repository.
+`DATA_DIR` (SKILL.md, "Workers") does not depend on how the skill was installed, so settings survive skill updates, and per-repository settings live there too, never in the repository.
 
 | Key | Default | Purpose |
 |----|----|------|

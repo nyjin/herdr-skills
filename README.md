@@ -58,7 +58,6 @@ If you installed the old Claude Code plugin (`herdr-skills@herdr-skills`), remov
 
 The hooks make sure the skill is used when it should be. They act only inside herdr.
 
-- When a session starts, they tell it its role (the main session or a worker).
 - When the main session, in the repository's main checkout, first hands a task to a subagent, they stop that dispatch once and point it to the skill, so the task runs as a worker. A dispatch from a linked worktree is not stopped. They also stop a worktree-isolated subagent and a `git worktree add` that creates a branch. `EnterWorktree`, which moves this session itself into a worktree, is not stopped.
 - When a worker or subagent tries to edit another worker's worktree, they stop it. That work comes back to the main session as a `HERDR-HANDOFF` block that names the worktree's owner, and the main session routes it by that owner.
 
@@ -70,7 +69,7 @@ The hooks only act once registered in `~/.claude/settings.json`, so they are off
 | "turn off the herdr hooks" | Keeps them registered and stops them acting |
 | "remove the herdr hooks" | Removes the registration, from the codex and agy hook files too |
 | "show the herdr hooks status" | Shows whether they are registered and on |
-| "register the herdr hooks for codex" (or agy) | Gives codex or agy workers the same guards. codex asks you to trust them once in `/hooks` |
+| "register the herdr hooks for codex" (or agy) | Registers the report hooks and the same guards for codex or agy workers; without the report hooks, a codex or agy worker is not started. codex asks you to trust them once in `/hooks` |
 
 A worker's end-of-turn report works whatever the hook switch says.
 
@@ -89,7 +88,7 @@ Ask the Claude session inside herdr as you normally would:
 
 A worker opens as a workspace named after its task, under the repository's herdr space. If there is no such space, it opens as a tab in the current space.
 
-After workers start, and whenever you ask, you get the list of workers that can be cleaned up now. For each it shows the status, what the worker was for, its branch, its last activity, where its work stands, and the git-ignored files that go with it; only the ones you pick are cleaned up. Branches stay, and reopening a cleaned worker by name picks up its conversation too.
+After workers start, and whenever you ask, you get the list of workers that can be cleaned up now. For each it shows the status, what the worker was for, its branch, its last activity, where its work stands, and the git-ignored files that go with it; only the ones you pick are cleaned up. Branches stay, and reopening a cleaned worker by name starts a fresh session on its branch; the old conversation is not continued.
 
 Ask what a worker cost and it counts every agent session that ran in that worktree, with tokens and cost (USD) per session and per model.
 

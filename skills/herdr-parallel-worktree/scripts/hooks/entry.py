@@ -9,7 +9,9 @@ Usage: entry.py --agent claude|codex|agy EVENT
   stop-failure       Claude worker failure report
 
 HERDR_ENV=1 is required. HERDR_PW_WORKER identifies a worker, HERDR_PW_HOME its write area,
-and agent_id a Claude subagent. Setting hooks off disables routing and reminders only.
+and agent_id a Claude subagent. An orchestrator's subagent may edit files in the main checkout
+and linked worktrees no brief names, regardless of its working directory. Shell writes are unchecked.
+Setting hooks off disables routing and reminders only.
 """
 import json
 import os

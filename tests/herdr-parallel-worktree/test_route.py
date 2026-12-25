@@ -18,7 +18,9 @@ owners = route.owners
 # HERDR_SKILLS_DATA_HOME points nowhere, so decide() never reads the real briefs or agents.json
 NO_DATA = "/nonexistent/herdr-skills-test"
 MAIN_ENV = {"HERDR_ENV": "1", "HERDR_SKILLS_DATA_HOME": NO_DATA}
-WORKER_ENV = {"HERDR_ENV": "1", "HERDR_PW_WORKER": "w1", "HERDR_SKILLS_DATA_HOME": NO_DATA}
+TAB_ENV = dict(MAIN_ENV, HERDR_PW_WORKER="w1")
+WORKER_ENV = {"HERDR_ENV": "1", "HERDR_PW_WORKER": "w1", "HERDR_PW_HOME": "/w/a",
+              "HERDR_SKILLS_DATA_HOME": NO_DATA}
 
 # A fake repository: main checkout /r, linked worktrees /w/a and /w/b, and /x outside git.
 FAKE = {top: owners.Checkout(*info) for top, info in {
@@ -410,7 +412,8 @@ class GitProbeTest(unittest.TestCase):
                                                         os.path.realpath(self.repo)))
 
     def test_worker_write_into_real_main_checkout(self):
-        out = route.decide(event("Write", cwd=self.wt, file_path=os.path.join(self.repo, "f.py")), WORKER_ENV)
+        out = route.decide(event("Write", cwd=self.wt, file_path=os.path.join(self.repo, "f.py")),
+                           dict(WORKER_ENV, HERDR_PW_HOME=self.wt))
         self.assertEqual(reason(out), not_yours_worker(("main-checkout", None, os.path.realpath(self.repo)),
                                                        os.path.realpath(self.repo)))
 
@@ -447,7 +450,8 @@ class AgentGuardTest(unittest.TestCase):
     CODEX_TAB = {"name": "w1", "agent": "codex", "home": "/w/a", "session": None}
     AGY_TAB = {"name": "w1", "agent": "agy", "home": "/w/a", "session": None}
 
-    def decide(self, event, agent, tab, env=WORKER_ENV):
+    # Exercise the registry fallback unless the caller supplies the worker environment.
+    def decide(self, event, agent, tab, env=TAB_ENV):
         return route.decide_agent(event, agent, env, tab, fake_probe, main_of=lambda p: "/r", refs=fake_refs,
                                   name_of=lambda top, env: None)
 
@@ -508,6 +512,31 @@ class AgentGuardTest(unittest.TestCase):
         # empty: no worktree of its own, so the record's home is where agy's paths resolve
         self.assertEqual(self.decide(e, "agy", self.AGY_TAB, dict(WORKER_ENV, HERDR_PW_HOME=""))["decision"],
                          "deny")
+
+    def test_read_only_tab_uses_the_owner_directory_without_owning_it(self):
+        # Agy can start outside git. Codex resolves relative paths against the input cwd.
+        patch = "*** Begin Patch\n*** Add File: f.py\n+x\n*** End Patch"
+        codex = agent_fixture("codex-pretooluse-apply-patch.json", cwd="/w/a", tool_input={"command": patch})
+        agy = agent_fixture("agy-pretooluse-write-file.json", cwd="/x/briefs")
+        agy["toolCall"]["args"]["Path"] = "f.py"
+        for agent, edit, tab in (("codex", codex, self.CODEX_TAB), ("agy", agy, self.AGY_TAB)):
+            for env in (TAB_ENV, dict(TAB_ENV, HERDR_PW_HOME="")):
+                with self.subTest(agent=agent, home=env.get("HERDR_PW_HOME")):
+                    out = self.decide(edit, agent, dict(tab, mode="tab-of"), env)
+                    self.assertIn("/w/a", str(out))
+            self.assertIsNone(self.decide(dict(edit, cwd="/w/a"), agent, dict(tab, mode="worktree")))
+
+    def test_codex_read_only_patch_from_a_subdirectory(self):
+        tab = dict(self.CODEX_TAB, mode="tab-of")
+        for env in (TAB_ENV, dict(TAB_ENV, HERDR_PW_HOME="")):
+            for path in ("../f.py", "/w/a/f.py"):
+                with self.subTest(path=path, home=env.get("HERDR_PW_HOME")):
+                    patch = f"*** Begin Patch\n*** Update File: {path}\n@@\n-x\n+y\n*** End Patch"
+                    edit = agent_fixture("codex-pretooluse-apply-patch.json", cwd="/w/a/src",
+                                         tool_input={"command": patch})
+                    self.assertIn("/w/a", reason(self.decide(edit, "codex", tab, env)))
+            # An absolute target is still checked when cwd cannot identify the repository.
+            self.assertIn("/w/a", reason(self.decide(dict(edit, cwd="/x"), "codex", tab, env)))
 
     def test_agy_prompt_text_is_not_read(self):
         e = agent_fixture("agy-pretooluse-write-file.json", lastUserInput="write /w/b/f.py and git worktree add ../x -b x")
@@ -655,8 +684,40 @@ class EntryPointTest(unittest.TestCase):
 
 class HomeVariableTest(unittest.TestCase):
     """HERDR_PW_HOME is the worker's own worktree: set, empty (a tab beside another worker's worktree, the reviewer
-    in the implementer's) or absent (a --dir worker, or one started before the variable: the session's git top)."""
+    in the implementer's) or absent (look up the recorded worker)."""
     NAMES = {"/w/a": "p-impl", "/w/b": "b"}
+
+    def setUp(self):
+        # Keep writes without a home variable away from the user's agents.json.
+        data = mock.patch.dict(os.environ, HERDR_SKILLS_DATA_HOME=NO_DATA)
+        data.start()
+        self.addCleanup(data.stop)
+
+    def test_directory_worker_owns_the_recorded_checkout_even_after_cd(self):
+        tab = dict(name="writer", agent="claude", session="s", mode="dir", home="/r/.ignored/task")
+        with mock.patch.object(route.tabs, "get", return_value=tab):
+            self.assertIsNone(self.write("writer", "/r/result.md"))
+            self.assertIsNone(self.write("writer", "result.md", cwd=tab["home"]))
+            self.assertIn("/w/a", reason(self.write("writer", "result.md", cwd="/w/a")))
+            self.assertIn("/r", reason(self.write("writer", "/r/result.md", home="")))
+            self.assertIsNotNone(decide_fake(event("Edit", sub=True, cwd="/w/a", file_path="x"), MAIN_ENV, self.NAMES))
+
+    def test_directory_in_an_unclaimed_linked_checkout_owns_the_checkout(self):
+        tab = dict(name="writer", agent="claude", session="s", mode="dir", home="/w/b/task")
+        with mock.patch.object(route.tabs, "get", return_value=tab):
+            self.assertIsNone(self.write("writer", "/w/b/result.md", cwd="/r", names={}))
+            self.assertIn("/r", reason(self.write("writer", "result.md", cwd="/r")))
+            tab["mode"] = "tab-of"
+            self.assertIsNotNone(self.write("writer", "/w/b/result.md"))
+
+    def test_directory_inside_another_workers_checkout_grants_only_that_directory(self):
+        tab = dict(name="writer", agent="claude", session="s", mode="dir", home="/w/b/.ignored/task")
+        with mock.patch.object(route.tabs, "get", return_value=tab):
+            self.assertIsNone(self.write("writer", "result.md", cwd=tab["home"]))
+            for path in ("../../tracked.py", "/w/b/tracked.py", "/w/b/.ignored/task-other/x"):
+                with self.subTest(path=path):
+                    self.assertEqual(reason(self.write("writer", path, cwd=tab["home"])),
+                                     not_yours_worker(("worker", "b", "/w/b"), "/r"))
 
     @staticmethod
     def env(name, home=None):
@@ -690,9 +751,40 @@ class HomeVariableTest(unittest.TestCase):
         self.assertEqual(reason(self.write("p-rev", "/w/a/x.py", home="", names={})),
                          not_yours_worker(("none", None, "/w/a"), "/r"))
 
-    def test_absent_variable_is_the_sessions_git_top(self):
-        self.assertIsNone(self.write("p-impl", "/w/a/x.py"))
-        self.assertEqual(reason(self.write("p-impl", "/w/b/x.py")), not_yours_worker(("worker", "b", "/w/b"), "/r"))
+    def test_older_claude_worker_owns_only_its_recorded_worktree(self):
+        tab = dict(name="b", agent="claude", mode="worktree", home="/w/b", session="s")
+        with mock.patch.object(route.tabs, "get", return_value=tab):
+            self.assertIsNone(self.write("b", "/w/b/x.py", cwd="/w/a"))
+            self.assertIsNone(self.write("b", "x.py", cwd="/w/b", sub=True))
+            self.assertIsNotNone(self.write("b", "x.py", cwd="/w/a"))
+            self.assertIsNotNone(self.write("b", "x.py", cwd="/w/b", home=""))
+
+    def test_before_session_start_only_the_recorded_pane_can_use_the_home(self):
+        edit = event("Write", cwd="/w/b", file_path="result.md")
+        for mode in ("worktree", "dir"):
+            tab = dict(name="b", agent="claude", mode=mode, home="/w/b", session=None, pane="new")
+            with self.subTest(mode=mode), mock.patch.object(route.tabs, "get", return_value=tab):
+                current = dict(self.env("b"), HERDR_PANE_ID="new")
+                stale = dict(self.env("b"), HERDR_PANE_ID="old")
+                self.assertIsNone(decide_fake(edit, current, self.NAMES))
+                self.assertIn("/w/b", reason(decide_fake(edit, stale, self.NAMES)))
+                self.assertIsNotNone(decide_fake(edit, self.env("b"), self.NAMES))
+                # Once the marker arrives, the recorded session must match even in the same pane.
+                tab["session"] = "another-session"
+                self.assertIsNotNone(decide_fake(edit, current, self.NAMES))
+
+    def test_wrong_record_cannot_grant_the_current_worktree(self):
+        tab = dict(name="b", agent="claude", mode="worktree", home="/w/b", session="s")
+        for change in (dict(name="other"), dict(agent="codex"), dict(session="old"), dict(mode="tab-of"),
+                       dict(home=None)):
+            with self.subTest(change=change), mock.patch.object(route.tabs, "get", return_value=dict(tab, **change)):
+                self.assertIn("/w/b", reason(self.write("b", "x.py", cwd="/w/b")))
+
+    def test_absent_home_does_not_grant_ownership(self):
+        # Even a matching worker name cannot establish the session's write area.
+        # A read-only tab can share both the owner's cwd and its repository.
+        self.assertEqual(reason(self.write("b", "x.py", cwd="/w/b")),
+                         not_yours_worker(("worker", "b", "/w/b"), "/r"))
 
     def test_the_owner_is_looked_up_only_on_a_deny(self):
         def name_of(top, env):
@@ -904,16 +996,56 @@ class NestedWorktreeTest(unittest.TestCase):
     def tearDownClass(cls):
         subprocess.run(["rm", "-rf", cls.tmp], check=False)
 
+    def test_directory_worker_scope_follows_the_brief_path(self):
+        import brief_files
+        folder = os.path.join(self.wb, ".ignored", "task")
+        os.makedirs(folder, exist_ok=True)
+        for form in ("absent", "path-only", "full", "reused-tab-name"):
+            with self.subTest(form=form), tempfile.TemporaryDirectory() as data:
+                env = dict(MAIN_ENV, HERDR_SKILLS_DATA_HOME=data, HERDR_PW_WORKER="reviewer")
+                tab = dict(name="reviewer", agent="claude", mode="dir", session="s", home=folder)
+                if form == "path-only":
+                    brief_files.write_brief(data, "unused", self.wb, None, worker_line=False, title=False)
+                if form in ("full", "reused-tab-name"):
+                    brief_files.write_brief(data, "owner", self.wb, "b", mtime=1)
+                if form == "reused-tab-name":
+                    # The tab ended. Its brief remains, but the new directory worker replaced its registry entry.
+                    brief_files.write_brief(data, "reviewer", self.wb, "b", mtime=2)
+                with mock.patch.dict(os.environ, env):
+                    route.tabs.record(tab)
+                    lookup = mock.Mock(wraps=owners.owner_name)
+                    edit = event("Edit", cwd=folder, file_path="result.md")
+                    self.assertIsNone(route.decide(edit, env, name_of=lookup))
+                    lookup.assert_not_called()
+                    edit["tool_input"]["file_path"] = "../../tracked.py"
+                    out = route.decide(edit, env, name_of=lookup)
+                    if form == "absent":
+                        self.assertIsNone(out)
+                        lookup.assert_not_called()
+                    else:
+                        lookup.assert_called_once_with(self.wb, env)
+                        owner = {"path-only": None, "full": "owner", "reused-tab-name": "reviewer"}[form]
+                        expected = ("worker" if owner else "none", owner, self.wb)
+                        self.assertEqual(reason(out), not_yours_worker(expected, self.repo))
+
     def test_r4_subagent_write_into_a_nested_worker_worktree_is_denied(self):
         out = route.decide(event("Write", sub=True, cwd=self.repo, file_path=os.path.join(self.wa, "f.py")),
                            self.main_env)
         self.assertEqual(reason(out), not_yours_sub(("worker", "a", self.wa), self.repo))
 
+    def test_subagent_edit_from_inside_each_checkout(self):
+        # The relative target follows cwd. Only a brief naming the checkout should block the edit.
+        edit = event("Edit", sub=True, cwd=self.wa, file_path="f.py")
+        self.assertEqual(reason(route.decide(edit, self.main_env)), not_yours_sub(("worker", "a", self.wa), self.repo))
+        # The second linked checkout has no brief, so the orchestrator may use it.
+        self.assertIsNone(route.decide(dict(edit, cwd=self.wb), self.main_env))
+        self.assertIsNone(route.decide(dict(edit, cwd=self.repo), self.main_env))
+
     def test_r4_nested_unrecorded_worktree_belongs_to_orchestrator(self):
         out = route.decide(event("Edit", sub=True, cwd=self.repo, file_path=os.path.join(self.wb, "x", "f.py")),
                            self.main_env)
         self.assertIsNone(out)
-        worker = dict(self.main_env, HERDR_PW_WORKER="a")
+        worker = dict(self.main_env, HERDR_PW_WORKER="a", HERDR_PW_HOME=self.wa)
         out = route.decide(event("Edit", cwd=self.wa, file_path=os.path.join(self.wb, "f.py")), worker)
         self.assertEqual(reason(out), not_yours_worker(("none", None, self.wb), self.repo))
 
@@ -940,7 +1072,7 @@ class NestedWorktreeTest(unittest.TestCase):
                                              file_path=os.path.join(self.repo, "src", "f.py")), self.main_env))
         # a worker inside .worktrees writing its own tree
         self.assertIsNone(route.decide(event("Write", cwd=self.wa, file_path=os.path.join(self.wa, "g.py")),
-                                       dict(self.main_env, HERDR_PW_WORKER="a")))
+                                       dict(self.main_env, HERDR_PW_WORKER="a", HERDR_PW_HOME=self.wa)))
 
     def test_handoff_repo_is_filled_for_a_worker_owner(self):
         # the block must name the worker's repository, not the worktree a subagent would copy from the message

@@ -12,9 +12,9 @@ Every closing includes write limits, HERDR-HANDOFF, pane and nesting rules.
 Codex worktree owners get git escalation guidance.
 Ends the brief with the instruction on subagents (no review, verification or
 evaluation subagents unless the brief asks for that review), and one closing paragraph: commit work on the branch,
-report under a line reading exactly ## Result or ## Question, and do not push or open a pull request. For --workdir
-the closing paragraph forbids commits and changes to git-tracked files; for --read-only it forbids commits and
-limits writes to the owner's worker folder.
+report under exactly one heading (## Result or ## Question, never both), and do not push or open a pull request.
+For --workdir the closing paragraph forbids commits and changes to git-tracked files; for --read-only it forbids commits
+and limits writes to the owner's worker folder.
 
 --mode worktree|tab-of|dir selects the closing paragraph directly, without rewriting the Environment section.
 It is used for follow-ups by send.py.
@@ -30,7 +30,9 @@ import sys
 
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")
-EXACT = "The heading is a line that reads exactly `## Result` or `## Question`. "   # report.py matches no variant
+# report.py uses the last matching heading, so a second heading can change the reported outcome.
+ONE = "End with one of these two headings, never both. "
+EXACT = ONE + "The heading is a line that reads exactly `## Result` or `## Question`. "   # report.py matches no variant
 LAST = "Do not push or open a pull request."   # start.py waits for this sentence on the worker's screen
 TAIL = (
     "When the work is done, commit any changes you made to this branch, and end your final response "
@@ -49,9 +51,9 @@ READ_ONLY_TAIL = (
 )
 SUBAGENTS = ("Use subagents for your own task as you need (searches, helpers), but start none to review, verify or "
              "evaluate your work unless a step of this brief asks for that review.")
-# every closing paragraph a rerun replaces, those without QUESTION or EXACT included
+# every closing paragraph a rerun replaces, including earlier versions of the heading instructions
 TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
-              for q in ("", QUESTION) for e in ("", EXACT))
+              for q in ("", QUESTION) for e in ("", ONE, EXACT))
 ROLE = "## Worker role"
 RULES = ("Write only in the worktree or directory your brief gives you and the outside paths it lists. "
          "Return work elsewhere as a HERDR-HANDOFF block in `## Result`. Send nothing to the orchestrator's pane. "

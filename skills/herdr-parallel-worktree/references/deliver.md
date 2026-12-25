@@ -2,20 +2,18 @@
 
 Use this when a `HERDR-HANDOFF` block names a worker as its `owner:`, when the user asks to give more work to a worker they already have ("give this to proj-101 too"), or when a read-only worker's report goes to the owner or its next look to itself (SKILL.md, "Workers"). The work goes to that worker, in its own worktree; never start a second worker for it, except for a new plan, which gets an owner of its own (SKILL.md step 1). First decide whether it goes into the worker's running session or into a fresh one (below).
 
-More work for a running worker is work that starts: deliver it without asking first, with any assumption written into it, unless the user's request or instructions say to ask first (SKILL.md, "Deciding and stopping"). Afterwards, report the worker's name, the goal, the steps and the assumptions you delivered, so the user can correct it through that worker.
+More work for a running worker is work that starts (SKILL.md, "Deciding and stopping"). Afterwards, report the worker's name, the goal, the steps and the assumptions you delivered, so the user can correct it through that worker.
 
 ## Same session or a fresh one
 
-- **Continuation**: more of the task the worker has, the owner's fixes for findings on its current work, a read-only worker's follow-up look at those fixes, an answer to its `## Question`, a handoff block for its work, or another skill's message to an agent it dispatched. Steps 1 to 5 below send it into the same session; a read-only worker is a tab in its owner's worktree, so skip steps 1 and 3 for it.
-- **Separate task**: it stands on its own and does not build on the worker's current task or its conversation (findings on earlier work after the owner has moved on, a read-only worker's next job), or the user or the request says it is new or unrelated. A running conversation carries every earlier task and biases the new one, so it starts in a fresh session in the same worktree, under the same name.
+The session rule is in SKILL.md, "Workers". Beyond it:
+
+- **Continuation**: more of the task the worker has, and also an answer to its `## Question`, a handoff block for its work, and another skill's message to an agent it dispatched. Steps 1 to 5 below send it into the same session; a read-only worker is a tab in its owner's worktree, so skip steps 1 and 3 for it.
+- **Separate task**: it stands on its own and does not build on the worker's current task or its conversation, or the user or the request says it is new or unrelated. It starts in a fresh session in the same worktree, under the same name.
 
 When unsure, continue in the same session.
 
-For a separate task, find the worker with step 1. Replace it only when the entry is `state: open` with `pane` set (its tab is there); otherwise go to step 3. A worker without a worktree (step 1 gives `[]` and `herdr agent get` finds it) is replaced the same way, also once its tab is gone: `start.py --replace` places it again. Then check; these are the only questions on this path, otherwise deliver without asking:
-
-- `herdr agent get <name>` (`.result.agent.agent_status`): never while it is `working` or `blocked`, nor while its `agents.json` entry has `background: true` (SKILL.md, "States": worker states `working` and `blocked`, condition "own background task").
-- `herdr pane get <pane>` shows `focused: true`: condition "being viewed".
-- `git -C <worktree> status --porcelain` lists changes: the fresh session finds them without their story. Name them in the new brief, or ask the user whether they go first.
+For a separate task, find the worker with step 1. Replace it only when the entry is `state: open` with `pane` set (its tab is there); otherwise go to step 3. A worker without a worktree (step 1 gives `[]` and `herdr agent get` finds it) is replaced the same way, also once its tab is gone: `start.py --replace` places it again. For a worker with a worktree, run `git -C <worktree> status --porcelain` first: changes it lists reach the fresh session without their story. Name them in the new brief, or ask the user whether they go first.
 
 Note the worktree's `HEAD` (`git -C <worktree> rev-parse HEAD`): it is the new task's `<base>` in SKILL.md step 5. Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
 
