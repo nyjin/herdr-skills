@@ -66,6 +66,20 @@ class StartTest(StartFixture):
         self.assertIn("repository ownership is untrusted", result.stderr)
         self.assertEqual(self.calls("agent", "start"), [])
 
+    def test_integration_guidance_for_the_selected_agent(self):
+        status = ("claude: current (v11) (/hooks)\ncodex: not installed (/hooks)\n"
+                  "antigravity-cli: outdated (v3 < v4) (/hooks)")
+        env = {"FAKE_HERDR_INTEGRATION": status}
+        current, _ = self.start("current", env=env)
+        self.assertNotIn("integration", current)
+        missing, _ = self.start("missing", "--agent", "codex", env=env)
+        self.assertEqual(missing["integration"], {"status": "missing", "install": "herdr integration install codex"})
+        old, _ = self.start("old", "--agent", "agy", expect=2,
+                            env=dict(env, FAKE_HERDR_AGENT_START="blocked", FAKE_HERDR_SESSION_START="agy-id"))
+        self.assertEqual(old["integration"], {"status": "outdated", "install": "herdr integration install antigravity-cli"})
+        self.assertFalse(self.calls("integration", "install"))
+        self.assertTrue(old["hooks_live"])
+
     def test_the_brief_shows_with_command_cat(self):
         # typed into the worker's interactive shell, where an alias such as cat=bat would change what shows
         out, brief = self.start("a")
@@ -110,8 +124,8 @@ class StartTest(StartFixture):
         out, brief = self.start("h", expect=4, env={"FAKE_HERDR_SESSION_START": "s1", "FAKE_HERDR_TURN_END": "Ok."})
         self.assertEqual((out["failed_step"]["name"], out["task_sent"]), ("check", False))
         self.assertIn("[h] Your task comes in a later message", self.calls("agent", "start")[0][-1])
-        # the answer to that line was waited for and kept from the orchestrator
-        self.assertEqual(os.listdir(os.path.join(self.data, "herdr-parallel-worktree", "events")), ["seen"])
+        with patch.dict(os.environ, self.env):
+            self.assertNotIn("kind", start.metadata.tokens(out["pane"]))
         self.assertEqual(self.calls("agent", "prompt"), [])
         self.assertEqual(out["task_line"], f"[h] Task h. Read the brief at {brief} and follow it.")
         self.assertEqual(len(self.runs("h")), 1)
@@ -160,40 +174,32 @@ class StartTest(StartFixture):
         # the marker arrived while start.py waited: the reports are live, nothing more is sent
         self.assertTrue(out["hooks_live"])
         self.assertFalse(self.registry()["s"].get("start_dialog"))
-        self.assertEqual(self.registry()["s"]["session"], "sess-1")
+        self.assertFalse({"session", "workspace", "hooks_live", "background"} & self.registry()["s"].keys())
         self.assertEqual(self.calls("agent", "prompt"), [])
 
     def test_missing_marker_never_requests_a_file(self):
-        """The launcher can time out before SessionStart reaches the registry."""
-        out, brief = self.start("m")
+        """The launcher can time out before SessionStart reaches the pane."""
+        out, _ = self.start("m")
         self.assertFalse(out["hooks_live"])
-        self.assertIsNone(self.registry()["m"]["hooks_live"])
-        with patch.dict(os.environ, self.env):
-            self.assertTrue(start.tabs.take_marker("m", "late"))
-        self.assertTrue(self.registry()["m"]["hooks_live"])
-        self.assertNotIn("result_path", out)
-        self.assertNotIn("result_path", self.registry()["m"])
+        self.assertNotIn("hooks_live", self.registry()["m"])
         self.assertEqual(self.calls("agent", "prompt"), [])
-        with open(brief) as f:
-            self.assertNotIn("Also write your", f.read())
 
     def test_start_checks_for_twenty_seconds_after_launch(self):
         with patch.dict(os.environ, self.env):
             os.environ.pop("HERDR_PW_MARKER_MS", None)
-            start.tabs.record({"name": "retry", "started_at": 5000, "session": None, "hooks_live": None})
-            with patch.object(start, "now_ms", side_effect=[24999, 25000]), patch.object(start.time, "sleep") as sleep:
-                self.assertFalse(start.wait_for_marker("retry"))
+            entry = {"started_at": 5000, "pane": "w1:p2"}
+            with patch.object(start, "now_ms", side_effect=[24900, 24900, 25000, 25000]), patch.object(start.time, "sleep") as sleep, \
+                 patch.object(start.metadata, "tokens", side_effect=[RuntimeError("unavailable"), {}]) as read:
+                self.assertFalse(start.wait_for_marker(entry))
             sleep.assert_called_once()
-            self.assertTrue(start.tabs.take_marker("retry", "after-timeout"))
+            self.assertEqual(read.call_args_list, [call("w1:p2", timeout=0.1)] * 2)
 
     def test_dialog_skips_the_marker_wait(self):
         """The user may take as long as needed to trust the folder."""
         screen = os.path.join(HERE, "fixtures", "screens", "codex-folder-trust.txt")
-        out, brief = self.start("k", "--agent", "codex", expect=2, env={"FAKE_HERDR_SCREEN": screen})
+        out, _ = self.start("k", "--agent", "codex", expect=2, env={"FAKE_HERDR_SCREEN": screen})
         self.assertIsNone(out["hooks_live"])
-        self.assertIsNone(self.registry()["k"]["hooks_live"])
-        with open(brief) as f:
-            self.assertNotIn("Also write your", f.read())
+        self.assertNotIn("hooks_live", self.registry()["k"])
         self.assertEqual(self.calls("agent", "prompt"), [])
 
     def test_only_the_selected_agents_hook_file_is_read(self):
@@ -672,7 +678,6 @@ class StartTest(StartFixture):
                 clock.monotonic.side_effect = lambda: clock.sleep.call_count * 0.5
                 replies = [({"agent": {"agent_status": status}}, None) for status in ["working"] * polls + [final]]
                 with patch.object(start, "recorded_tab", return_value=entry) as location, \
-                     patch.object(start.tabs, "get", return_value=entry), \
                      patch.object(start, "herdr", return_value=replies[0]) as get, \
                      patch.object(start.herdr_cli, "call", side_effect=replies[1:]) as poll:
                     if final == "idle":
@@ -695,7 +700,6 @@ class StartTest(StartFixture):
                 clock = Mock()
                 clock.monotonic.return_value = 0
                 with patch.object(start, "recorded_tab", side_effect=[before, after]), \
-                     patch.object(start.tabs, "get", return_value=before), \
                      patch.object(start, "replacement_status", side_effect=["working", "idle"]):
                     if focused:
                         with self.assertRaisesRegex(start.Failed, "the user is looking at its tab.*tab current was not closed"):
@@ -709,7 +713,6 @@ class StartTest(StartFixture):
         clock = Mock()
         clock.monotonic.side_effect = [0, 0, 0.5, 5, 5]
         with patch.object(start, "recorded_tab", return_value=entry) as location, \
-             patch.object(start.tabs, "get", return_value=entry), \
              patch.object(start, "herdr", return_value=({"agent": {"agent_status": "working"}}, None)), \
              patch.object(start.herdr_cli, "call", return_value=(None, start.herdr_cli.UNAVAILABLE)):
             with self.assertRaisesRegex(start.Failed, "its agent is working"):
@@ -724,7 +727,6 @@ class StartTest(StartFixture):
                 clock = Mock()
                 clock.monotonic.side_effect = [0, 0, 0.5, arrival]
                 with patch.object(start, "recorded_tab", return_value=entry) as location, \
-                     patch.object(start.tabs, "get", return_value=entry), \
                      patch.object(start, "herdr", return_value=({"agent": {"agent_status": "working"}}, None)), \
                      patch.object(start.herdr_cli, "call", return_value=({"agent": {"agent_status": "idle"}}, None)) as poll:
                     if arrival <= 5:
@@ -775,11 +777,7 @@ class StartTest(StartFixture):
                 name = "busy-" + why.split()[-1]
                 old, _ = self.start(name)
                 if env.pop("background", None):
-                    path = os.path.join(self.data, "herdr-parallel-worktree", "agents.json")
-                    entries = self.registry()
-                    entries[name]["background"] = True
-                    with open(path, "w") as f:
-                        json.dump(entries, f)
+                    self.publish(old["pane"], background="1")
                 r = subprocess.run([sys.executable, START, "--name", name, "--summary", "s", "--brief",
                                     self.brief(name), "--replace"], env=dict(self.env, **env), capture_output=True,
                                    text=True)
@@ -789,6 +787,20 @@ class StartTest(StartFixture):
                 self.assertIn("--force-replace", r.stderr)
                 self.assertEqual(self.registry()[name]["pane"], old["pane"])
                 _, calls = self.replace_again(name, "--force-replace", env=env)
+                self.assertIn(["tab", "close", old["tab"]], calls)
+
+    def publish(self, pane, **tokens):
+        with patch.dict(os.environ, self.env):
+            start.metadata.update(pane, tokens)
+
+    def test_replace_keeps_reports_until_handled_or_forced(self):
+        for name, tokens in (("declared", {"kind": "result"}), ("stopped", {"stop": "quota"})):
+            with self.subTest(name=name):
+                old, _ = self.start(name)
+                self.publish(old["pane"], **tokens)
+                self.start(name, "--replace", worktree=False, expect=1, error="unreturned report")
+                self.assertNotIn(["tab", "close", old["tab"]], self.calls("tab", "close"))
+                _, calls = self.replace_again(name, "--force-replace")
                 self.assertIn(["tab", "close", old["tab"]], calls)
 
     def test_an_idle_worker_is_replaced(self):
@@ -819,12 +831,9 @@ class StartTest(StartFixture):
     def test_every_start_command_result_key_is_in_the_output(self):
         # The start.py command row and its error list name the output fields step 3 acts on and their values.
         import re
-        sys.path.insert(0, os.path.join(SCRIPTS, "hooks"))
-        import report
-        import start
         with open(os.path.join(SKILL_DIR, "SKILL.md")) as f:
             text = f.read()
-        row = next(l for l in text.splitlines() if l.startswith("| `start.py` |"))
+        row = next(line for line in text.splitlines() if line.startswith("| `start.py` |"))
         errors = text.split("`start.py` errors:", 1)[1].strip().split("\n\n", 1)[0]
         read = set(re.findall(r"`([a-z_]+)`", row.split("|")[4] + "\n" + errors))
         self.assertLessEqual({"base", "home", "task_line", "failed_step"}, read)
@@ -836,10 +845,8 @@ class StartTest(StartFixture):
         self.config({})
         outs.append(self.start("n", env={"FAKE_HERDR_SESSION_START": ""})[0])
         keys = {k for o in outs for k in o} | {k for o in outs for st in o["steps"]["post-start"] for k in st}
-        values = set(start.RUNNING) | {report.classify(r)[0] for r in ("## Result", "## Question", "")} \
-            | {"true", "false", "null"}
+        values = set(start.RUNNING) | {"true", "false", "null", "stopped"}
         self.assertIn("dialog", keys)
-        self.assertNotIn("result_line_sent", keys)
         self.assertEqual(read - keys - values, set())
 
 
