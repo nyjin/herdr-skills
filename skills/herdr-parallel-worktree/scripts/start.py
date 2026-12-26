@@ -690,7 +690,7 @@ def start_facts(a, home, uncommitted):
     target = os.path.realpath(home)
     if os.path.commonpath([main, target]) != main:
         return facts   # outside the checkout, so no ignore rule is needed
-    rc, _, error = git(main, "check-ignore", "-q", "--", os.path.relpath(target, main))
+    rc, _, error = git(main, "check-ignore", "-q", "--", target)
     if rc in (0, 1):
         facts["gitignore_missing"] = rc == 1
     else:

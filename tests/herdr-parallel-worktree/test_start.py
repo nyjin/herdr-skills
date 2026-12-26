@@ -462,6 +462,17 @@ class StartTest(StartFixture):
         self.assertNotIn("uncommitted_error", out)
         self.assertFalse(out["gitignore_missing"])
 
+    def test_colon_worktree_uses_its_own_ignore_rule(self):
+        args = SimpleNamespace(root=self.repo, repository=self.repo, brief=self.brief("colon"))
+        home = os.path.join(self.repo, ":job")
+        os.mkdir(home)
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("\n/job/\n")
+        self.assertTrue(start.start_facts(args, home, [])["gitignore_missing"])
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("/:job/\n")
+        self.assertFalse(start.start_facts(args, home, [])["gitignore_missing"])
+
     def test_ignore_rules_follow_real_worktree_paths(self):
         args = SimpleNamespace(root=self.repo, repository=self.repo, brief=self.brief("alias"))
         os.makedirs(os.path.join(self.repo, "actual", "job"))
