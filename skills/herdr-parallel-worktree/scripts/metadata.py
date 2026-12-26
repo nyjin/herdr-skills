@@ -5,7 +5,7 @@ import time
 import herdr_cli
 
 SOURCE = "herdr-pw"
-PENDING = ("kind", "seq", "file", "replaces", "stop", "stop_seq")
+PENDING = ("kind", "seq", "declared", "file", "replaces", "stop", "stop_seq")
 
 
 FACTS = ("background", "transcript", "transcript_seq", "transcript_end", "transcript_turn", "hpw_ack", "hpw_live")
@@ -23,8 +23,13 @@ def sequence(values):
     return values.get("seq") or values.get("stop_seq")
 
 
+def declared_ms(values):
+    """Sequence ids are monotonic, but session timestamps use the actual wall clock."""
+    return int(values.get("declared") or sequence(values) or 0)
+
+
 def valid_report(values):
-    if not re.fullmatch(r"[0-9]{1,16}", values.get("replaces", "0")):
+    if not all(re.fullmatch(r"[0-9]{1,16}", values.get(k, "0")) for k in ("replaces", "declared")):
         return False
     if values.get("stop_seq"):
         return bool(values.get("stop")) and not values.get("kind")

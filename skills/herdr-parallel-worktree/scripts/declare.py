@@ -33,8 +33,9 @@ def publish_once(pane_id, message, fresh):
     """A new declaration must be distinguishable even in the same millisecond as the last one."""
     current = metadata.tokens(pane_id)
     accepted = current.get("hpw_ack") or current.get("seq")
-    if fresh and accepted and accepted.isdigit():
-        message["seq"] = str(max(int(message["seq"]), int(accepted) + 1))
+    if fresh and accepted and accepted.isdigit() and int(message["seq"]) <= int(accepted):
+        message["declared"] = message["seq"]
+        message["seq"] = str(int(accepted) + 1)
     if message["seq"] != accepted:
         message["hpw_ack"] = message["seq"]
         metadata.publish(pane_id, message, current)

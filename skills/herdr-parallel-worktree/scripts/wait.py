@@ -9,7 +9,7 @@ including those that disappear during this wait. With --name, watch just the nam
 A name without an agents.json entry is skipped. Poll herdr every --poll-ms. Exit 0 with one JSON
 object (including timeout), 2 for invalid arguments.
 
-- A declaration after herdr shows idle or done: {name, agent, kind: result | question, seq (epoch ms),
+- A declaration after herdr shows idle or done: {name, agent, kind: result | question, seq (report id, normally epoch ms),
   reply (final message of the declaring turn), file (optional task output path), replaces (number
   of pending reports superseded), session (id), context_tokens, reason (null)}. Missing values are
   null. Read the agent's session record, allowing --grace-ms for a late reply. Returning the
@@ -68,7 +68,7 @@ def take_report(tab, agent, tokens, since_ms, consume=True):
     pane_id = agent["pane_id"]
     if not (tokens.get("kind") or tokens.get("stop")):
         return None
-    if int(tokens.get("seq") or tokens.get("stop_seq") or 0) < since_ms:
+    if metadata.declared_ms(tokens) < since_ms:
         return None
     if agent.get("agent_status") not in ("idle", "done"):
         return None

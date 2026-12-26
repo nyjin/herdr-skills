@@ -2,20 +2,52 @@
 import datetime
 import os
 
+import metadata
 import sessions
 
 
-def after(records, seq):
-    """Skip earlier turns. Logs without timestamps still supply their last final message."""
+def timestamp(row):
+    stamp = row.get("timestamp")
+    if isinstance(stamp, str):
+        try:
+            return datetime.datetime.fromisoformat(stamp).timestamp() * 1000
+        except ValueError:
+            return None
+    return stamp if isinstance(stamp, (int, float)) else None
+
+
+def starts_turn(row):
+    payload = row.get("payload")
+    if isinstance(payload, dict) and payload.get("type") in ("task_started", "user_message"):
+        return True
+    return row.get("type") in ("user", "USER_INPUT")
+
+
+def after(records, tokens):
+    """After a clock reset, an older turn may also pass the timestamp filter.
+
+    Locate the latest turn that had already started at declaration time. Keep the
+    pre-reset answer out of the candidate set while the new answer is still being written.
+    """
+    seq = metadata.declared_ms(tokens)
+    if "declared" in tokens:
+        records = declaring_turn(records, seq)
     for row in records:
-        stamp = row.get("timestamp")
-        if isinstance(stamp, str):
-            try:
-                stamp = datetime.datetime.fromisoformat(stamp).timestamp() * 1000
-            except ValueError:
-                stamp = None
-        if not isinstance(stamp, (int, float)) or stamp >= seq:
+        stamp = timestamp(row)
+        if stamp is None or stamp >= seq:
             yield row
+
+
+def declaring_turn(records, start):
+    turn = []
+    for row in records:
+        if starts_turn(row):
+            stamp = timestamp(row)
+            if stamp is not None and stamp > start and turn:
+                break
+            turn.clear()
+        turn.append(row)
+    return turn
 
 
 def text_content(content):
@@ -89,7 +121,7 @@ def current_transcript(path, tokens):
     if tokens.get("seq") and tokens.get("transcript_turn"):
         return tokens["transcript_turn"] == tokens["seq"]
     try:
-        return int(tokens.get("transcript_seq") or os.path.getmtime(path) * 1000) >= int(tokens.get("seq") or 0)
+        return int(tokens.get("transcript_seq") or os.path.getmtime(path) * 1000) >= metadata.declared_ms(tokens)
     except OSError:
         return False
 
@@ -114,16 +146,16 @@ def conversation(tab, agent, tokens):
 def agy_turn(path, tokens, seq):
     """The declaring Stop may have observed just part of the terminal JSONL row."""
     if not seq or tokens.get("transcript_turn") != tokens.get("seq"):
-        return agy(after(sessions.records(path), seq))
+        return agy(after(sessions.records(path), tokens))
     end = tokens.get("transcript_end")
     if not end or end in ("0", "retry"):
         # No bytes were visible at Stop. Only the first final response can belong to this turn.
-        for row in after(sessions.records(path), seq):
+        for row in after(sessions.records(path), tokens):
             if "PLANNER_RESPONSE" in row.values() and row.get("content"):
                 return agy([row])
         return None, None
     try:
-        return agy(after(sessions.records(path, int(end)), seq))
+        return agy(after(sessions.records(path, int(end)), tokens))
     except sessions.IncompleteTurn:
         return None, None
 
@@ -131,13 +163,13 @@ def agy_turn(path, tokens, seq):
 def lookup(tab, agent, tokens):
     kind = tab["agent"]
     session, path = conversation(tab, agent, tokens)
-    seq = int(tokens.get("seq") or 0)
+    seq = metadata.declared_ms(tokens)
     if not path:
         reply, context = None, None
     elif kind == "agy":
         reply, context = agy_turn(path, tokens, seq)
     else:
-        reply, context = READ[kind](after(sessions.records(path), seq))
+        reply, context = READ[kind](after(sessions.records(path), tokens))
     return {"session": session, "reply": reply, "context_tokens": context}
 
 

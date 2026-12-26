@@ -76,6 +76,14 @@ class WaitTest(unittest.TestCase):
         self.assertEqual(panes["wf1:p1"]["tokens"], {"hpw_live": "s1"})
         self.assertEqual(panes["wf1:p2"]["tokens"], {})
 
+    def test_step_age_uses_the_declaration_clock_not_an_advanced_retry_number(self):
+        self.publish(kind="question", seq="10001", declared="5000")
+        tab = tabs.get("a")
+        agent = {"pane_id": tab["pane"], "agent_status": "idle"}
+        pending = metadata.tokens(tab["pane"])
+        self.assertIsNone(wait.take_report(tab, agent, pending, 5001))
+        self.assertEqual(wait.take_report(tab, agent, pending, 5000)["kind"], "question")
+
     def test_new_question_survives_an_older_reports_clear(self):
         self.publish(kind="result", seq="2000", file="old")
         clear = metadata.consume

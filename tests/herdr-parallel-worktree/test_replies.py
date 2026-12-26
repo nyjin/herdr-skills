@@ -10,6 +10,7 @@ from session_stores import Stores
 from skill_paths import SKILL_DIR
 
 sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
+import declare
 import replies
 from hooks import report
 
@@ -26,6 +27,38 @@ class ReplyTest(unittest.TestCase):
 
     def lookup(self, kind, tokens, agent_session=None):
         return replies.lookup({"agent": kind, "home": self.home}, {"agent_session": agent_session}, tokens)
+
+    def test_clock_correction_keeps_the_question_in_its_own_turn(self):
+        old = 1700000010000
+        for new in (old - 5000, old, old + 5000):
+            with self.subTest(wall_time=new):
+                tokens = {"hpw_ack": str(old)}
+                with (patch.object(declare.metadata, "tokens", return_value=tokens),
+                      patch.object(declare.metadata, "publish",
+                                   side_effect=lambda pane, values, _, dest=tokens: dest.update(values))):
+                    declare.publish_once("p", {"kind": "question", "seq": str(new)}, True)
+                self.assertGreater(int(tokens["seq"]), old)
+                earlier = {"type": "assistant", "timestamp": old + 100, "message": {"content": "old"}}
+                start = {"type": "user", "timestamp": new - 100}
+                self.store.claude_session(self.home, "shared", 1, [earlier, start])
+                self.assertIsNone(self.lookup("claude", tokens)["reply"])
+                answer = {"type": "assistant", "timestamp": new + 100, "message": {"content": "question"}}
+                self.store.claude_session(self.home, "shared", 2, [earlier, start, answer])
+                self.assertEqual(self.lookup("claude", tokens)["reply"], "question")
+
+    def test_clock_correction_does_not_mix_agy_or_codex_turns(self):
+        tokens = {"kind": "question", "seq": "10001", "declared": "5000"}
+        path = self.store.write_jsonl("turns.jsonl", [
+            {"type": "PLANNER_RESPONSE", "timestamp": 10200, "content": "old"},
+            {"type": "USER_INPUT", "timestamp": 4600},
+            {"type": "PLANNER_RESPONSE", "timestamp": 5200, "content": "current"}])
+        tokens.update(transcript=path, transcript_turn="10001", transcript_end=str(os.path.getsize(path)))
+        self.assertEqual(self.lookup("agy", tokens)["reply"], "current")
+        self.store.codex_rollout("s", self.home, 1, [
+            {"timestamp": 10200, "payload": {"type": "task_complete", "last_agent_message": "old"}},
+            {"timestamp": 4600, "payload": {"type": "task_started"}},
+            {"timestamp": 5200, "payload": {"type": "task_complete", "last_agent_message": "current"}}])
+        self.assertEqual(self.lookup("codex", tokens)["reply"], "current")
 
     def test_shared_directory_prefers_agent_session_then_marker_then_directory(self):
         for sid, modified in (("owner", 1), ("reviewer", 2)):
