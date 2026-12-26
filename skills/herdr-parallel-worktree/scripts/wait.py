@@ -5,37 +5,23 @@ Usage:
   wait.py [--name N [--name M]...] [--timeout-ms 1800000] [--grace-ms 120000] [--poll-ms 2000]
 
 Without --name, watch the workers recorded for the caller's HERDR_PANE_ID whose agents herdr knows,
-including those that disappear during this wait. Reports from closed tabs still count.
-Reports go to the pane recorded when written, even after a worker name is reused. Every done
-is returned; within a worker and session, only the latest question or stopped is returned, with
-"replaces" counting older question/stopped reports moved to events/seen/. Legacy entries need --name.
+including those that disappear during this wait. With --name, watch just the named workers.
+A name without an agents.json entry is skipped. Poll herdr every --poll-ms. Exit 0 with one JSON
+object (including timeout), 2 for invalid arguments.
 
-What ends the wait, checked every --poll-ms (named waits keep their original event handling):
-- The oldest unseen turn-end event of a named worker (DATA_DIR/events/): {name, agent, kind: done | question |
-  stopped, time, result, excerpt, session, context_tokens, reason}, moved to events/seen/.
-  done: the reply contains a line reading exactly ## Result (surrounding whitespace is ignored).
-  question: likewise ## Question; the last such heading decides when both appear.
-  stopped: neither heading, or a stop failure. reason is null for an ordinary turn end, the agent's error or
-  error_type (e.g. API error or usage limit; fallback "stop failure") on a stop failure, or agy's terminationReason
-  and/or error when provided.
-  Both wait modes consume a stopped report silently while the user views the worker's pane.
-  A report from the current start counts even when SessionStart has not arrived. Until the session id is known,
-  an unnamed wait uses the report file's modification time against started_at to decide whether it counts.
-  Named waits also discard events older than the current session. An unnamed wait keeps earlier
-  results for the pane that started the session, even if a different pane now uses that name.
-- {"name", "kind": "approval", "screen"} when herdr shows the worker `blocked`, once per spell. Never answer it.
-- {"name", "kind": "gone"} when herdr does not know the worker's agent three polls in a row; told once per absence.
-- {"name", "kind": "stopped", "reason": "no report"} when the worker has been idle or done for --grace-ms without
-  a report, once per quiet spell, if it has not reported yet or was seen working during this wait; not while its
-  own background task runs or the user views its pane.
-  A dialog seen by start.py does not count toward --grace-ms. The first idle or done poll after it clears
-  starts the quiet spell. A change of started_at or tab resets the grace period and work history for that name.
-  Under the same conditions, a worker without its start marker returns "report hooks are not live" in place
-  of "no report". A later marker makes the hooks live for that session.
+- A declaration after herdr shows idle or done: {name, agent, kind: done | question, seq (epoch ms),
+  reply (final message of the declaring turn), file (optional task output path), replaces (number
+  of pending reports superseded), session (id), context_tokens, reason (null)}. Missing values are
+  null. Read the agent's session record, allowing --grace-ms for a late reply. Returning the
+  declaration clears it and its labels from the pane.
+- A hook error: the same fields, kind stopped with reason, cleared on return.
+- {"name", "kind": "approval", "screen"} when blocked, once per spell. Never answer it.
+- {"name", "kind": "gone"} when herdr loses the agent three polls in a row, once per absence.
+- {"name", "kind": "stopped", "reason": "no report"} after --grace-ms idle or done without a
+  declaration, once per quiet spell, for the first turn or work seen after the last returned report.
+  Without a start marker the reason is "report hooks are not live". A dialog, the worker's own
+  background task or the user viewing its pane suppresses this notice.
 - {"kind": "timeout"} after --timeout-ms.
-
-A name without an agents.json entry is watched for events only. Always exits 0.
-DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
 import json
@@ -48,8 +34,9 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "hooks"))
 import dialogs  # noqa: E402
 import herdr_cli  # noqa: E402
+import metadata  # noqa: E402
+import replies  # noqa: E402
 import tabs  # noqa: E402
-from inbox import mark_seen, take_grouped, unseen_events, workers_of
 
 GONE_AFTER = 3   # polls in a row on which herdr no longer knows the agent
 
@@ -58,28 +45,43 @@ def now_ms():
     return int(time.time() * 1000)
 
 
-def focused(tab):
-    if not tab:
-        return False
-    info, _ = herdr_cli.call("pane", "get", tab.get("pane") or "")
-    return bool(((info or {}).get("pane") or {}).get("focused"))
+def report_for(tab, agent, tokens):
+    name = tab["name"]
+    report = {"name": name, "agent": tab["agent"], "kind": tokens.get("kind") or "stopped",
+              "file": tokens.get("file"), "replaces": int(tokens.get("replaces", 0)), "reason": tokens.get("stop"),
+              "seq": int(tokens.get("seq") or tokens.get("stop_seq") or 0)}
+    report.update(replies.lookup(tab, agent, tokens))
+    return report
 
 
-def take_event(names):
-    """The oldest unseen event that wakes the caller, moved to events/seen/; None when there is none."""
-    for _, path, event in unseen_events(names):
-        tab = tabs.get(event["name"]) or {}
-        try:
-            stale = os.path.getmtime(path) * 1000 < (tab.get("started_at") or 0)
-        except OSError:
-            continue
-        if not mark_seen(path) or stale:   # taken by another wait, or another tab's under the same name
-            continue
-        tabs.update(event["name"], reported=True, quiet=False)
-        if event.get("kind") == "stopped" and focused(tab):
-            continue
-        return event
-    return None
+def take_report(tab, agent, since_ms, consume=True):
+    """A settled step's own report. The final step can leave it for the orchestrator."""
+    pane_id = agent["pane_id"]
+    tokens = metadata.tokens(pane_id)
+    if not (tokens.get("kind") or tokens.get("stop")):
+        return None
+    if int(tokens.get("seq") or tokens.get("stop_seq") or 0) < since_ms:
+        return None
+    if agent.get("agent_status") not in ("idle", "done"):
+        return None
+    report = report_for(tab, agent, tokens)
+    if consume:
+        metadata.clear(pane_id, metadata.PENDING, labels=True)
+    return report
+
+
+def claim(tab, agent, pane_id, tokens, elapsed, grace_ms):
+    """Recheck the declaration under the registry lock so overlapping waits cannot both take it."""
+    name = tab["name"]
+    report = report_for(tab, agent, tokens)
+    if not report["reply"] and not report["reason"] and elapsed < grace_ms:
+        return None
+    with tabs._locked() as entries:
+        if entries.get(name) != tab or metadata.tokens(pane_id) != tokens:
+            return None
+        metadata.clear(pane_id, metadata.PENDING, labels=True)
+        entries[name].update(reported=True, quiet=False)
+    return report
 
 
 def gone(name, tab, s, err):
@@ -91,54 +93,65 @@ def gone(name, tab, s, err):
     return {"name": name, "kind": "gone"}
 
 
-def approval(name, tab, info, status):
+def approval(name, tab, agent):
     """The approval event when the worker turns blocked, once per spell; else None."""
-    if status != "blocked":
-        if tab.get("approval_told"):
-            tabs.update(name, approval_told=False)
-        return None
     if tab.get("approval_told"):
         return None
     tabs.update(name, approval_told=True)
-    pane = ((info or {}).get("agent") or {}).get("pane_id") or tab.get("pane") or ""
+    pane = agent.get("pane_id") or tab.get("pane") or ""
     return {"name": name, "kind": "approval", "screen": herdr_cli.pane_text(pane)}
 
 
-def owes_report(tab, s):
-    """True when a quiet worker is worth telling about: no background task, not told yet, and work unreported."""
-    return not tab.get("background") and not tab.get("quiet") and (s["worked"] or not tab.get("reported"))
-
-
-def start_dialog_open(name, tab):
-    """Only recheck a dialog observed at launch. A failed screen read cannot confirm that it closed."""
-    screen = herdr_cli.pane_text(tab["pane"])
-    if not screen or dialogs.open_dialog(screen):
+def dialog_pending(tab, pane_id, due):
+    """A failed screen read cannot confirm that a launch dialog closed."""
+    if not tab.get("start_dialog") and not due:
+        return False
+    screen = herdr_cli.pane_text(pane_id)
+    if dialogs.open_dialog(screen):
         return True
-    tabs.update(name, start_dialog=False)
+    if tab.get("start_dialog"):
+        if not screen:
+            return True
+        tabs.update(tab["name"], start_dialog=False)
     return False
 
 
-def quiet_stop(name, tab, s, status, grace_ms):
-    """Track the worker's quiet spell; the stopped event once it lasts grace_ms without a report, else None."""
-    if status == "working":
-        s["worked"] = True
-        s.pop("since", None)
-        if tab.get("quiet"):
-            tabs.update(name, quiet=False)
+def quiet_stop(tab, pane, tokens, due):
+    """Only alert about a new unreported turn outside a user interaction."""
+    if not due or tokens.get("background") or pane.get("focused"):
         return None
+    tabs.update(tab["name"], quiet=True)
+    reason = "no report" if tokens.get("hpw_live") else "report hooks are not live"
+    return {"name": tab["name"], "kind": "stopped", "reason": reason}
+
+
+def settled(tab, agent, s, grace_ms):
+    pane_id = agent.get("pane_id") or tab["pane"]
+    pane = metadata.pane(pane_id)
+    tokens = pane.get("tokens") or {}
+    now = now_ms()
+    elapsed = now - s.setdefault("since", now)
+    if tokens.get("kind") or tokens.get("stop"):
+        return claim(tab, agent, pane_id, tokens, elapsed, grace_ms)
+    due = elapsed >= grace_ms and not tab.get("reported") and not tab.get("quiet")
+    if dialog_pending(tab, pane_id, due):
+        s.pop("since", None)
+        return None
+    return quiet_stop(tab, pane, tokens, due)
+
+
+def observe(tab, agent, s, grace_ms):
+    status = agent.get("agent_status")
     if status not in ("idle", "done"):
         s.pop("since", None)
-        return None
-    if tab.get("start_dialog"):
-        s.pop("since", None)  # the wait may have polled before start.py recorded the dialog
-        if start_dialog_open(name, tab):
+    if status == "working" and (tab.get("quiet") or tab.get("reported")):
+        tabs.update(tab["name"], quiet=False, reported=False)
+    if status in ("idle", "done"):
+        try:
+            return settled(tab, agent, s, grace_ms)
+        except RuntimeError:   # pane read or clear failed; leave it for a later poll
             return None
-    s.setdefault("since", now_ms())
-    if now_ms() - s["since"] < grace_ms or not owes_report(tab, s) or focused(tab):
-        return None
-    current = tabs.update(name, quiet=True)
-    reason = "no report" if current and current.get("hooks_live") else "report hooks are not live"
-    return {"name": name, "kind": "stopped", "reason": reason}
+    return None
 
 
 def check_worker(name, tab, state, grace_ms):
@@ -147,18 +160,21 @@ def check_worker(name, tab, state, grace_ms):
     # A replacement can keep the name or even the tab. A late SessionStart belongs to the same launch.
     launch = (tab.get("started_at"), tab.get("tab"))
     if state.get(name, {}).get("launch") != launch:
-        state[name] = {"launch": launch, "worked": False}
+        state[name] = {"launch": launch}
     s = state[name]
     if err:   # gone only when herdr keeps saying so: a passing error must not drop a worker
         return gone(name, tab, s, err)
     s["errors"] = 0
     if tab.get("gone_told"):
-        tabs.update(name, gone_told=False)
-    status = ((info or {}).get("agent") or {}).get("agent_status")
-    dialog = approval(name, tab, info, status)
+        tab = tabs.update(name, gone_told=False) or tab
+    agent = (info or {}).get("agent") or {}
+    status = agent.get("agent_status")
     if status == "blocked":
-        return dialog
-    return quiet_stop(name, tab, s, status, grace_ms)
+        s.pop("since", None)
+        return approval(name, tab, agent)
+    if tab.get("approval_told"):
+        tab = tabs.update(name, approval_told=False) or tab
+    return observe(tab, agent, s, grace_ms)
 
 
 def worker_event(name, state, grace_ms, check_agent=True):
@@ -176,7 +192,7 @@ def owned_workers(state):
     listing can lose an agent during the wait, so keep names already in state until
     individual polls establish that the agent is gone. A pane transfer always wins.
     """
-    names = workers_of(os.environ.get("HERDR_PANE_ID"))
+    names = tabs.workers_of(os.environ.get("HERDR_PANE_ID"))
     if not names:
         return []
     info, _ = herdr_cli.call("agent", "list")
@@ -185,9 +201,6 @@ def owned_workers(state):
 
 
 def poll(names, state, grace_ms):
-    event = take_event(names) if names is not None else take_grouped(os.environ.get("HERDR_PANE_ID"), focused)
-    if event:
-        return event
     workers = owned_workers(state) if names is None else [(name, True) for name in names]
     for name, check_agent in workers:
         event = worker_event(name, state, grace_ms, check_agent)

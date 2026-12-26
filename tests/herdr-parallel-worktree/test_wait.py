@@ -9,6 +9,9 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
+
+from session_stores import Stores
 from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,6 +21,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, SCRIPTS)
 import fake_herdr  # noqa: E402
 import tabs  # noqa: E402
+import wait  # noqa: E402
 
 
 class WaitTest(unittest.TestCase):
@@ -26,46 +30,91 @@ class WaitTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.fake = os.path.join(self.tmp, "fake")
         os.makedirs(self.fake)
-        self.data = os.path.join(self.tmp, "herdr-parallel-worktree")
-        self.events = os.path.join(self.data, "events")
-        os.makedirs(self.events)
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_"))}
-        self.env = dict(env, HERDR_SKILLS_DATA_HOME=self.tmp, FAKE_HERDR_DIR=self.fake,
+        self.path = os.path.join(self.fake, "state.json")
+        self.panes = {"wf1:p1": {"tokens": {"hpw_live": "s1"}}}
+        self.publish()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_", "CLAUDE_CONFIG_DIR", "CODEX_HOME"))}
+        self.env = dict(env, HOME=self.tmp, HERDR_PANE_ID="w0:p1", HERDR_SKILLS_DATA_HOME=self.tmp, FAKE_HERDR_DIR=self.fake,
                         PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"])
-        old = os.environ.get("HERDR_SKILLS_DATA_HOME")
-        os.environ["HERDR_SKILLS_DATA_HOME"] = self.tmp
-        self.addCleanup(lambda: os.environ.__setitem__("HERDR_SKILLS_DATA_HOME", old) if old is not None
-                        else os.environ.pop("HERDR_SKILLS_DATA_HOME", None))
+        env_patch = patch.dict(os.environ, self.env, clear=True)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
         for name in ("a", "b"):
-            tabs.record({"name": name, "agent": "claude", "pane": f"w1:p{name}", "hooks_live": True,
+            tabs.record({"name": name, "agent": "claude", "pane": "wf1:p1", "home": self.tmp,
                          "started_at": int(time.time() * 1000) - 1000})
+        Stores(self.tmp).claude_session(self.tmp, "s1", time.time(), [
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "Ready."}]}}])
 
-    def event(self, name, stamp, kind="done"):
-        path = os.path.join(self.events, f"{name}-{stamp}.json")
-        with open(path, "w") as f:
-            json.dump({"name": name, "agent": "claude", "kind": kind, "excerpt": "## Result", "result": "/r"}, f)
-        return path
+    def publish(self, **tokens):
+        self.panes["wf1:p1"]["tokens"].update(tokens)
+        with open(self.path, "w") as f:
+            json.dump({"panes": self.panes}, f)
 
     def wait(self, *names, timeout=3000, grace=60000, **env):
         args = [a for n in names for a in ("--name", n)]
         r = subprocess.run([sys.executable, WAIT, *args, "--timeout-ms", str(timeout), "--grace-ms", str(grace),
-                            "--poll-ms", "50"], env=dict(self.env, **env), capture_output=True, text=True)
+                            "--poll-ms", "50"], env=dict(self.env, **env), capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
-    def test_oldest_event_of_a_named_worker(self):
-        self.event("b", "20261212-010000-000002")
-        first = self.event("a", "20261212-010000-000001")
-        self.event("c", "20261212-010000-000000")   # not waited for
-        out = self.wait("a", "b")
-        self.assertEqual((out["name"], out["kind"]), ("a", "done"))
-        self.assertTrue(os.path.exists(os.path.join(self.events, "seen", os.path.basename(first))))
-        self.assertFalse(os.path.exists(first))
+    def test_named_then_owned_wait_after_settling(self):
+        tabs.update("a", orchestrator_pane="host")
+        tabs.update("b", orchestrator_pane="host", pane="wf1:p2")
+        self.panes["wf1:p2"] = {"tokens": {"kind": "question", "seq": "13"}}
+        self.publish(kind="done", seq="12", replaces="2", file="output.txt")
+        self.assertEqual(self.wait("a", timeout=0, FAKE_HERDR_AGENT_STATUS="working"), {"kind": "timeout"})
+        out = self.wait("a", FAKE_HERDR_AGENT_STATUS="done")
+        self.assertEqual((out["kind"], out["reply"], out["file"], out["replaces"]), ("done", "Ready.", "output.txt", 2))
+        self.assertEqual(self.wait("a", grace=0, timeout=0), {"kind": "timeout"})
+        agents = json.dumps([{"name": n, "pane_id": f"wf1:p{i}", "agent_status": "idle"} for i, n in enumerate("ab", 1)])
+        out = self.wait(HERDR_PANE_ID="host", FAKE_HERDR_AGENTS=agents)
+        self.assertEqual((out["name"], out["kind"], out["reply"]), ("b", "question", "Ready."))
+        with open(self.path) as f:
+            panes = json.load(f)["panes"]
+        self.assertEqual(panes["wf1:p1"]["tokens"], {"hpw_live": "s1"})
+        self.assertEqual(panes["wf1:p2"]["tokens"], {})
 
-    def test_seen_events_do_not_return(self):
-        self.event("a", "20261212-010000-000001")
-        self.assertEqual(self.wait("a")["kind"], "done")
-        self.assertEqual(self.wait("a", timeout=300), {"kind": "timeout"})
+    def test_reported_stop_with_reason_is_cleared(self):
+        self.publish(stop="limit", stop_seq="100")
+        self.assertEqual(self.wait("a")["reason"], "limit")
+        self.assertEqual(self.wait("a", grace=0, timeout=0), {"kind": "timeout"})
+
+    def test_codex_prefers_herdr_session_and_selects_declaring_turn(self):
+        store = Stores(self.tmp)
+        tabs.update("a", agent="codex")
+        store.codex_rollout("wanted", self.tmp, 1, [
+            {"timestamp": "2020-01-01T00:00:00Z", "payload": {"type": "task_complete", "last_agent_message": "old"}},
+            {"payload": {"type": "agent_message", "phase": "commentary", "message": "working"}},
+            {"payload": {"phase": "final_answer", "content": [{"type": "output_text", "text": "actual"}]}},
+            {"payload": {"type": "task_complete"}}, {"payload": {"type": "task_complete", "last_agent_message": "new"}}])
+        store.codex_rollout("other", self.tmp, 2)
+        self.publish(seq="1700000000000", kind="done")
+        agents = [{"name": "a", "agent_status": "idle", "pane_id": "wf1:p1", "agent_session": {"value": "wanted"}}]
+        out = self.wait("a", FAKE_HERDR_AGENTS=json.dumps(agents))
+        self.assertEqual((out["session"], out["reply"]), ("wanted", "actual"))
+
+    def test_agy_transcript_and_session_store(self):
+        store = Stores(self.tmp)
+        tabs.update("a", agent="agy")
+        store.agy_conversation("conv", self.tmp, 1)
+        path = store.write_jsonl("logs/transcript.jsonl", [
+            {"type": "PLANNER_RESPONSE", "content": "old"},
+            {"type": "PLANNER_RESPONSE", "content": "new", "input_tokens": 20, "cache_read_tokens": 2}])
+        self.publish(seq="12", kind="question", transcript=path, transcript_seq="11")
+        self.assertEqual(self.wait("a", timeout=0), {"kind": "timeout"})
+        self.publish(transcript_seq="13")
+        out = self.wait("a")
+        self.assertEqual((out["session"], out["reply"], out["context_tokens"]), ("conv", "new", 22))
+
+    def test_declaration_waits_for_late_final_message(self):
+        self.publish(seq="1700000000000", kind="done")
+        Stores(self.tmp).claude_session(self.tmp, "s1", 1, [
+            {"timestamp": "2021-01-01T00:00:00Z", "type": "assistant", "message": {"content": "old"}}])
+        self.assertEqual(self.wait("a", timeout=0), {"kind": "timeout"})
+        Stores(self.tmp).claude_session(self.tmp, "s1", 2, [
+            {"timestamp": "2025-01-01T00:00:00Z", "type": "assistant", "message": {"content": "new"}},
+            {"type": "user"}, {"type": "assistant", "message": {"content": "later"}}])
+        self.assertEqual(self.wait("a")["reply"], "new")
 
     def test_approval(self):
         screen = os.path.join(HERE, "fixtures", "screens", "claude-proceed.txt")
@@ -77,7 +126,6 @@ class WaitTest(unittest.TestCase):
 
     def test_gone(self):
         """Without a live agent, a missing marker gives way to the usual disappearance check."""
-        tabs.update("a", hooks_live=False)
         self.assertEqual(self.wait("a", FAKE_HERDR_AGENT_GET="agent_not_found"), {"name": "a", "kind": "gone"})
         # told once: the next wait that still names it does not return it again
         self.assertEqual(self.wait("a", timeout=500, FAKE_HERDR_AGENT_GET="agent_not_found"), {"kind": "timeout"})
@@ -85,7 +133,7 @@ class WaitTest(unittest.TestCase):
     def test_gone_needs_repeated_errors(self):
         # one poll with an error is not enough (a passing herdr error)
         r = subprocess.run([sys.executable, WAIT, "--name", "a", "--timeout-ms", "100", "--poll-ms", "2000"],
-                           env=dict(self.env, FAKE_HERDR_AGENT_GET="agent_not_found"), capture_output=True, text=True)
+                           env=dict(self.env, FAKE_HERDR_AGENT_GET="agent_not_found"), capture_output=True, text=True, check=False)
         self.assertEqual(json.loads(r.stdout), {"kind": "timeout"})
 
     def test_a_name_never_started_is_not_gone(self):
@@ -100,79 +148,140 @@ class WaitTest(unittest.TestCase):
 
     def test_reported_worker_at_rest_is_not_a_stop(self):
         # a worker whose turn end was already returned stays idle until it gets more work: no false stop
-        self.event("a", "20261212-010000-000001")
+        self.publish(kind="done", seq="10")
         self.wait("a")
-        self.assertEqual(self.wait("a", timeout=500, grace=200), {"kind": "timeout"})
+        self.assertEqual(self.wait("a", timeout=300, grace=0), {"kind": "timeout"})
+        self.wait("a", timeout=0, FAKE_HERDR_AGENT_STATUS="working")
+        self.assertEqual(self.wait("a", grace=0)["reason"], "no report")
 
     def test_background_turn_is_not_a_stop(self):
-        tabs.update("a", background=True)
-        self.assertEqual(self.wait("a", timeout=500, grace=200), {"kind": "timeout"})
+        self.publish(background="1")
+        self.assertEqual(self.wait("a", timeout=300, grace=0), {"kind": "timeout"})
 
     def test_missing_marker_uses_the_quiet_grace_and_can_arrive_later(self):
-        # An old registry and reply can survive an upgrade. Only a hook delivers a reply.
-        path = os.path.join(self.tmp, "worker.md")
-        with open(path, "w") as f:
-            f.write("## Result\nold reply")
-        tabs.update("a", hooks_live=None, result_path=path)
-        idle = {"FAKE_HERDR_AGENT_STATUS": "idle"}
-        self.assertEqual(self.wait("a", timeout=300, grace=3000, **idle), {"kind": "timeout"})
-        self.assertEqual(self.wait("a", grace=100, **idle),
-                         {"name": "a", "kind": "stopped", "reason": "report hooks are not live"})
-        self.assertEqual(self.wait("a", grace=0, timeout=300, **idle), {"kind": "timeout"})
-        self.assertTrue(tabs.take_marker("a", "late"))
-        self.assertEqual(self.wait("a", grace=0, timeout=300, **idle), {"kind": "timeout"})
-        self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="working")
-        self.assertEqual(self.wait("a", grace=0, **idle)["reason"], "no report")
-
-    def test_missing_marker_respects_quiet_stop_exclusions(self):
-        tabs.update("a", hooks_live=None)
-        for env in ({"FAKE_HERDR_AGENT_STATUS": "working"}, {"FAKE_HERDR_FOCUSED": "1"}):
-            with self.subTest(env=env):
-                self.assertEqual(self.wait("a", timeout=400, grace=0, **env), {"kind": "timeout"})
-        tabs.update("a", background=True)
-        self.assertEqual(self.wait("a", timeout=400, grace=0), {"kind": "timeout"})
-        tabs.update("a", background=False, reported=True)
-        self.assertEqual(self.wait("a", timeout=400, grace=0), {"kind": "timeout"})
-
-    def test_unmarked_worker_can_stop_again_after_work(self):
-        tabs.update("a", hooks_live=None)
-        for _ in range(2):
-            self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="working")
-            stop = self.wait("a", grace=0, FAKE_HERDR_AGENT_STATUS="done")
-            self.assertEqual(stop["reason"], "report hooks are not live")
-            self.assertEqual(self.wait("a", grace=0, timeout=300), {"kind": "timeout"})
-
-    def test_missing_marker_does_not_preempt_approval(self):
-        tabs.update("a", hooks_live=None)
-        self.assertEqual(self.wait("a", grace=0, FAKE_HERDR_AGENT_STATUS="blocked")["kind"], "approval")
+        self.panes["wf1:p1"]["tokens"].clear()
+        self.publish()
+        self.assertEqual(self.wait("a", timeout=0, grace=3000), {"kind": "timeout"})
         self.assertEqual(self.wait("a", grace=0)["reason"], "report hooks are not live")
+        self.publish(hpw_live="late")
+        self.assertEqual(self.wait("a", grace=0, timeout=0), {"kind": "timeout"})
+        self.wait("a", timeout=0, FAKE_HERDR_AGENT_STATUS="working")
+        self.assertEqual(self.wait("a", grace=0)["reason"], "no report")
 
     def test_quiet_while_focused_does_not_wake(self):
         # the user is working in the worker's tab: its quiet turn is theirs
         self.assertEqual(self.wait("a", timeout=500, grace=100, FAKE_HERDR_FOCUSED="1"), {"kind": "timeout"})
 
-    def test_an_event_another_wait_took_is_skipped(self):
-        import wait
-        self.assertFalse(wait.mark_seen(os.path.join(self.events, "gone-1.json")))   # another wait took it
-
-    def test_events_before_the_tab_started_are_stale(self):
-        # a reused name (--replace, or a cleaned worker's name): events from before the tab are not this tab's
-        old = self.event("a", "20261212-010000-000001")
-        past = time.time() - 3600
-        os.utime(old, (past, past))
-        self.assertEqual(self.wait("a", timeout=300), {"kind": "timeout"})
-        self.assertTrue(os.path.exists(os.path.join(self.events, "seen", os.path.basename(old))))
-
     def test_timeout(self):
         self.assertEqual(self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="working"), {"kind": "timeout"})
 
-    def test_focused_stopped_does_not_wake(self):
-        # the user's own conversation in the worker's tab ends turns without a heading
-        stopped = self.event("a", "20261212-010000-000001", kind="stopped")
-        self.assertEqual(self.wait("a", timeout=300, FAKE_HERDR_FOCUSED="1"), {"kind": "timeout"})
-        self.assertTrue(os.path.exists(os.path.join(self.events, "seen", os.path.basename(stopped))))
-        self.event("a", "20261212-010000-000002", kind="question")
-        self.assertEqual(self.wait("a", FAKE_HERDR_FOCUSED="1")["kind"], "question")
+    def test_idle_trust_screen_does_not_start_the_quiet_timer(self):
+        screen = os.path.join(os.path.dirname(__file__), "fixtures", "screens", "claude-add-dir-trust.txt")
+        with open(screen) as f:
+            trust = f.read()
+        for worked in (False, True):
+            with self.subTest(worked=worked):
+                tabs.update("a", pane="w1:p1", start_dialog=False, quiet=False)
+                state = {}
+                agent = {"agent_status": "idle"}
+                with (patch.object(wait.herdr_cli, "call", return_value=({"agent": agent}, None)),
+                      patch.object(wait.herdr_cli, "pane_text", side_effect=[trust, "", trust, "Task complete", "Ready"]) as read,
+                      patch.object(wait.metadata, "pane", return_value=self.panes["wf1:p1"]),
+                      patch.object(wait, "now_ms") as clock):
+                    def poll(ms, status="idle", agent=agent, state=state):
+                        clock.return_value = ms
+                        agent["agent_status"] = status
+                        return wait.poll(["a"], state, 120000)
+
+                    self.assertIsNone(poll(-120000))
+                    tabs.update("a", start_dialog=True)
+                    for ms in (0, 120000, 240000):
+                        self.assertIsNone(poll(ms))
+                    self.assertFalse(tabs.get("a").get("quiet"))
+                    self.assertNotIn("since", state["a"])
+                    self.panes["wf1:p1"]["tokens"]["hpw_live"] = "trusted"
+                    if worked:
+                        self.assertIsNone(poll(241000, "working"))
+                    self.assertIsNone(poll(242000, "done"))
+                    self.assertIsNone(poll(361999, "done"))
+                    self.assertEqual(poll(362000, "done")["reason"], "no report")
+                    self.assertIsNone(poll(362001, "done"))
+                    self.assertEqual(read.call_count, 5)
+                    self.assertFalse(tabs.get("a")["start_dialog"])
+
+    def test_dialog_can_close_without_a_start_marker(self):
+        tabs.update("a", start_dialog=True, pane="w1:p1")
+        self.panes["wf1:p1"]["tokens"].clear()
+        agent = {"agent": {"agent_status": "idle"}}
+        with (patch.object(wait.herdr_cli, "call", return_value=(agent, None)),
+              patch.object(wait.herdr_cli, "pane_text", return_value="Ready"),
+              patch.object(wait.metadata, "pane", return_value=self.panes["wf1:p1"])):
+            self.assertEqual(wait.poll(["a"], {}, 0)["reason"], "report hooks are not live")
+
+    def test_replacement_gets_its_whole_grace_in_an_unnamed_wait(self):
+        listed = {"agents": [{"name": "a"}]}
+        idle = {"agent": {"agent_status": "idle"}}
+        for change in ({"started_at": 121000}, {"tab": "t2"}, {"started_at": 121000, "tab": "t2"}):
+            with self.subTest(change=change):
+                tabs.update("a", orchestrator_pane="w0:p1", tab="t1", started_at=1000, quiet=False, reported=True)
+                state = {}
+                with (patch.object(wait.herdr_cli, "call", side_effect=[(listed, None), (idle, None)] * 5),
+                      patch.object(wait.metadata, "pane", return_value=self.panes["wf1:p1"]),
+                      patch.object(wait, "now_ms") as clock):
+                    clock.return_value = 2000
+                    self.assertIsNone(wait.poll(None, state, 120000))
+                    clock.return_value = 122000
+                    self.assertIsNone(wait.poll(None, state, 120000))
+                    tabs.update("a", reported=False, **change)
+                    self.assertIsNone(wait.poll(None, state, 120000))
+                    self.panes["wf1:p1"]["tokens"]["hpw_live"] = "new"
+                    clock.return_value = 241999
+                    self.assertIsNone(wait.poll(None, state, 120000))
+                    clock.return_value = 242000
+                    self.assertEqual(wait.poll(None, state, 120000)["reason"], "no report")
+
+    def test_work_counts_only_for_the_start_that_was_seen_working(self):
+        for change in ({}, {"started_at": 2000}, {"tab": "t2"}):
+            with self.subTest(change=change):
+                tabs.update("a", tab="t1", started_at=1000, quiet=False, reported=True)
+                working = {"agent": {"agent_status": "working"}}
+                done = {"agent": {"agent_status": "done"}}
+                with (patch.object(wait.herdr_cli, "call", side_effect=[(working, None), (done, None)]),
+                      patch.object(wait.metadata, "pane", return_value=self.panes["wf1:p1"])):
+                    state = {}
+                    self.assertIsNone(wait.poll(["a"], state, 0))
+                    tabs.update("a", **change, reported=bool(change))
+                    notice = wait.poll(["a"], state, 0)
+                    if change:
+                        self.assertIsNone(notice)
+                    else:
+                        self.assertEqual(notice["reason"], "no report")
+
+    def test_gone_again_after_recovery(self):
+        state = {}
+        for _ in range(2):
+            with patch.object(wait.herdr_cli, "call", return_value=(None, "agent_not_found")):
+                events = [wait.poll(["a"], state, 60000) for _ in range(4)]
+            self.assertEqual(events, [None, None, {"name": "a", "kind": "gone"}, None])
+            with patch.object(wait.herdr_cli, "call", return_value=({"agent": {"agent_status": "working"}}, None)):
+                self.assertIsNone(wait.poll(["a"], state, 60000))
+
+    def test_worker_disappears_after_wait_starts(self):
+        """A missing marker needs a running worker. Failed lookups must reach gone first.
+
+        Start with a live session so the poll tracks the name even after the agent listing loses it.
+        """
+        tabs.update("a", orchestrator_pane="w0:p1")
+        state = {}
+        listed = {"agents": [{"name": "a"}]}
+        active = {"agent": {"agent_status": "working"}}
+        with patch.object(wait.herdr_cli, "call", side_effect=[(listed, None), (active, None)]):
+            self.assertIsNone(wait.poll(None, state, 60000))
+        # The list no longer includes a. Only its individual get replies count toward the threshold.
+        with patch.object(wait.herdr_cli, "call", return_value=(None, "agent_not_found")):
+            self.assertIsNone(wait.poll(None, state, 60000))
+            self.assertIsNone(wait.poll(None, state, 60000))
+            self.assertEqual(wait.poll(None, state, 60000)["kind"], "gone")
 
 
 if __name__ == "__main__":
