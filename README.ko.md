@@ -21,7 +21,7 @@ herdr 안의 Claude 세션에 코딩 작업을 맡기면, 그 세션은 작업�
 - 티켓 한 건도, 서로 독립적인 여러 작업도 같은 방식으로 맡깁니다. 여러 작업은 동시에 돌아갑니다.
 - 작업자의 에이전트는 기본이 `claude`이고, 요청하면 `codex`나 `agy`(Antigravity CLI)를 씁니다.
 - worktree에 쓰는 것은 그 작업자 하나뿐입니다. 리뷰나 테스트를 맡길 읽기 전용 작업자를 요청하면 같은 worktree에서 옆 탭으로 띄웁니다. 읽기 전용 작업자에게 무엇을 맡길지, 작업자마다 어떤 모델을 쓸지는 요청이나 평소 지시로 정합니다.
-- 작업자는 턴이 끝날 때마다 결과(`## Result`)나 질문(`## Question`)을 보고합니다. 메인 세션은 보고를 정리해 알려 주고, 근거로 정할 수 없는 질문만 사용자에게 묻습니다.
+- 작업자는 할 일을 마치거나 결정이 필요하면 결과인지 질문인지 선언하고, 사이드바에 그 종류가 표시됩니다. 보고는 스킬이 만든 파일을 거치지 않고 herdr로 전달됩니다. 메인 세션은 보고를 정리해 알려 주고, 근거로 정할 수 없는 질문만 사용자에게 묻습니다.
 - 머지, push, PR은 사용자가 요청할 때만 합니다.
 
 ### 필요한 것
@@ -34,6 +34,8 @@ herdr 안의 Claude 세션에 코딩 작업을 맡기면, 그 세션은 작업�
 - Node(`npx`): [ccusage](https://github.com/ryoppippi/ccusage)를 실행하는 비용 보고에만 필요합니다.
 
 설치 명령은 [도구 안내](skills/herdr-parallel-worktree/references/tools.md)를 참고하세요.
+
+herdr 에이전트 통합(권장): 쓰는 에이전트마다 `herdr integration install claude`, `herdr integration install codex`, `herdr integration install antigravity-cli`로 설치합니다. 통합이 있으면 herdr가 작업자의 에이전트 세션을 알려 주고, 없으면 스킬이 다른 방법으로 세션을 찾습니다. 통합이 없거나 오래된 에이전트로 작업자를 띄우면 시작 직후 보고에 설치 명령이 함께 나옵니다. codex는 통합이 추가한 훅 항목을 `/hooks`에서 한 번 신뢰하라고 요청합니다.
 
 ### 설치
 

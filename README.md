@@ -21,7 +21,7 @@ When you give a coding task to a Claude session inside herdr, the session does n
 - A single ticket and several independent tasks are handed off the same way. Several tasks run at the same time.
 - A worker runs `claude` by default, or `codex` or `agy` (Antigravity CLI) when you ask.
 - Only that worker writes in its worktree. Ask for a read-only worker to review or test, and it opens in a tab beside it, in the same worktree. What read-only workers do and which model each worker runs are yours to set, in your request or your standing instructions.
-- A worker reports at the end of every turn, with a result (`## Result`) or a question (`## Question`). The main session sums up the reports for you and asks you only the questions no evidence settles.
+- A worker reports when it finishes its task or needs a decision: it declares a result or a question, and the sidebar shows which. Reports travel through herdr, not through files of the skill's own. The main session sums up the reports for you and asks you only the questions no evidence settles.
 - Merges, pushes and pull requests happen only when you ask.
 
 ### Requirements
@@ -34,6 +34,8 @@ When you give a coding task to a Claude session inside herdr, the session does n
 - Node (`npx`): only for the cost report, which runs [ccusage](https://github.com/ryoppippi/ccusage).
 
 See the [tools reference](skills/herdr-parallel-worktree/references/tools.md) for installation commands.
+
+herdr's agent integrations (recommended): `herdr integration install claude`, `herdr integration install codex`, `herdr integration install antigravity-cli`, for each agent you use. They tell herdr each worker's agent session; without one the skill finds the session another way. When a worker's agent has no integration, or an outdated one, the report after its start gives the command. codex asks you to trust the integration's new hook entry once in `/hooks`.
 
 ### Install
 
