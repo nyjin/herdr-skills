@@ -30,9 +30,9 @@ import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import herdr_cli  # noqa: E402
-import owners  # noqa: E402
-import tabs  # noqa: E402
+import herdr_cli
+import owners
+import tabs
 
 RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "agy": "agy --conversation {}"}
 
@@ -143,32 +143,22 @@ def newest(kind):
 STORES = {kind: newest(kind) for kind in SESSIONS}
 
 
-class IncompleteTurn(Exception):
-    """The record covering Stop's byte position is still being written."""
-
-
-def records(path, end=None):
-    """Read through the record containing the last byte seen at Stop, never the following row."""
+def rows(path):
+    """Keep physical JSONL line numbers stable even while the last row is incomplete."""
     try:
         with open(path, "rb") as f:
-            for line in f:
-                last = end is not None and f.tell() >= end
+            for number, line in enumerate(f, 1):
                 try:
                     rec = json.loads(line)
                 except ValueError:
-                    if last:
-                        raise IncompleteTurn from None
-                    continue
-                if isinstance(rec, dict):
-                    yield rec
-                if last:
-                    return
+                    rec = {}
+                yield str(number), rec if isinstance(rec, dict) else {}
     except OSError:
-        if end is not None:
-            raise IncompleteTurn from None
         return
-    if end is not None:
-        raise IncompleteTurn
+
+
+def records(path):
+    return (row for _, row in rows(path) if row)
 
 
 def claude_settings(path):

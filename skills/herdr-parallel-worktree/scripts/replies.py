@@ -1,53 +1,7 @@
-"""Final messages from the native session logs. Pane metadata, never reply text, determines the kind."""
-import datetime
-import os
+"""Resolve a turn mark in the agent's own record. Only unmarked reports use the latest answer."""
+import time
 
-import metadata
 import sessions
-
-
-def timestamp(row):
-    stamp = row.get("timestamp")
-    if isinstance(stamp, str):
-        try:
-            return datetime.datetime.fromisoformat(stamp).timestamp() * 1000
-        except ValueError:
-            return None
-    return stamp if isinstance(stamp, (int, float)) else None
-
-
-def starts_turn(row):
-    payload = row.get("payload")
-    if isinstance(payload, dict) and payload.get("type") in ("task_started", "user_message"):
-        return True
-    return row.get("type") in ("user", "USER_INPUT")
-
-
-def after(records, tokens):
-    """After a clock reset, an older turn may also pass the timestamp filter.
-
-    Locate the latest turn that had already started at declaration time. Keep the
-    pre-reset answer out of the candidate set while the new answer is still being written.
-    """
-    seq = metadata.declared_ms(tokens)
-    if "declared" in tokens:
-        records = declaring_turn(records, seq)
-    for row in records:
-        stamp = timestamp(row)
-        if stamp is None or stamp >= seq:
-            yield row
-
-
-def declaring_turn(records, start):
-    turn = []
-    for row in records:
-        if starts_turn(row):
-            stamp = timestamp(row)
-            if stamp is not None and stamp > start and turn:
-                break
-            turn.clear()
-        turn.append(row)
-    return turn
 
 
 def text_content(content):
@@ -70,41 +24,71 @@ CLAUDE_INPUT = ("input_tokens", "cache_read_input_tokens", "cache_creation_input
 AGY_INPUT = ("input_tokens", "cache_read_tokens")
 
 
-def claude(records):
-    reply, tokens = None, None
-    for row in records:
-        if row.get("type") == "user" and reply:
-            break
-        if row.get("type") == "assistant":
-            message = row.get("message") or {}
-            tokens = usage_total(message.get("usage"), CLAUDE_INPUT, tokens)
-            reply = text_content(message.get("content")) or reply
-    return reply, tokens
+def reference(agent, event):
+    """Allow a transcript writer to finish flushing before publishing the turn mark."""
+    if agent == "codex":
+        return event.get("turn_id") or ""
+    path = event.get("transcriptPath") or event.get("transcript_path")
+    expected = event.get("last_assistant_message")
+    if path:
+        for attempt in range(5):
+            if attempt:
+                time.sleep(0.05)
+            ref, reply, _ = final(agent, path, prompt=event.get("lastUserInput"))
+            if ref and reply and (not expected or expected == reply):
+                return ref
+    return ""
 
 
-def codex(records):
-    reply = None
-    for row in records:
+def codex(path, ref):
+    turn = reply = None
+    for row in sessions.records(path):
         payload = row.get("payload") or {}
+        if payload.get("type") == "task_started" or row.get("type") == "turn_context":
+            turn = payload.get("turn_id")
+        if ref is not None and (not ref or (payload.get("turn_id") or turn) != ref):
+            continue
         if payload.get("type") in ("task_complete", "task_completed"):
             reply = payload.get("last_agent_message") or reply
-            if reply:
-                break
         elif payload.get("phase") == "final_answer":
             reply = payload.get("message") or text_content(payload.get("content"))
-    return reply, None
+    return reply
 
 
-def agy(records):
-    reply, tokens = None, None
-    for row in records:
-        if "PLANNER_RESPONSE" in row.values() and row.get("content"):
-            reply = row.get("content")
-        tokens = usage_total(row, AGY_INPUT, tokens)
-    return reply, tokens
+def agy(path, ref, prompt):
+    """Only mark a complete planner row. A new input or a partial line invalidates its predecessor."""
+    found, reply, context = "", None, None
+    same_turn = True
+    for number, row in sessions.rows(path):
+        context = usage_total(row, AGY_INPUT, context)
+        if "USER_INPUT" in row.values() and prompt and row.get("content"):
+            same_turn = row["content"] == prompt
+        found = ""
+        if "PLANNER_RESPONSE" in row.values() and same_turn and row.get("content"):
+            found, reply = number, row["content"]
+            if number == ref:
+                return found, reply, context
+    return (found, reply, context) if ref is None else ("", None, None)
 
 
-READ = {"claude": claude, "codex": codex}
+def final(kind, path, ref=None, prompt=None):
+    if kind == "agy":
+        return agy(path, ref, prompt)
+    found, reply, context = "", None, None
+    for row in sessions.records(path):
+        if row.get("type") == "user":
+            found = ""
+        elif row.get("type") == "assistant":
+            message = row.get("message") or {}
+            context = usage_total(message.get("usage"), CLAUDE_INPUT, context)
+            text = text_content(message.get("content"))
+            found = (row.get("uuid") or message.get("id")) if text else ""
+            reply = text or reply
+        if ref and found == ref:
+            return found, reply, context
+    if ref is not None:
+        return "", None, None
+    return found, reply, context
 
 
 def find_session(kind, home, session):
@@ -116,16 +100,6 @@ def find_session(kind, home, session):
         return {}
 
 
-def current_transcript(path, tokens):
-    """Allow the turn-end hook time to identify the declaring turn's transcript."""
-    if tokens.get("seq") and tokens.get("transcript_turn"):
-        return tokens["transcript_turn"] == tokens["seq"]
-    try:
-        return int(tokens.get("transcript_seq") or os.path.getmtime(path) * 1000) >= metadata.declared_ms(tokens)
-    except OSError:
-        return False
-
-
 def conversation(tab, agent, tokens):
     """Use herdr's session when available. agy's hook identifies the JSONL transcript of its conversation."""
     kind = tab["agent"]
@@ -134,8 +108,6 @@ def conversation(tab, agent, tokens):
     if kind == "agy":
         session = session or find_session(kind, home, None).get("id")
         path = tokens.get("transcript")
-        if path and not current_transcript(path, tokens):
-            path = None
     else:
         found = find_session(kind, home, session)
         session = session or found.get("id")
@@ -143,48 +115,21 @@ def conversation(tab, agent, tokens):
     return session, path
 
 
-def agy_turn(path, tokens, seq):
-    """The declaring Stop may have observed just part of the terminal JSONL row."""
-    if not seq or tokens.get("transcript_turn") != tokens.get("seq"):
-        return agy(after(sessions.records(path), tokens))
-    end = tokens.get("transcript_end")
-    if not end or end in ("0", "retry"):
-        # No bytes were visible at Stop. Only the first final response can belong to this turn.
-        for row in after(sessions.records(path), tokens):
-            if "PLANNER_RESPONSE" in row.values() and row.get("content"):
-                return agy([row])
-        return None, None
-    try:
-        return agy(after(sessions.records(path, int(end)), tokens))
-    except sessions.IncompleteTurn:
-        return None, None
-
-
 def lookup(tab, agent, tokens):
     kind = tab["agent"]
     session, path = conversation(tab, agent, tokens)
-    seq = metadata.declared_ms(tokens)
-    if not path:
-        reply, context = None, None
-    elif kind == "agy":
-        reply, context = agy_turn(path, tokens, seq)
-    else:
-        reply, context = READ[kind](after(sessions.records(path), tokens))
+    ref = tokens.get("ref")
+    reply = context = None
+    if path and kind == "codex":
+        reply = codex(path, ref)
+    elif path:
+        _, reply, context = final(kind, path, ref)
     return {"session": session, "reply": reply, "context_tokens": context}
 
 
 def latest_context(tab, agent, tokens):
-    """A follow-up needs the latest usage even when an earlier declaration is still pending."""
-    kind = tab["agent"]
-    if kind == "codex":
+    """A follow-up needs the latest usage even while an earlier declaration is pending."""
+    if tab["agent"] == "codex":
         return None
     _, path = conversation(tab, agent, tokens)
-    if not path:
-        return None
-    latest = None
-    for row in sessions.records(path):
-        if kind == "agy":
-            latest = usage_total(row, AGY_INPUT, latest)
-        elif row.get("type") == "assistant":
-            latest = usage_total((row.get("message") or {}).get("usage"), CLAUDE_INPUT, latest)
-    return latest
+    return final(tab["agent"], path)[2] if path else None
