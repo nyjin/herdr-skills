@@ -7,6 +7,7 @@ Usage:
            ( --root ROOT --branch B (--base C | --existing) [--path P] [--label L]
            | --dir DIR | --tab-of WORKER | --replace [--force-replace] )
 
+In the brief title, --name fills {{name}} and --summary fills {{summary}}. Fill all other placeholders before starting.
 Claude workers receive SessionStart, Stop, StopFailure and AskUserQuestion hooks through --settings.
 Modes: --root, a new worker in a new worktree, named in its brief (--base resolves in ROOT, the checkout it starts
 from; --existing starts a fresh session on an existing branch, including a cleaned worker under its old name;
@@ -19,7 +20,8 @@ or worktree (base: null), placed again if its former tab or workspace is closed.
 refuses a name whose brief names a worktree that still exists. A replacement owner must still hold the
 worktree on the branch in its brief. --replace refuses, and leaves the tab open, while the
 agent is working or blocked, its own background task runs (agents.json `background`) or the user is looking at its
-tab; --force-replace replaces it anyway, once the user agreed. An absent agents.json entry fails with
+tab. For an agy worker still shown as working after its report, --replace checks again every 0.5 s for up to 5 s.
+--force-replace replaces it anyway, once the user agreed. An absent agents.json entry fails with
 "no tab named <name> is recorded in <registry path>".
 
 DATA_DIR/agents.json (DATA_DIR = ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree)
@@ -37,6 +39,13 @@ Exit codes:
      branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status, agy_trusted,
      recorded (["agents.json"]), hooks_live (true if the start marker arrived, false if the 20-second wait
      after launch ended without it, null if a dialog deferred the check). A later marker still counts.
+     brief_steps (numbered and bulleted lines under ## Steps), assumptions (Assumption: lines throughout the brief),
+     uncommitted (source git status --porcelain lines). If status fails, the worker still starts: uncommitted
+     is null (unknown) and uncommitted_error gives the reason.
+     gitignore_missing (true for an unignored worktree inside the main checkout, false outside it).
+     If the main checkout is unknown or git check-ignore fails, gitignore_error gives the reason and
+     gitignore_missing is false.
+     Without --root, uncommitted is [] and gitignore_missing is false.
      steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start,
      error), task_sent and, when false, task_line; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
@@ -56,6 +65,7 @@ import re
 import shlex
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -78,6 +88,7 @@ from start_location import (
     checked_out_base,
     close_if_labelled,
     herdr,
+    git,
     home_branch,
     now_ms,
     place,
@@ -92,6 +103,8 @@ LAST_LINE = "Do not push or open a pull request."   # the closing paragraph's la
 RUNNING = ("working", "idle", "done")
 MARKER_MS = 20000          # how long start.py waits for the start marker
 STEP_WAIT_MS = 600000   # how long a post-start prompt step's turn may take
+AGY_REPLACE_POLL_S = 0.5
+AGY_REPLACE_TIMEOUT_S = 5
 ROOT_ONLY = ("branch", "base", "existing", "path", "label")
 
 
@@ -105,12 +118,12 @@ def finalize(brief, a, home, read_only=False):
     if a.dir:
         args += ["--workdir", home]
     else:
-        args += ["--worktree", home] + (["--branch", a.branch] if a.branch else []) + ["--name", a.name]
+        args += ["--worktree", home] + (["--branch", a.branch] if a.branch else [])
         args += ["--repository", a.repository] if a.repository else []
     args += ["--role", a.role] if a.role else []
     for path, reason in a.outside or []:
         args += ["--outside", path, reason]
-    args += ["--agent", a.kind]
+    args += ["--name", a.name, f"--summary={a.summary}", "--agent", a.kind]
     return run(args)
 
 
@@ -147,7 +160,7 @@ def parse(argv):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--name", required=True)
     p.add_argument("--summary", required=True, help="one line: what the worker is for")
-    p.add_argument("--brief", required=True, help="the filled brief; finalized in place")
+    p.add_argument("--brief", required=True, help="the brief to finalize in place")
     p.add_argument("--agent", choices=agents.AGENTS, help="default: the config's defaultAgent")
     p.add_argument("--model")
     p.add_argument("--effort")
@@ -256,8 +269,9 @@ def check_worktree_mode(a, cfg):
     rc, out, err = run([sys.executable, script("runs.py"), "root", "--path", a.root])
     if rc != 0:
         raise Failed(err)
-    if a.path and not os.path.isabs(os.path.expanduser(a.path)):   # a convention resolves against the repository
-        a.path = os.path.normpath(os.path.join(json.loads(out)["root"], a.path))
+    a.repository = json.loads(out).get("root")
+    if a.repository and a.path and not os.path.isabs(os.path.expanduser(a.path)):
+        a.path = os.path.normpath(os.path.join(a.repository, a.path))
     check_name_kept(a.name)
 
 
@@ -269,17 +283,43 @@ def replace_blockers(status, entry, focused):
         + (["the user is looking at its tab"] if focused else [])
 
 
-def check_replaceable(a):
-    """Failed, leaving the tab open, when the worker --replace names may not be replaced now (--force-replace:
-    the user agreed)."""
-    entry = recorded_tab(a.name)
-    info, err = herdr("agent", "get", a.name)
+def replacement_status(name, tab, timeout=None):
+    if timeout is None:
+        info, err = herdr("agent", "get", name)
+    else:
+        info, err = herdr_cli.call("agent", "get", name, timeout=timeout)
+        if err == herdr_cli.UNAVAILABLE:
+            return "working"   # could not confirm that the worker settled
     if err and err != "agent_not_found":   # not found: its agent exited
-        raise Failed(f"cannot tell whether {a.name} is working (herdr: {err}); its tab {entry['tab']} was not closed")
-    blockers = replace_blockers(((info or {}).get("agent") or {}).get("agent_status"), tabs.get(a.name) or {},
-                                entry["focused"])
+        raise Failed(f"cannot tell whether {name} is working (herdr: {err}); its tab {tab} was not closed")
+    return ((info or {}).get("agent") or {}).get("agent_status")
+
+
+def check_replaceable(a, clock=time):
+    """Leave the tab open on refusal unless the user agreed to --force-replace."""
+    entry = recorded_tab(a.name)
+    status = replacement_status(a.name, entry["tab"])
+    if entry.get("agent") == "agy" and status == "working" and not a.force_replace:
+        # herdr can still show agy working briefly after its turn-end report.
+        deadline = clock.monotonic() + AGY_REPLACE_TIMEOUT_S
+        while status == "working" and (remaining := deadline - clock.monotonic()) > 0:
+            clock.sleep(min(AGY_REPLACE_POLL_S, remaining))
+            remaining = deadline - clock.monotonic()
+            if remaining <= 0:
+                break
+            observed = replacement_status(a.name, entry["tab"], timeout=remaining)
+            if clock.monotonic() > deadline:
+                break
+            status = observed
+        if status != "working":
+            entry = recorded_tab(a.name)   # focus and location may have changed during the wait
+    refuse_busy(a, entry["tab"], entry["focused"], status)
+
+
+def refuse_busy(a, tab, focused, status):
+    blockers = replace_blockers(status, tabs.get(a.name) or {}, focused)
     if blockers and not a.force_replace:
-        raise Failed(f"{a.name} is not replaced: {'; '.join(blockers)}, and its tab {entry['tab']} was not closed. "
+        raise Failed(f"{a.name} is not replaced: {'; '.join(blockers)}, and its tab {tab} was not closed. "
                      "Wait for its report, or ask the user; once they agree, --force-replace replaces it anyway.")
 
 
@@ -313,7 +353,7 @@ def prepare_home(a, s):
     s.placed = place(a, s.start)
     s.mode = "tab-of" if a.tab_of else s.placed["mode"] if a.replace else "dir" if a.dir else "worktree"
     s.home = a.dir if a.dir else s.placed["worktree"]
-    if not a.dir:   # the brief names the worktree's repository: runs.py tells its workers from another's by it
+    if not a.dir and not a.repository:   # --replace and --tab-of have no root precheck
         a.repository = owners.main_checkout_of(s.home, lambda args: owners.git(args, timeout=60))
     if a.root:
         s.made.append(f"worktree {s.home} (branch {a.branch}{'' if a.existing else ', new'})")
@@ -528,9 +568,13 @@ def start(a, s):
     set_up_agent(a, s)
     precheck(a, s.cfg)
     s.base, s.start = resolve_source(a) if a.root else (None, None)
+    uncommitted, status_error = source_changes(a.root) if a.root else ([], None)
     prepare_home(a, s)
     if a.existing:
         s.base = checked_out_base(s.home)
+    s.facts = start_facts(a, s.home, uncommitted)
+    if status_error:
+        s.facts["uncommitted_error"] = status_error
     pre_start(a, s)
     s.pane = open_tab(a, s, reuse_root=bool(a.root or a.replace))
     s.made.append(f"tab {s.pane['tab']}")
@@ -581,6 +625,65 @@ def roll_back(a, s, error):
               file=sys.stderr)
 
 
+def brief_facts(lines):
+    items, assumptions = [], []
+    in_steps = False
+    fence = None
+    for line in lines:
+        text = line.strip()
+        if fence:
+            if text.startswith(fence) and not text.strip(fence[0]):
+                fence = None
+            continue
+        marker = re.match(r"`{3,}|~{3,}", text)
+        if marker and (text.startswith("~") or "`" not in text[marker.end():]):
+            fence = marker[0]
+            continue
+        if re.match(r"^#{1,2}\s", text):
+            in_steps = text == "## Steps"
+        bullet = re.match(r"(?:[0-9]+[.)]|[-+*])\s+", text)
+        if in_steps and bullet:
+            items.append(text)
+        assumption = text[bullet.end():] if bullet else text
+        if assumption.startswith("Assumption:"):
+            assumptions.append(assumption)
+    return items, assumptions
+
+
+def source_changes(root):
+    """Capture changes before creating the worktree adds its own untracked directory."""
+    # The first column of porcelain status can be a space. run() strips it.
+    command = ["git", "-c", "core.quotePath=true", "-C", root, "status", "--porcelain"]
+    try:
+        status = subprocess.run(command, capture_output=True)
+    except OSError as error:
+        return None, str(error)
+    if status.returncode:
+        return None, status.stderr.decode("utf-8", errors="backslashreplace").strip() or f"git status exited with {status.returncode}"
+    return status.stdout.decode("utf-8", errors="backslashreplace").splitlines(), None
+
+
+def start_facts(a, home, uncommitted):
+    with open(a.brief, encoding="utf-8") as brief:
+        items, assumptions = brief_facts(brief)
+    facts = {"brief_steps": items, "assumptions": assumptions, "uncommitted": uncommitted, "gitignore_missing": False}
+    if not a.root:
+        return facts
+    if not a.repository:
+        facts["gitignore_error"] = "cannot locate the main checkout for git check-ignore"
+        return facts
+    main = os.path.realpath(a.repository)
+    target = os.path.realpath(home)
+    if os.path.commonpath([main, target]) != main:
+        return facts   # outside the checkout, so no ignore rule is needed
+    rc, _, error = git(main, "check-ignore", "-q", "--", target)
+    if rc in (0, 1):
+        facts["gitignore_missing"] = rc == 1
+    else:
+        facts["gitignore_error"] = error or f"git check-ignore exited with {rc}"
+    return facts
+
+
 def report(a, s):
     """Print the start's JSON object; the exit code: 2 while a dialog holds the start, 4 when the task was not sent
     after the post-start steps, else 0."""
@@ -591,7 +694,7 @@ def report(a, s):
            **{k: s.pane.get(k) for k in ("reused_root_tab", "reuse_skipped", "handlers", "still_running", "settled")},
            "status": s.status, "agy_trusted": s.trusted, "recorded": s.recorded,
            "hooks_live": s.hooks_live,
-           "steps": s.steps, "task_sent": s.task_sent}
+           **s.facts, "steps": s.steps, "task_sent": s.task_sent}
     for key, value in (("failed_step", s.failed_step), ("task_line", None if s.task_sent else s.task_line),
                        ("notice_config", s.notice)):
         if value:

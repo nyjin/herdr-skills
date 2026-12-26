@@ -5,10 +5,12 @@ Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-wor
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
 
 from skill_paths import SKILL_DIR
 from start_fixture import START, StartFixture
@@ -402,6 +404,139 @@ class StartTest(StartFixture):
         self.start("r", "--draft", draft)
         self.assertFalse(os.path.exists(draft))
 
+    def test_inline_backticks_do_not_hide_steps_or_assumptions(self):
+        lines = ["```inline```", "## Steps", "1. Read.", "```python", "- Hidden", "Assumption: Hidden",
+                 "```", "- Run.", "~~~text", "Assumption: Also hidden", "~~~", "Assumption: Visible"]
+        self.assertEqual(start.brief_facts(lines), (["1. Read.", "- Run."], ["Assumption: Visible"]))
+
+    def test_assumptions_accept_list_markers_only_at_the_start(self):
+        lines = ["1. Assumption: One", "  12) Assumption: Two", "+ Assumption: Three", "Assumption: Four",
+                 "1.Assumption: No space", "Note Assumption: Later", "1. Other"]
+        self.assertEqual(start.brief_facts(lines)[1], ["Assumption: One", "Assumption: Two",
+                                                       "Assumption: Three", "Assumption: Four"])
+
+    def test_start_reports_brief_and_source_changes_on_dialog(self):
+        template = ("# [{name}] Task\n\nAssumption: Use HEAD.\n\n## Steps\n1. Read input.\n- Run tests.\n"
+                    "More detail.\n\n## Rules\n* Assumption: Keep defaults.\n- Stay here.\n")
+        with open(os.path.join(self.repo, "input"), "w") as f:
+            f.write("original")
+        for cmd in (["add", "input"], ["commit", "-qm", "input"]):
+            subprocess.run(["git", "-C", self.repo, *cmd], env=self.env, check=True)
+        with open(os.path.join(self.repo, "input"), "a") as f:
+            f.write("changed")
+        open(os.path.join(self.repo, "notes"), "w").close()
+        with patch("start_fixture.BRIEF", template):
+            out, _ = self.start("facts", expect=2, env={"FAKE_HERDR_AGENT_START": "blocked"})
+        self.assertEqual(out["brief_steps"], ["1. Read input.", "- Run tests."])
+        self.assertEqual(out["assumptions"], ["Assumption: Use HEAD.", "Assumption: Keep defaults."])
+        self.assertEqual(out["uncommitted"], [" M input", "?? notes"])
+        self.assertTrue(out["gitignore_missing"])
+        self.assertEqual(out["steps"], {"pre-start": [], "post-start": []})
+
+    def stub_git_status(self, command):
+        wrapper = os.path.join(self.tmp, "bin", "git")
+        with open(wrapper, "w") as f:
+            f.write('#!/bin/sh\nif [ "$5" = status ] && [ "$6" = --porcelain ]; then\n'
+                    f'  {command}\nfi\nexec {shlex.quote(shutil.which("git"))} "$@"\n')
+        os.chmod(wrapper, 0o755)
+
+    def test_status_requests_git_quoting_and_preserves_quoted_paths(self):
+        lines = [r'?? "bad-\377\t\"name"', r'R  "old-\376" -> "new-\377"', " M plain"]
+        self.stub_git_status('[ "$1" = -c ] && [ "$2" = core.quotePath=true ] || exit 1\n'
+                             rf"  printf '%s\n' {shlex.join(lines)}; exit 0")
+        out, _ = self.start("quoted")
+        self.assertEqual(out["uncommitted"], lines)
+
+    def test_status_failure_reports_unknown_and_still_starts(self):
+        self.stub_git_status('echo "cannot read index" >&2; exit 128')
+        out, _ = self.start("unknown")
+        self.assertIsNone(out["uncommitted"])
+        self.assertEqual(out["uncommitted_error"], "cannot read index")
+
+    def test_start_reports_clean_checkout_with_excluded_worktree(self):
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("\n.worktrees/\n")
+        out, _ = self.start("clean")
+        self.assertEqual(out["brief_steps"], [])
+        self.assertEqual(out["assumptions"], [])
+        self.assertEqual(out["uncommitted"], [])
+        self.assertNotIn("uncommitted_error", out)
+        self.assertFalse(out["gitignore_missing"])
+
+    def test_colon_worktree_uses_its_own_ignore_rule(self):
+        args = SimpleNamespace(root=self.repo, repository=self.repo, brief=self.brief("colon"))
+        home = os.path.join(self.repo, ":job")
+        os.mkdir(home)
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("\n/job/\n")
+        self.assertTrue(start.start_facts(args, home, [])["gitignore_missing"])
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("/:job/\n")
+        self.assertFalse(start.start_facts(args, home, [])["gitignore_missing"])
+
+    def test_root_reuses_prechecked_main_checkout_after_placement(self):
+        args = SimpleNamespace(root=self.repo, repository=None, path="job", name="job", agent="claude",
+                               tab_of=None, replace=False, dir=None, branch="b-job", existing=False, draft=None,
+                               brief=self.brief("job"))
+        state = SimpleNamespace(start=None, made=[], agent="claude")
+        with patch.object(start, "run", return_value=(0, json.dumps({"root": self.repo}), "")), \
+             patch.object(start, "check_name_kept"), patch.object(start, "place", return_value={"worktree": "job"}), \
+             patch.object(start, "finalize_home", return_value=(0, "", "")), \
+             patch.object(start.owners, "main_checkout_of", return_value=None) as lookup:
+            start.check_worktree_mode(args, {})
+            start.prepare_home(args, state)
+            lookup.assert_not_called()
+            self.assertEqual(args.repository, self.repo)
+            self.assertEqual(args.path, os.path.join(self.repo, "job"))
+
+    def test_unknown_main_checkout_reports_error_only_for_root(self):
+        args = SimpleNamespace(root=self.repo, repository=None, brief=self.brief("unknown"))
+        facts = start.start_facts(args, self.repo, [])
+        self.assertIn("main checkout", facts["gitignore_error"])
+        args.root = None
+        self.assertNotIn("gitignore_error", start.start_facts(args, self.repo, []))
+
+    def test_ignore_rules_follow_real_worktree_paths(self):
+        args = SimpleNamespace(root=self.repo, repository=self.repo, brief=self.brief("alias"))
+        os.makedirs(os.path.join(self.repo, "actual", "job"))
+        os.symlink("actual", os.path.join(self.repo, "alias"))
+        home = os.path.join(self.repo, "alias", "job")
+        self.assertTrue(start.start_facts(args, home, [])["gitignore_missing"])
+        with open(os.path.join(self.repo, ".git", "info", "exclude"), "a") as f:
+            f.write("\n/actual/job/\n")
+        self.assertFalse(start.start_facts(args, home, [])["gitignore_missing"])
+
+    def test_ignore_query_error_is_distinct_from_external_worktree(self):
+        args = SimpleNamespace(root=self.repo, repository=self.repo, brief=self.brief("outside"))
+        with patch.object(start, "git", return_value=(128, "", "bad rules")) as query:
+            outside = start.start_facts(args, self.repo + "-other", [])
+            query.assert_not_called()
+            self.assertFalse(outside["gitignore_missing"])
+            self.assertNotIn("gitignore_error", outside)
+            inside = start.start_facts(args, os.path.join(self.repo, "job"), [])
+            self.assertEqual(inside["gitignore_error"], "bad rules")
+
+    def test_dir_start_skips_checkout_facts(self):
+        open(os.path.join(self.repo, "dirty"), "w").close()
+        with patch("start_fixture.BRIEF", "# Task\n\n## Steps\n* Read input.\n- Assumption: Local.\n"):
+            out, _ = self.start("local", "--dir", self.repo, worktree=False)
+        self.assertEqual(out["brief_steps"], ["* Read input.", "- Assumption: Local."])
+        self.assertEqual(out["assumptions"], ["Assumption: Local."])
+        self.assertEqual(out["uncommitted"], [])
+        self.assertNotIn("uncommitted_error", out)
+        self.assertFalse(out["gitignore_missing"])
+
+    def test_start_fills_the_template_title_literally(self):
+        summary = "Check `echo $HOME` and $1"
+        brief = self.brief("title")
+        with open(brief, "w") as f:
+            f.write("<!-- guidance -->\n\n# [{{name}}] {{summary}}\n\n## Goal\nDo it.\n")
+        r = subprocess.run([sys.executable, START, "--name", "title", "--summary", summary, "--brief", brief,
+                            "--dir", self.repo], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(brief) as f:
+            self.assertEqual(f.readline(), f"# [title] {summary}\n")
+
     def test_nothing_is_made_when_a_check_fails(self):
         with open(os.path.join(self.briefs, "bad.md"), "w") as f:
             f.write("# [x] Task\n\n## Goal\n{{goal}}\n")
@@ -526,6 +661,93 @@ class StartTest(StartFixture):
         self.assertEqual((len(run), run[0]["pane"]), (1, new["pane"]))
         self.assertEqual(self.registry()["p-impl"]["pane"], new["pane"])
         self.assertEqual(self.registry()["p-impl"]["model"], "fable")
+
+    def test_replace_waits_only_for_working_agy(self):
+        for agent, polls, final in (("agy", 2, "idle"), ("agy", 9, "idle"), ("agy", 9, "working"),
+                                    ("claude", 0, "working"), ("codex", 0, "working")):
+            with self.subTest(agent=agent, polls=polls, final=final):
+                args = SimpleNamespace(name="busy", force_replace=False)
+                entry = {"agent": agent, "tab": "t", "focused": False}
+                clock = Mock()
+                clock.monotonic.side_effect = lambda: clock.sleep.call_count * 0.5
+                replies = [({"agent": {"agent_status": status}}, None) for status in ["working"] * polls + [final]]
+                with patch.object(start, "recorded_tab", return_value=entry) as location, \
+                     patch.object(start.tabs, "get", return_value=entry), \
+                     patch.object(start, "herdr", return_value=replies[0]) as get, \
+                     patch.object(start.herdr_cli, "call", side_effect=replies[1:]) as poll:
+                    if final == "idle":
+                        start.check_replaceable(args, clock)
+                    else:
+                        with self.assertRaisesRegex(start.Failed, "busy is not replaced: its agent is working"):
+                            start.check_replaceable(args, clock)
+                    self.assertEqual(location.call_args_list, [call("busy")] * (2 if final == "idle" else 1))
+                    get.assert_called_once_with("agent", "get", "busy")
+                    self.assertEqual(poll.call_args_list, [call("agent", "get", "busy", timeout=5 - i * 0.5)
+                                                          for i in range(1, polls + 1)])
+                    self.assertEqual(clock.sleep.call_args_list, [call(0.5)] * (10 if final == "working" and polls else polls))
+
+    def test_agy_uses_focus_and_location_after_settling(self):
+        for focused in (False, True):
+            with self.subTest(focused=focused):
+                args = SimpleNamespace(name="busy", force_replace=False)
+                before = {"agent": "agy", "tab": "old", "focused": not focused}
+                after = dict(before, tab="current", focused=focused)
+                clock = Mock()
+                clock.monotonic.return_value = 0
+                with patch.object(start, "recorded_tab", side_effect=[before, after]), \
+                     patch.object(start.tabs, "get", return_value=before), \
+                     patch.object(start, "replacement_status", side_effect=["working", "idle"]):
+                    if focused:
+                        with self.assertRaisesRegex(start.Failed, "the user is looking at its tab.*tab current was not closed"):
+                            start.check_replaceable(args, clock)
+                    else:
+                        start.check_replaceable(args, clock)
+
+    def test_agy_timeout_keeps_working_refusal_without_location_lookup(self):
+        args = SimpleNamespace(name="busy", force_replace=False)
+        entry = {"agent": "agy", "tab": "t", "focused": False}
+        clock = Mock()
+        clock.monotonic.side_effect = [0, 0, 0.5, 5, 5]
+        with patch.object(start, "recorded_tab", return_value=entry) as location, \
+             patch.object(start.tabs, "get", return_value=entry), \
+             patch.object(start, "herdr", return_value=({"agent": {"agent_status": "working"}}, None)), \
+             patch.object(start.herdr_cli, "call", return_value=(None, start.herdr_cli.UNAVAILABLE)):
+            with self.assertRaisesRegex(start.Failed, "its agent is working"):
+                start.check_replaceable(args, clock)
+            location.assert_called_once_with("busy")
+
+    def test_agy_poll_deadline(self):
+        for arrival in (4.99, 5.0, 5.01):
+            with self.subTest(arrival=arrival):
+                args = SimpleNamespace(name="busy", force_replace=False)
+                entry = {"agent": "agy", "tab": "t", "focused": False}
+                clock = Mock()
+                clock.monotonic.side_effect = [0, 0, 0.5, arrival]
+                with patch.object(start, "recorded_tab", return_value=entry) as location, \
+                     patch.object(start.tabs, "get", return_value=entry), \
+                     patch.object(start, "herdr", return_value=({"agent": {"agent_status": "working"}}, None)), \
+                     patch.object(start.herdr_cli, "call", return_value=({"agent": {"agent_status": "idle"}}, None)) as poll:
+                    if arrival <= 5:
+                        start.check_replaceable(args, clock)
+                    else:
+                        with self.assertRaisesRegex(start.Failed, "its agent is working"):
+                            start.check_replaceable(args, clock)
+                    self.assertEqual(location.call_args_list, [call("busy")] * (2 if arrival <= 5 else 1))
+                    poll.assert_called_once_with("agent", "get", "busy", timeout=4.5)
+
+    def test_close_replaced_only_closes_a_tab_with_the_worker_label(self):
+        for label in ("busy", "another", None):
+            with self.subTest(label=label):
+                args = SimpleNamespace(name="busy", replace=True, old_tab={"tab": "old"})
+                state = SimpleNamespace(pane={"tab": "new"}, replaced_closed=False)
+                tab = {"label": label, "agent_status": "working", "focused": True}
+                with patch("start_location.herdr", return_value=({"tab": tab}, None)) as query:
+                    start.close_replaced(args, state)
+                    expected = [call("tab", "get", "old")]
+                    if label == args.name:
+                        expected.append(call("tab", "close", "old"))
+                    self.assertEqual(query.call_args_list, expected)
+                    self.assertEqual(state.replaced_closed, label == args.name)
 
     def test_replace_blockers_boundaries(self):
         # the rule references/deliver.md gives: a worker is not replaced while its agent's turn runs or waits on a
