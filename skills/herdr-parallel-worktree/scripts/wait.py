@@ -184,12 +184,16 @@ def check_worker(name, tab, state, grace_ms):
     return observe(tab, agent, s, grace_ms)
 
 
-def worker_event(name, state, grace_ms, check_agent=True):
+def worker_event(name, state, grace_ms, check_agent=True, owner=None):
     """Check a recorded worker while its agent is in scope."""
     if not check_agent:
         return None
     with tabs.report_turn(name) as available:
-        if available and (tab := tabs.get(name)):
+        if not available or not (tab := tabs.get(name)):
+            return None
+        # The caller can lose a name between "agent list" and this lookup.
+        # claim() compares this same entry under the lock before consuming it.
+        if owner is None or tab.get("orchestrator_pane") == owner:
             return check_worker(name, tab, state, grace_ms)
     return None
 
@@ -210,9 +214,10 @@ def owned_workers(state):
 
 
 def poll(names, state, grace_ms):
+    owner = os.environ.get("HERDR_PANE_ID") if names is None else None
     workers = owned_workers(state) if names is None else [(name, True) for name in names]
     for name, check_agent in workers:
-        event = worker_event(name, state, grace_ms, check_agent)
+        event = worker_event(name, state, grace_ms, check_agent, owner)
         if event:
             return event
     return None

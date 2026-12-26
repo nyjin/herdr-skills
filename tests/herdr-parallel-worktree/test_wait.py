@@ -193,6 +193,21 @@ class WaitTest(unittest.TestCase):
                            env=dict(self.env, FAKE_HERDR_AGENT_GET="agent_not_found"), capture_output=True, text=True, check=False)
         self.assertEqual(json.loads(r.stdout), {"kind": "timeout"})
 
+    def test_unnamed_wait_loses_ownership_between_listing_and_claim(self):
+        tabs.update("a", orchestrator_pane="old")
+        self.publish(kind="question", seq="700")
+
+        def transfer(_):
+            tabs.update("a", orchestrator_pane="new")
+            return [("a", True)]
+
+        with patch.dict(os.environ, HERDR_PANE_ID="old"), patch.object(wait, "owned_workers", side_effect=transfer):
+            self.assertIsNone(wait.poll(None, {}, 0))
+        with patch.dict(os.environ, HERDR_PANE_ID="new"), patch.object(wait, "owned_workers", return_value=[("a", True)]):
+            self.assertEqual(wait.poll(None, {}, 0)["seq"], 700)
+        metadata.publish(tabs.get("a")["pane"], {"kind": "result", "seq": "701"}, {})
+        self.assertEqual(self.wait("a")["seq"], 701)   # an explicit name still works across panes
+
     def test_a_name_never_started_is_not_gone(self):
         # dispatch.md's wait may name <plan>-rev before the reviewer tab exists
         self.assertEqual(self.wait("never", timeout=500, FAKE_HERDR_AGENT_GET="agent_not_found"), {"kind": "timeout"})
