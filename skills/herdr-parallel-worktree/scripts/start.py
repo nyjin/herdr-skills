@@ -43,7 +43,8 @@ Exit codes:
      uncommitted (source git status --porcelain lines). If status fails, the worker still starts: uncommitted
      is null (unknown) and uncommitted_error gives the reason.
      gitignore_missing (true for an unignored worktree inside the main checkout, false outside it).
-     If git check-ignore fails, gitignore_error gives the reason and gitignore_missing is false.
+     If the main checkout is unknown or git check-ignore fails, gitignore_error gives the reason and
+     gitignore_missing is false.
      Without --root, uncommitted is [] and gitignore_missing is false.
      steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start,
      error), task_sent and, when false, task_line; notice_config on the repository's first worker.
@@ -268,8 +269,9 @@ def check_worktree_mode(a, cfg):
     rc, out, err = run([sys.executable, script("runs.py"), "root", "--path", a.root])
     if rc != 0:
         raise Failed(err)
-    if a.path and not os.path.isabs(os.path.expanduser(a.path)):   # a convention resolves against the repository
-        a.path = os.path.normpath(os.path.join(json.loads(out)["root"], a.path))
+    a.repository = json.loads(out).get("root")
+    if a.repository and a.path and not os.path.isabs(os.path.expanduser(a.path)):
+        a.path = os.path.normpath(os.path.join(a.repository, a.path))
     check_name_kept(a.name)
 
 
@@ -354,7 +356,7 @@ def prepare_home(a, s):
     s.placed = place(a, s.start)
     s.mode = "tab-of" if a.tab_of else s.placed["mode"] if a.replace else "dir" if a.dir else "worktree"
     s.home = a.dir if a.dir else s.placed["worktree"]
-    if not a.dir:   # the brief names the worktree's repository: runs.py tells its workers from another's by it
+    if not a.dir and not a.repository:   # --replace and --tab-of have no root precheck
         a.repository = owners.main_checkout_of(s.home, lambda args: owners.git(args, timeout=60))
     if a.root:
         s.made.append(f"worktree {s.home} (branch {a.branch}{'' if a.existing else ', new'})")
@@ -684,7 +686,10 @@ def start_facts(a, home, uncommitted):
     with open(a.brief, encoding="utf-8") as brief:
         items, assumptions = brief_facts(brief)
     facts = {"brief_steps": items, "assumptions": assumptions, "uncommitted": uncommitted, "gitignore_missing": False}
-    if not (a.root and a.repository):
+    if not a.root:
+        return facts
+    if not a.repository:
+        facts["gitignore_error"] = "cannot locate the main checkout for git check-ignore"
         return facts
     main = os.path.realpath(a.repository)
     target = os.path.realpath(home)

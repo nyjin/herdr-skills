@@ -473,6 +473,28 @@ class StartTest(StartFixture):
             f.write("/:job/\n")
         self.assertFalse(start.start_facts(args, home, [])["gitignore_missing"])
 
+    def test_root_reuses_prechecked_main_checkout_after_placement(self):
+        args = SimpleNamespace(root=self.repo, repository=None, path="job", name="job", agent="claude",
+                               tab_of=None, replace=False, dir=None, branch="b-job", existing=False, draft=None,
+                               brief=self.brief("job"))
+        state = SimpleNamespace(start=None, made=[], agent="claude")
+        with patch.object(start, "run", return_value=(0, json.dumps({"root": self.repo}), "")), \
+             patch.object(start, "check_name_kept"), patch.object(start, "place", return_value={"worktree": "job"}), \
+             patch.object(start, "finalize_home", return_value=(0, "", "")), \
+             patch.object(start.owners, "main_checkout_of", return_value=None) as lookup:
+            start.check_worktree_mode(args, {})
+            start.prepare_home(args, state)
+            lookup.assert_not_called()
+            self.assertEqual(args.repository, self.repo)
+            self.assertEqual(args.path, os.path.join(self.repo, "job"))
+
+    def test_unknown_main_checkout_reports_error_only_for_root(self):
+        args = SimpleNamespace(root=self.repo, repository=None, brief=self.brief("unknown"))
+        facts = start.start_facts(args, self.repo, [])
+        self.assertIn("main checkout", facts["gitignore_error"])
+        args.root = None
+        self.assertNotIn("gitignore_error", start.start_facts(args, self.repo, []))
+
     def test_ignore_rules_follow_real_worktree_paths(self):
         args = SimpleNamespace(root=self.repo, repository=self.repo, brief=self.brief("alias"))
         os.makedirs(os.path.join(self.repo, "actual", "job"))
