@@ -197,6 +197,30 @@ class WaitTest(unittest.TestCase):
         # told once: the same approval does not wake the next wait
         self.assertEqual(self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="blocked"), {"kind": "timeout"})
 
+    def test_exited_agent_reports_before_gone_by_name_and_by_owner(self):
+        tabs.update("a", orchestrator_pane="host")
+        for names in (["a"], []):
+            with self.subTest(names=names):
+                tabs.update("a", gone_told=False, gone_pending=False)
+                self.publish(kind="result", seq="33")
+                env = {"FAKE_HERDR_AGENTS": "[]", "HERDR_PANE_ID": "host"}
+                report = self.wait(*names, **env)
+                self.assertEqual((report["kind"], report["reply"]), ("result", "Ready."))
+                self.assertNotIn("kind", metadata.tokens(tabs.get("a")["pane"]))
+                self.assertEqual(self.wait(*names, **env)["kind"], "gone")
+                self.assertEqual(self.wait(*names, timeout=0, **env)["kind"], "timeout")
+
+    def test_stop_survives_agent_exit_without_a_reply(self):
+        self.publish(stop="quota", stop_seq="44")
+        out = self.wait("a", FAKE_HERDR_AGENT_GET="agent_not_found")
+        self.assertEqual((out["kind"], out["reason"]), ("stopped", "quota"))
+        self.assertEqual(self.wait("a", FAKE_HERDR_AGENT_GET="agent_not_found")["kind"], "gone")
+
+    def test_unlisted_worker_with_no_pending_report_stays_out_of_scope(self):
+        tabs.update("a", orchestrator_pane="host")
+        self.assertEqual(self.wait(FAKE_HERDR_AGENTS="[]", HERDR_PANE_ID="host", timeout=600),
+                         {"kind": "timeout"})
+
     def test_gone(self):
         """Without a live agent, a missing marker gives way to the usual disappearance check."""
         self.assertEqual(self.wait("a", FAKE_HERDR_AGENT_GET="agent_not_found"), {"name": "a", "kind": "gone"})
