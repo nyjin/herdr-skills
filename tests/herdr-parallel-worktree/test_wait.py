@@ -239,6 +239,33 @@ class WaitTest(unittest.TestCase):
                 self.assertEqual(self.wait(*names, **env)["kind"], "gone")
                 self.assertEqual(self.wait(*names, timeout=0, **env)["kind"], "timeout")
 
+    def test_another_worker_in_the_same_pane_keeps_its_own_question(self):
+        pane = tabs.get("a")["pane"]
+        tabs.update("a", orchestrator_pane="old", tab="wf1:t1")
+        tabs.update("b", orchestrator_pane="new")
+        self.publish(kind="question", seq="55", file="for-b.md")
+        agents = json.dumps([{"name": "b", "pane_id": pane, "agent_status": "idle"}])
+        self.assertEqual(self.wait(HERDR_PANE_ID="old", FAKE_HERDR_AGENTS=agents, timeout=600)["kind"], "timeout")
+        self.assertEqual(self.wait("a", FAKE_HERDR_AGENTS=agents)["kind"], "gone")
+        self.assertEqual(metadata.tokens(pane)["file"], "for-b.md")
+        result = self.wait(HERDR_PANE_ID="new", FAKE_HERDR_AGENTS=agents)
+        self.assertEqual((result["name"], result["kind"], result["file"]), ("b", "question", "for-b.md"))
+
+    def test_tab_label_change_blocks_recovery_even_after_both_agents_exit(self):
+        tabs.update("a", tab="wf1:t1")
+        self.publish(kind="question", seq="56")
+        with open(self.path) as stream:
+            data = json.load(stream)
+        data["labels"] = {"wf1:t1": "b"}
+        with open(self.path, "w") as stream:
+            json.dump(data, stream)
+        self.assertEqual(self.wait("a", FAKE_HERDR_AGENTS="[]")["kind"], "gone")
+        self.assertEqual(metadata.tokens(tabs.get("a")["pane"])["seq"], "56")
+        data["labels"]["wf1:t1"] = "a"
+        with open(self.path, "w") as stream:
+            json.dump(data, stream)
+        self.assertEqual(self.wait("a", FAKE_HERDR_AGENTS="[]")["kind"], "question")
+
     def test_stop_survives_agent_exit_without_a_reply(self):
         self.publish(stop="quota", stop_seq="44")
         out = self.wait("a", FAKE_HERDR_AGENT_GET="agent_not_found")

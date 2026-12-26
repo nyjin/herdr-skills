@@ -174,12 +174,31 @@ def observe(tab, agent, s, grace_ms):
     return None
 
 
+def former_pane_available(tab):
+    """A pane id or tab id can be reused after the named worker exits."""
+    info, err = herdr_cli.call("agent", "list")
+    if err or not info:
+        raise RuntimeError(err or herdr_cli.UNAVAILABLE)
+    if any(a.get("pane_id") == tab["pane"] for a in info.get("agents") or []):
+        return False
+    if not tab.get("tab"):
+        return True
+    details, err = herdr_cli.call("tab", "get", tab["tab"])
+    if err:
+        raise RuntimeError(err)
+    label = ((details or {}).get("tab") or {}).get("label")
+    return not label or label == tab["name"]
+
+
 def remaining_report(tab, tracked):
     """After repeated negative lookups, an open pane can still hold the agent's last reply."""
     pane_id = tab.get("pane")
     try:
-        facts = metadata.tokens(pane_id) if pane_id else {}
-        if facts.get("kind") or facts.get("stop"):
+        pane = metadata.pane(pane_id) if pane_id else {}
+        if pane.get("agent_status") in herdr_cli.LIVE:
+            return None
+        facts = pane.get("tokens") or {}
+        if (facts.get("kind") or facts.get("stop")) and former_pane_available(tab):
             return claim(tab, {"exited": True}, pane_id, facts, 0, 0)
     except RuntimeError as error:
         if str(error) not in ("pane_not_found", "agent_not_found"):

@@ -198,6 +198,8 @@ def main():
         sys.exit(0)
     if args[:2] == ["agent", "start"]:
         start_agent(args[2], opt, state, state_path, save, reply)
+    if args[:2] == ["agent", "list"] and os.environ.get("FAKE_HERDR_AGENT_GET") == "agent_not_found":
+        reply({"result": {"agents": []}})
     if args[:2] in (["agent", "list"], ["agent", "get"]) and os.environ.get("FAKE_HERDR_AGENTS") is not None:
         agents = json.loads(os.environ["FAKE_HERDR_AGENTS"])
         if args[1] == "list":
