@@ -8,6 +8,7 @@ sys.path.insert(0, SCRIPTS)
 
 import declare
 import metadata
+import replies
 import tabs
 
 ASK_DENY = (f'Run python3 "{os.path.join(SCRIPTS, "declare.py")}" --kind question as your last command, '
@@ -30,36 +31,16 @@ def background_running(event):
                for task in event.get("background_tasks") or [])
 
 
-def mark_transcript(pane, path):
-    """Pin the first Stop after a declaration, even when later turns append to the same log."""
-    current = metadata.tokens(pane)
-    seq = current.get("seq")
-    if seq and current.get("transcript_turn") == seq:
-        return
-    fields = {"transcript": path, "transcript_seq": metadata.now_ms()}
-    if seq:
-        try:
-            with open(path, "rb") as log:
-                end = str(log.seek(0, os.SEEK_END))
-        except OSError:
-            end = "retry"
-        fields.update(transcript_turn=seq, transcript_end=end)
-    metadata.update(pane, fields)
-
-
 def finish(agent, arg, event, pane):
-    declare.deliver(pane)
-    reason = stop_reason(agent, arg, event)
-    if reason:
-        metadata.publish(pane, {"stop": reason, "stop_seq": metadata.now_ms()}, metadata.tokens(pane))
-    if agent == "claude":
-        running = background_running(event)
-        if running:
-            metadata.update(pane, {"background": "1"})
-        else:
-            metadata.clear(pane, ["background"])
+    turn = {"mark": metadata.counter(), "ref": replies.reference(agent, event),
+            "session": event.get("session_id") or event.get("conversationId")}
+    if reason := stop_reason(agent, arg, event):
+        turn["stop"] = reason
+    if background_running(event):
+        turn["background"] = "1"
     if agent == "agy" and event.get("transcriptPath"):
-        mark_transcript(pane, event["transcriptPath"])
+        turn["transcript"] = event["transcriptPath"]
+    declare.deliver(pane, turn)
 
 
 def handle(agent, arg, event):
@@ -69,16 +50,16 @@ def handle(agent, arg, event):
     if not tab or tab.get("agent") != agent:
         return None
     session = event.get("session_id") or event.get("conversationId")
+    if pane and session and arg in ("stop", "stop-failure") and pane == tab.get("pane"):
+        finish(agent, arg, event, pane)
+        return None
     if not metadata.matches(tab, pane, session):
         return None
     if arg == "ask":
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": ASK_DENY}}
-    if pane and session:
-        if arg == "session-start":
-            metadata.update(pane, {"hpw_live": session})
-        else:
-            finish(agent, arg, event, pane)
+    if pane and session and arg == "session-start":
+        metadata.update(pane, {"hpw_live": session})
     return None
 
 

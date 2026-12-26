@@ -84,28 +84,91 @@ class ReportTest(unittest.TestCase):
         self.assertIn("queued", self.declare("result", PATH=""))
         self.declare("question", "--file", "/work/a", PATH="")
         queued = json.loads(self.queue.read_text())
-        self.assertEqual(queued["replaces"], "1")
+        self.assertEqual([item["kind"] for item in queued], ["result", "question"])
         self.hook("codex", "stop", stop, HERDR_PANE_ID="wf1:p2")
         self.hook("codex", "stop", stop, PATH="")
-        self.assertEqual(json.loads(self.queue.read_text()), queued)
+        self.assertEqual(json.loads(self.queue.read_text())[:2], queued)
         self.assertEqual(json.loads(self.hook("codex", "stop", stop)), {})
-        self.assertEqual(self.tokens(), dict(queued, hpw_ack=queued["seq"]))
+        facts = self.tokens()
+        self.assertEqual(facts["kind"], "question")
+        self.assertEqual(facts["replaces"], "1")
+        self.assertEqual(facts["hpw_ack"], queued[1]["seq"])
+        self.assertEqual(facts["reply_ref"], stop["turn_id"])
+        self.assertEqual(facts["declaration"], "")
         self.assertFalse(self.queue.exists())
         self.assertEqual(json.loads(self.hook("codex", "stop", stop, HERDR_PW_WORKER="")), {})
 
     def test_ack_survives_consumption_before_retry(self):
         self.worker("codex")
         self.declare("question", PATH="")
-        pending = json.loads(self.queue.read_text())
+        pending = json.loads(self.queue.read_text())[0]
         # The write landed and wait consumed it, but the CLI never got its reply.
         state = {"panes": {PANE: {"tokens": {"hpw_ack": pending["seq"]}}}}
         (self.root / "state.json").write_text(json.dumps(state))
         self.hook("codex", "stop", fixture("codex-stop-result.json"))
-        self.assertEqual(self.tokens(), {"hpw_ack": pending["seq"]})
+        self.assertEqual(self.tokens()["hpw_ack"], pending["seq"])
+        self.assertNotIn("kind", self.tokens())
         self.assertFalse(self.queue.exists())
         self.declare("result")
         self.assertEqual(self.tokens()["hpw_ack"], self.tokens()["seq"])
         self.assertEqual(self.tokens()["kind"], "result")
+
+    def replace_tokens(self, raw):
+        (self.root / "state.json").write_text(json.dumps({"panes": {PANE: {"tokens": raw}}}))
+
+    def test_accepted_copy_counts_once_only_while_still_pending(self):
+        for consumed in (True, False):
+            with self.subTest(consumed=consumed):
+                self.declare("result")
+                accepted = self.tokens()["seq"]
+                self.queue.parent.mkdir(exist_ok=True)
+                self.queue.write_text(json.dumps([{"seq": accepted, "kind": "result"}]))
+                if consumed:
+                    self.replace_tokens({"hpw_ack": accepted})
+                self.declare("question", PATH="")
+                self.worker("codex")
+                self.hook("codex", "stop", fixture("codex-stop-result.json"))
+                self.assertEqual(self.tokens()["kind"], "question")
+                self.assertEqual(self.tokens()["replaces"], "0" if consumed else "1")
+                self.replace_tokens({})
+
+    def test_stale_retry_is_counted_without_overwriting_the_new_declaration(self):
+        self.worker("codex")
+        self.declare("question", PATH="")
+        old = json.loads(self.queue.read_text())[0]["seq"]
+        latest = str(int(old) + 1)
+        self.replace_tokens({"hpw_ack": latest, f"hpw_{latest}_kind": "result", f"hpw_{latest}_seq": latest})
+        self.hook("codex", "stop", fixture("codex-stop-result.json"))
+        self.assertEqual(self.tokens()["kind"], "result")
+        self.assertEqual(self.tokens()["replaces"], "1")
+        self.assertEqual(self.tokens()["declaration"], latest)
+        self.assertFalse(self.queue.exists())
+
+    def test_failed_hook_replays_its_stop_and_mark_before_the_next_turn(self):
+        self.worker()
+        self.hook("claude", "stop-failure", {"session_id": "s", "error": "quota"}, PATH="")
+        saved = json.loads(self.queue.read_text())[0]
+        self.assertEqual(saved["stop"], "quota")
+        self.hook("claude", "stop", {"session_id": "s"})
+        facts = self.tokens()
+        self.assertEqual(facts["stop_seq"], saved["mark"])
+        self.assertGreater(int(facts["mark"]), int(saved["mark"]))
+        self.assertEqual(facts["stop"], "quota")
+        self.assertFalse(self.queue.exists())
+        writes = [args for args in fake_herdr.calls(self.root) if args[:2] == ["pane", "report-metadata"]]
+        marks = [field for args in writes for field in args if field.startswith("hpw_mark=")]
+        self.assertEqual(marks, ["hpw_mark=" + saved["mark"], "hpw_mark=" + facts["mark"]])
+
+    def test_offline_declaration_and_turn_keep_first_reference_on_later_turn(self):
+        self.worker("codex")
+        stop = fixture("codex-stop-result.json")
+        self.declare("question", PATH="")
+        self.hook("codex", "stop", stop, PATH="")
+        self.hook("codex", "stop", dict(stop, turn_id="later"))
+        facts = self.tokens()
+        self.assertEqual(facts["ref"], "later")
+        self.assertEqual(facts["declaration"], "")
+        self.assertEqual(facts["reply_ref"], stop["turn_id"])
 
     def test_live_marker_rejects_nested_session_and_agent(self):
         self.worker()
@@ -119,26 +182,27 @@ class ReportTest(unittest.TestCase):
     def test_background_and_no_inferred_declaration(self):
         self.worker()
         self.hook("claude", "stop", fixture("claude-stop-background.json"))
-        self.assertEqual(self.tokens(), {"background": "1"})
+        self.assertEqual(self.tokens()["background"], "1")
         self.hook("claude", "stop", fixture("claude-stop-result.json"))
-        self.assertEqual(self.tokens(), {})
+        self.assertNotIn("background", self.tokens())
 
-    def test_failure_replaces_declaration(self):
+    def test_failure_attaches_to_same_turn_declaration(self):
         self.worker()
         self.declare("result")
         self.hook("claude", "stop-failure", {"session_id": "s", "error": "rate limit"})
         facts = self.tokens()
-        self.assertEqual((facts["stop"], facts["replaces"]), ("rate limit", "1"))
+        self.assertEqual((facts["stop"], facts["replaces"]), ("rate limit", "0"))
         self.assertTrue(facts["stop_seq"].isdigit())
-        self.assertNotIn("kind", facts)
-        self.assertNotIn("state_labels", self.pane())
+        self.assertEqual(facts["kind"], "result")
+        self.assertEqual(facts["declaration"], facts["seq"])
+        self.assertEqual(facts["stop_seq"], facts["mark"])
 
     def test_agy_stop_and_normal_end(self):
         self.worker("agy")
         event = fixture("agy-stop.json")
         self.hook("agy", "stop", event)
         self.assertEqual(self.tokens()["transcript"], event["transcriptPath"])
-        self.assertTrue(self.tokens()["transcript_seq"].isdigit())
+        self.assertTrue(self.tokens()["mark"].isdigit())
         self.assertNotIn("stop", self.tokens())
         self.hook("agy", "stop", dict(event, terminationReason="MAX_STEPS", error="quota"))
         self.assertEqual(self.tokens()["stop"], "MAX_STEPS: quota")
@@ -146,7 +210,7 @@ class ReportTest(unittest.TestCase):
     def test_old_commands_still_dispatch(self):
         self.worker()
         self.hook("claude", "stop", fixture("claude-stop-background.json"), "report.py")
-        self.assertEqual(self.tokens(), {"background": "1"})
+        self.assertEqual(self.tokens()["background"], "1")
         self.assertIn("deny", self.hook("claude", "ask", {"tool_name": "AskUserQuestion"}, "report.py"))
 
     def test_ask_is_denied_only_in_worker(self):
@@ -166,6 +230,6 @@ class ReportTest(unittest.TestCase):
         data = self.root / "herdr-parallel-worktree"
         (data / "config.json").write_text('{"hooks":"off"}')
         self.hook("claude", "stop", event)
-        self.assertEqual(self.tokens(), {"background": "1"})
+        self.assertEqual(self.tokens()["background"], "1")
         self.assertFalse((data / "results").exists())
         self.assertFalse((data / "events").exists())

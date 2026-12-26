@@ -5,15 +5,17 @@ import time
 import herdr_cli
 
 SOURCE = "herdr-pw"
-PENDING = ("kind", "seq", "declared", "file", "replaces", "stop", "stop_seq")
+PENDING = ("kind", "seq", "file", "replaces", "stop", "stop_seq", "reply_ref", "path")
+FACTS = ("background", "transcript", "hpw_ack", "hpw_live", "mark", "declaration", "ref", "dropped")
+SEQUENCE = re.compile(r"hpw_([0-9]{1,20})_(seq|stop_seq)")
 
 
-FACTS = ("hpw_reported", "background", "transcript", "transcript_seq", "transcript_end", "transcript_turn", "hpw_ack", "hpw_live")
-SEQUENCE = re.compile(r"hpw_([0-9]{1,16})_(seq|stop_seq)")
+def counter():
+    """Ordered across processes, even when the wall clock changes."""
+    return str(time.monotonic_ns() // 1000)
 
 
 def key(field, seq=None):
-    """Only pending tokens belong to a report generation. Session facts survive consumption."""
     if field in PENDING:
         return f"hpw_{seq}_{field}"
     return field if field.startswith("hpw_") else "hpw_" + field
@@ -23,30 +25,42 @@ def sequence(values):
     return values.get("seq") or values.get("stop_seq")
 
 
-def declared_ms(values):
-    """Sequence ids are monotonic, but session timestamps use the actual wall clock."""
-    return int(values.get("declared") or sequence(values) or 0)
-
-
-def valid_report(values):
-    if not all(re.fullmatch(r"[0-9]{1,16}", values.get(k, "0")) for k in ("replaces", "declared")):
-        return False
-    if values.get("stop_seq"):
-        return bool(values.get("stop")) and not values.get("kind")
-    return values.get("kind") in ("result", "question") and not values.get("stop")
-
-
 def decode(raw):
     """Ignore foreign tokens and incomplete reports, even if they look like a question."""
     values = {name: raw[key(name)] for name in FACTS if isinstance(raw.get(key(name)), str)}
+    for field in ("hpw_ack", "mark", "dropped"):
+        if not re.fullmatch(r"[0-9]{1,20}", values.get(field, "0")):
+            values.pop(field)
     for name, seq in raw.items():
         match = SEQUENCE.fullmatch(name)
         if match and seq == match[1]:
             report = {k: raw[key(k, seq)] for k in PENDING if isinstance(raw.get(key(k, seq)), str)}
-            if valid_report(report):
+            if not re.fullmatch(r"[0-9]{1,20}", report.get("replaces", "0")):
+                continue
+            if report.get("stop") and not re.fullmatch(r"[0-9]{1,20}", report.get("stop_seq", "")):
+                continue
+            if report.get("stop") or (report.get("seq") and report.get("kind") in ("result", "question")):
                 values.update(report)
                 break
     return values
+
+
+def pending(tab, values):
+    """A declaration and its same-turn stop form one report. Keep its original reference on later turns."""
+    cursor = tab.get("cursor", {})
+    if cursor.get("pane") != tab.get("pane"):
+        cursor = {}
+    if values.get("kind"):
+        if int(values["seq"]) <= int(cursor.get("declared", 0)):
+            return {}
+    elif not values.get("stop") or int(values["stop_seq"]) <= int(cursor.get("mark", 0)):
+        return {}
+    report = dict(values)
+    if "reply_ref" in values:
+        report.update(ref=values["reply_ref"], transcript=values.get("path"))
+    elif sequence(values) != values.get("declaration") and values.get("stop_seq") != values.get("mark"):
+        report.pop("ref", None)
+    return report
 
 
 def pane(pane_id, timeout=5):
@@ -61,11 +75,10 @@ def tokens(pane_id, timeout=5):
     return pane(pane_id, timeout)["tokens"]
 
 
-def update(pane_id, values, remove=(), labels=False, show=None):
+def update(pane_id, values, remove=(), labels=False, show=None, generation=None):
     args = ["pane", "report-metadata", pane_id, "--source", SOURCE]
-    seq = sequence(values)
     for field, value in values.items():
-        args.extend(["--token", f"{key(field, seq)}={value}"])
+        args.extend(["--token", f"{key(field, generation or sequence(values))}={value}"])
     for field in remove:
         args.extend(["--clear-token", field])
     if labels:
@@ -79,20 +92,13 @@ def update(pane_id, values, remove=(), labels=False, show=None):
         raise RuntimeError(error)
 
 
-def clear(pane_id, keys, labels=False):
-    update(pane_id, {}, [key(field) for field in keys], labels)
-
-
 def report_keys(values):
     return [key(field, sequence(values)) for field in PENDING if field in values]
 
 
-def consume(pane_id, values, *, remember=False):
-    """Only clear this report, even if its successor arrives during the CLI call."""
-    # If the local registry is full, clear and remember delivery in one pane update.
-    note = {"hpw_reported": sequence(values)} if remember else {}
-    update(pane_id, note, report_keys(values), labels=True)
-    # A concurrent publish can lose its label when the old one is removed.
+def consume(pane_id, values):
+    """Only clear this generation, even if its successor arrives during the CLI call."""
+    update(pane_id, {}, report_keys(values), labels=True)
     try:
         latest = tokens(pane_id)
         if latest.get("kind"):
@@ -101,33 +107,20 @@ def consume(pane_id, values, *, remember=False):
         pass  # a failed cosmetic refresh cannot undo delivery
 
 
-def now_ms():
-    return str(time.time_ns() // 1_000_000)
-
-
 def publish(pane_id, values, current):
-    """Count earlier reports, including declarations replaced before a retry succeeded."""
+    """Replace the previous pending report and count it once."""
     replaced = int(values.get("replaces", 0))
-    if current.get("kind") or current.get("stop"):
+    if sequence(current):
         replaced += 1 + int(current.get("replaces", 0))
-    message = dict(values, replaces=str(replaced))
-    if sequence(current) == sequence(message):
-        field = "seq" if "kind" in message else "stop_seq"
-        message[field] = str(int(sequence(current)) + 1)
-        if "hpw_ack" in message:
-            message["hpw_ack"] = message[field]
-    update(pane_id, message, report_keys(current), labels="stop" in message)
+    update(pane_id, dict(values, replaces=str(replaced)), report_keys(current), labels="stop" in values)
 
 
 def matches(tab, pane_id, session, *, guard=False):
     """A nested agent can inherit the worker environment. Check the marker when available."""
-    if tab.get("pane") and pane_id != tab["pane"]:
+    if not pane_id or tab.get("pane") != pane_id:
         return False
-    marker = tab.get("session")  # legacy workers
-    if pane_id and not marker:
-        try:
-            marker = tokens(pane_id).get("hpw_live")
-        except RuntimeError:
-            # Keep the recorded pane's write limits. Never grant a home or publish facts on a failed lookup.
-            return guard and tab.get("pane") == pane_id
+    try:
+        marker = tokens(pane_id).get("hpw_live")
+    except RuntimeError:
+        return guard  # keep the recorded pane's write limits when herdr is unavailable
     return not marker or marker == session
