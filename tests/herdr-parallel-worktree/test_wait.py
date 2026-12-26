@@ -289,6 +289,33 @@ class WaitTest(unittest.TestCase):
                            env=dict(self.env, FAKE_HERDR_AGENT_GET="agent_not_found"), capture_output=True, text=True, check=False)
         self.assertEqual(json.loads(r.stdout), {"kind": "timeout"})
 
+    def test_gone_reset_cannot_switch_to_a_new_launch_during_agent_lookup(self):
+        pane = "wf1:p2"
+        for owner, launch in (("other", 1000), ("host", 3000), ("other", 3000)):
+            with self.subTest(owner=owner, launch=launch):
+                tabs.update("a", orchestrator_pane="host", started_at=1000, gone_pending=True)
+                replacement = dict(tabs.get("a"), orchestrator_pane=owner, started_at=launch, pane=pane,
+                                   gone_pending=True)
+                metadata.publish(pane, {"kind": "question", "seq": "4000"}, {})
+                active = {"agent": {"name": "a", "agent_status": "done", "pane_id": pane}}
+                real = wait.herdr_cli.call
+
+                def transfer(*cmd, replacement=replacement, active=active, real=real, **kwargs):
+                    if cmd[:2] == ("agent", "list"):
+                        return {"agents": [{"name": "a"}]}, None
+                    if cmd[:2] == ("agent", "get"):
+                        tabs.record(replacement)
+                        return active, None
+                    return real(*cmd, **kwargs)
+
+                with (patch.dict(os.environ, HERDR_PANE_ID="host"),
+                      patch.object(wait.herdr_cli, "call", side_effect=transfer)):
+                    self.assertIsNone(wait.poll(None, {}, 0))
+                self.assertEqual(tabs.get("a"), replacement)
+                self.assertEqual(metadata.tokens(pane)["kind"], "question")
+                env = {"HERDR_PANE_ID": owner, "FAKE_HERDR_AGENTS": json.dumps([active["agent"]])}
+                self.assertEqual(self.wait(**env)["kind"], "question")
+
     def test_unnamed_wait_loses_ownership_between_listing_and_claim(self):
         tabs.update("a", orchestrator_pane="old")
         self.publish(kind="question", seq="700")

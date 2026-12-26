@@ -106,7 +106,8 @@ def gone(name, tab):
     """The gone event once herdr has not known the agent GONE_AFTER polls in a row, told once; else None."""
     if tab.get("gone_told"):
         return None
-    tabs.update(name, gone_told=True, gone_pending=False)
+    if not tabs.update(name, expected=tab, gone_told=True, gone_pending=False):
+        return None
     return {"name": name, "kind": "gone"}
 
 
@@ -114,7 +115,8 @@ def approval(name, tab, agent):
     """The approval event when the worker turns blocked, once per spell; else None."""
     if tab.get("approval_told"):
         return None
-    tabs.update(name, approval_told=True)
+    if not tabs.update(name, expected=tab, approval_told=True):
+        return None
     pane = agent.get("pane_id") or tab.get("pane") or ""
     return {"name": name, "kind": "approval", "screen": herdr_cli.pane_text(pane)}
 
@@ -129,7 +131,9 @@ def dialog_pending(tab, pane_id, due):
     if tab.get("start_dialog"):
         if not screen:
             return True
-        tabs.update(tab["name"], start_dialog=False)
+        if not tabs.update(tab["name"], expected=tab, start_dialog=False):
+            return True
+        tab["start_dialog"] = False
     return False
 
 
@@ -137,7 +141,8 @@ def quiet_stop(tab, pane, tokens, due):
     """Only alert about a new unreported turn outside a user interaction."""
     if not due or tokens.get("background") or pane.get("focused"):
         return None
-    tabs.update(tab["name"], quiet=True)
+    if not tabs.update(tab["name"], expected=tab, quiet=True):
+        return None
     reason = "no report" if tokens.get("hpw_live") else "report hooks are not live"
     return {"name": tab["name"], "kind": "stopped", "reason": reason}
 
@@ -165,7 +170,7 @@ def observe(tab, agent, s, grace_ms):
     if status not in ("idle", "done"):
         s.pop("since", None)
     if status == "working" and (tab.get("quiet") or tab.get("reported")):
-        tabs.update(tab["name"], quiet=False, reported=False)
+        tabs.update(tab["name"], expected=tab, quiet=False, reported=False)
     if status in ("idle", "done"):
         try:
             return settled(tab, agent, s, grace_ms)
@@ -220,7 +225,7 @@ def missing(tab, s, error):
 def check_worker(name, tab, state, grace_ms, tracked=True):
     """The event herdr's view of a started worker gives, else None."""
     # A replacement can keep the name or even the tab. A late SessionStart belongs to the same launch.
-    launch = (tab.get("started_at"), tab.get("tab"))
+    launch = (tab.get("orchestrator_pane"), tab.get("started_at"), tab.get("tab"))
     if state.get(name, {}).get("launch") != launch:
         state[name] = {"launch": launch}
     s = state[name]
@@ -229,21 +234,30 @@ def check_worker(name, tab, state, grace_ms, tracked=True):
     return worker_status(name, tab, s, grace_ms)
 
 
+def clear_notices(name, tab, status):
+    """A lookup cannot adopt a replacement's launch, even if the name still matches."""
+    reset = {}
+    if tab.get("gone_told") or tab.get("gone_pending"):
+        reset.update(gone_told=False, gone_pending=False)
+    if status != "blocked" and tab.get("approval_told"):
+        reset.update(approval_told=False)
+    return tabs.update(name, expected=tab, **reset) if reset else tab
+
+
 def worker_status(name, tab, s, grace_ms):
     info, err = herdr_cli.call("agent", "get", name)
     if err:
         return missing(tab, s, err)
     s["tracked"] = True
     s["errors"] = 0
-    if tab.get("gone_told") or tab.get("gone_pending"):
-        tab = tabs.update(name, gone_told=False, gone_pending=False) or tab
     agent = (info or {}).get("agent") or {}
     status = agent.get("agent_status")
+    tab = clear_notices(name, tab, status)
+    if not tab:
+        return None
     if status == "blocked":
         s.pop("since", None)
         return approval(name, tab, agent)
-    if tab.get("approval_told"):
-        tab = tabs.update(name, approval_told=False) or tab
     return observe(tab, agent, s, grace_ms)
 
 

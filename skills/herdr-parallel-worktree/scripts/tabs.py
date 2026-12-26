@@ -79,10 +79,10 @@ def get(name):
     return read_all().get(name)
 
 
-def update(name, **fields):
+def update(name, *, expected=None, **fields):
     """Change fields of a recorded entry; return it, or None when the name is not recorded."""
     with _locked() as entries:
-        if name not in entries:
+        if name not in entries or (expected is not None and entries[name] != expected):
             return None
         entries[name].update(fields)
         return entries[name]
