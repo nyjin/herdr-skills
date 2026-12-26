@@ -2,8 +2,14 @@
 python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import importlib.util
+import json as _json
 import os
+import subprocess
+import sys as _sys
+import tempfile
 import unittest
+from unittest import mock
+
 from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -271,7 +277,7 @@ class MessageTest(unittest.TestCase):
         return "HERDR-HANDOFF\n" + text.split("\n\nHERDR-HANDOFF\n", 1)[1]
 
     def test_block_fields_and_owner_line(self):
-        fields = [l.split(":")[0] for l in route.handoff(None).splitlines()[2:] if not l.startswith("- ")]
+        fields = [line.split(":")[0] for line in route.handoff(None).splitlines()[2:] if not line.startswith("- ")]
         self.assertEqual(fields, ["name", "repo", "owner", "goal", "branch", "steps", "done"])
         self.assertIn("owner:", route.handoff(None).splitlines()[1])   # the preamble routes by owner:
         for owner, line in ((("worker", "b", "/w/b"), "b"), (("main-checkout", None, "/r"), "main-checkout"),
@@ -290,7 +296,7 @@ class MessageTest(unittest.TestCase):
                     head = m.split("\n\n", 1)[0]
                     self.assertIn(f"(owner: {label})", head)
                     self.assertIn(f"`{owner[2]}`" if owner[2] else "--detach", head)
-                    self.assertIn("## Result" if worker else "end your reply", head)
+                    self.assertIn("result declaration" if worker else "end your reply", head)
                     if worker and owner == route.NEW:
                         self.assertIn("own worktree", head)   # a worker does the work itself first
                     self.assertEqual(self.block(m), route.handoff(owner, "/r"))
@@ -321,11 +327,6 @@ class MessageTest(unittest.TestCase):
                 self.assertLessEqual(len(text), 400)
         for block in (route.handoff(None), route.handoff(route.NEW)):
             self.assertLessEqual(len(block), 330)
-
-
-import subprocess
-import tempfile
-from unittest import mock
 
 
 class WriteRuleTest(unittest.TestCase):
@@ -430,10 +431,6 @@ class GitProbeTest(unittest.TestCase):
     def test_missing_git_allows(self):
         with mock.patch.object(owners.subprocess, "run", side_effect=FileNotFoundError("git")):
             self.assertIsNone(owners.probe(self.wt))
-
-
-import json as _json
-import sys as _sys
 
 
 def agent_fixture(name, **changes):
@@ -763,7 +760,8 @@ class HomeVariableTest(unittest.TestCase):
         edit = event("Write", cwd="/w/b", file_path="result.md")
         for mode in ("worktree", "dir"):
             tab = dict(name="b", agent="claude", mode=mode, home="/w/b", session=None, pane="new")
-            with self.subTest(mode=mode), mock.patch.object(route.tabs, "get", return_value=tab):
+            with self.subTest(mode=mode), mock.patch.object(route.tabs, "get", return_value=tab), mock.patch.object(
+                    route.metadata, "tokens", return_value={}):
                 current = dict(self.env("b"), HERDR_PANE_ID="new")
                 stale = dict(self.env("b"), HERDR_PANE_ID="old")
                 self.assertIsNone(decide_fake(edit, current, self.NAMES))
@@ -887,8 +885,12 @@ class WriteOwnerMatrixTest(unittest.TestCase):
                "worker": (False, "/w/a", WORKER_ENV), "worker-sub": (True, "/w/a", WORKER_ENV)}
 
     def expected(self, who, target):
-        sub_deny = lambda own: not_yours_sub(own, "/r")
-        wk_deny = lambda own: not_yours_worker(own, "/r")
+        def sub_deny(own):
+            return not_yours_sub(own, "/r")
+
+        def wk_deny(own):
+            return not_yours_worker(own, "/r")
+
         table = {
             "main":       {"home": None, "worker": None, "main": None, "none": None, "out": None},
             "sub":        {"home": None, "worker": sub_deny(self.WORKER), "main": None,
@@ -1106,7 +1108,6 @@ class FirstDispatchTest(unittest.TestCase):
         self.assertIsNone(again)
 
     def test_saved_draft_keeps_the_prompt_verbatim(self):
-        import re
         prompt = "Line one `code`\nuse $VAR and ${HOME}\n\n  indented \\ end"
         with tempfile.TemporaryDirectory() as tmp:
             path = route.save_draft({"HERDR_SKILLS_DATA_HOME": tmp}, "abcdef123456",

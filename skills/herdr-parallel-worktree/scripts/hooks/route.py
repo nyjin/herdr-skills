@@ -16,7 +16,9 @@ import shlex
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HOOKS = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HOOKS, os.path.dirname(HOOKS)]
+import metadata  # noqa: E402
 import owners  # noqa: E402
 import tabs  # noqa: E402
 
@@ -62,7 +64,7 @@ def deny_task_work(draft=None):
 
 
 def deny_not_yours(owner, worker, repo=None):
-    """Rule B. `owner` is what was stopped (NEW: creating a worktree); `worker`: the block goes in `## Result`."""
+    """Rule B. `owner` is what was stopped (NEW: creating a worktree); `worker`: the block goes in a result declaration."""
     kind, name, top = owner
     what = f"writing in `{top}`" if top else "creating a worktree"
     label = f"worker {name}" if kind == "worker" else kind
@@ -71,9 +73,9 @@ def deny_not_yours(owner, worker, repo=None):
         text += " A detached checkout for reading (--detach) passes."
     if worker and not top:
         text += (" Work in your own worktree instead; only if the task needs a separate worker, put this block, "
-                 "filled in, in your ## Result:")
+                 "filled in, in your result declaration's reply:")
     elif worker:
-        text += " Finish your own part, then put this block, filled in, in your ## Result:"
+        text += " Finish your own part, then put this block, filled in, in your result declaration's reply:"
     else:
         text += " Stop and end your reply with this block, filled in:"
     return text + "\n\n" + handoff(owner, repo)
@@ -286,11 +288,9 @@ def claude_home(env, event, probe, named):
     tab = tabs.get(name)
     if not tab or tab.get("agent") != "claude" or tab.get("name") != name:
         return None
-    # Before SessionStart records the session, the pane distinguishes launches reusing a name.
-    if tab.get("session"):
-        if tab["session"] != event.get("session_id"):
-            return None
-    elif not tab.get("pane") or tab["pane"] != env.get("HERDR_PANE_ID"):
+    if not (tab.get("pane") or tab.get("session")):
+        return None
+    if not metadata.matches(tab, env.get("HERDR_PANE_ID"), event.get("session_id")):
         return None
     if tab.get("mode") == "worktree":
         return tab.get("home")
@@ -413,7 +413,7 @@ def decide_agent(event, agent, env, tab, probe=owners.probe, main_of=owners.main
     if not name or not isinstance(event, dict) or not tab or tab.get("agent") != agent:
         return None
     session = event.get("session_id") or event.get("conversationId")
-    if tab.get("session") and session != tab["session"]:
+    if not metadata.matches(tab, env.get("HERDR_PANE_ID"), session):
         return None                              # another run that inherited the worker's environment
     hook = event.get("hook_event_name") or event.get("hookEventName")
     if hook != "PreToolUse":
@@ -464,6 +464,9 @@ if __name__ == "__main__":
     # Ignore the redundant role command: report.py alone owns the startup marker on
     # these installations. Passing both through could claim the marker twice.
     args = sys.argv[1:]
+    if args == ["--help"]:
+        main(args)
+        sys.exit(0)
     if args == ["pre-tool-use-write"]:
         args = ["pre-tool-use"]
     if args[-1:] != ["session-start"]:

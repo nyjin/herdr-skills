@@ -5,13 +5,16 @@ Usage: entry.py --agent claude|codex|agy EVENT
   pre-tool-use       worktree and write rules, Claude task dispatch, worker AskUserQuestion denial
   user-prompt-submit Claude orchestrator's unread reports
   session-start      record worker startup without adding context
-  stop               worker report (codex receives JSON)
+  stop               retry a queued declaration, publish background and stop facts (codex receives JSON)
   stop-failure       Claude worker failure report
 
 HERDR_ENV=1 is required. HERDR_PW_WORKER identifies a worker, HERDR_PW_HOME its write area,
 and agent_id a Claude subagent. An orchestrator's subagent may edit files in the main checkout
 and linked worktrees no brief names, regardless of its working directory. Shell writes are unchecked.
-Setting hooks off disables routing and reminders only.
+Setting hooks off disables routing and reminders only. Pane tokens from herdr-pw include hpw_live
+(session id), background (1 while running), stop, stop_seq (reason and epoch ms) and transcript
+and transcript_seq (agy transcript path and epoch ms). Exit 0 for handled, skipped and malformed events. Decisions and reminders
+are JSON on stdout. A failed retry remains queued.
 """
 import json
 import os

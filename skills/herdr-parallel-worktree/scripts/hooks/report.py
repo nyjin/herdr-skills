@@ -1,145 +1,63 @@
 #!/usr/bin/env python3
-"""Turn-end reports of herdr workers: each agent's hook turns the end of a worker's turn into an event file.
-
-Called by entry.py for SessionStart, Stop, StopFailure and AskUserQuestion.
-
-Only for the worker's own agent and session: HERDR_PW_WORKER names an agents.json entry whose `agent` is --agent
-and whose `session`, once the marker set it, is the input's. A claude turn that ends without a heading while its
-own background task runs reports nothing and marks the tab `background`.
-
-Each event writes DATA_DIR/results/<name>-<UTC time>.md (the reply) and DATA_DIR/events/<name>-<same>.json:
-{name, agent, kind (done: a `## Result` line, question: `## Question`, the later one winning; else stopped), time,
-result, excerpt (300 characters), session, context_tokens (claude and agy transcripts; codex null), reason, orchestrator_pane}.
-
-"""
-import json
+"""Forward older worker hook commands to entry.py. Pass --help for events and exit codes."""
 import os
 import sys
-import time
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, SCRIPTS)
 
-EXCERPT = 300
-ASK_DENY = ("Write your question under a `## Question` heading and end your turn; the orchestrator answers it.")
+import declare  # noqa: E402
+import metadata  # noqa: E402
+import tabs  # noqa: E402
 
-
-NORMAL_ENDS = ("NO_TOOL_CALL",)  # agy supplies this even on successful turns
-
-
-def classify(reply, reason=None):
-    """(kind, excerpt) for a turn's reply: the later `## Result` or `## Question` line decides."""
-    # A failed turn can leave a previous turn's Result in the transcript.
-    if reason not in (None, *NORMAL_ENDS):
-        return "stopped", reply.strip()[:EXCERPT]
-    lines = (reply or "").splitlines()
-    at, kind = None, "stopped"
-    for i, line in enumerate(lines):
-        heading = line.strip()
-        if heading in ("## Result", "## Question"):
-            at, kind = i, "done" if heading == "## Result" else "question"
-    text = "\n".join(lines[at:]) if at is not None else (reply or "")
-    return kind, text.strip()[:EXCERPT]
+ASK_DENY = (f'Run python3 "{os.path.join(SCRIPTS, "declare.py")}" --kind question as your last command, '
+            'then end your turn with the question for the orchestrator.')
 
 
-def session_of(event):
-    return event.get("session_id") or event.get("conversationId")
-
-
-def read_lines(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return [json.loads(line) for line in f if line.strip()]
-    except (OSError, ValueError, TypeError):
-        return []
-
-
-def agy_reply(event):
-    lines = [l for l in read_lines(event.get("transcriptPath")) if isinstance(l, dict)]
-    reply = next((l.get("content") for l in reversed(lines) if "PLANNER_RESPONSE" in l.values()), None)
-    tokens = None
-    if lines:
-        last = lines[-1]
-        if isinstance(last.get("input_tokens"), int):
-            tokens = last["input_tokens"] + (last.get("cache_read_tokens") or 0)
-    return reply if isinstance(reply, str) else "", tokens
-
-
-def claude_tokens(event):
-    for entry in reversed(read_lines(event.get("transcript_path"))):
-        usage = ((entry.get("message") or {}).get("usage") if isinstance(entry, dict)
-                 and entry.get("type") == "assistant" else None)
-        if isinstance(usage, dict):
-            return sum(usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens",
-                                                   "cache_creation_input_tokens"))
+def stop_reason(agent, arg, event):
+    if arg == "stop-failure":
+        return str(event.get("error") or event.get("error_type") or "stop failure")
+    if agent == "agy":
+        reason = event.get("terminationReason")
+        error = event.get("error")
+        if error or (reason and reason != "NO_TOOL_CALL"):
+            return ": ".join(str(part) for part in (reason, error) if part)
     return None
 
 
-def write_event(tab, agent, kind, reply, excerpt, session, tokens, reason):
-    import tabs
-    name = tab["name"]
-    data = tabs.data_dir()
-    now = time.time()
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now)) + f"-{int(now % 1 * 1e6):06d}"
-    results, events = os.path.join(data, "results"), os.path.join(data, "events")
-    os.makedirs(results, exist_ok=True)
-    os.makedirs(events, exist_ok=True)
-    result = os.path.join(results, f"{name}-{stamp}.md")
-    with open(result, "w", encoding="utf-8") as f:
-        f.write(reply)
-    event = {"name": name, "agent": agent, "kind": kind,
-             "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "result": result, "excerpt": excerpt,
-             "session": session, "context_tokens": tokens, "reason": reason}
-    # Take the address from the same registry snapshot that accepted this session.
-    # A new orchestrator can claim the name between writing the reply and publishing
-    # the event. An explicit null distinguishes starts outside herdr from legacy reports.
-    event["orchestrator_pane"] = tab.get("orchestrator_pane")
-    path = os.path.join(events, f"{name}-{stamp}.json")
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(event, f, ensure_ascii=False)
-    os.replace(tmp, path)   # wait.py never reads half an event
+def finish(agent, arg, event, pane):
+    declare.deliver(pane)
+    reason = stop_reason(agent, arg, event)
+    if reason:
+        metadata.publish(pane, {"stop": reason, "stop_seq": metadata.now_ms()}, metadata.tokens(pane))
+    if agent == "claude":
+        running = any(isinstance(task, dict) and task.get("status") == "running"
+                      for task in event.get("background_tasks") or [])
+        if running:
+            metadata.update(pane, {"background": "1"})
+        else:
+            metadata.clear(pane, ["background"])
+    if agent == "agy" and event.get("transcriptPath"):
+        metadata.update(pane, {"transcript": event["transcriptPath"], "transcript_seq": metadata.now_ms()})
 
 
 def handle(agent, arg, event):
-    import tabs
     name = os.environ.get("HERDR_PW_WORKER")
-    if not name or not isinstance(event, dict):
-        return None
-    tab = tabs.get(name)
+    pane = os.environ.get("HERDR_PANE_ID")
+    tab = tabs.get(name) if name else None
     if not tab or tab.get("agent") != agent:
         return None
-    session = session_of(event)
-    if arg == "session-start":
-        tabs.take_marker(name, session)
-        return None
-    if tab.get("session") and session != tab["session"]:
+    session = event.get("session_id") or event.get("conversationId")
+    if not metadata.matches(tab, pane, session):
         return None
     if arg == "ask":
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": ASK_DENY}}
-    tokens, reason = None, None
-    if arg == "stop-failure":
-        reply = event.get("last_assistant_message") or ""
-        reason = event.get("error") or event.get("error_type") or "stop failure"
-        kind, excerpt = "stopped", reply.strip()[:EXCERPT]
-    else:
-        if agent == "agy":
-            reply, tokens = agy_reply(event)
-            # Preserve both fields: a nominal end paired with an error is still a failure.
-            parts = [p for p in (event.get("terminationReason"), event.get("error")) if p]
-            reason = ": ".join(map(str, parts)) or None
+    if pane and session:
+        if arg == "session-start":
+            metadata.update(pane, {"hpw_live": session})
         else:
-            reply = event.get("last_assistant_message") or ""
-            if agent == "claude":
-                tokens = claude_tokens(event)
-        kind, excerpt = classify(reply, reason)
-        if (agent == "claude" and kind == "stopped" and any(
-                isinstance(t, dict) and t.get("status") == "running" for t in event.get("background_tasks") or [])):
-            tabs.update(name, background=True)   # it wakes itself when the task ends
-            return None
-    if tab.get("background"):
-        tabs.update(name, background=False)
-    write_event(tab, agent, kind, reply, excerpt, session, tokens, reason)
+            finish(agent, arg, event, pane)
     return None
 
 
