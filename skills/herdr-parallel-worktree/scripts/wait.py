@@ -125,13 +125,14 @@ def observe(tab, pane, agent, grace, timers):
     if status == "blocked" and seq > cursor.get("seq", -1):
         screen = herdr_cli.pane_text(tab["pane"])
         return advance(tab, dict(cursor, seq=seq, grace=False), {"name": name, "kind": "approval", "screen": screen})
-    if status not in ("idle", "done") or (status == "idle" and seq < 2):
+    if status not in ("idle", "done") or seq <= cursor.get("seq", 0):
         return None
-    # A later declaration proves work independently of the older mark's settling edge.
-    newer = int(pending.get("seq", 0)) > int(tokens.get("mark", 0))
-    settled = cursor.get("seq", 1 if cursor.get("mark") else -1)
-    if not newer and seq <= settled + 1:
-        return None
+    if "seq" in cursor and seq == cursor["seq"] + 1:
+        return None  # settling alone cannot establish another working-to-quiet turn
+    if "seq" not in cursor and cursor.get("mark") and seq <= 2:
+        return None  # initial settlement after an event that carried only a mark
+    if status == "idle" and seq < 2:
+        return None  # initial idle before any working transition
     return unmarked(tab, pane, cursor, pending, seq, grace, timers)
 
 
