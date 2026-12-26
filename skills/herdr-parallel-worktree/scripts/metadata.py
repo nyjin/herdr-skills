@@ -51,7 +51,7 @@ def publish(pane_id, values, current):
     update(pane_id, message, [key for key in PENDING if key not in message], labels="stop" in message)
 
 
-def matches(tab, pane_id, session):
+def matches(tab, pane_id, session, *, guard=False):
     """A nested agent can inherit the worker environment. Check the marker when available."""
     if tab.get("pane") and pane_id != tab["pane"]:
         return False
@@ -60,5 +60,6 @@ def matches(tab, pane_id, session):
         try:
             marker = tokens(pane_id).get("hpw_live")
         except RuntimeError:
-            return False
+            # Keep the recorded pane's write limits. Never grant a home or publish facts on a failed lookup.
+            return guard and tab.get("pane") == pane_id
     return not marker or marker == session

@@ -413,7 +413,7 @@ def decide_agent(event, agent, env, tab, probe=owners.probe, main_of=owners.main
     if not name or not isinstance(event, dict) or not tab or tab.get("agent") != agent:
         return None
     session = event.get("session_id") or event.get("conversationId")
-    if not metadata.matches(tab, env.get("HERDR_PANE_ID"), session):
+    if not metadata.matches(tab, env.get("HERDR_PANE_ID"), session, guard=True):
         return None                              # another run that inherited the worker's environment
     hook = event.get("hook_event_name") or event.get("hookEventName")
     if hook != "PreToolUse":

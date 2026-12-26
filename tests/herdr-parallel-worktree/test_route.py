@@ -523,6 +523,24 @@ class AgentGuardTest(unittest.TestCase):
                     self.assertIn("/w/a", str(out))
             self.assertIsNone(self.decide(dict(edit, cwd="/w/a"), agent, dict(tab, mode="worktree")))
 
+    def test_read_only_guard_distinguishes_an_unreachable_pane_from_another_session(self):
+        codex = agent_fixture("codex-pretooluse-apply-patch.json", cwd="/w/a", session_id="own")
+        agy = agent_fixture("agy-pretooluse-write-file.json", conversationId="own")
+        agy["toolCall"]["args"]["Path"] = "/w/a/edit"
+        env = dict(TAB_ENV, HERDR_PANE_ID="p")
+        for worker, edit in ((self.CODEX_TAB, codex), (self.AGY_TAB, agy)):
+            agent = worker["agent"]
+            tab = dict(worker, mode="tab-of", pane="p")
+            with self.subTest(agent=agent), mock.patch.object(route.metadata, "tokens") as read:
+                read.side_effect = RuntimeError("herdr_unavailable")
+                self.assertIn("/w/a", str(self.decide(edit, agent, tab, env)))
+                self.assertIsNone(self.decide(edit, agent, tab, dict(env, HERDR_PANE_ID="other")))
+                read.side_effect = None
+                read.return_value = {"hpw_live": "nested"}
+                self.assertIsNone(self.decide(edit, agent, tab, env))
+                read.return_value = {"hpw_live": "own"}
+                self.assertIn("/w/a", str(self.decide(edit, agent, tab, env)))
+
     def test_codex_read_only_patch_from_a_subdirectory(self):
         tab = dict(self.CODEX_TAB, mode="tab-of")
         for env in (TAB_ENV, dict(TAB_ENV, HERDR_PW_HOME="")):
