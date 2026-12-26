@@ -89,6 +89,20 @@ class WaitTest(unittest.TestCase):
         self.assertEqual((new["kind"], new["seq"], new["file"]), ("question", 4000, "new"))
         self.assertEqual(self.wait("a", timeout=0, grace=0), {"kind": "timeout"})
 
+    def test_registry_write_failure_after_consumption_cannot_drop_the_reply(self):
+        self.publish(kind="result", seq="66")
+        with patch.object(tabs.os, "replace", side_effect=OSError(28, "no space")), patch("sys.stderr") as err:
+            report = wait.poll(["a"], {}, 0)
+            self.assertTrue(err.write.called)
+        self.assertEqual((report["kind"], report["seq"]), ("result", 66))
+        self.assertNotIn("kind", metadata.tokens("wf1:p1"))
+
+    def test_lock_failure_before_consumption_keeps_the_reply(self):
+        self.publish(kind="question", seq="77")
+        with patch.object(tabs, "_locked", side_effect=OSError(28, "no space")), self.assertRaises(OSError):
+            wait.poll(["a"], {}, 0)
+        self.assertEqual(self.wait("a")["seq"], 77)
+
     def test_foreign_and_incomplete_tokens_cannot_report_or_suppress_a_stop(self):
         foreign = {"kind": "build", "seq": "x", "file": "other", "background": "1", "stop": "hold",
                    "hpw_kind": "question", "hpw_seq": "bad"}

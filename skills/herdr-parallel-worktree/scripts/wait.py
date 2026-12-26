@@ -76,11 +76,18 @@ def claim(tab, agent, pane_id, tokens, elapsed, grace_ms):
     report = report_for(tab, agent, tokens)
     if not report["reply"] and not report["reason"] and elapsed < grace_ms:
         return None
-    with tabs._locked() as entries:
-        if entries.get(name) != tab or metadata.tokens(pane_id) != tokens:
-            return None
-        metadata.consume(pane_id, tokens)
-        entries[name].update(reported=True, quiet=False)
+    consumed = False
+    try:
+        with tabs._locked() as entries:
+            if entries.get(name) != tab or metadata.tokens(pane_id) != tokens:
+                return None
+            metadata.consume(pane_id, tokens)
+            consumed = True
+            entries[name].update(reported=True, quiet=False)
+    except OSError:
+        if not consumed:
+            raise
+        print(f"wait.py: could not save wait notes for {name} after taking the report", file=sys.stderr)
     return report
 
 
