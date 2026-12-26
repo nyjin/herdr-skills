@@ -13,12 +13,13 @@ import time
 
 import dialogs
 import herdr_cli
+import metadata
 import tabs
 import wait
 
 RUNNING = ("working", "idle", "done", "blocked")
 POLL_S = 0.5
-GONE_AFTER = wait.GONE_AFTER
+GONE_AFTER = 3
 HOOKLESS_QUIET_MS = 120000   # a worker without live reports that never turned working: its turn counts as ended
 
 Worker = collections.namedtuple("Worker", "name dir branch root agent")
@@ -37,7 +38,7 @@ class Refused(StepFailed):
 
 
 def now_ms():
-    return int(time.time() * 1000)
+    return time.monotonic_ns() // 1_000_000
 
 
 def prompt_text(event, step):
@@ -137,15 +138,26 @@ def turn_outcome(name, turn):
 def settled_outcome(name, agent, turn, ended):
     """An explicit report wins. A background task can keep a quiet worker busy."""
     tab = tabs.get(name) or {"name": name, "agent": agent.get("agent") or "claude"}
-    pane = wait.settled_pane(agent["pane_id"], agent)
-    if not pane:
+    pane = metadata.pane(agent["pane_id"])
+    if pane.get("agent_status") not in ("idle", "done"):
         return None
-    tokens = pane.get("tokens") or {}
-    report = wait.take_report(tab, agent, tokens, turn.since, turn.take)
-    if report:
-        return judged(report)
+    tokens = pane["tokens"]
+    pending = metadata.pending(tab, tokens)
     if tokens.get("background"):
         return None
+    reserved = turn.take and tab.get("pane") == agent["pane_id"]
+    cursor = wait.cursor_for(tab)
+    cursor.update(mark=int(tokens.get("mark", 0)), seq=agent.get("state_change_seq", 0))
+    if pending and int(metadata.sequence(pending)) >= turn.since * 1000:
+        if reserved:
+            report = wait.deliver(tab, pane, cursor, pending)
+            return judged(report) if report else None
+        report = wait.report_for(tab, pane, pending)
+        if turn.take:
+            metadata.consume(agent["pane_id"], pending)
+        return judged(report)
+    if reserved and ended and cursor["mark"] >= turn.since * 1000:
+        return wait.advance(tab, cursor, ended)
     return ended
 
 

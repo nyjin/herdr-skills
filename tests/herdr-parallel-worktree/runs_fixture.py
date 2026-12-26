@@ -71,7 +71,7 @@ if cmd == ["agent", "prompt"]:
     out({"type": "ok"})
 if cmd == ["pane", "get"]:
     import time
-    values = {"kind": os.environ.get("TURN_KIND", "result"), "seq": str(time.time_ns() // 1000000)}
+    values = {"kind": os.environ.get("TURN_KIND", "result"), "seq": str(time.monotonic_ns() // 1000)}
     if os.environ.get("TURN_REASON"):
         values = {"stop": os.environ["TURN_REASON"], "stop_seq": values["seq"]}
     # A settled step leaves one report on the worker pane.

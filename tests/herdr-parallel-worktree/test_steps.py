@@ -28,15 +28,16 @@ class PromptTurnTest(StartFixture):
 
     def ask_while_wait_polls(self, name, pane):
         """Inject an ordinary poll after the declaration and before the step sees a settled worker."""
-        metadata.publish(pane, {"kind": "question", "seq": metadata.now_ms()}, metadata.tokens(pane))
-        self.assertIsNone(wait.poll([name], {}, 0))
-        self.assertIsNone(wait.poll(None, {}, 0))
+        metadata.publish(pane, {"kind": "question", "seq": metadata.counter()}, metadata.tokens(pane))
+        self.assertIsNone(wait.poll(wait.watched([name]), {}, 0))
+        self.assertIsNone(wait.poll(wait.watched(None), {}, 0))
         self.assertEqual(metadata.tokens(pane)["kind"], "question")
 
     def assert_released(self, name, pane):
         self.assertNotIn("kind", metadata.tokens(pane))
-        metadata.publish(pane, {"kind": "result", "seq": metadata.now_ms()}, metadata.tokens(pane))
-        self.assertEqual(wait.poll([name], {}, 0)["kind"], "result")
+        metadata.publish(pane, {"kind": "result", "seq": metadata.counter()}, metadata.tokens(pane))
+        metadata.update(pane, {"mark": metadata.counter(), "declaration": metadata.tokens(pane)["seq"]})
+        self.assertEqual(wait.poll(wait.watched([name]), {}, 0)["kind"], "result")
 
     def test_pre_cleanup_question_belongs_to_the_step(self):
         name, pane = "w", "wf1:p1"
