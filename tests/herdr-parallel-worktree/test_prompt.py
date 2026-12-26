@@ -31,7 +31,10 @@ class PromptTest(unittest.TestCase):
 
     def pending(self, number, **tokens):
         tokens["stop_seq" if "stop" in tokens else "seq"] = "12"
-        self.panes[f"wf1:p{number}"] = {"tokens": {"hpw_12_" + k: v for k, v in tokens.items()}}
+        raw = {"hpw_12_" + k: v for k, v in tokens.items()}
+        if "stop" in tokens:
+            raw["hpw_mark"] = "12"
+        self.panes[f"wf1:p{number}"] = {"tokens": raw}
         with open(self.path, "w") as f:
             json.dump({"panes": self.panes}, f)
 
@@ -68,6 +71,22 @@ class PromptTest(unittest.TestCase):
         with open(self.path) as f:
             self.assertEqual(json.load(f)["panes"], self.panes)
         self.assertIn("- other: result", self.prompt(HERDR_PANE_ID="w0:p2"))
+
+    def test_reminder_ignores_handled_tokens(self):
+        self.pending(1, kind="question")
+        self.pending(2, stop="limit")
+        path = os.path.join(self.data, "agents.json")
+        with open(path) as stream:
+            entries = json.load(stream)
+        for position in (11, 12, 13):
+            for name in ("a", "b"):
+                entries[name]["cursor"] = {"pane": entries[name]["pane"], "declared": position, "mark": position}
+            with open(path, "w") as stream:
+                json.dump(entries, stream)
+            with self.subTest(position=position):
+                reminder = self.prompt()
+                self.assertEqual("- a: question" in reminder, position < 12)
+                self.assertEqual("- b: stopped" in reminder, position < 12)
 
     def test_silent_without_unread_reports(self):
         self.pending(3, kind="result")

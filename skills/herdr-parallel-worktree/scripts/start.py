@@ -20,7 +20,7 @@ or worktree (base: null), placed again if its former tab or workspace is closed.
 refuses a name whose brief names a worktree that still exists. A replacement owner must still hold the
 worktree on the branch in its brief. --replace refuses, and leaves the tab open, while the
 agent is working or blocked, its own background task runs, the user is looking at its tab, or its pane
-holds a declaration or hook-reported stop that wait.py has yet to return. For an agy worker still shown as
+holds a declaration or hook-reported stop newer than the wait cursor. For an agy worker still shown as
 working after its report, --replace checks again every 0.5 s for up to 5 s.
 --force-replace replaces it anyway, once the user agreed. An absent agents.json entry fails with
 "no tab named <name> is recorded in <registry path>".
@@ -311,13 +311,14 @@ def check_worktree_mode(a, cfg):
     check_name_kept(a.name)
 
 
-def replace_blockers(status, tokens, focused):
+def replace_blockers(status, entry):
     """Why a recorded worker must not be replaced (references/deliver.md, "Same session or a fresh one"): its agent's
     turn runs or waits on a dialog, it has a background task or pending report, or the user is looking at its tab."""
+    tokens = entry.get("tokens", {})
     return ([f"its agent is {status}"] if status in herdr_cli.LIVE else []) \
         + (["its own background task runs"] if tokens.get("background") else []) \
-        + (["its pane has an unreturned report"] if tokens.get("kind") or tokens.get("stop") else []) \
-        + (["the user is looking at its tab"] if focused else [])
+        + (["its pane has an unreturned report"] if metadata.pending(entry, tokens) else []) \
+        + (["the user is looking at its tab"] if entry["focused"] else [])
 
 
 def replacement_status(name, tab, timeout=None):
@@ -358,7 +359,7 @@ def check_replaceable(a, clock=time):
 
 def refuse_busy(a, entry, status):
     tab = entry["tab"]
-    blockers = replace_blockers(status, entry.get("tokens", {}), entry["focused"])
+    blockers = replace_blockers(status, entry)
     if blockers and not a.force_replace:
         raise Failed(f"{a.name} is not replaced: {'; '.join(blockers)}, and its tab {tab} was not closed. "
                      "Wait for its report, or ask the user; once they agree, --force-replace replaces it anyway.")
@@ -603,7 +604,7 @@ def post_start(a, s):
 
 def launch(a, s, argv):
     record_tab(a, s)
-    s.sent_at = now_ms()
+    s.sent_at = steps.now_ms()
     s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
     if s.dialog is None:
         s.dialog = visible_dialog(s.pane["pane"])

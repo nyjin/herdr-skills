@@ -791,8 +791,17 @@ class StartTest(StartFixture):
             for background in (True, False):
                 for focused in (True, False):
                     with self.subTest(status=status, background=background, focused=focused):
-                        found = start_py.replace_blockers(status, {"background": background}, focused)
+                        entry = {"tokens": {"background": background}, "focused": focused}
+                        found = start_py.replace_blockers(status, entry)
                         self.assertEqual(len(found), (status in ("working", "blocked")) + background + focused)
+
+    def test_replace_skips_handled_tokens_left_on_the_pane(self):
+        for tokens in ({"seq": "12", "kind": "question"}, {"stop_seq": "12", "stop": "quota", "mark": "12"}):
+            entry = {"pane": "p", "focused": False, "tokens": tokens}
+            for position in (11, 12, 13):
+                with self.subTest(tokens=tokens, position=position):
+                    entry["cursor"] = {"pane": "p", "declared": position, "mark": position}
+                    self.assertEqual(bool(start.replace_blockers("done", entry)), position < 12)
 
     def replace_again(self, name, *extra, expect=0, env=None):
         """--replace the worker `name` started; the calls herdr got for it."""

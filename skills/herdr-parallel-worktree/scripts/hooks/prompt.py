@@ -19,9 +19,10 @@ def note(pane):
             tokens = metadata.tokens(tab["pane"], timeout=2)
         except RuntimeError:
             continue
-        kind = "stopped" if tokens.get("stop") else tokens.get("kind")
-        if kind:
-            lines.append(f"- {name}: {kind} ({tokens.get('replaces', 0)} replaced)")
+        report = metadata.pending(tab, tokens)
+        if report:
+            kind = report.get("kind") or "stopped"
+            lines.append(f"- {name}: {kind} ({report.get('replaces', 0)} replaced)")
     if not lines:
         return ""
     return "\n".join(["Unread worker reports. Take them with wait.py without --name.", *lines])
@@ -41,6 +42,6 @@ if __name__ == "__main__":
     from entry import main
     if sys.argv[1:] == ["--help"]:
         print("prompt.py claude: forward to entry.py. Emit additionalContext with names, kinds and replacement "
-              "counts for owned pending reports, or nothing when none. Exit 0.")
+              "counts for owned declarations and hook stops newer than the wait cursor, or nothing when none. Exit 0.")
     elif sys.argv[1:] == ["claude"]:
         main(["--agent", "claude", "user-prompt-submit"])
