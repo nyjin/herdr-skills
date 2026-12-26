@@ -6,7 +6,7 @@ Usage:
                              the arguments after `--` in `herdr agent start ... --kind A`, as a JSON list, from the
                              config of CHECKOUT's repository. --worker (a worker reopened in pane P) also arms its
                              reports: claude's --settings, and a fresh pane for its session marker.
-                             Reopening preserves placement and caller identity and removes legacy result_path and result_seen.
+                             Reopening preserves placement and caller identity and resets the wait cursor.
                              --arg replaces the configured args.
 Exit 0 on success, 1 on invalid config, 2 for invalid arguments.
 
@@ -71,11 +71,10 @@ def arm_worker(name, agent, pane):
     now = int(time.time() * 1000)
     entry = tabs.get(name) or {"name": name, "mode": "worktree"}
     for obsolete in ("result_path", "result_seen", "starting", "marker_until", "hooks_told",
-                     "session", "hooks_live", "background", "gone_told", "gone_pending", "approval_told"):
+                     "session", "hooks_live", "background", "gone_told", "gone_pending", "approval_told",
+                     "start_dialog", "reported", "quiet"):
         entry.pop(obsolete, None)
-    entry.pop("start_dialog", None)
-    entry.update(agent=agent, pane=pane, started_at=now,
-                 reported=False, quiet=False)
+    entry.update(agent=agent, pane=pane, started_at=now, cursor={})
     tabs.record(entry)
 
 

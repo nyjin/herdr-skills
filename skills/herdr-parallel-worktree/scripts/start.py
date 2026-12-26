@@ -31,8 +31,8 @@ pane, tab, placement, root (source checkout), home (worktree or directory) and s
 The current workspace, start marker (hpw_live), session and background state come from herdr. Reopened entries may
 omit placement and other start-only fields. orchestrator_pane and orchestrator_session identify the caller (when known).
 --replace refreshes those from the caller, or keeps the recorded identity when no caller pane is available.
-Optional wait/report state: start_dialog (true while the opening dialog is pending), reported, quiet, gone_told,
-approval_told.
+Optional cursor records the pane, last handled turn mark, herdr state_change_seq and declaration id,
+and whether wait.py returned gone. A replacement starts with a fresh cursor.
 
 Exit codes:
   0  started. JSON on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab, pane, home,
@@ -51,7 +51,7 @@ Exit codes:
      steps ({pre-start, post-start}: name, kind, result: ok | failed | not run | sent with the start,
      error), task_sent and, when false, task_line; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
-     wait.py excludes this dialog from the quiet spell even when herdr shows the worker as idle.
+     wait.py skips the opening dialog even when herdr shows the worker as idle.
   4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
   1  missing SessionStart or Stop for codex or agy (run manage.py on). Only the selected agent is checked.
      If its hook file cannot be read, stderr names the file and the error. If a report event is not a list,
@@ -607,8 +607,6 @@ def launch(a, s, argv):
     s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
     if s.dialog is None:
         s.dialog = visible_dialog(s.pane["pane"])
-    if s.dialog is not None:
-        tabs.update(a.name, start_dialog=True)
     s.hooks_live = wait_for_marker(tabs.get(a.name), dialog=s.dialog is not None)
     s.recorded = ["agents.json"]
 

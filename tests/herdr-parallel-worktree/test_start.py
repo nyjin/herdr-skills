@@ -300,7 +300,7 @@ class StartTest(StartFixture):
         screen = os.path.join(HERE, "fixtures", "screens", "claude-add-dir-trust.txt")
         out, _ = self.start("y", expect=2, env={"FAKE_HERDR_AGENT_START": "idle", "FAKE_HERDR_SCREEN": screen})
         self.assertEqual(out["status"], "idle")
-        self.assertTrue(self.registry()["y"]["start_dialog"])
+        self.assertNotIn("start_dialog", self.registry()["y"])
         self.assertIn("Is this a directory you created or one you trust?", out["dialog"])
         self.assertEqual(self.runs("y")[0]["state"], "open")
 

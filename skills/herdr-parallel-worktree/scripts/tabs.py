@@ -5,7 +5,7 @@ DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-paralle
 An entry: name, agent, model, effort, mode ("worktree" | "dir" | "tab-of"), pane, tab, placement, root
 (the checkout a worktree worker started from), home (its worktree or directory), started_at (ms),
 orchestrator_pane and orchestrator_session (the caller of start.py), and the
-wait state: start_dialog (an opening dialog still pending), reported, quiet, gone_told, approval_told.
+wait cursor for this pane (last handled mark, herdr sequence and declaration, and whether gone was returned).
 
 Writes hold an exclusive flock on agents.json.lock and replace the file atomically.
 """

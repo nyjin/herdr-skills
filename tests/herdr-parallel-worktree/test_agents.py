@@ -75,7 +75,7 @@ class AgentsTest(unittest.TestCase):
         with open(os.path.join(data, "agents.json"), "w") as f:
             json.dump({"w": {"name": "w", "agent": "claude", "pane": "old", "session": "s0", "hooks_live": True,
                              "marker_until": 1, "starting": True, "hooks_told": True, "start_dialog": True, "reported": True, "quiet": True,
-                             "result_path": "/old.md", "result_seen": 1,
+                             "cursor": {"pane": "old", "gone": True}, "result_path": "/old.md", "result_seen": 1,
                              "placement": "tab", "orchestrator_pane": "p0"}}, f)
         r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "claude",
                             "--worker", "w", "--pane", "w9:p1"], env=env, capture_output=True, text=True)
@@ -90,9 +90,8 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(entry["pane"], "w9:p1")
         for old in ("session", "hooks_live", "background"):
             self.assertNotIn(old, entry)
-        self.assertFalse(entry["reported"])
-        self.assertFalse(entry["quiet"])
-        for old in ("marker_until", "starting", "hooks_told", "start_dialog"):
+        self.assertEqual(entry["cursor"], {})
+        for old in ("marker_until", "starting", "hooks_told", "start_dialog", "reported", "quiet"):
             self.assertNotIn(old, entry)
         self.assertNotIn("result_path", entry)
         self.assertNotIn("result_seen", entry)
