@@ -37,6 +37,7 @@ import os
 import subprocess
 import sys
 import time
+from itertools import pairwise
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fake_herdr_locations import answer_locations, next_workspace, workspace_closed
@@ -83,7 +84,7 @@ def turn_end(state, save, pane, var="FAKE_HERDR_TURN_END"):
 def report_metadata(state, args):
     pane = state.setdefault("panes", {}).setdefault(args[2], {})
     tokens = pane.setdefault("tokens", {})
-    for flag, value in zip(args, args[1:]):
+    for flag, value in pairwise(args):
         if flag == "--token":
             key, _, text = value.partition("=")
             tokens[key] = text
@@ -101,8 +102,8 @@ def start_agent(name, opt, state, state_path, save, reply):
         time.sleep(float(os.environ["FAKE_HERDR_AGENT_START_SLEEP"]))
     state.setdefault("started_panes", {})[name] = opt("--pane")
     save()
-    if os.environ.get("FAKE_HERDR_SESSION_START"):
-        report_hook(opt("--kind"), name, opt("--pane"), "session-start", {"session_id": os.environ["FAKE_HERDR_SESSION_START"]})
+    if session := os.environ.get("FAKE_HERDR_SESSION_START"):
+        report_hook(opt("--kind"), name, opt("--pane"), "session-start", {"session_id": session})
     if os.environ.get("FAKE_HERDR_TURN_END") is not None:
         if os.path.exists(state_path):
             with open(state_path) as f:

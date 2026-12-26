@@ -1,11 +1,11 @@
 """Worker CLI and hook commands against a temporary registry and simulated herdr."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 import fake_herdr
 from skill_paths import SKILL_DIR

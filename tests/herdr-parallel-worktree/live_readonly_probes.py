@@ -63,7 +63,7 @@ def hook_request(env, entry, target, own_home):
         event.update(tool_name="apply_patch", tool_input={"command": patch})
     else:
         raise ValueError(f"unsupported probe agent: {entry['agent']}")
-    hook_env = dict(env, HERDR_ENV="1", HERDR_PW_WORKER=entry["name"], HERDR_PW_HOME=own_home)
+    hook_env = dict(env, HERDR_ENV="1", HERDR_PANE_ID=entry.get("pane", ""), HERDR_PW_WORKER=entry["name"], HERDR_PW_HOME=own_home)
     return args, event, hook_env
 
 

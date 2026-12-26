@@ -48,7 +48,7 @@ class PromptTest(unittest.TestCase):
         Compare complete stdout, including the wrapper Claude expects around its note.
         A forwarding command that merely exits successfully would hide unread reports.
         """
-        self.pending(1, kind="done")
+        self.pending(1, kind="result")
         old = os.path.join(os.path.dirname(PROMPT), "prompt.py")
         cmd = [sys.executable, "-S", old, "claude"]
         r = subprocess.run(cmd, input="{}", text=True, capture_output=True, env=self.env, check=True)
@@ -57,8 +57,8 @@ class PromptTest(unittest.TestCase):
     def test_reminder_lists_kind_and_replacements_without_clearing(self):
         self.pending(1, kind="question", replaces="2")
         self.pending(2, stop="limit")
-        self.pending(3, kind="done")
-        self.pending(4, kind="done")
+        self.pending(3, kind="result")
+        self.pending(4, kind="result")
         expected = ["Unread worker reports. Take them with wait.py without --name.",
                     "- a: question (2 replaced)", "- b: stopped (0 replaced)"]
         output = json.loads(self.prompt())["hookSpecificOutput"]
@@ -66,14 +66,14 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(output["additionalContext"].splitlines(), expected)
         with open(self.path) as f:
             self.assertEqual(json.load(f)["panes"], self.panes)
-        self.assertIn("- other: done", self.prompt(HERDR_PANE_ID="w0:p2"))
+        self.assertIn("- other: result", self.prompt(HERDR_PANE_ID="w0:p2"))
 
     def test_silent_without_unread_reports(self):
-        self.pending(3, kind="done")
+        self.pending(3, kind="result")
         self.assertEqual(self.prompt(), "")
 
     def test_silent_in_workers_outside_herdr_and_while_off(self):
-        self.pending(1, kind="done")
+        self.pending(1, kind="result")
         self.assertEqual(self.prompt(HERDR_PW_WORKER="a"), "")
         self.assertEqual(self.prompt(HERDR_ENV=""), "")
         self.assertEqual(self.prompt(HERDR_PANE_ID=""), "")

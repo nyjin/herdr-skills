@@ -19,9 +19,9 @@ SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 WAIT = os.path.join(SCRIPTS, "wait.py")
 sys.path.insert(0, HERE)
 sys.path.insert(0, SCRIPTS)
-import fake_herdr  # noqa: E402
-import tabs  # noqa: E402
-import wait  # noqa: E402
+import fake_herdr
+import tabs
+import wait
 
 
 class WaitTest(unittest.TestCase):
@@ -61,10 +61,10 @@ class WaitTest(unittest.TestCase):
         tabs.update("a", orchestrator_pane="host")
         tabs.update("b", orchestrator_pane="host", pane="wf1:p2")
         self.panes["wf1:p2"] = {"tokens": {"kind": "question", "seq": "13"}}
-        self.publish(kind="done", seq="12", replaces="2", file="output.txt")
+        self.publish(kind="result", seq="12", replaces="2", file="output.txt")
         self.assertEqual(self.wait("a", timeout=0, FAKE_HERDR_AGENT_STATUS="working"), {"kind": "timeout"})
         out = self.wait("a", FAKE_HERDR_AGENT_STATUS="done")
-        self.assertEqual((out["kind"], out["reply"], out["file"], out["replaces"]), ("done", "Ready.", "output.txt", 2))
+        self.assertEqual((out["kind"], out["reply"], out["file"], out["replaces"]), ("result", "Ready.", "output.txt", 2))
         self.assertEqual(self.wait("a", grace=0, timeout=0), {"kind": "timeout"})
         agents = json.dumps([{"name": n, "pane_id": f"wf1:p{i}", "agent_status": "idle"} for i, n in enumerate("ab", 1)])
         out = self.wait(HERDR_PANE_ID="host", FAKE_HERDR_AGENTS=agents)
@@ -79,6 +79,17 @@ class WaitTest(unittest.TestCase):
         self.assertEqual(self.wait("a")["reason"], "limit")
         self.assertEqual(self.wait("a", grace=0, timeout=0), {"kind": "timeout"})
 
+    def test_a_declaration_reaches_wait_without_heading_or_hook_file(self):
+        script = os.path.join(SCRIPTS, "declare.py")
+        env = dict(self.env, HERDR_PW_WORKER="a", HERDR_PANE_ID="wf1:p1", TMPDIR=self.tmp)
+        for kind in ("question", "result"):
+            run = subprocess.run([sys.executable, script, "--kind", kind], env=env,
+                                 capture_output=True, text=True, check=True)
+            self.assertIn("delivered", run.stdout)
+        out = self.wait("a", grace=0)
+        self.assertEqual((out["kind"], out["replaces"]), ("result", 1))
+        self.assertEqual(self.wait("a", grace=0, timeout=0), {"kind": "timeout"})
+
     def test_codex_prefers_herdr_session_and_selects_declaring_turn(self):
         store = Stores(self.tmp)
         tabs.update("a", agent="codex")
@@ -88,7 +99,7 @@ class WaitTest(unittest.TestCase):
             {"payload": {"phase": "final_answer", "content": [{"type": "output_text", "text": "actual"}]}},
             {"payload": {"type": "task_complete"}}, {"payload": {"type": "task_complete", "last_agent_message": "new"}}])
         store.codex_rollout("other", self.tmp, 2)
-        self.publish(seq="1700000000000", kind="done")
+        self.publish(seq="1700000000000", kind="result")
         agents = [{"name": "a", "agent_status": "idle", "pane_id": "wf1:p1", "agent_session": {"value": "wanted"}}]
         out = self.wait("a", FAKE_HERDR_AGENTS=json.dumps(agents))
         self.assertEqual((out["session"], out["reply"]), ("wanted", "actual"))
@@ -107,7 +118,7 @@ class WaitTest(unittest.TestCase):
         self.assertEqual((out["session"], out["reply"], out["context_tokens"]), ("conv", "new", 22))
 
     def test_declaration_waits_for_late_final_message(self):
-        self.publish(seq="1700000000000", kind="done")
+        self.publish(seq="1700000000000", kind="result")
         Stores(self.tmp).claude_session(self.tmp, "s1", 1, [
             {"timestamp": "2021-01-01T00:00:00Z", "type": "assistant", "message": {"content": "old"}}])
         self.assertEqual(self.wait("a", timeout=0), {"kind": "timeout"})
@@ -148,7 +159,7 @@ class WaitTest(unittest.TestCase):
 
     def test_reported_worker_at_rest_is_not_a_stop(self):
         # a worker whose turn end was already returned stays idle until it gets more work: no false stop
-        self.publish(kind="done", seq="10")
+        self.publish(kind="result", seq="10")
         self.wait("a")
         self.assertEqual(self.wait("a", timeout=300, grace=0), {"kind": "timeout"})
         self.wait("a", timeout=0, FAKE_HERDR_AGENT_STATUS="working")

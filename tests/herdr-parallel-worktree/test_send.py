@@ -8,8 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from skill_paths import SKILL_DIR
+
 from session_stores import Stores
+from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEND = os.path.join(SKILL_DIR, "scripts", "send.py")

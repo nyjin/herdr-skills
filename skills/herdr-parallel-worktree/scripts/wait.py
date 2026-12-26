@@ -9,7 +9,7 @@ including those that disappear during this wait. With --name, watch just the nam
 A name without an agents.json entry is skipped. Poll herdr every --poll-ms. Exit 0 with one JSON
 object (including timeout), 2 for invalid arguments.
 
-- A declaration after herdr shows idle or done: {name, agent, kind: done | question, seq (epoch ms),
+- A declaration after herdr shows idle or done: {name, agent, kind: result | question, seq (epoch ms),
   reply (final message of the declaring turn), file (optional task output path), replaces (number
   of pending reports superseded), session (id), context_tokens, reason (null)}. Missing values are
   null. Read the agent's session record, allowing --grace-ms for a late reply. Returning the
@@ -32,11 +32,11 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "hooks"))
-import dialogs  # noqa: E402
-import herdr_cli  # noqa: E402
-import metadata  # noqa: E402
-import replies  # noqa: E402
-import tabs  # noqa: E402
+import dialogs
+import herdr_cli
+import metadata
+import replies
+import tabs
 
 GONE_AFTER = 3   # polls in a row on which herdr no longer knows the agent
 
