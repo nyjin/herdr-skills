@@ -21,6 +21,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, SCRIPTS)
 import fake_herdr
 import metadata
+import steps
 import tabs
 import wait
 
@@ -35,7 +36,7 @@ class WaitTest(unittest.TestCase):
         self.panes = {"wf1:p1": {"tokens": {"hpw_live": "s1"}}}
         self.publish()
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_", "CLAUDE_CONFIG_DIR", "CODEX_HOME"))}
-        self.env = dict(env, HOME=self.tmp, HERDR_PANE_ID="w0:p1", HERDR_SKILLS_DATA_HOME=self.tmp, FAKE_HERDR_DIR=self.fake,
+        self.env = dict(env, FAKE_HERDR_PANE_STATUS="idle", HOME=self.tmp, HERDR_PANE_ID="w0:p1", HERDR_SKILLS_DATA_HOME=self.tmp, FAKE_HERDR_DIR=self.fake,
                         PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"])
         env_patch = patch.dict(os.environ, self.env, clear=True)
         env_patch.start()
@@ -102,6 +103,21 @@ class WaitTest(unittest.TestCase):
         with patch.object(tabs, "_locked", side_effect=OSError(28, "no space")), self.assertRaises(OSError):
             wait.poll(["a"], {}, 0)
         self.assertEqual(self.wait("a")["seq"], 77)
+
+    def test_a_new_working_turn_at_either_pane_read_defers_the_declaration(self):
+        self.publish(kind="result", seq="900")
+        info = {"agent": {"pane_id": "wf1:p1", "agent_status": "idle"}}
+        pending = metadata.tokens("wf1:p1")
+        busy = {"tokens": pending, "agent_status": "working"}
+        idle = dict(busy, agent_status="idle")
+        for snapshots in ([busy], [idle, busy]):
+            with self.subTest(read=len(snapshots)), patch.object(wait.herdr_cli, "call", return_value=(info, None)), \
+                    patch.object(metadata, "pane", side_effect=snapshots):
+                self.assertIsNone(wait.poll(["a"], {}, 0))
+            self.assertEqual(metadata.tokens("wf1:p1"), pending)
+        with patch.object(metadata, "pane", return_value=busy):
+            self.assertIsNone(steps.settled_outcome("a", info["agent"], steps.Turn(0, True), True))
+        self.assertEqual(self.wait("a", FAKE_HERDR_PANE_STATUS="done")["seq"], 900)
 
     def test_foreign_and_incomplete_tokens_cannot_report_or_suppress_a_stop(self):
         foreign = {"kind": "build", "seq": "x", "file": "other", "background": "1", "stop": "hold",

@@ -76,7 +76,7 @@ if cmd == ["pane", "get"]:
         values = {"stop": os.environ["TURN_REASON"], "stop_seq": values["seq"]}
     # A settled step leaves one report on the worker pane.
     seq = values.get("seq") or values["stop_seq"]
-    out({"pane": {"tokens": {f"hpw_{seq}_{key}": value for key, value in values.items()}}})
+    out({"pane": {"agent_status": "idle", "tokens": {f"hpw_{seq}_{key}": value for key, value in values.items()}}})
 if cmd == ["pane", "report-metadata"]:
     out({"type": "ok"})
 if cmd == ["tab", "close"]:

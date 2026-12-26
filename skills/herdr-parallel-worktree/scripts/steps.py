@@ -13,7 +13,6 @@ import time
 
 import dialogs
 import herdr_cli
-import metadata
 import tabs
 import wait
 
@@ -138,10 +137,14 @@ def turn_outcome(name, turn):
 def settled_outcome(name, agent, turn, ended):
     """An explicit report wins. A background task can keep a quiet worker busy."""
     tab = tabs.get(name) or {"name": name, "agent": agent.get("agent") or "claude"}
-    report = wait.take_report(tab, agent, turn.since, turn.take)
+    pane = wait.settled_pane(agent["pane_id"], agent)
+    if not pane:
+        return None
+    tokens = pane.get("tokens") or {}
+    report = wait.take_report(tab, agent, tokens, turn.since, turn.take)
     if report:
         return judged(report)
-    if metadata.tokens(agent["pane_id"]).get("background"):
+    if tokens.get("background"):
         return None
     return ended
 

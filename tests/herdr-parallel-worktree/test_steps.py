@@ -20,7 +20,7 @@ import wait
 class PromptTurnTest(StartFixture):
     def setUp(self):
         super().setUp()
-        env = dict(self.env, HERDR_PANE_ID="caller", FAKE_HERDR_AGENT_STATUS="idle",
+        env = dict(self.env, HERDR_PANE_ID="caller", FAKE_HERDR_AGENT_STATUS="idle", FAKE_HERDR_PANE_STATUS="idle",
                    FAKE_HERDR_STARTED_ONLY="")
         caller = patch.dict(os.environ, env, clear=True)
         caller.start()

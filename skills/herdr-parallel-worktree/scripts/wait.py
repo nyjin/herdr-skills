@@ -54,10 +54,17 @@ def report_for(tab, agent, tokens):
     return report
 
 
-def take_report(tab, agent, since_ms, consume=True):
+def settled_pane(pane_id, agent):
+    """A pane snapshot supersedes the agent lookup made before the declaration was read."""
+    pane = metadata.pane(pane_id)
+    if pane.get("agent_status", agent.get("agent_status")) in ("idle", "done"):
+        return pane
+    return None
+
+
+def take_report(tab, agent, tokens, since_ms, consume=True):
     """A settled step's own report. The final step can leave it for the orchestrator."""
     pane_id = agent["pane_id"]
-    tokens = metadata.tokens(pane_id)
     if not (tokens.get("kind") or tokens.get("stop")):
         return None
     if int(tokens.get("seq") or tokens.get("stop_seq") or 0) < since_ms:
@@ -79,7 +86,8 @@ def claim(tab, agent, pane_id, tokens, elapsed, grace_ms):
     consumed = False
     try:
         with tabs._locked() as entries:
-            if entries.get(name) != tab or metadata.tokens(pane_id) != tokens:
+            latest = settled_pane(pane_id, agent)
+            if entries.get(name) != tab or not latest or latest.get("tokens") != tokens:
                 return None
             metadata.consume(pane_id, tokens)
             consumed = True
@@ -134,7 +142,10 @@ def quiet_stop(tab, pane, tokens, due):
 
 def settled(tab, agent, s, grace_ms):
     pane_id = agent.get("pane_id") or tab["pane"]
-    pane = metadata.pane(pane_id)
+    pane = settled_pane(pane_id, agent)
+    if not pane:
+        s.pop("since", None)
+        return None
     tokens = pane.get("tokens") or {}
     now = now_ms()
     elapsed = now - s.setdefault("since", now)
