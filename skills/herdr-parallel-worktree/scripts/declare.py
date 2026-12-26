@@ -40,7 +40,8 @@ def deliver(pane_id, message=None):
         return
     try:
         current = metadata.tokens(pane_id)
-        if current.get("seq") != message["seq"]:
+        if message["seq"] not in (current.get("seq"), current.get("hpw_ack")):
+            message["hpw_ack"] = message["seq"]
             metadata.publish(pane_id, message, current)
     except RuntimeError:
         queue(path, message)

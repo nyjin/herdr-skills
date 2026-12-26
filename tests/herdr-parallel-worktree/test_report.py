@@ -87,9 +87,23 @@ class ReportTest(unittest.TestCase):
         self.hook("codex", "stop", stop, PATH="")
         self.assertEqual(json.loads(self.queue.read_text()), queued)
         self.assertEqual(json.loads(self.hook("codex", "stop", stop)), {})
-        self.assertEqual(self.tokens(), queued)
+        self.assertEqual(self.tokens(), dict(queued, hpw_ack=queued["seq"]))
         self.assertFalse(self.queue.exists())
         self.assertEqual(json.loads(self.hook("codex", "stop", stop, HERDR_PW_WORKER="")), {})
+
+    def test_ack_survives_consumption_before_retry(self):
+        self.worker("codex")
+        self.declare("question", PATH="")
+        pending = json.loads(self.queue.read_text())
+        # The write landed and wait consumed it, but the CLI never got its reply.
+        state = {"panes": {PANE: {"tokens": {"hpw_ack": pending["seq"]}}}}
+        (self.root / "state.json").write_text(json.dumps(state))
+        self.hook("codex", "stop", fixture("codex-stop-result.json"))
+        self.assertEqual(self.tokens(), {"hpw_ack": pending["seq"]})
+        self.assertFalse(self.queue.exists())
+        self.declare("result")
+        self.assertEqual(self.tokens()["hpw_ack"], self.tokens()["seq"])
+        self.assertEqual(self.tokens()["kind"], "result")
 
     def test_live_marker_rejects_nested_session_and_agent(self):
         self.worker()
