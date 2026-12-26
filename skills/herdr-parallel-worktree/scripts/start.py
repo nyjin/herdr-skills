@@ -303,10 +303,7 @@ def check_replaceable(a, clock=time):
         # herdr can still show agy working briefly after its turn-end report.
         a.recheck_agy = True
         deadline = clock.monotonic() + AGY_REPLACE_TIMEOUT_S
-        while status == "working":
-            remaining = deadline - clock.monotonic()
-            if remaining <= 0:
-                break
+        while status == "working" and (remaining := deadline - clock.monotonic()) > 0:
             clock.sleep(min(AGY_REPLACE_POLL_S, remaining))
             remaining = deadline - clock.monotonic()
             if remaining <= 0:
@@ -315,7 +312,8 @@ def check_replaceable(a, clock=time):
             if clock.monotonic() > deadline:
                 break
             status = observed
-        # Use the recorded location at the deadline. close_replaced checks focus again before closing.
+        if status != "working":
+            entry = recorded_tab(a.name)   # focus and location may have changed during the wait
     refuse_busy(a, entry["tab"], entry["focused"], status)
 
 

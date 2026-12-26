@@ -679,11 +679,28 @@ class StartTest(StartFixture):
                     else:
                         with self.assertRaisesRegex(start.Failed, "busy is not replaced: its agent is working"):
                             start.check_replaceable(args, clock)
-                    location.assert_called_once_with("busy")
+                    self.assertEqual(location.call_args_list, [call("busy")] * (2 if final == "idle" else 1))
                     get.assert_called_once_with("agent", "get", "busy")
                     self.assertEqual(poll.call_args_list, [call("agent", "get", "busy", timeout=5 - i * 0.5)
                                                           for i in range(1, polls + 1)])
                     self.assertEqual(clock.sleep.call_args_list, [call(0.5)] * (10 if final == "working" and polls else polls))
+
+    def test_agy_uses_focus_and_location_after_settling(self):
+        for focused in (False, True):
+            with self.subTest(focused=focused):
+                args = SimpleNamespace(name="busy", force_replace=False)
+                before = {"agent": "agy", "tab": "old", "focused": not focused}
+                after = dict(before, tab="current", focused=focused)
+                clock = Mock()
+                clock.monotonic.return_value = 0
+                with patch.object(start, "recorded_tab", side_effect=[before, after]), \
+                     patch.object(start.tabs, "get", return_value=before), \
+                     patch.object(start, "replacement_status", side_effect=["working", "idle"]):
+                    if focused:
+                        with self.assertRaisesRegex(start.Failed, "the user is looking at its tab.*tab current was not closed"):
+                            start.check_replaceable(args, clock)
+                    else:
+                        start.check_replaceable(args, clock)
 
     def test_agy_timeout_keeps_working_refusal_without_location_lookup(self):
         args = SimpleNamespace(name="busy", force_replace=False)
@@ -714,7 +731,7 @@ class StartTest(StartFixture):
                     else:
                         with self.assertRaisesRegex(start.Failed, "its agent is working"):
                             start.check_replaceable(args, clock)
-                    location.assert_called_once_with("busy")
+                    self.assertEqual(location.call_args_list, [call("busy")] * (2 if arrival <= 5 else 1))
                     poll.assert_called_once_with("agent", "get", "busy", timeout=4.5)
 
     def test_agy_resumes_before_old_tab_closes(self):
