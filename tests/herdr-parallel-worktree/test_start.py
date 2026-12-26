@@ -807,6 +807,10 @@ class StartTest(StartFixture):
 
     def publish(self, pane, **tokens):
         with patch.dict(os.environ, self.env):
+            if "stop" in tokens:
+                tokens["stop_seq"] = "12"
+            else:
+                tokens["seq"] = "12"
             start.metadata.update(pane, tokens)
 
     def test_replace_keeps_reports_until_handled_or_forced(self):

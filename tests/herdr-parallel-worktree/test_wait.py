@@ -20,6 +20,7 @@ WAIT = os.path.join(SCRIPTS, "wait.py")
 sys.path.insert(0, HERE)
 sys.path.insert(0, SCRIPTS)
 import fake_herdr
+import metadata
 import tabs
 import wait
 
@@ -46,7 +47,7 @@ class WaitTest(unittest.TestCase):
             {"type": "assistant", "message": {"content": [{"type": "text", "text": "Ready."}]}}])
 
     def publish(self, **tokens):
-        self.panes["wf1:p1"]["tokens"].update(tokens)
+        self.panes["wf1:p1"]["tokens"].update({metadata.key(k): v for k, v in tokens.items()})
         with open(self.path, "w") as f:
             json.dump({"panes": self.panes}, f)
 
@@ -60,7 +61,7 @@ class WaitTest(unittest.TestCase):
     def test_named_then_owned_wait_after_settling(self):
         tabs.update("a", orchestrator_pane="host")
         tabs.update("b", orchestrator_pane="host", pane="wf1:p2")
-        self.panes["wf1:p2"] = {"tokens": {"kind": "question", "seq": "13"}}
+        self.panes["wf1:p2"] = {"tokens": {"hpw_kind": "question", "hpw_seq": "13"}}
         self.publish(kind="result", seq="12", replaces="2", file="output.txt")
         self.assertEqual(self.wait("a", timeout=0, FAKE_HERDR_AGENT_STATUS="working"), {"kind": "timeout"})
         out = self.wait("a", FAKE_HERDR_AGENT_STATUS="done")
@@ -73,6 +74,22 @@ class WaitTest(unittest.TestCase):
             panes = json.load(f)["panes"]
         self.assertEqual(panes["wf1:p1"]["tokens"], {"hpw_live": "s1"})
         self.assertEqual(panes["wf1:p2"]["tokens"], {})
+
+    def test_foreign_and_incomplete_tokens_cannot_report_or_suppress_a_stop(self):
+        foreign = {"kind": "build", "seq": "x", "file": "other", "background": "1", "stop": "hold",
+                   "hpw_kind": "question", "hpw_seq": "bad"}
+        raw = self.panes["wf1:p1"]["tokens"]
+        raw.update(foreign)
+        self.publish()
+        self.assertEqual(self.wait("a", grace=0)["reason"], "no report")
+        with open(self.path) as stream:
+            self.assertEqual(json.load(stream)["panes"]["wf1:p1"]["tokens"], raw)
+        self.publish(kind="question", seq="22")
+        self.assertEqual(self.wait("a")["kind"], "question")
+        with open(self.path) as stream:
+            left = json.load(stream)["panes"]["wf1:p1"]["tokens"]
+        for name in ("kind", "seq", "file", "background", "stop"):
+            self.assertEqual(left[name], foreign[name])
 
     def test_reported_stop_with_reason_is_cleared(self):
         self.publish(stop="limit", stop_seq="100")

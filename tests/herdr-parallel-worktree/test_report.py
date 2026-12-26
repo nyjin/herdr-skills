@@ -52,7 +52,8 @@ class ReportTest(unittest.TestCase):
         return json.loads((self.root / "state.json").read_text())["panes"][PANE]
 
     def tokens(self):
-        return self.pane()["tokens"]
+        return {key.removeprefix("hpw_") if key not in ("hpw_live", "hpw_ack") else key: value
+                for key, value in self.pane()["tokens"].items()}
 
     def test_declaration_replaces_pending_and_drops_old_file(self):
         self.assertIn("delivered", self.declare("result", "--file", "/work/a b"))
