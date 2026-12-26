@@ -64,6 +64,15 @@ def recorded_tab(name):
     return entry
 
 
+def close_if_labelled(tab, name):
+    """Close the tab only while it carries the worker's label: after a herdr restart its id may name another tab.
+    Whether it was closed."""
+    info, _ = herdr("tab", "get", tab)
+    if ((info or {}).get("tab") or {}).get("label") == name:
+        return herdr("tab", "close", tab)[1] is None
+    return False
+
+
 def home_branch(home):
     rc, branch, _ = git(home, "symbolic-ref", "--short", "-q", "HEAD")
     return branch if rc == 0 and branch else None

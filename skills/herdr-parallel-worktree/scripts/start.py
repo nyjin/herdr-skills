@@ -86,6 +86,7 @@ from inbox import orchestrator
 from start_location import (
     Failed,
     checked_out_base,
+    close_if_labelled,
     herdr,
     git,
     home_branch,
@@ -198,7 +199,6 @@ def parse(argv):
         a.dir = os.path.abspath(a.dir)
     a.brief = os.path.abspath(a.brief)
     a.repository = None   # the main checkout of the worktree, known once it is placed (prepare_home)
-    a.recheck_agy = False
     a.old_tab = None   # the recorded tab --replace replaces, once placed (place_beside)
     return a
 
@@ -301,7 +301,6 @@ def check_replaceable(a, clock=time):
     status = replacement_status(a.name, entry["tab"])
     if entry.get("agent") == "agy" and status == "working" and not a.force_replace:
         # herdr can still show agy working briefly after its turn-end report.
-        a.recheck_agy = True
         deadline = clock.monotonic() + AGY_REPLACE_TIMEOUT_S
         while status == "working" and (remaining := deadline - clock.monotonic()) > 0:
             clock.sleep(min(AGY_REPLACE_POLL_S, remaining))
@@ -406,15 +405,7 @@ def close_replaced(a, s):
     if a.replace and a.old_tab.get("tab_missing"):
         s.replaced_closed = True
     elif old and old != s.pane["tab"]:
-        if a.recheck_agy:
-            entry = recorded_tab(a.name)
-            status = replacement_status(a.name, old, timeout=AGY_REPLACE_POLL_S)
-            refuse_busy(a, old, entry["focused"], status)
-        info, _ = herdr("tab", "get", old)
-        tab = (info or {}).get("tab") or {}
-        if tab.get("label") == a.name:   # herdr may have reused the id after a restart
-            refuse_busy(a, old, tab.get("focused"), tab.get("agent_status"))
-            s.replaced_closed = herdr("tab", "close", old)[1] is None
+        s.replaced_closed = close_if_labelled(old, a.name)
 
 
 def show_brief(pane, brief):

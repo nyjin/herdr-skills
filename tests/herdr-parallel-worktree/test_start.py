@@ -734,45 +734,19 @@ class StartTest(StartFixture):
                     self.assertEqual(location.call_args_list, [call("busy")] * (2 if arrival <= 5 else 1))
                     poll.assert_called_once_with("agent", "get", "busy", timeout=4.5)
 
-    def test_agy_resumes_before_old_tab_closes(self):
-        for final in ("working", "blocked", "idle"):
-            with self.subTest(final=final):
-                args = SimpleNamespace(name="busy", replace=True, force_replace=False, old_tab={"tab": "old"})
-                state = SimpleNamespace(pane={"tab": "new"})
-                entry = {"agent": "agy", "tab": "old", "focused": False}
-                clock = Mock()
-                clock.monotonic.return_value = 0
-                with patch.object(start, "recorded_tab", return_value=entry), \
-                     patch.object(start.tabs, "get", return_value=entry), \
-                     patch.object(start, "replacement_status", side_effect=["working", "idle", final]), \
-                     patch.object(start, "herdr", return_value=({"tab": {"label": "busy"}}, None)) as query:
-                    start.check_replaceable(args, clock)
-                    if final == "idle":
-                        start.close_replaced(args, state)
-                        query.assert_called_with("tab", "close", "old")
-                    else:
-                        with self.assertRaisesRegex(start.Failed, "its agent is " + final):
-                            start.close_replaced(args, state)
-                        query.assert_not_called()
-
-    def test_last_tab_reply_can_refuse_replacement(self):
-        for status, focused in (("working", False), ("blocked", False), ("idle", True), ("idle", False)):
-            with self.subTest(status=status, focused=focused):
-                args = SimpleNamespace(name="busy", replace=True, force_replace=False, old_tab={"tab": "old"},
-                                       recheck_agy=False)
+    def test_close_replaced_only_closes_a_tab_with_the_worker_label(self):
+        for label in ("busy", "another", None):
+            with self.subTest(label=label):
+                args = SimpleNamespace(name="busy", replace=True, old_tab={"tab": "old"})
                 state = SimpleNamespace(pane={"tab": "new"}, replaced_closed=False)
-                tab = {"label": "busy", "agent_status": status, "focused": focused}
-                with patch.object(start, "herdr", return_value=({"tab": tab}, None)) as query, \
-                     patch.object(start.tabs, "get", return_value={}):
-                    if focused or status != "idle":
-                        with self.assertRaisesRegex(start.Failed, "its tab old was not closed"):
-                            start.close_replaced(args, state)
-                        query.assert_called_once_with("tab", "get", "old")
-                        self.assertFalse(state.replaced_closed)
-                    else:
-                        start.close_replaced(args, state)
-                        query.assert_called_with("tab", "close", "old")
-                        self.assertTrue(state.replaced_closed)
+                tab = {"label": label, "agent_status": "working", "focused": True}
+                with patch("start_location.herdr", return_value=({"tab": tab}, None)) as query:
+                    start.close_replaced(args, state)
+                    expected = [call("tab", "get", "old")]
+                    if label == args.name:
+                        expected.append(call("tab", "close", "old"))
+                    self.assertEqual(query.call_args_list, expected)
+                    self.assertEqual(state.replaced_closed, label == args.name)
 
     def test_replace_blockers_boundaries(self):
         # the rule references/deliver.md gives: a worker is not replaced while its agent's turn runs or waits on a
