@@ -24,17 +24,23 @@ CLAUDE_INPUT = ("input_tokens", "cache_read_input_tokens", "cache_creation_input
 AGY_INPUT = ("input_tokens", "cache_read_tokens")
 
 
-def reference(agent, event):
+def reference(agent, event, previous=None):
     """Allow a transcript writer to finish flushing before publishing the turn mark."""
     if agent == "codex":
         return event.get("turn_id") or ""
     path = event.get("transcriptPath") or event.get("transcript_path")
     expected = event.get("last_assistant_message")
+    after = 0
+    if agent == "agy" and previous and previous.get("transcript") == path:
+        position = previous.get("ref") or ""
+        if not position.isdigit():
+            return ""
+        after = int(position)
     if path:
         for attempt in range(5):
             if attempt:
                 time.sleep(0.05)
-            ref, reply, _ = final(agent, path, prompt=event.get("lastUserInput"))
+            ref, reply, _ = final(agent, path, prompt=event.get("lastUserInput"), after=after)
             if ref and reply and (not expected or expected == reply):
                 return ref
     return ""
@@ -55,14 +61,14 @@ def codex(path, ref):
     return reply
 
 
-def agy(path, ref, prompt):
+def agy(path, ref, prompt, after):
     """Only mark a complete planner row. A new input or a partial line invalidates its predecessor."""
     found, reply, context = "", None, None
-    same_turn = True
+    same_turn = not after and not prompt
     for number, row in sessions.rows(path):
         context = usage_total(row, AGY_INPUT, context)
-        if "USER_INPUT" in row.values() and prompt and row.get("content"):
-            same_turn = row["content"] == prompt
+        if "USER_INPUT" in row.values():
+            same_turn = int(number) > after and (not prompt or row.get("content") == prompt)
         found = ""
         if "PLANNER_RESPONSE" in row.values() and same_turn and row.get("content"):
             found, reply = number, row["content"]
@@ -71,9 +77,9 @@ def agy(path, ref, prompt):
     return (found, reply, context) if ref is None else ("", None, None)
 
 
-def final(kind, path, ref=None, prompt=None):
+def final(kind, path, ref=None, prompt=None, after=0):
     if kind == "agy":
-        return agy(path, ref, prompt)
+        return agy(path, ref, prompt, after)
     found, reply, context = "", None, None
     for row in sessions.records(path):
         if row.get("type") == "user":

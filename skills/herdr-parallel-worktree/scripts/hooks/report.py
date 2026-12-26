@@ -32,7 +32,13 @@ def background_running(event):
 
 
 def finish(agent, arg, event, pane):
-    turn = {"mark": metadata.counter(), "ref": replies.reference(agent, event),
+    previous = {}
+    if agent == "agy":
+        try:
+            previous = metadata.tokens(pane)
+        except RuntimeError:
+            previous = {"transcript": event.get("transcriptPath")}  # unknown prior row
+    turn = {"mark": metadata.counter(), "ref": replies.reference(agent, event, previous),
             "session": event.get("session_id") or event.get("conversationId")}
     if reason := stop_reason(agent, arg, event):
         turn["stop"] = reason

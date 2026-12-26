@@ -116,6 +116,21 @@ class ReplyTest(unittest.TestCase):
             self.assertEqual(self.agy_mark(path, "now")["ref"], "")
         self.assertIsNone(self.lookup("agy", mark)["reply"])
 
+    def test_repeated_agy_prompt_needs_a_new_input_after_the_previous_mark(self):
+        prompt = {"type": "USER_INPUT", "content": "repeat"}
+        answer = {"type": "PLANNER_RESPONSE", "content": "previous"}
+        path = self.store.write_jsonl("repeat", [prompt, answer])
+        event = {"transcriptPath": path, "lastUserInput": "repeat"}
+        previous = {"transcript": path, "ref": "2"}
+        with patch.object(replies.time, "sleep"):
+            self.assertEqual(replies.reference("agy", event, previous), "")
+            self.store.write_jsonl("repeat", [prompt, answer, answer])
+            self.assertEqual(replies.reference("agy", event, previous), "")
+        rows = [prompt, answer, prompt, dict(answer, content="latest")]
+        with patch.object(replies.time, "sleep", side_effect=lambda _: self.store.write_jsonl("repeat", rows)):
+            self.assertEqual(replies.reference("agy", event, previous), "4")
+        self.assertEqual(replies.reference("agy", event, dict(previous, ref="")), "")
+
     def test_agy_latest_context_tracks_the_current_transcript(self):
         def transcript(name, tokens):
             return self.store.write_jsonl(name, [{"type": "PLANNER_RESPONSE", "content": name,
