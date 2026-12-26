@@ -436,15 +436,16 @@ class StartTest(StartFixture):
     def stub_git_status(self, command):
         wrapper = os.path.join(self.tmp, "bin", "git")
         with open(wrapper, "w") as f:
-            f.write('#!/bin/sh\nif [ "$3" = status ] && [ "$4" = --porcelain ]; then\n'
+            f.write('#!/bin/sh\nif [ "$5" = status ] && [ "$6" = --porcelain ]; then\n'
                     f'  {command}\nfi\nexec {shlex.quote(shutil.which("git"))} "$@"\n')
         os.chmod(wrapper, 0o755)
 
-    def test_unquoted_git_paths_keep_non_utf8_bytes(self):
-        # Simulate core.quotePath=false even on filesystems that require UTF-8 names.
-        self.stub_git_status(r"printf '?? bad-\377\n?? 한글\n'; exit 0")
-        out, _ = self.start("bytes")
-        self.assertCountEqual(out["uncommitted"], [r'?? "bad-\377"', "?? 한글"])
+    def test_status_requests_git_quoting_and_preserves_quoted_paths(self):
+        lines = [r'?? "bad-\377\t\"name"', r'R  "old-\376" -> "new-\377"', " M plain"]
+        self.stub_git_status('[ "$1" = -c ] && [ "$2" = core.quotePath=true ] || exit 1\n'
+                             rf"  printf '%s\n' {shlex.join(lines)}; exit 0")
+        out, _ = self.start("quoted")
+        self.assertEqual(out["uncommitted"], lines)
 
     def test_status_failure_reports_unknown_and_still_starts(self):
         self.stub_git_status('echo "cannot read index" >&2; exit 128')
