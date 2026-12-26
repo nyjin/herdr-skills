@@ -186,7 +186,7 @@ class WaitTest(unittest.TestCase):
                     self.pane["focused"] = focused
                     opened.return_value = dialog
                     self.assertIsNone(self.poll(marker))
-                    self.assertNotIn("cursor", tabs.get("a"))
+                    self.assertNotIn("seq", tabs.get("a")["cursor"])
                     self.pane["focused"] = False
                     opened.return_value = False
                     reason = "no report" if marker else "report hooks are not live"
@@ -199,11 +199,28 @@ class WaitTest(unittest.TestCase):
             self.assertEqual(self.poll(), {"name": "a", "kind": "approval", "screen": "Ready"})
             self.assertIsNone(self.poll())
 
+    def test_new_worker_survives_missing_name_until_detection_or_closure(self):
+        live, self.agent = self.agent, {}
+        self.assertIsNone(self.poll())
+        self.assertIn("a", wait.watched(["a"]))
+        self.agent = live
+        self.status("working", 1)
+        self.assertIsNone(self.poll())
+        self.agent = {}
+        self.assertEqual(self.poll()["kind"], "gone")
+        self.register()
+        with patch.object(metadata, "pane", side_effect=RuntimeError("pane_not_found")):
+            self.assertEqual(self.poll()["kind"], "gone")
+        self.register()
+        self.agent = live
+        self.assertEqual(self.poll(marked())["kind"], "question")
+
     def test_report_before_exit_and_gone_once_even_if_tab_changed(self):
         self.agent = {}
         tabs.update("a", tab="closed")
         for values in (declaration(), {"stop": "error", "stop_seq": "8", "mark": "8"}):
             self.register()
+            tabs.update("a", cursor={"pane": "p", "seen": True})
             self.assertEqual(self.poll(values)["kind"], values.get("kind", "stopped"))
             self.assertEqual(self.poll()["kind"], "gone")
             self.assertIsNone(self.poll())

@@ -7,7 +7,7 @@ Usage:
 Watch registered workers owned by HERDR_PANE_ID, or just the names specified. Subscribe on
 HERDR_SOCKET_PATH and refresh workers every --poll-ms. Exit 0 with one JSON object including
 timeout, 2 for invalid arguments. Unknown names are skipped. Each pane has one agents.json
-cursor (pane, mark, declared, seq, gone). Reopening starts a fresh cursor.
+cursor (pane, mark, declared, seq, seen, gone). Reopening starts a fresh cursor.
 
 - At the turn-end mark return {name, agent, kind: result | question, seq (monotonic report id),
   reply (message by record reference), file (optional task output path), replaces (count),
@@ -26,6 +26,7 @@ cursor (pane, mark, declared, seq, gone). Reopening starts a fresh cursor.
   --grace-ms defaults to 120000. --poll-ms refreshes agents.json and catches up after disconnects.
 - {"name", "kind": "approval", "screen"} when blocked, once per state_change_seq. Never answer it.
 - {"name", "kind": "gone"} once per pane after any pending report on exit.
+  An open pane without a detected agent is still starting until its first detection.
 - {"kind": "timeout"} after --timeout-ms.
 """
 import argparse
@@ -107,11 +108,14 @@ def observe(tab, pane, agent, grace, timers):
     status = pane.get("agent_status")
     seq = agent.get("state_change_seq", 0)
     if not agent:
+        if pane and not cursor.get("seen") and not pane.get("exited"):
+            return None  # registration can precede herdr detecting the agent
         if pending:
             # A surviving pane without a mark has no record identity on exit.
             pending.setdefault("ref", "")
             return deliver(tab, pane, cursor, pending)
         return advance(tab, dict(cursor, gone=True), {"name": name, "kind": "gone"})
+    cursor["seen"] = True
     if int(tokens.get("mark", 0)) > cursor.get("mark", 0):
         return marked(tab, pane, cursor, pending, seq)
     if status != agent.get("agent_status"):
@@ -186,9 +190,15 @@ def poll(workers, timers, grace_ms, data=None):
             with tabs.report_turn(name) as available:
                 if available and tabs.get(name) == tab:
                     agent, pane = snapshot(tab, data or {})
+                    if data and data.get("type") in ("pane_closed", "pane_exited"):
+                        pane = dict(pane, exited=True)
                     event = observe(tab, pane, agent, grace_ms, timers)
                     if event:
                         return event
+                    if agent and not cursor_for(tab).get("seen"):
+                        cursor = dict(cursor_for(tab), seen=True)
+                        if tabs.update(name, expected=tab, cursor=cursor):
+                            tab["cursor"] = cursor
         except (RuntimeError, OSError):
             continue
     return None
