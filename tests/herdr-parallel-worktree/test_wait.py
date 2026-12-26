@@ -90,18 +90,33 @@ class WaitTest(unittest.TestCase):
         self.clear.assert_not_called()
         self.assertEqual(self.poll(marked(20))["seq"], 20)
 
-    def test_viewing_and_background_advance_only_mark(self):
-        for flag in ("focused", "background"):
-            self.register()
-            self.pane["focused"] = flag == "focused"
-            values = marked()
-            if flag == "background":
-                values["background"] = "1"
-            self.assertIsNone(self.poll(values))
-            self.assertEqual(tabs.get("a")["cursor"]["mark"], 11)
-            self.pane["focused"] = False
-            self.assertIsNone(self.poll(marked()))
-            self.clear.assert_not_called()
+    def test_viewing_and_background_withhold_only_undeclared_turns(self):
+        stop = {"stop": "quota", "stop_seq": "11", "mark": "11"}
+        for focused, background in ((False, False), (True, False), (False, True), (True, True)):
+            for facts, kind in ((marked(), "question"), (stop, "stopped"), ({"mark": "11"}, None)):
+                with self.subTest(focused=focused, background=background, facts=facts):
+                    self.register()
+                    self.clear.reset_mock()
+                    self.status("working", 1)
+                    self.pane["focused"] = focused
+                    tokens = facts.copy()
+                    if background:
+                        tokens["background"] = "1"
+                    out = self.poll(tokens)
+                    if kind:
+                        self.assertEqual(out["kind"], kind)
+                        self.assertEqual(out["reason"], facts.get("stop"))
+                        self.clear.assert_called_once()
+                    elif focused or background:
+                        self.assertIsNone(out)
+                        self.clear.assert_not_called()
+                    else:
+                        self.assertEqual(out["reason"], "no report")
+                    cursor = tabs.get("a")["cursor"]
+                    self.assertEqual((cursor["mark"], cursor["seq"]), (11, 1))
+                    self.pane["focused"] = False
+                    self.status("done", 2)
+                    self.assertIsNone(self.poll(facts))
 
     def test_no_mark_needs_work_grace_and_no_dialog(self):
         self.status("idle", 0)
@@ -126,13 +141,42 @@ class WaitTest(unittest.TestCase):
         self.assertEqual(self.poll({"hpw_live": "live"})["reason"], "no report")
         self.assertIsNone(self.poll())
 
-    def test_grace_withheld_while_viewed_or_working(self):
-        self.pane["focused"] = True
-        self.assertIsNone(self.poll(declaration()))
-        self.pane.update(focused=False, agent_status="working")
-        self.assertIsNone(self.poll())
-        self.pane["agent_status"] = "done"
-        self.assertEqual(self.poll()["kind"], "question")
+    def test_grace_declaration_needs_settlement_but_ignores_viewing_and_dialogs(self):
+        for focused, dialog in ((True, False), (False, True), (True, True)):
+            with self.subTest(focused=focused, dialog=dialog), patch.object(wait.dialogs, "open_dialog", return_value=dialog):
+                self.register()
+                self.status("working", 1)
+                self.pane["focused"] = focused
+                self.assertIsNone(self.poll(declaration()))
+                self.status("done", 2)
+                with patch.object(wait.time, "monotonic") as clock:
+                    clock.return_value = 1
+                    self.assertIsNone(self.poll(grace=500))
+                    clock.return_value = 1.5
+                    self.assertEqual(self.poll(grace=500)["kind"], "question")
+                self.assertIsNone(self.poll())
+
+    def test_background_fact_from_an_earlier_mark_does_not_hide_an_unmarked_turn(self):
+        self.assertIsNone(self.poll({"mark": "11", "background": "1"}))
+        self.status("done", 4)
+        self.assertEqual(self.poll(dict(declaration(20), background="1", mark="11"))["seq"], 20)
+        self.status("done", 6)
+        self.assertEqual(self.poll({"mark": "11", "background": "1"})["kind"], "stopped")
+
+    def test_grace_stop_resumes_after_viewing_or_dialog(self):
+        for focused, dialog in ((True, False), (False, True)):
+            for marker in ({}, {"hpw_live": "live"}):
+                with self.subTest(focused=focused, marker=marker), patch.object(wait.dialogs, "open_dialog") as opened:
+                    self.register()
+                    self.pane["focused"] = focused
+                    opened.return_value = dialog
+                    self.assertIsNone(self.poll(marker))
+                    self.assertNotIn("cursor", tabs.get("a"))
+                    self.pane["focused"] = False
+                    opened.return_value = False
+                    reason = "no report" if marker else "report hooks are not live"
+                    self.assertEqual(self.poll()["reason"], reason)
+                    self.assertIsNone(self.poll())
 
     def test_approval_once_per_sequence(self):
         for seq in (2, 4):

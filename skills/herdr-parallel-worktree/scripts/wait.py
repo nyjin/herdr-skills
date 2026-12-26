@@ -14,12 +14,14 @@ cursor (pane, mark, declared, seq, gone). Reopening starts a fresh cursor.
   session (id), context_tokens, reason (same-turn error)}. Missing values are null.
   Resolve the declaring turn by Claude message UUID, Codex turn_id or agy transcript row.
   A missing marked message yields null. Clear only the returned declaration and stop.
-  A hook error alone has kind stopped.
-- Without a declaration or error return stopped with reason "no report". Withhold marks
-  during background work or viewing, advancing the cursor.
+  A hook error alone has kind stopped. Return declarations and hook stops even while
+  the worker is focused or its own background task runs.
+- With neither, return stopped with reason "no report". While focused or running a
+  background task, withhold only this notice and advance the cursor.
 - After --grace-ms idle or done following work without a mark, use the last final message
   for a pending declaration, otherwise return stopped with "no report" or, without a start
-  marker, "report hooks are not live". Viewing and dialogs suppress this fallback.
+  marker, "report hooks are not live". Viewing and dialogs withhold only this stop.
+  Grace applies again when the dialog closes.
   A late mark can still deliver its declaration. A start dialog alone never starts grace.
   --grace-ms defaults to 120000. --poll-ms refreshes agents.json and catches up after disconnects.
 - {"name", "kind": "approval", "screen"} when blocked, once per state_change_seq. Never answer it.
@@ -81,8 +83,6 @@ def marked(tab, pane, cursor, pending, seq):
     # Stop often precedes herdr's settling transition. Account for that edge across invocations.
     late = seq <= cursor.get("seq", -1) and pane.get("agent_status") in ("idle", "done")
     cursor["seq"] = max(cursor.get("seq", -1), seq)
-    if facts.get("background") or pane.get("focused"):
-        return advance(tab, cursor)
     if pending.get("kind") and pending["seq"] == facts.get("declaration"):
         return deliver(tab, pane, cursor, pending)
     if "reply_ref" in pending and int(metadata.sequence(pending) or 0) < cursor["mark"] and not late:
@@ -92,6 +92,8 @@ def marked(tab, pane, cursor, pending, seq):
         return advance(tab, cursor)
     if pending.get("stop_seq") == facts["mark"]:
         return deliver(tab, pane, cursor, pending)
+    if facts.get("background") or pane.get("focused"):
+        return advance(tab, cursor)
     return advance(tab, cursor, {"name": tab["name"], "kind": "stopped", "reason": "no report"})
 
 
@@ -115,7 +117,7 @@ def observe(tab, pane, agent, grace, timers):
     if status == "blocked" and seq > cursor.get("seq", -1):
         screen = herdr_cli.pane_text(tab["pane"])
         return advance(tab, dict(cursor, seq=seq), {"name": name, "kind": "approval", "screen": screen})
-    if tokens.get("background") or status not in ("idle", "done") or seq <= cursor.get("seq", 0):
+    if status not in ("idle", "done") or seq <= cursor.get("seq", 0):
         return None
     if "seq" in cursor and seq == cursor["seq"] + 1:
         return None  # settling alone cannot establish another working-to-quiet turn
@@ -128,7 +130,7 @@ def unmarked(tab, pane, cursor, pending, seq, grace, timers):
     target, name = tab["pane"], tab["name"]
     tokens = pane["tokens"]
     key = (target, tab.get("started_at"), seq)
-    if pane.get("focused") or dialogs.open_dialog(herdr_cli.pane_text(target)):
+    if not pending.get("kind") and (pane.get("focused") or dialogs.open_dialog(herdr_cli.pane_text(target))):
         timers.pop(key, None)
         return None
     now = time.monotonic()
