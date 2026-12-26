@@ -138,8 +138,12 @@ class SendTest(unittest.TestCase):
     def test_context_reads_the_latest_assistant_usage(self):
         home = self.worker()
         Stores(self.tmp).claude_session(home, "recent", 1, [
+            {"type": "assistant", "message": {"content": "first", "usage": {"input_tokens": 55}}},
+            {"type": "user"},
             {"type": "assistant", "message": {"content": "ready", "usage": {
-                "input_tokens": 99, "cache_read_input_tokens": 11, "cache_creation_input_tokens": 2}}}])
+                "input_tokens": 99, "cache_read_input_tokens": 11, "cache_creation_input_tokens": 2}}},
+            {"type": "assistant", "message": {"usage": {"input_tokens": "invalid"}}},
+            {"type": "user"}])
         self.assertEqual(self.send("--text", "next")["receiver_context_tokens"], 112)
 
     def test_context_is_nullable_without_a_session(self):

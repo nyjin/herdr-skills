@@ -10,7 +10,7 @@ Codex worktree owners receive commit escalation guidance in file briefs.
 It then sends "[N] Follow-up: read PATH and follow it.". A blocked worker or a dialog on its screen is refused;
 a working one is waited for up to --wait-ms, then sent to either way.
 Prints {"sent", "bytes", "arrives_as" ("pasted" for a newline or over 800 characters, else "plain"), "status_before",
-"receiver_context_tokens" (from its session record, or null)}, plus "reason" ("blocked" or "dialog")
+"receiver_context_tokens" (latest valid usage in its session record, or null)}, plus "reason" ("blocked" or "dialog")
 and "dialog" on a refusal.
 
 Exit codes:
@@ -91,7 +91,7 @@ def context_tokens(name):
         return None
     try:
         values = metadata.tokens(agent["pane_id"])
-        return replies.lookup(tab, agent, values)["context_tokens"]
+        return replies.latest_context(tab, agent, values)
     except (RuntimeError, OSError, ValueError):
         return None
 

@@ -24,6 +24,20 @@ def text_content(content):
     return content
 
 
+def usage_total(usage, keys, previous):
+    """Keep the previous measurement when a trailing record has no complete input count."""
+    if not isinstance(usage, dict) or "input_tokens" not in usage:
+        return previous
+    counts = [usage.get(key, 0) for key in keys]
+    if any(type(n) is not int or n < 0 for n in counts):
+        return previous
+    return sum(counts)
+
+
+CLAUDE_INPUT = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+AGY_INPUT = ("input_tokens", "cache_read_tokens")
+
+
 def claude(records):
     reply, tokens = None, None
     for row in records:
@@ -31,10 +45,7 @@ def claude(records):
             break
         if row.get("type") == "assistant":
             message = row.get("message") or {}
-            usage = message.get("usage")
-            if usage:
-                keys = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-                tokens = sum(usage.get(key) or 0 for key in keys)
+            tokens = usage_total(message.get("usage"), CLAUDE_INPUT, tokens)
             reply = text_content(message.get("content")) or reply
     return reply, tokens
 
@@ -53,13 +64,12 @@ def codex(records):
 
 
 def agy(records):
-    reply, usage = None, {}
+    reply, tokens = None, None
     for row in records:
         if "PLANNER_RESPONSE" in row.values() and row.get("content"):
             reply = row.get("content")
-        if "input_tokens" in row:
-            usage = row
-    return reply, usage.get("input_tokens", 0) + usage.get("cache_read_tokens", 0) if usage else None
+        tokens = usage_total(row, AGY_INPUT, tokens)
+    return reply, tokens
 
 
 READ = {"claude": claude, "codex": codex, "agy": agy}
@@ -110,3 +120,19 @@ def lookup(tab, agent, tokens):
         end = int(tokens["transcript_end"])
     reply, context = READ[kind](after(sessions.records(path, end), seq)) if path else (None, None)
     return {"session": session, "reply": reply, "context_tokens": context}
+
+def latest_context(tab, agent, tokens):
+    """A follow-up needs the latest usage even when an earlier declaration is still pending."""
+    kind = tab["agent"]
+    if kind == "codex":
+        return None
+    _, path = conversation(tab, agent, tokens)
+    if not path:
+        return None
+    latest = None
+    for row in sessions.records(path):
+        if kind == "agy":
+            latest = usage_total(row, AGY_INPUT, latest)
+        elif row.get("type") == "assistant":
+            latest = usage_total((row.get("message") or {}).get("usage"), CLAUDE_INPUT, latest)
+    return latest

@@ -56,6 +56,8 @@ class ReplyTest(unittest.TestCase):
                 f.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "later", "input_tokens": 5}) + "\n")
             report.finish("agy", "stop", {"transcriptPath": path}, "p")
             self.assertEqual(self.lookup("agy", values)["reply"], "declared")
+            self.assertEqual(self.lookup("agy", values)["context_tokens"], 4)
+            self.assertEqual(replies.latest_context({"agent": "agy"}, {}, values), 5)
             report.finish("agy", "stop", {"transcriptPath": path + ".other"}, "p")
             self.assertEqual(self.lookup("agy", values)["reply"], "declared")
             values.update(seq="3000", kind="question")
