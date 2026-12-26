@@ -180,6 +180,12 @@ class WaitTest(unittest.TestCase):
         self.wait("a", timeout=0, FAKE_HERDR_AGENT_STATUS="working")
         self.assertEqual(self.wait("a", grace=0)["reason"], "no report")
 
+    def test_focused_worker_still_returns_a_hook_failure(self):
+        self.publish(stop="rate limit", stop_seq="100")
+        report = self.wait("a", grace=0, FAKE_HERDR_FOCUSED="1")
+        self.assertEqual((report["kind"], report["reason"]), ("stopped", "rate limit"))
+        self.assertEqual(self.wait("a", grace=0, timeout=0, FAKE_HERDR_FOCUSED="1"), {"kind": "timeout"})
+
     def test_quiet_while_focused_does_not_wake(self):
         # the user is working in the worker's tab: its quiet turn is theirs
         self.assertEqual(self.wait("a", timeout=500, grace=100, FAKE_HERDR_FOCUSED="1"), {"kind": "timeout"})
