@@ -120,7 +120,7 @@ Worker briefs collect in `briefs/` in the same folder. The cleanup list and reop
 
 ### Updating and uninstalling
 
-Before updating to this version, let running workers finish their work or replace them with fresh sessions. A worker started by an earlier version cannot report through herdr, so its results and questions never reach the main session.
+Before updating, let running workers finish their work, or close them, and start new workers after the update. A worker started before the update, a replacement session included, keeps the old instructions and cannot report through herdr, so its results and questions never reach the main session.
 
 Update with `gh skill update`. If you installed with `npx skills`, run the install command again. After updating, say "turn on the herdr hooks" once more: that registers new hooks and removes ones that are gone.
 
