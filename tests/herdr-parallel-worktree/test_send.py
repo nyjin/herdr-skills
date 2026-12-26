@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from skill_paths import SKILL_DIR
+from session_stores import Stores
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEND = os.path.join(SKILL_DIR, "scripts", "send.py")
@@ -25,7 +26,8 @@ class SendTest(unittest.TestCase):
         os.makedirs(self.fake)
         self.data = os.path.join(self.tmp, "data", "herdr-parallel-worktree")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_"))}
-        self.env = dict(env, HERDR_SKILLS_DATA_HOME=os.path.dirname(self.data), FAKE_HERDR_DIR=self.fake,
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        self.env = dict(env, HOME=self.tmp, HERDR_SKILLS_DATA_HOME=os.path.dirname(self.data), FAKE_HERDR_DIR=self.fake,
                         PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"])
 
     def send(self, *args, expect=0, **env):
@@ -80,12 +82,12 @@ class SendTest(unittest.TestCase):
         self.assertEqual(out["arrives_as"], "plain")
 
     def worker(self, **entry):
-        """Record worker w at home in a fresh git repository, its reports live in session s1; returns its home."""
+        """Record worker w at home in a fresh git repository,  returns its home."""
         home = os.path.join(self.tmp, "repo")
         if not os.path.isdir(home):
             subprocess.run(["git", "init", "-q", "-b", "feat", home], check=True)
         self.put(os.path.join(self.data, "agents.json"), json.dumps({"w": dict(
-            {"name": "w", "agent": "claude", "home": home, "session": "s1", "hooks_live": True}, **entry)}))
+            {"name": "w", "agent": "claude", "home": home}, **entry)}))
         return home
 
     def test_file_finalizes_for_each_worker_mode(self):
@@ -100,7 +102,7 @@ class SendTest(unittest.TestCase):
         for mode, tail in (("worktree", TAIL), ("tab-of", READ_ONLY_TAIL), ("dir", NO_BRANCH_TAIL)):
             with self.subTest(mode=mode):
                 # A fresh follow-up has no earlier ending to copy. The registry gives both agent and mode.
-                self.worker(mode=mode, agent="codex", hooks_live=None)
+                self.worker(mode=mode, agent="codex")
                 self.put(path, "## Goal\n<!-- comment -->\nContinue.\n")
                 self.assertTrue(self.send("--file", path)["sent"])
                 with open(path) as f:
@@ -126,29 +128,23 @@ class SendTest(unittest.TestCase):
         with open(path) as f:
             self.assertEqual(f.read(), "## Goal\n")
 
-    def test_an_agy_turn_that_simply_ended_is_no_failure(self):
-        # agy's Stop reports terminationReason NO_TOOL_CALL for every ordinary turn (fixtures/hook-inputs/agy-stop.json)
-        import steps
-        self.assertIsNone(steps.judged({"kind": "stopped", "reason": "NO_TOOL_CALL"}))
-        for kind in ("done", "stopped", "question"):
-            self.assertTrue(steps.judged({"kind": kind, "reason": "rate limit"}))
-
     def test_arrives_as(self):
         for text, how in (("a" * 800, "plain"), ("a" * 801, "pasted"), ("a\nb", "pasted")):
             with self.subTest(size=len(text)):
                 self.assertEqual(self.send("--text", text)["arrives_as"], how)
         self.assertEqual(self.send("--text", "é")["bytes"], 2)
 
-    def test_receiver_context_from_its_newest_event(self):
+    def test_context_reads_the_latest_assistant_usage(self):
+        home = self.worker()
+        Stores(self.tmp).claude_session(home, "recent", 1, [
+            {"type": "assistant", "message": {"content": "ready", "usage": {
+                "input_tokens": 99, "cache_read_input_tokens": 11, "cache_creation_input_tokens": 2}}}])
+        self.assertEqual(self.send("--text", "next")["receiver_context_tokens"], 112)
+
+    def test_context_is_nullable_without_a_session(self):
         self.assertIsNone(self.send("--text", "x")["receiver_context_tokens"])
-        events = os.path.join(self.data, "events")
-        self.put(os.path.join(events, "w-1.json"), json.dumps({"name": "w", "context_tokens": 100}))
-        self.put(os.path.join(events, "w-x-2.json"), json.dumps({"name": "w-x", "context_tokens": 999}))
-        self.assertEqual(self.send("--text", "x")["receiver_context_tokens"], 100)
-        # wait.py moves an event it returned to events/seen/: still the newest known
-        os.makedirs(os.path.join(events, "seen"))
-        os.replace(os.path.join(events, "w-1.json"), os.path.join(events, "seen", "w-1.json"))
-        self.assertEqual(self.send("--text", "x")["receiver_context_tokens"], 100)
+        self.worker()
+        self.assertIsNone(self.send("--text", "x", HOME=self.tmp)["receiver_context_tokens"])
 
 
 if __name__ == "__main__":

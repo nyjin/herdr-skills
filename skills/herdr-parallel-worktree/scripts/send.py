@@ -10,7 +10,7 @@ Codex worktree owners receive commit escalation guidance in file briefs.
 It then sends "[N] Follow-up: read PATH and follow it.". A blocked worker or a dialog on its screen is refused;
 a working one is waited for up to --wait-ms, then sent to either way.
 Prints {"sent", "bytes", "arrives_as" ("pasted" for a newline or over 800 characters, else "plain"), "status_before",
-"receiver_context_tokens" (from its newest turn-end event, or null)}, plus "reason" ("blocked" or "dialog")
+"receiver_context_tokens" (from its session record, or null)}, plus "reason" ("blocked" or "dialog")
 and "dialog" on a refusal.
 
 Exit codes:
@@ -28,6 +28,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import replies  # noqa: E402
+import metadata  # noqa: E402
+import herdr_cli  # noqa: E402
 import steps  # noqa: E402
 import tabs  # noqa: E402
 
@@ -79,9 +82,18 @@ def send_text(a):
 
 
 def context_tokens(name):
-    """The worker's context size from its newest turn-end event, read or not; None when it has none."""
-    found = steps.event_files(name)
-    return max(found, key=lambda f: f[0])[2].get("context_tokens") if found else None
+    tab = tabs.get(name)
+    if not tab:
+        return None
+    info, _ = herdr_cli.call("agent", "get", name)
+    agent = (info or {}).get("agent") or {}
+    if not agent.get("pane_id"):
+        return None
+    try:
+        values = metadata.tokens(agent["pane_id"])
+        return replies.lookup(tab, agent, values)["context_tokens"]
+    except (RuntimeError, OSError, ValueError):
+        return None
 
 
 def main(argv=None):

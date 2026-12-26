@@ -5,6 +5,7 @@ import subprocess
 import agy_trust
 import config
 import herdr_cli
+import metadata
 import sessions
 import steps
 
@@ -47,14 +48,24 @@ def own_agent(w):
     return agent if os.path.commonpath([cwd, w["worktree"]]) == w["worktree"] else None
 
 
+def owner_session(w, running):
+    session = running.get("agent_session") or {}
+    recorded = recorded_entry(w).get("session")   # legacy worker
+    if session.get("value"):
+        return session
+    if running.get("pane_id"):
+        try:
+            recorded = metadata.tokens(running["pane_id"]).get("hpw_live")
+        except RuntimeError:
+            pass
+    return {"value": recorded}
+
+
 def reopen_clues(w):
     """Find the owner's session before its pane and worktree disappear."""
     running = own_agent(w) or {}
     agent = running.get("agent") or recorded_entry(w).get("agent")
-    recorded = recorded_entry(w).get("session")
-    session = running.get("agent_session") or {}
-    if not session.get("value"):
-        session = {"value": recorded}
+    session = owner_session(w, running)
     found = sessions.judge(w["name"], agent, None, w["worktree"], session)
     latest = max(found, key=lambda f: (f.get("session") or {}).get("updated_at") or "", default={})
     return {"agent": latest.get("agent") or agent, "session": (latest.get("session") or {}).get("id"),

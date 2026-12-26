@@ -6,8 +6,6 @@ another step or the caller's next message follows, waited for until its turn end
 the first step runs.
 """
 import collections
-import glob
-import json
 import os
 import subprocess
 import time
@@ -16,7 +14,7 @@ import dialogs
 import herdr_cli
 import tabs
 import wait
-from hooks.report import NORMAL_ENDS
+import metadata
 
 RUNNING = ("working", "idle", "done", "blocked")
 POLL_S = 0.5
@@ -92,49 +90,17 @@ def deliver(name, text, wait_ms):
     return status, None, None, sent_at
 
 
-def read_event(path):
-    """(mtime in ms, event) of an event file, or None when it cannot be read."""
-    try:
-        mtime = os.path.getmtime(path) * 1000
-        with open(path, encoding="utf-8") as f:
-            return mtime, json.load(f)
-    except (OSError, ValueError):
-        return None
-
-
-def named(event, name):
-    return isinstance(event, dict) and event.get("name") == name
-
-
-def event_files(name):
-    """[(mtime in ms, path, event)] of the worker's turn-end reports, read by wait.py or not."""
-    events = os.path.join(tabs.data_dir(), "events")
-    found = []
-    for path in (glob.glob(os.path.join(events, f"{glob.escape(name)}-*.json"))
-                 + glob.glob(os.path.join(events, "seen", f"{glob.escape(name)}-*.json"))):
-        mtime, event = read_event(path) or (0, None)
-        if named(event, name):
-            found.append((mtime, path, event))
-    return found
-
-
-def turn_event(name, since_ms):
-    """(path, event) of the worker's first turn-end report written since since_ms, else None."""
-    found = [f for f in event_files(name) if f[0] >= since_ms]
-    return min(found, key=lambda f: f[0])[1:] if found else None
-
-
-def judged(event):
-    """None when the turn ended normally; else why the step failed."""
-    if event.get("kind") == "question":
-        return f"the worker asked a question: {event.get('excerpt')}"
-    if event.get("reason") not in (None, *NORMAL_ENDS):
-        return f"its turn stopped: {event['reason']}"
-    return None
+def judged(report):
+    """True on success, or the reason to stop the step sequence."""
+    if report["kind"] == "question":
+        return f"the worker asked a question: {report.get('reply') or 'see its session'}"
+    if report.get("reason"):
+        return f"its turn stopped: {report['reason']}"
+    return True
 
 
 class Turn:
-    """herdr's view of a turn for a worker whose reports are not live."""
+    """herdr's view of a turn for a worker without a declaration."""
 
     def __init__(self, since_ms, take_report):
         self.since, self.take, self.worked, self.errors = since_ms, take_report, False, 0
@@ -152,40 +118,31 @@ class Turn:
         return True if quiet and (self.worked or now_ms() - self.since > HOOKLESS_QUIET_MS) else None
 
 
-def take(path):
-    """Keep a step's own report from wait.py: it is not the worker's report to the orchestrator."""
-    if os.path.basename(os.path.dirname(path)) != "seen":
-        wait.mark_seen(path)
-
-
-def reported(found, take_report):
-    """The outcome of a turn whose report came: True, or why the step failed."""
-    if take_report:
-        take(found[0])
-    return judged(found[1]) or True
-
-
-def reports_come(name):
-    """Whether the turn's end will come as a report: live hooks, and no background task holding the report back."""
-    tab = tabs.get(name) or {}
-    return bool(tab.get("hooks_live")) and not tab.get("background")
-
-
 def turn_outcome(name, turn):
-    """What one poll tells of the turn: None while it runs, True when it ended normally, or why the step failed."""
-    found = turn_event(name, turn.since)
-    if found:
-        return reported(found, turn.take)
+    """Step prompts can finish without declaring a task result."""
     info, err = herdr_cli.call("agent", "get", name)
-    ended = turn.ended(((info or {}).get("agent") or {}).get("agent_status"), err)
-    if ended is True and reports_come(name):
-        return None   # the turn ends with its report, not with herdr's status
+    agent = (info or {}).get("agent") or {}
+    status = agent.get("agent_status")
+    ended = turn.ended(status, err)
+    if err or status not in ("idle", "done"):
+        return ended
+    if not agent.get("pane_id"):
+        return "herdr did not report the worker pane"
+    tab = tabs.get(name) or {"name": name, "agent": agent.get("agent") or "claude"}
+    try:
+        report = wait.take_report(tab, agent, turn.since, turn.take)
+        if report:
+            return judged(report)
+        if metadata.tokens(agent["pane_id"]).get("background"):
+            return None
+    except RuntimeError as error:
+        return str(error)
     return ended
 
 
 def wait_turn(name, since_ms, timeout_ms, take_report=True):
-    """None once the turn begun at since_ms ends normally, else why the step failed. take_report: move the turn's
-    report out of wait.py's way."""
+    """None once the turn begun at since_ms ends normally, else why the step failed. take_report
+    clears its declaration on the pane."""
     deadline, turn = now_ms() + timeout_ms, Turn(since_ms, take_report)
     while True:
         outcome = turn_outcome(name, turn)

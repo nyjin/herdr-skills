@@ -115,20 +115,16 @@ exec {shlex.quote(real_git)} "$@"
         wt = self.worker(placement="tab")
         agent = {"name": "w", "agent": "claude", "cwd": wt, "pane_id": "w1:p5", "agent_status": "idle",
                  "agent_session": {"value": "session-1"}}
-        self.events([{"prompt": "Close the service."}, {"run": "test -f \"$HERDR_SKILLS_DATA_HOME/herdr-parallel-worktree/events/seen/w-turn.json\""}])
+        self.events([{"prompt": "Close the service."}, {"run": "true"}])
         out = self.clean(wt, AGENTS=json.dumps([agent]), PARTIAL_OWNER="1")
+        self.assertTrue(self.called("pane", "report-metadata", agent["pane_id"]))
         self.assertGreaterEqual(len(self.called("agent", "get", "w")), 3)
         self.assertEqual([s["result"] for s in out["steps"]], ["ok", "ok"])
         self.assertEqual(out["session"], "session-1")
         self.assertEqual(out["resume"], "claude --resume session-1")
         self.assertEqual(self.called("agent", "prompt"), [["agent", "prompt", "w", "Close the service."]])
 
-    def test_failure_reason_overrides_a_previous_result(self):
-        """An earlier hook could publish done and a failure reason together.
-
-        Exercise the consumer separately from the current agy hook. The event is already
-        on disk during upgrades, so changing the producer cannot protect this removal.
-        """
+    def test_stop_reason_prevents_removal(self):
         wt = self.worker(placement="tab")
         agent = {"name": "w", "agent": "agy", "cwd": wt, "pane_id": "w1:p5", "agent_status": "idle"}
         self.events([{"prompt": "Close service."}])
@@ -141,7 +137,7 @@ exec {shlex.quote(real_git)} "$@"
         agent = {"name": "w", "agent": "claude", "cwd": wt, "pane_id": "w1:p5", "agent_status": "idle"}
         self.events([{"prompt": "Close service."}, {"run": "touch after"}])
         out = self.clean(wt, expected=1, AGENTS=json.dumps([agent]), TURN_KIND="question")
-        self.assertIn("step response", out["steps"][0]["error"])
+        self.assertIn("question", out["steps"][0]["error"])
         self.assertEqual(len(out["steps"]), 1)
         self.assertFalse(os.path.exists(os.path.join(wt, "after")))
 
