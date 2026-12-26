@@ -8,7 +8,7 @@ SOURCE = "herdr-pw"
 PENDING = ("kind", "seq", "declared", "file", "replaces", "stop", "stop_seq")
 
 
-FACTS = ("background", "transcript", "transcript_seq", "transcript_end", "transcript_turn", "hpw_ack", "hpw_live")
+FACTS = ("hpw_reported", "background", "transcript", "transcript_seq", "transcript_end", "transcript_turn", "hpw_ack", "hpw_live")
 SEQUENCE = re.compile(r"hpw_([0-9]{1,16})_(seq|stop_seq)")
 
 
@@ -87,9 +87,11 @@ def report_keys(values):
     return [key(field, sequence(values)) for field in PENDING if field in values]
 
 
-def consume(pane_id, values):
+def consume(pane_id, values, *, remember=False):
     """Only clear this report, even if its successor arrives during the CLI call."""
-    update(pane_id, {}, report_keys(values), labels=True)
+    # If the local registry is full, clear and remember delivery in one pane update.
+    note = {"hpw_reported": sequence(values)} if remember else {}
+    update(pane_id, note, report_keys(values), labels=True)
     # A concurrent publish can lose its label when the old one is removed.
     try:
         latest = tokens(pane_id)

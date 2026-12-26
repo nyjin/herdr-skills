@@ -84,21 +84,21 @@ def claim(tab, agent, pane_id, tokens, elapsed, grace_ms):
     report = report_for(tab, agent, tokens)
     if not report["reply"] and not report["reason"] and elapsed < grace_ms:
         return None
-    consumed = False
-    try:
-        with tabs._locked() as entries:
-            latest = settled_pane(pane_id, agent)
-            if entries.get(name) != tab or not latest or latest.get("tokens") != tokens:
-                return None
+    with tabs._locked(write=False) as entries:
+        latest = settled_pane(pane_id, agent)
+        if entries.get(name) != tab or not latest or latest.get("tokens") != tokens:
+            return None
+        entries[name].update(reported=True, quiet=False)
+        if agent.get("exited"):
+            entries[name].update(gone_pending=True, gone_told=False)
+        try:
+            tabs.save(entries)
+        except OSError:
+            # The turn must be remembered by the time we release the lock, even on ENOSPC.
+            metadata.consume(pane_id, tokens, remember=True)
+            print(f"wait.py: could not save wait notes for {name}; recorded delivery on the pane", file=sys.stderr)
+        else:
             metadata.consume(pane_id, tokens)
-            consumed = True
-            entries[name].update(reported=True, quiet=False)
-            if agent.get("exited"):
-                entries[name].update(gone_pending=True, gone_told=False)
-    except OSError:
-        if not consumed:
-            raise
-        print(f"wait.py: could not save wait notes for {name} after taking the report", file=sys.stderr)
     return report
 
 
@@ -147,6 +147,16 @@ def quiet_stop(tab, pane, tokens, due):
     return {"name": tab["name"], "kind": "stopped", "reason": reason}
 
 
+def restore_note(tab, pane_id):
+    """Persist the pane's delivery note locally before clearing its fallback."""
+    try:
+        saved = tab.get("reported") or tabs.update(tab["name"], expected=tab, reported=True, quiet=False)
+    except OSError:   # still out of space; the pane can stand in until the next wait
+        return
+    if saved:
+        metadata.clear(pane_id, ["hpw_reported"])
+
+
 def settled(tab, agent, s, grace_ms):
     pane_id = agent.get("pane_id") or tab["pane"]
     pane = settled_pane(pane_id, agent)
@@ -157,7 +167,11 @@ def settled(tab, agent, s, grace_ms):
     now = now_ms()
     elapsed = now - s.setdefault("since", now)
     if tokens.get("kind") or tokens.get("stop"):
+        s.pop("worked", None)
         return claim(tab, agent, pane_id, tokens, elapsed, grace_ms)
+    if tokens.get("hpw_reported"):
+        restore_note(tab, pane_id)
+        return None
     due = elapsed >= grace_ms and not tab.get("reported") and not tab.get("quiet")
     if dialog_pending(tab, pane_id, due):
         s.pop("since", None)
@@ -165,17 +179,25 @@ def settled(tab, agent, s, grace_ms):
     return quiet_stop(tab, pane, tokens, due)
 
 
+def new_work(tab, agent, state):
+    """Reset the previous turn's delivery note when the next turn starts."""
+    if tab.get("quiet") or tab.get("reported"):
+        tabs.update(tab["name"], expected=tab, quiet=False, reported=False)
+    elif agent.get("pane_id") and not state.get("worked"):
+        metadata.clear(agent["pane_id"], ["hpw_reported"])
+    state["worked"] = True
+
+
 def observe(tab, agent, s, grace_ms):
     status = agent.get("agent_status")
-    if status not in ("idle", "done"):
-        s.pop("since", None)
-    if status == "working" and (tab.get("quiet") or tab.get("reported")):
-        tabs.update(tab["name"], expected=tab, quiet=False, reported=False)
-    if status in ("idle", "done"):
-        try:
+    try:
+        if status in ("idle", "done"):
             return settled(tab, agent, s, grace_ms)
-        except RuntimeError:   # pane read or clear failed; leave it for a later poll
-            return None
+        s.pop("since", None)
+        if status == "working":
+            new_work(tab, agent, s)
+    except RuntimeError:   # pane read or clear failed; leave it for another poll
+        return None
     return None
 
 

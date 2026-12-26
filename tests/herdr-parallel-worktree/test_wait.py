@@ -106,6 +106,32 @@ class WaitTest(unittest.TestCase):
         self.assertEqual((report["kind"], report["seq"]), ("result", 66))
         self.assertNotIn("kind", metadata.tokens("wf1:p1"))
 
+    def test_one_failed_note_write_suppresses_only_the_already_returned_turn(self):
+        self.publish(kind="result", seq="500")
+        replace = tabs.os.replace
+        failures = []
+
+        def once(src, dst):
+            if not failures:
+                failures.append(dst)
+                raise OSError(28, "no space")
+            return replace(src, dst)
+
+        with patch.object(tabs.os, "replace", side_effect=once), patch("sys.stderr"):
+            self.assertEqual(wait.poll(["a"], {}, 0)["seq"], 500)
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(self.wait("a", grace=0, timeout=0), {"kind": "timeout"})
+        self.assertTrue(tabs.get("a")["reported"])
+        self.wait("a", timeout=0, FAKE_HERDR_AGENT_STATUS="working")
+        self.assertEqual(self.wait("a", grace=0)["reason"], "no report")
+
+    def test_work_seen_immediately_after_note_failure_starts_a_new_turn(self):
+        self.publish(kind="question", seq="501")
+        with patch.object(tabs.os, "replace", side_effect=OSError(28, "full")), patch("sys.stderr"):
+            self.assertEqual(wait.poll(["a"], {}, 0)["seq"], 501)
+        self.wait("a", timeout=0, FAKE_HERDR_AGENT_STATUS="working")
+        self.assertEqual(self.wait("a", grace=0)["reason"], "no report")
+
     def test_lock_failure_before_consumption_keeps_the_reply(self):
         self.publish(kind="question", seq="77")
         with patch.object(tabs, "_locked", side_effect=OSError(28, "no space")), self.assertRaises(OSError):

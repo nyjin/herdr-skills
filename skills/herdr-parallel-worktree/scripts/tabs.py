@@ -38,18 +38,28 @@ def read_all():
 
 
 @contextlib.contextmanager
-def _locked():
+def _locked(*, write=True):
     """Hold the registry's lock; yield its entries, and write them back when the block ends without error."""
     os.makedirs(data_dir(), exist_ok=True)
     with open(registry_path() + ".lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         entries = read_all()
         yield entries
-        fd, tmp = tempfile.mkstemp(dir=data_dir(), prefix=".agents-", suffix=".json")
+        if write:
+            save(entries)
+
+
+def save(entries):
+    """Replace the registry while the caller still holds its lock."""
+    fd, tmp = tempfile.mkstemp(dir=data_dir(), prefix=".agents-", suffix=".json")
+    try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(entries, f, ensure_ascii=False, indent=2)
             f.write("\n")
         os.replace(tmp, registry_path())
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
 
 
 @contextlib.contextmanager
