@@ -684,6 +684,22 @@ class StartTest(StartFixture):
               self.assertRaisesRegex(start.Failed, "its own background task runs")):
             start.check_replaceable(args)
 
+    def test_replace_uses_the_last_status_when_the_user_leaves_the_pane(self):
+        args = SimpleNamespace(name="busy", force_replace=False)
+        entry = {"agent": "claude", "pane": "p", "tab": "t"}
+        first = {"agent_status": "done", "focused": True}
+        for status in ("working", "blocked", "done", "idle"):
+            latest = {"agent_status": status, "focused": False}
+            with (self.subTest(status=status), patch.object(start.tabs, "get", return_value=entry),
+                  patch("start_location.location_of", side_effect=[first, latest]) as read,
+                  patch.object(start, "replacement_status", return_value="done")):
+                if status in ("working", "blocked"):
+                    with self.assertRaisesRegex(start.Failed, f"its agent is {status}"):
+                        start.check_replaceable(args)
+                else:
+                    start.check_replaceable(args)
+                self.assertEqual(read.call_args_list, [call("pane", "p")] * 2)
+
     def test_replace_waits_only_for_working_agy(self):
         for agent, polls, final in (("agy", 2, "idle"), ("agy", 9, "idle"), ("agy", 9, "working"),
                                     ("claude", 0, "working"), ("codex", 0, "working")):

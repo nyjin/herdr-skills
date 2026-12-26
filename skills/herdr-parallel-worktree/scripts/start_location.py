@@ -57,7 +57,7 @@ def recorded_tab(name):
     pane = location_of("pane", entry.get("pane"))
     entry = dict(entry, tab=pane.get("tab_id") or entry.get("tab"),
                  workspace=pane.get("workspace_id"), tokens=metadata.decode(pane.get("tokens") or {}),
-                 focused=bool(pane.get("focused")), pane_missing=not pane)
+                 agent_status=pane.get("agent_status"), focused=bool(pane.get("focused")), pane_missing=not pane)
     if not pane:
         tab = location_of("tab", entry["tab"])
         entry["tab_missing"] = tab.get("label") != name

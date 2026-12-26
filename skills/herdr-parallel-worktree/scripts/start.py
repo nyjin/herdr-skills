@@ -351,6 +351,8 @@ def check_replaceable(a, clock=time):
     if status != "working" and not a.force_replace:
         # A Stop hook can publish a background task as the turn settles, even on the first lookup.
         entry = recorded_tab(a.name)
+        if entry.get("agent_status") in herdr_cli.LIVE:
+            status = entry["agent_status"]   # another turn can begin while the user leaves the pane
     refuse_busy(a, entry, status)
 
 
