@@ -78,11 +78,26 @@ class ReportTest(unittest.TestCase):
         self.assertFalse(fake_herdr.calls(self.root))
         self.assertFalse(self.queue.exists())
 
+    def codex_stop(self, output):
+        event = fixture("codex-stop-result.json")
+        log = self.root / "codex.jsonl"
+        rows = [{"payload": {"type": "task_started", "turn_id": event["turn_id"]}},
+                {"payload": {"type": "function_call_output", "output": output}}]
+        log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        return dict(event, transcript_path=str(log))
+
+    def test_missed_stop_cannot_attach_the_next_turn_to_the_previous_question(self):
+        self.worker("codex")
+        stop = self.codex_stop(self.declare("question"))
+        self.hook("codex", "stop", dict(stop, turn_id="new"))
+        facts = self.tokens()
+        self.assertEqual(facts["declaration"], facts["seq"])
+        self.assertEqual(facts["reply_ref"], "")
+
     def test_retry_only_own_pane_and_only_delete_on_success(self):
         self.worker("codex")
-        stop = fixture("codex-stop-result.json")
         self.assertIn("queued", self.declare("result", PATH=""))
-        self.declare("question", "--file", "/work/a", PATH="")
+        stop = self.codex_stop(self.declare("question", "--file", "/work/a", PATH=""))
         queued = json.loads(self.queue.read_text())
         self.assertEqual([item["kind"] for item in queued], ["result", "question"])
         self.hook("codex", "stop", stop, HERDR_PANE_ID="wf1:p2")
@@ -161,8 +176,7 @@ class ReportTest(unittest.TestCase):
 
     def test_offline_declaration_and_turn_keep_first_reference_on_later_turn(self):
         self.worker("codex")
-        stop = fixture("codex-stop-result.json")
-        self.declare("question", PATH="")
+        stop = self.codex_stop(self.declare("question", PATH=""))
         self.hook("codex", "stop", stop, PATH="")
         self.hook("codex", "stop", dict(stop, turn_id="later"))
         facts = self.tokens()
@@ -201,8 +215,7 @@ class ReportTest(unittest.TestCase):
 
     def test_later_failure_preserves_the_question_and_its_own_reference(self):
         self.worker("codex")
-        self.declare("question")
-        stop = fixture("codex-stop-result.json")
+        stop = self.codex_stop(self.declare("question"))
         self.hook("codex", "stop", stop)
         self.worker()
         self.hook("claude", "stop-failure", {"session_id":stop["session_id"], "error":"limit"})
