@@ -34,4 +34,4 @@ Result and errors: `start.py` (SKILL.md, "Commands").
 - Pass the entry's `agent`, `model` and `effort` unless the user names others; leave out what is `null`, and the config's apply.
 - Its `pre-start` and `post-start` steps run as for any new worker: give the Bash call a timeout that covers them (SKILL.md step 3).
 
-Then report it as for a new worker, saying it is a fresh session on its branch, and wait for it (SKILL.md step 4).
+Then, as SKILL.md step 4 does, start the wait and report it as for a new worker, saying it is a fresh session on its branch.
