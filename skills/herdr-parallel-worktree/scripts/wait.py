@@ -83,9 +83,8 @@ def marked(tab, pane, cursor, pending, seq):
     if pending.get("kind") and "following" in facts:
         return deliver(tab, pane, cursor, pending)
     cursor["mark"] = int(facts["mark"])
-    # Stop often precedes herdr's settling transition. Account for that edge across invocations.
-    late = seq <= cursor.get("seq", -1) and pane.get("agent_status") in ("idle", "done")
-    if pane.get("agent_status") != "blocked":
+    late = cursor.pop("grace", False) and seq == cursor.get("seq") and pane.get("agent_status") in ("idle", "done")
+    if seq is not None and pane.get("agent_status") != "blocked":
         cursor["seq"] = max(cursor.get("seq", -1), seq)
     if pending.get("kind") and pending["seq"] == facts.get("declaration"):
         return deliver(tab, pane, cursor, pending)
@@ -118,16 +117,20 @@ def observe(tab, pane, agent, grace, timers):
         return advance(tab, dict(cursor, gone=True), {"name": name, "kind": "gone"})
     cursor["seen"] = True
     if int(tokens.get("mark", 0)) > cursor.get("mark", 0):
+        if cursor.get("grace") and seq is None and not pending.get("kind"):
+            return None  # compare a possible late stop only on a sequenced catch-up
         return marked(tab, pane, cursor, pending, seq)
-    if status != agent.get("agent_status"):
+    if seq is None or status != agent.get("agent_status"):
         return None
     if status == "blocked" and seq > cursor.get("seq", -1):
         screen = herdr_cli.pane_text(tab["pane"])
-        return advance(tab, dict(cursor, seq=seq), {"name": name, "kind": "approval", "screen": screen})
+        return advance(tab, dict(cursor, seq=seq, grace=False), {"name": name, "kind": "approval", "screen": screen})
     if status not in ("idle", "done") or seq <= cursor.get("seq", 0):
         return None
     if "seq" in cursor and seq == cursor["seq"] + 1:
         return None  # settling alone cannot establish another working-to-quiet turn
+    if "seq" not in cursor and cursor.get("mark") and seq <= 2:
+        return None  # initial settlement after an event that carried only a mark
     if status == "idle" and seq < 2:
         return None  # initial idle before any working transition
     return unmarked(tab, pane, cursor, pending, seq, grace, timers)
@@ -143,7 +146,7 @@ def unmarked(tab, pane, cursor, pending, seq, grace, timers):
     now = time.monotonic()
     if now < timers.setdefault(key, now + grace / 1000):
         return None
-    cursor["seq"] = seq
+    cursor.update(seq=seq, grace=True)
     if pending.get("kind"):
         declaration = {k: v for k, v in pending.items() if k not in ("ref", "stop", "stop_seq")}
         return deliver(tab, pane, cursor, declaration)
@@ -174,6 +177,10 @@ def snapshot(tab, data):
         agent = {}
     if data.get("pane"):
         pane = data["pane"]
+        # Only the same pane revision and status can confirm the event is still current.
+        if agent and (pane.get("revision") is None or pane["revision"] != agent.get("revision")
+                      or pane.get("agent_status") != agent.get("agent_status")):
+            agent = dict(agent, state_change_seq=pane.get("state_change_seq"))
         return agent, dict(pane, tokens=metadata.decode(pane.get("tokens") or {}))
     try:
         return agent, metadata.pane(target)

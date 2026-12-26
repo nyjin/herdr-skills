@@ -76,6 +76,51 @@ class WaitTest(unittest.TestCase):
         self.assertIsNone(self.poll(marked()))
         self.assertEqual(self.clear.call_count, 1)
 
+    def test_matching_revision_settles_a_later_mark_without_an_extra_quiet_stop(self):
+        self.status("done", 4)
+        self.agent["revision"] = 8
+        pane = {"pane_id": "p", "agent_status": "done", "revision": 8, "tokens": raw(marked())}
+        self.assertEqual(self.poll(data={"pane": pane, "pane_id": "p"})["kind"], "question")
+        self.assertIsNone(self.poll(marked()))
+        self.status("done", 6)
+        self.assertEqual(self.poll()["kind"], "stopped")
+
+    def test_delayed_pane_event_does_not_take_later_turn_sequence(self):
+        for old_status in ("working", "done"):
+            with self.subTest(old_status=old_status):
+                self.register()
+                self.status("done", 4)
+                self.agent["revision"] = 8
+                old = {"pane_id": "p", "focused": True, "agent_status": old_status,
+                       "revision": 7, "tokens": raw({"mark": "11"})}
+                self.assertIsNone(self.poll(data={"pane": old, "pane_id": "p"}))
+                self.assertNotIn("seq", tabs.get("a")["cursor"])
+                self.pane["focused"] = True
+                self.assertEqual(self.poll({"mark": "21", "stop": "quota", "stop_seq": "21"})["reason"], "quota")
+                self.assertIsNone(self.poll())
+
+    def test_only_a_returned_grace_stop_suppresses_a_late_failure(self):
+        for grace in (0, 500):
+            self.register()
+            self.timers.clear()
+            first = self.poll({}, grace=grace)
+            self.assertEqual(first is None, grace > 0)
+            second = self.poll({"mark": "12", "stop": "late", "stop_seq": "12"})
+            self.assertEqual(second and second["reason"], "late" if grace else None)
+
+    def test_grace_rechecks_unsequenced_late_stop_without_losing_next_turn(self):
+        for seq in (2, 4):
+            self.register()
+            self.status("done", 2)
+            self.assertEqual(self.poll({})["kind"], "stopped")
+            stop = {"mark": "17", "stop_seq": "17", "stop": "quota"}
+            event = {"pane_id": "p", "pane": {"pane_id": "p", "agent_status": "done", "tokens": raw(stop)}}
+            self.status("done", seq)
+            self.assertIsNone(self.poll(data=event))
+            report = self.poll(stop)
+            self.assertEqual(report and report["reason"], "quota" if seq == 4 else None)
+            self.assertIsNone(self.poll())
+
     def test_stop_alone_and_with_declaration(self):
         stop = {"stop": "limit", "stop_seq": "11", "mark": "11", "ref": "turn"}
         out = self.poll(stop)
