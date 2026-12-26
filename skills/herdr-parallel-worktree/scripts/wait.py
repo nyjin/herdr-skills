@@ -57,7 +57,8 @@ def report_for(tab, agent, tokens):
 def settled_pane(pane_id, agent):
     """A pane snapshot supersedes the agent lookup made before the declaration was read."""
     pane = metadata.pane(pane_id)
-    if agent.get("exited") or pane.get("agent_status", agent.get("agent_status")) in ("idle", "done"):
+    status = pane.get("agent_status", agent.get("agent_status"))
+    if status in ("idle", "done") or (agent.get("exited") and status is None):
         return pane
     return None
 
@@ -101,10 +102,9 @@ def claim(tab, agent, pane_id, tokens, elapsed, grace_ms):
     return report
 
 
-def gone(name, tab, s, err):
+def gone(name, tab):
     """The gone event once herdr has not known the agent GONE_AFTER polls in a row, told once; else None."""
-    s["errors"] = s.get("errors", 0) + (err != "herdr_unavailable")
-    if s["errors"] < GONE_AFTER or tab.get("gone_told"):
+    if tab.get("gone_told"):
         return None
     tabs.update(name, gone_told=True, gone_pending=False)
     return {"name": name, "kind": "gone"}
@@ -174,40 +174,47 @@ def observe(tab, agent, s, grace_ms):
     return None
 
 
-def remaining_report(tab, state, grace_ms, *, tracked=True):
-    """An exited agent can leave a declaration on its still-open pane."""
+def remaining_report(tab, tracked):
+    """After repeated negative lookups, an open pane can still hold the agent's last reply."""
     pane_id = tab.get("pane")
-    if not pane_id:
-        return gone(tab["name"], tab, state, "agent_not_found") if tracked else None
     try:
-        facts = metadata.tokens(pane_id)
+        facts = metadata.tokens(pane_id) if pane_id else {}
         if facts.get("kind") or facts.get("stop"):
-            # No more turns can run. Return what the log has before telling the caller it is gone.
-            return claim(tab, {"exited": True}, pane_id, facts, grace_ms, grace_ms)
+            return claim(tab, {"exited": True}, pane_id, facts, 0, 0)
     except RuntimeError as error:
         if str(error) not in ("pane_not_found", "agent_not_found"):
             return None
-    if tracked:
-        return gone(tab["name"], tab, state, "agent_not_found")
+    return gone(tab["name"], tab) if tracked else None
+
+
+def missing(tab, s, error):
+    """Only consecutive explicit absences establish exit. A failed request establishes nothing."""
+    if error != "agent_not_found":
+        s["errors"] = 0
+        return None
+    s["errors"] = s.get("errors", 0) + 1
+    if s["errors"] >= GONE_AFTER:
+        return remaining_report(tab, s.get("tracked", False))
     return None
 
 
-def check_worker(name, tab, state, grace_ms):
+def check_worker(name, tab, state, grace_ms, tracked=True):
     """The event herdr's view of a started worker gives, else None."""
     # A replacement can keep the name or even the tab. A late SessionStart belongs to the same launch.
     launch = (tab.get("started_at"), tab.get("tab"))
     if state.get(name, {}).get("launch") != launch:
         state[name] = {"launch": launch}
     s = state[name]
+    if tracked or tab.get("gone_pending"):
+        s["tracked"] = True
     return worker_status(name, tab, s, grace_ms)
 
 
 def worker_status(name, tab, s, grace_ms):
     info, err = herdr_cli.call("agent", "get", name)
-    if err:   # gone only when herdr keeps saying so: a passing error must not drop a worker
-        if err == "agent_not_found":
-            return remaining_report(tab, s, grace_ms)
-        return gone(name, tab, s, err)
+    if err:
+        return missing(tab, s, err)
+    s["tracked"] = True
     s["errors"] = 0
     if tab.get("gone_told") or tab.get("gone_pending"):
         tab = tabs.update(name, gone_told=False, gone_pending=False) or tab
@@ -230,24 +237,23 @@ def worker_event(name, state, grace_ms, check_agent=True, owner=None):
         # claim() compares this same entry under the lock before consuming it.
         if owner is not None and tab.get("orchestrator_pane") != owner:
             return None
-        if not check_agent and not tab.get("gone_pending"):
-            return remaining_report(tab, {}, grace_ms, tracked=False)
-        return check_worker(name, tab, state, grace_ms)
+        return check_worker(name, tab, state, grace_ms, check_agent)
 
 
 def owned_workers(state):
     """For each owned worker, whether it needs an agent status check.
 
-    An absent name still needs a pane check for a pending report. A later
-    listing can lose an agent during the wait, so keep names already in state until
-    individual polls establish that the agent is gone. A pane transfer always wins.
+    A missing name can mean startup or exit. Only agent get confirms absence.
+    A worker first seen after exit remains in scope if it had an unread report.
     """
     names = tabs.workers_of(os.environ.get("HERDR_PANE_ID"))
     if not names:
         return []
-    info, _ = herdr_cli.call("agent", "list")
+    info, error = herdr_cli.call("agent", "list")
+    if error:
+        return []
     known = {agent.get("name") for agent in ((info or {}).get("agents") or [])}
-    return [(name, name in known or name in state) for name in names]
+    return [(name, name in known) for name in names]
 
 
 def poll(names, state, grace_ms):

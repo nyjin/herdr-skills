@@ -197,6 +197,35 @@ class WaitTest(unittest.TestCase):
         # told once: the same approval does not wake the next wait
         self.assertEqual(self.wait("a", timeout=300, FAKE_HERDR_AGENT_STATUS="blocked"), {"kind": "timeout"})
 
+    def test_missing_lookup_or_startup_cannot_claim_a_working_question(self):
+        tabs.update("a", orchestrator_pane="w0:p1")
+        self.publish(kind="question", seq="80")
+        pending = metadata.tokens(tabs.get("a")["pane"])
+        busy = {**self.panes["wf1:p1"], "agent_status": "working"}
+        for args, error in ((None, "herdr_unavailable"), (["a"], "agent_not_found"), (None, None)):
+            with self.subTest(args=args, error=error):
+                state = {}
+
+                def call(*cmd, error=error, **_):
+                    if cmd[:2] == ("agent", "list"):
+                        return (None, error) if error else ({"agents": []}, None)
+                    if cmd[:2] == ("agent", "get"):
+                        return None, "agent_not_found"
+                    return {"pane": busy}, None
+
+                with patch.object(wait.herdr_cli, "call", side_effect=call):
+                    for _ in range(4):
+                        self.assertIsNone(wait.poll(args, state, 0))
+        self.assertEqual(metadata.tokens(tabs.get("a")["pane"]), pending)
+        self.assertEqual(self.wait("a")["reply"], "Ready.")
+
+    def test_one_missing_lookup_does_not_drain_a_settled_pane(self):
+        self.publish(kind="result", seq="82")
+        state = {}
+        with patch.object(wait.herdr_cli, "call", return_value=(None, "agent_not_found")):
+            self.assertIsNone(wait.poll(["a"], state, 0))
+        self.assertEqual(wait.poll(["a"], state, 0)["seq"], 82)
+
     def test_exited_agent_reports_before_gone_by_name_and_by_owner(self):
         tabs.update("a", orchestrator_pane="host")
         for names in (["a"], []):
@@ -396,7 +425,12 @@ class WaitTest(unittest.TestCase):
         with patch.object(wait.herdr_cli, "call", side_effect=[(listed, None), (active, None)]):
             self.assertIsNone(wait.poll(None, state, 60000))
         # The list no longer includes a. Only its individual get replies count toward the threshold.
-        with patch.object(wait.herdr_cli, "call", return_value=(None, "agent_not_found")):
+        def absent(*args, **_):
+            if args[:2] == ("agent", "list"):
+                return {"agents": []}, None
+            return None, "agent_not_found"
+
+        with patch.object(wait.herdr_cli, "call", side_effect=absent):
             self.assertIsNone(wait.poll(None, state, 60000))
             self.assertIsNone(wait.poll(None, state, 60000))
             self.assertEqual(wait.poll(None, state, 60000)["kind"], "gone")
