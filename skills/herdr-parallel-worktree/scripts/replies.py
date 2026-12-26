@@ -85,7 +85,7 @@ def current_transcript(path, tokens):
 def conversation(tab, agent, tokens):
     """Use herdr's session when available. agy's hook identifies the JSONL transcript of its conversation."""
     kind = tab["agent"]
-    session = (agent.get("agent_session") or {}).get("value")
+    session = (agent.get("agent_session") or {}).get("value") or tokens.get("hpw_live")
     home = tab.get("home") or agent.get("cwd")
     if kind == "agy":
         session = session or find_session(kind, home, None).get("id")
@@ -96,7 +96,7 @@ def conversation(tab, agent, tokens):
         found = find_session(kind, home, session)
         session = session or found.get("id")
         path = found.get("path")
-    return session or tokens.get("hpw_live"), path
+    return session, path
 
 
 def lookup(tab, agent, tokens):

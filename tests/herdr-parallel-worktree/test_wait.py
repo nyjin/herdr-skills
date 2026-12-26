@@ -107,6 +107,7 @@ class WaitTest(unittest.TestCase):
     def test_agy_transcript_and_session_store(self):
         store = Stores(self.tmp)
         tabs.update("a", agent="agy")
+        self.panes["wf1:p1"]["tokens"].clear()   # exercise the store fallback without a session marker
         store.agy_conversation("conv", self.tmp, 1)
         path = store.write_jsonl("logs/transcript.jsonl", [
             {"type": "PLANNER_RESPONSE", "content": "old"},
