@@ -6,9 +6,7 @@ the turn with the reply. Use one kind per turn. herdr-pw tokens: kind, seq (mono
 file (optional), replaces (number of earlier pending reports replaced). The turn-end hook sends
 queued declarations, facts and marks in order from the same pane.
 Exit 0 when delivered or queued for the turn-end hook, 1 on storage failure, 2 on invalid usage
-or outside a worker. Print delivered or queued, then hpw:SEQ on its own line. The hook checks this
-receipt in the current turn's tool output before attaching the reply. A queued declaration is
-under $TMPDIR/herdr-pw, keyed by pane.
+or outside a worker. Print delivered or queued on success. A queued declaration is under $TMPDIR/herdr-pw, keyed by pane.
 """
 import argparse
 import json
@@ -60,7 +58,7 @@ def end_turn(pane, turn, current):
     metadata.update(pane, facts, [] if "background" in facts else [metadata.key("background")])
     fields = {"mark": mark, "declaration": named, "ref": turn["ref"]}
     if named or turn.get("stop"):
-        fields["reply_ref"] = turn["ref"] if not named or named == turn.get("receipt") else ""
+        fields.update(reply_ref=turn["ref"])
         if "transcript" in turn:
             fields["path"] = turn["transcript"]
     metadata.update(pane, fields, generation=named or mark)
@@ -113,7 +111,6 @@ def main():
         message["file"] = args.file
     try:
         print(deliver(pane_id, message))
-        print("hpw:" + message["seq"])
     except (OSError, ValueError) as exc:
         sys.exit(f"declaration failed: {exc}")
 

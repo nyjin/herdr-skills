@@ -59,39 +59,6 @@ class ReplyTest(unittest.TestCase):
                 self.assertEqual(self.lookup("codex", {"ref": ref})["reply"], answer)
         self.assertEqual(self.lookup("codex", {})["reply"], "last")
 
-    def test_declaration_receipt_belongs_only_to_its_native_turn(self):
-        def user(content):
-            return {"type": "user", "message": {"content": content}}
-
-        cases = [
-            ("codex", [{"payload": {"type": "task_started", "turn_id": "one"}},
-                       {"payload": {"type": "function_call_output", "output": "delivered\nhpw:10"}},
-                       {"payload": {"type": "task_complete", "turn_id": "one"}},
-                       {"payload": {"type": "task_started", "turn_id": "two"}},
-                       {"payload": {"type": "task_complete", "turn_id": "two"}}], "one", "two"),
-            ("claude", [user("first"), user([{"type": "tool_result", "content": "queued\nhpw:10"}]),
-                        {"type": "assistant", "uuid": "answer"}, user("second hpw:10"),
-                        {"type": "assistant", "uuid": "later"}], "answer", "later"),
-            ("agy", [{"type": "USER_INPUT"}, {"type": "TOOL_RESULT", "content": "delivered\nhpw:10"},
-                     {"type": "PLANNER_RESPONSE"}, {"type": "USER_INPUT", "content": "hpw:10"},
-                     {"type": "PLANNER_RESPONSE"}], "3", "5")]
-        for agent, rows, correct, later in cases:
-            with self.subTest(agent=agent):
-                path = self.store.write_jsonl(agent, rows)
-                event = {"transcript_path": path}
-                self.assertEqual(replies.receipt(agent, event, correct), "10")
-                self.assertEqual(replies.receipt(agent, event, later), "")
-                self.assertEqual(replies.receipt(agent, {}, correct), "")
-
-    def test_claude_receipt_uses_plain_and_structured_tool_output_only(self):
-        for content in ("delivered\\nhpw:10", [{"type": "text", "text": "queued\\nhpw:10"}]):
-            with self.subTest(content=content):
-                rows = [{"type": "user", "message": {"content": "declare"}},
-                        {"type": "user", "message": {"content": [{"type": "tool_result", "content": content}]}},
-                        {"type": "assistant", "uuid": "msg"}]
-                path = self.store.write_jsonl("tool", rows)
-                self.assertEqual(replies.receipt("claude", {"transcript_path": path}, "msg"), "10")
-
     def test_shared_directory_prefers_agent_session_then_marker_then_directory(self):
         for sid, modified in (("owner", 1), ("reviewer", 2)):
             self.store.claude_session(self.home, sid, modified, [

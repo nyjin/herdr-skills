@@ -1,5 +1,4 @@
 """Resolve a turn mark in the agent's own record. Only unmarked reports use the latest answer."""
-import re
 import time
 
 import sessions
@@ -45,42 +44,6 @@ def reference(agent, event, previous=None):
             if ref and reply and (not expected or expected == reply):
                 return ref
     return ""
-
-
-def receipt(agent, event, ref):
-    """Only a declare.py receipt from this turn can bind its reply to a pending generation."""
-    path = event.get("transcriptPath") or event.get("transcript_path")
-    if not ref or not path:
-        return ""
-    active, seq = False, ""
-    for number, row in sessions.rows(path):
-        if agent == "codex":
-            payload = row.get("payload") or {}
-            if row.get("type") == "turn_context" or payload.get("type") == "task_started":
-                active = payload.get("turn_id") == ref
-            output = payload.get("output") if payload.get("type") == "function_call_output" else None
-        elif agent == "claude":
-            if row.get("uuid") == ref:
-                return seq
-            if row.get("type") != "user":
-                continue
-            blocks = (row.get("message") or {}).get("content")
-            blocks = blocks if isinstance(blocks, list) else []
-            results = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_result"]
-            if not results:
-                active, seq = True, ""
-                continue
-            output = "\n".join(text_content(b.get("content")) or "" for b in results)
-        else:
-            if number == ref:
-                return seq
-            if "USER_INPUT" in row.values():
-                active, seq = True, ""
-                continue
-            output = row.get("content") if "PLANNER_RESPONSE" not in row.values() else None
-        if active and (match := re.search(r"hpw:([0-9]+)\b", str(output))):
-            seq = match[1]
-    return seq if agent == "codex" else ""
 
 
 def codex(path, ref):

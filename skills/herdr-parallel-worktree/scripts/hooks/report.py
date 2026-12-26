@@ -40,7 +40,6 @@ def finish(agent, arg, event, pane):
             previous = {"transcript": event.get("transcriptPath")}  # unknown prior row
     turn = {"mark": metadata.counter(), "ref": replies.reference(agent, event, previous),
             "session": event.get("session_id") or event.get("conversationId")}
-    turn["receipt"] = replies.receipt(agent, event, turn["ref"])
     if reason := stop_reason(agent, arg, event):
         turn["stop"] = reason
     if background_running(event):
