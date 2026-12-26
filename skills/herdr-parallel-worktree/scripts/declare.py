@@ -66,31 +66,18 @@ def end_turn(pane, turn, current):
 
 def deliver(pane_id, message):
     """Replay in order. A lost reply can leave an already accepted item at the head."""
-    try:
-        current = metadata.tokens(pane_id)
-        if "session" in message and current.get("hpw_live", message["session"]) != message["session"]:
-            return "skipped"
-    except RuntimeError:
-        current = None
     path = retry_path(pane_id)
     backlog = json.loads(path.read_text()) if path.exists() else []
     backlog.append(message)
-    if current is None:
-        queue(path, backlog)
-        return "queued"
     try:
         while backlog:
-            if current is None:
-                current = metadata.tokens(pane_id)
+            current = metadata.tokens(pane_id)
             item = backlog[0]
             if "kind" in item:
                 publish_once(pane_id, item, current)
             elif current.get("hpw_live", item["session"]) == item["session"]:
                 end_turn(pane_id, item, current)
-            else:
-                raise RuntimeError("session changed during retry")
             backlog.pop(0)
-            current = None
     except RuntimeError:
         queue(path, backlog)
         return "queued"
