@@ -143,22 +143,32 @@ def newest(kind):
 STORES = {kind: newest(kind) for kind in SESSIONS}
 
 
+class IncompleteTurn(Exception):
+    """The record covering Stop's byte position is still being written."""
+
+
 def records(path, end=None):
-    """Read complete JSONL records up to an optional turn-end byte offset."""
+    """Read through the record containing the last byte seen at Stop, never the following row."""
     try:
         with open(path, "rb") as f:
-            while end is None or f.tell() < end:
-                line = f.readline() if end is None else f.readline(end - f.tell())
-                if not line:
-                    break
+            for line in f:
+                last = end is not None and f.tell() >= end
                 try:
-                    rec = json.loads(line.decode("utf-8", errors="replace"))
+                    rec = json.loads(line)
                 except ValueError:
+                    if last:
+                        raise IncompleteTurn from None
                     continue
                 if isinstance(rec, dict):
                     yield rec
+                if last:
+                    return
     except OSError:
+        if end is not None:
+            raise IncompleteTurn from None
         return
+    if end is not None:
+        raise IncompleteTurn
 
 
 def claude_settings(path):

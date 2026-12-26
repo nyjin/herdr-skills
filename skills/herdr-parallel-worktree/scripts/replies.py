@@ -72,7 +72,7 @@ def agy(records):
     return reply, tokens
 
 
-READ = {"claude": claude, "codex": codex, "agy": agy}
+READ = {"claude": claude, "codex": codex}
 
 
 def find_session(kind, home, session):
@@ -111,15 +111,35 @@ def conversation(tab, agent, tokens):
     return session, path
 
 
+def agy_turn(path, tokens, seq):
+    """The declaring Stop may have observed just part of the terminal JSONL row."""
+    if not seq or tokens.get("transcript_turn") != tokens.get("seq"):
+        return agy(after(sessions.records(path), seq))
+    end = tokens.get("transcript_end")
+    if not end or end in ("0", "retry"):
+        # No bytes were visible at Stop. Only the first final response can belong to this turn.
+        for row in after(sessions.records(path), seq):
+            if "PLANNER_RESPONSE" in row.values() and row.get("content"):
+                return agy([row])
+        return None, None
+    try:
+        return agy(after(sessions.records(path, int(end)), seq))
+    except sessions.IncompleteTurn:
+        return None, None
+
+
 def lookup(tab, agent, tokens):
     kind = tab["agent"]
     session, path = conversation(tab, agent, tokens)
     seq = int(tokens.get("seq") or 0)
-    end = None
-    if kind == "agy" and seq and tokens.get("transcript_turn") == tokens.get("seq"):
-        end = int(tokens["transcript_end"])
-    reply, context = READ[kind](after(sessions.records(path, end), seq)) if path else (None, None)
+    if not path:
+        reply, context = None, None
+    elif kind == "agy":
+        reply, context = agy_turn(path, tokens, seq)
+    else:
+        reply, context = READ[kind](after(sessions.records(path), seq))
     return {"session": session, "reply": reply, "context_tokens": context}
+
 
 def latest_context(tab, agent, tokens):
     """A follow-up needs the latest usage even when an earlier declaration is still pending."""

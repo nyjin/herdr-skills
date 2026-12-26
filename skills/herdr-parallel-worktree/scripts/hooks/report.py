@@ -39,10 +39,11 @@ def mark_transcript(pane, path):
     fields = {"transcript": path, "transcript_seq": metadata.now_ms()}
     if seq:
         try:
-            end = os.path.getsize(path)
+            with open(path, "rb") as log:
+                end = str(log.seek(0, os.SEEK_END))
         except OSError:
-            end = 0
-        fields.update(transcript_turn=seq, transcript_end=str(end))
+            end = "retry"
+        fields.update(transcript_turn=seq, transcript_end=end)
     metadata.update(pane, fields)
 
 
