@@ -215,6 +215,17 @@ class WaitTest(unittest.TestCase):
         self.agent = live
         self.assertEqual(self.poll(marked())["kind"], "question")
 
+    def test_old_mark_leaves_current_approval_for_next_wait(self):
+        self.status("blocked", 4)
+        self.assertEqual(self.poll(marked())["kind"], "question")
+        self.assertNotIn("seq", tabs.get("a")["cursor"])
+        self.assertEqual(self.poll()["kind"], "approval")
+        self.assertEqual(self.poll(marked(20, background="1"))["seq"], 20)
+        self.assertIsNone(self.poll())
+        self.status("blocked", 6)
+        self.assertEqual(self.poll()["kind"], "approval")
+        self.assertIsNone(self.poll())
+
     def test_report_before_exit_and_gone_once_even_if_tab_changed(self):
         self.agent = {}
         tabs.update("a", tab="closed")

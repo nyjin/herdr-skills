@@ -85,7 +85,8 @@ def marked(tab, pane, cursor, pending, seq):
     cursor["mark"] = int(facts["mark"])
     # Stop often precedes herdr's settling transition. Account for that edge across invocations.
     late = seq <= cursor.get("seq", -1) and pane.get("agent_status") in ("idle", "done")
-    cursor["seq"] = max(cursor.get("seq", -1), seq)
+    if pane.get("agent_status") != "blocked":
+        cursor["seq"] = max(cursor.get("seq", -1), seq)
     if pending.get("kind") and pending["seq"] == facts.get("declaration"):
         return deliver(tab, pane, cursor, pending)
     if "reply_ref" in pending and int(metadata.sequence(pending) or 0) < cursor["mark"] and not late:
