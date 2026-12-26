@@ -225,7 +225,7 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn('while worker state `working` or `blocked`, condition "being viewed" or "own background task": '
                       'it says why and leaves the old tab open', replace)
         states = section(text, "States").splitlines()
-        background = 'condition "own background task": its `agents.json` entry has `background: true`'
+        background = 'condition "own background task": its turn-end hook reports its own background task still running'
         for label in ("`working`", "`blocked`", background):
             with self.subTest(state=label):
                 row = next((line for line in states if line.startswith(f"| {label} |")), "")

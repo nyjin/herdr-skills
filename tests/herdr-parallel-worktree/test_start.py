@@ -834,18 +834,22 @@ class StartTest(StartFixture):
         with open(os.path.join(SKILL_DIR, "SKILL.md")) as f:
             text = f.read()
         row = next(line for line in text.splitlines() if line.startswith("| `start.py` |"))
-        errors = text.split("`start.py` errors:", 1)[1].strip().split("\n\n", 1)[0]
+        heading = "`start.py` errors (what an exit tells the user is the turn's last message, Deciding and stopping):"
+        self.assertIn(heading, text)
+        errors = text.split(heading, 1)[1].strip().split("\n\n", 1)[0]
         read = set(re.findall(r"`([a-z_]+)`", row.split("|")[4] + "\n" + errors))
-        self.assertLessEqual({"base", "home", "task_line", "failed_step"}, read)
+        self.assertLessEqual({"base", "home", "task_line", "failed_step", "integration", "install"}, read)
         self.config({"events": {"post-start": [{"name": "check", "run": "exit 2"}]}})
         outs = [self.start("h", expect=4, env={"FAKE_HERDR_SESSION_START": "s1",
                                                "FAKE_HERDR_TURN_END": "Ok."})[0]]          # failed_step, task_line
         self.config({"events": {"post-start": [{"prompt": "/tdd"}]}})
         outs.append(self.start("g", expect=2, env={"FAKE_HERDR_AGENT_START": "blocked"})[0])   # dialog
         self.config({})
-        outs.append(self.start("n", env={"FAKE_HERDR_SESSION_START": ""})[0])
+        outs.append(self.start("n", env={"FAKE_HERDR_SESSION_START": "",
+                                         "FAKE_HERDR_INTEGRATION": "claude: not installed (/hooks)"})[0])
         keys = {k for o in outs for k in o} | {k for o in outs for st in o["steps"]["post-start"] for k in st}
-        values = set(start.RUNNING) | {"true", "false", "null", "stopped"}
+        keys.update(outs[-1]["integration"])
+        values = set(start.RUNNING) | {"true", "false", "null", "stopped", "missing", "outdated"}
         self.assertIn("dialog", keys)
         self.assertEqual(read - keys - values, set())
 
