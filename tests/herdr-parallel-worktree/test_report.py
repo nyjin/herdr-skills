@@ -170,6 +170,19 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(facts["declaration"], "")
         self.assertEqual(facts["reply_ref"], stop["turn_id"])
 
+    def test_foreign_stop_cannot_replay_or_discard_owner_queue(self):
+        self.worker()
+        self.hook("claude", "session-start", {"session_id": "owner"})
+        self.declare("question", PATH="")
+        self.hook("claude", "stop-failure", {"session_id": "owner", "error": "quota"}, PATH="")
+        saved = self.queue.read_bytes()
+        self.hook("claude", "stop", {"session_id": "nested"})
+        self.assertEqual(self.queue.read_bytes(), saved)
+        self.assertEqual(self.tokens(), {"hpw_live": "owner"})
+        self.hook("claude", "stop", {"session_id": "owner"})
+        self.assertFalse(self.queue.exists())
+        self.assertEqual(self.tokens()["kind"], "question")
+
     def test_live_marker_rejects_nested_session_and_agent(self):
         self.worker()
         self.assertEqual(self.hook("claude", "session-start", {"session_id": "s"}), "")
