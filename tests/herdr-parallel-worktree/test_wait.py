@@ -47,7 +47,7 @@ class WaitTest(unittest.TestCase):
             {"type": "assistant", "message": {"content": [{"type": "text", "text": "Ready."}]}}])
 
     def publish(self, **tokens):
-        self.panes["wf1:p1"]["tokens"].update({metadata.key(k): v for k, v in tokens.items()})
+        self.panes["wf1:p1"]["tokens"].update({metadata.key(k, metadata.sequence(tokens)): v for k, v in tokens.items()})
         with open(self.path, "w") as f:
             json.dump({"panes": self.panes}, f)
 
@@ -61,7 +61,7 @@ class WaitTest(unittest.TestCase):
     def test_named_then_owned_wait_after_settling(self):
         tabs.update("a", orchestrator_pane="host")
         tabs.update("b", orchestrator_pane="host", pane="wf1:p2")
-        self.panes["wf1:p2"] = {"tokens": {"hpw_kind": "question", "hpw_seq": "13"}}
+        self.panes["wf1:p2"] = {"tokens": {"hpw_13_kind": "question", "hpw_13_seq": "13"}}
         self.publish(kind="result", seq="12", replaces="2", file="output.txt")
         self.assertEqual(self.wait("a", timeout=0, FAKE_HERDR_AGENT_STATUS="working"), {"kind": "timeout"})
         out = self.wait("a", FAKE_HERDR_AGENT_STATUS="done")
@@ -74,6 +74,20 @@ class WaitTest(unittest.TestCase):
             panes = json.load(f)["panes"]
         self.assertEqual(panes["wf1:p1"]["tokens"], {"hpw_live": "s1"})
         self.assertEqual(panes["wf1:p2"]["tokens"], {})
+
+    def test_new_question_survives_an_older_reports_clear(self):
+        self.publish(kind="result", seq="2000", file="old")
+        clear = metadata.consume
+
+        def interleave(pane, original):
+            metadata.publish(pane, {"kind": "question", "seq": "4000", "file": "new"}, original)
+            clear(pane, original)
+
+        with patch.object(metadata, "consume", side_effect=interleave):
+            self.assertEqual(wait.poll(["a"], {}, 0)["seq"], 2000)
+        new = self.wait("a")
+        self.assertEqual((new["kind"], new["seq"], new["file"]), ("question", 4000, "new"))
+        self.assertEqual(self.wait("a", timeout=0, grace=0), {"kind": "timeout"})
 
     def test_foreign_and_incomplete_tokens_cannot_report_or_suppress_a_stop(self):
         foreign = {"kind": "build", "seq": "x", "file": "other", "background": "1", "stop": "hold",

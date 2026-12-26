@@ -29,9 +29,21 @@ def queue(path, message):
     os.replace(stream.name, path)
 
 
+def publish_once(pane_id, message, fresh):
+    """A new declaration must be distinguishable even in the same millisecond as the last one."""
+    current = metadata.tokens(pane_id)
+    accepted = current.get("hpw_ack") or current.get("seq")
+    if fresh and accepted and accepted.isdigit():
+        message["seq"] = str(max(int(message["seq"]), int(accepted) + 1))
+    if message["seq"] != accepted:
+        message["hpw_ack"] = message["seq"]
+        metadata.publish(pane_id, message, current)
+
+
 def deliver(pane_id, message=None):
     """Publish a new declaration, or retry the pane's queued one from its Stop hook."""
     path = retry_path(pane_id)
+    fresh = message is not None
     pending = json.loads(path.read_text()) if path.exists() else None
     if pending and message:
         message["replaces"] = str(1 + int(pending.get("replaces", 0)))
@@ -39,10 +51,7 @@ def deliver(pane_id, message=None):
     if not message:
         return
     try:
-        current = metadata.tokens(pane_id)
-        if message["seq"] not in (current.get("seq"), current.get("hpw_ack")):
-            message["hpw_ack"] = message["seq"]
-            metadata.publish(pane_id, message, current)
+        publish_once(pane_id, message, fresh)
     except RuntimeError:
         queue(path, message)
         return "queued"

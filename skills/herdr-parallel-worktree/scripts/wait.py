@@ -66,7 +66,7 @@ def take_report(tab, agent, since_ms, consume=True):
         return None
     report = report_for(tab, agent, tokens)
     if consume:
-        metadata.clear(pane_id, metadata.PENDING, labels=True)
+        metadata.consume(pane_id, tokens)
     return report
 
 
@@ -79,7 +79,7 @@ def claim(tab, agent, pane_id, tokens, elapsed, grace_ms):
     with tabs._locked() as entries:
         if entries.get(name) != tab or metadata.tokens(pane_id) != tokens:
             return None
-        metadata.clear(pane_id, metadata.PENDING, labels=True)
+        metadata.consume(pane_id, tokens)
         entries[name].update(reported=True, quiet=False)
     return report
 

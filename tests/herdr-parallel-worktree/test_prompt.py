@@ -31,7 +31,7 @@ class PromptTest(unittest.TestCase):
 
     def pending(self, number, **tokens):
         tokens["stop_seq" if "stop" in tokens else "seq"] = "12"
-        self.panes[f"wf1:p{number}"] = {"tokens": {"hpw_" + k: v for k, v in tokens.items()}}
+        self.panes[f"wf1:p{number}"] = {"tokens": {"hpw_12_" + k: v for k, v in tokens.items()}}
         with open(self.path, "w") as f:
             json.dump({"panes": self.panes}, f)
 

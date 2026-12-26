@@ -1,6 +1,7 @@
 """Worker CLI and hook commands against a temporary registry and simulated herdr."""
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -52,7 +53,7 @@ class ReportTest(unittest.TestCase):
         return json.loads((self.root / "state.json").read_text())["panes"][PANE]
 
     def tokens(self):
-        return {key.removeprefix("hpw_") if key not in ("hpw_live", "hpw_ack") else key: value
+        return {re.sub(r"^hpw_(?:[0-9]+_)?", "", key) if key not in ("hpw_live", "hpw_ack") else key: value
                 for key, value in self.pane()["tokens"].items()}
 
     def test_declaration_replaces_pending_and_drops_old_file(self):

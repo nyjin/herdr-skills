@@ -77,7 +77,9 @@ def turn_end(state, save, pane, var="FAKE_HERDR_TURN_END"):
     if os.environ.get(var) is None:
         return
     values = state.setdefault("panes", {}).setdefault(pane, {}).setdefault("tokens", {})
-    values.update(hpw_kind=os.environ.get("FAKE_HERDR_TURN_KIND", "result"), hpw_seq=str(time.time_ns() // 1000000))
+    seq = str(time.time_ns() // 1000000)
+    values[f"hpw_{seq}_kind"] = os.environ.get("FAKE_HERDR_TURN_KIND", "result")
+    values[f"hpw_{seq}_seq"] = seq
     save()
 
 
