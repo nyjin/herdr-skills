@@ -256,20 +256,6 @@ class WaitTest(unittest.TestCase):
         self.assertIsNone(wait.poll(workers, {}, 0))
         self.assertIsNone(self.poll())
 
-    def test_failed_clear_counts_only_unreturned_generations_on_replace(self):
-        with patch.dict(os.environ, HERDR_PW_WORKER="a"), patch.object(metadata, "update") as update:
-            with patch.object(metadata, "consume", side_effect=RuntimeError("refused")), patch("sys.stderr"):
-                self.assertEqual(self.poll(marked(replaces="2"))["seq"], 10)
-            for seq, count in ((10, "0"), (20, "3")):
-                metadata.publish("p", declaration(30), marked(seq, replaces="2"))
-                self.assertEqual(update.call_args.args[1]["replaces"], count)
-            os.environ.pop("HERDR_PW_WORKER")
-            metadata.publish("p", declaration(30), marked())
-            self.assertEqual(update.call_args.args[1]["replaces"], "0")
-            self.register(pane="new")
-            metadata.publish("new", declaration(30), marked())
-            self.assertEqual(update.call_args.args[1]["replaces"], "1")
-
     def test_named_scope_and_registry_replacement(self):
         self.register("b", "other", "other-owner")
         self.assertEqual(list(wait.watched(None)), ["a"])

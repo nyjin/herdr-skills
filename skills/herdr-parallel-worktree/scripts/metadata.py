@@ -1,10 +1,8 @@
 """Read and update the worker's herdr pane. Keep a declaration and a later stop in separate generations."""
-import os
 import re
 import time
 
 import herdr_cli
-import tabs
 
 SOURCE = "herdr-pw"
 PENDING = ("kind", "seq", "file", "replaces", "stop", "stop_seq", "reply_ref", "path")
@@ -118,11 +116,8 @@ def consume(pane_id, values):
 def publish(pane_id, values, current):
     """Replace the previous pending report and count it once."""
     replaced = int(values.get("replaces", 0))
-    name = os.environ.get("HERDR_PW_WORKER")
-    worker = tabs.get(name) if name else next((t for t in tabs.read_all().values() if t.get("pane") == pane_id), None)
-    unread = pending(worker, current) if worker and worker.get("pane") == pane_id else current
-    if sequence(unread):
-        replaced += 1 + int(unread.get("replaces", 0))
+    if sequence(current):
+        replaced += 1 + int(current.get("replaces", 0))
     update(pane_id, dict(values, replaces=str(replaced)), report_keys(current), labels="stop" in values)
 
 
