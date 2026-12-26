@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import fake_herdr
 from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,8 +25,8 @@ owners = route.owners
 # HERDR_SKILLS_DATA_HOME points nowhere, so decide() never reads the real briefs or agents.json
 NO_DATA = "/nonexistent/herdr-skills-test"
 MAIN_ENV = {"HERDR_ENV": "1", "HERDR_SKILLS_DATA_HOME": NO_DATA}
-TAB_ENV = dict(MAIN_ENV, HERDR_PW_WORKER="w1")
-WORKER_ENV = {"HERDR_ENV": "1", "HERDR_PW_WORKER": "w1", "HERDR_PW_HOME": "/w/a",
+TAB_ENV = dict(MAIN_ENV, HERDR_PW_WORKER="w1", HERDR_PANE_ID="p")
+WORKER_ENV = {"HERDR_ENV": "1", "HERDR_PANE_ID": "p", "HERDR_PW_WORKER": "w1", "HERDR_PW_HOME": "/w/a",
               "HERDR_SKILLS_DATA_HOME": NO_DATA}
 
 # A fake repository: main checkout /r, linked worktrees /w/a and /w/b, and /x outside git.
@@ -444,8 +445,13 @@ def agent_fixture(name, **changes):
 class AgentGuardTest(unittest.TestCase):
     """codex and agy workers are held to the worker rules, read from their own hook input."""
 
-    CODEX_TAB = {"name": "w1", "agent": "codex", "home": "/w/a", "session": None}
-    AGY_TAB = {"name": "w1", "agent": "agy", "home": "/w/a", "session": None}
+    CODEX_TAB = {"name": "w1", "agent": "codex", "home": "/w/a", "pane": "p"}
+    AGY_TAB = {"name": "w1", "agent": "agy", "home": "/w/a", "pane": "p"}
+
+    def setUp(self):
+        read = mock.patch.object(route.metadata, "tokens", return_value={})
+        self.marker = read.start()
+        self.addCleanup(read.stop)
 
     # Exercise the registry fallback unless the caller supplies the worker environment.
     def decide(self, event, agent, tab, env=TAB_ENV):
@@ -561,7 +567,8 @@ class AgentGuardTest(unittest.TestCase):
     def test_only_the_workers_own_agent_and_session(self):
         e = agent_fixture("codex-pretooluse-bash.json", cwd="/w/a", tool_input={"command": "git worktree add ../x -b x"})
         self.assertIsNone(self.decide(e, "codex", dict(self.CODEX_TAB, agent="claude")))
-        self.assertIsNone(self.decide(e, "codex", dict(self.CODEX_TAB, session="another")))
+        self.marker.return_value = {"hpw_live": "another"}
+        self.assertIsNone(self.decide(e, "codex", self.CODEX_TAB))
         self.assertIsNone(self.decide(e, "codex", None))
 
 
@@ -682,11 +689,12 @@ class EntryPointTest(unittest.TestCase):
         reg = os.path.join(self.data, "herdr-parallel-worktree")
         os.makedirs(reg, exist_ok=True)
         with open(os.path.join(reg, "agents.json"), "w") as f:
-            _json.dump({"w1": {"name": "w1", "agent": "agy", "home": home, "session": None}}, f)
+            _json.dump({"w1": {"name": "w1", "agent": "agy", "home": home, "pane": "p"}}, f)
         e = agent_fixture("agy-pretooluse-write-file.json")
         e["toolCall"]["args"]["Path"] = os.path.join(other, "f.txt")
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
-        env.update(HERDR_ENV="1", HERDR_PW_WORKER="w1", HERDR_SKILLS_DATA_HOME=self.data)
+        env.update(HERDR_ENV="1", HERDR_PW_WORKER="w1", HERDR_SKILLS_DATA_HOME=self.data, HERDR_PANE_ID="p",
+                   PATH=fake_herdr.install(self.data) + os.pathsep + os.environ["PATH"], FAKE_HERDR_DIR=self.data)
         r = subprocess.run([_sys.executable, ENTRY, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
                            capture_output=True, text=True, env=env, timeout=10)
         self.assertEqual(r.returncode, 0)
@@ -707,9 +715,12 @@ class HomeVariableTest(unittest.TestCase):
         data = mock.patch.dict(os.environ, HERDR_SKILLS_DATA_HOME=NO_DATA)
         data.start()
         self.addCleanup(data.stop)
+        marker = mock.patch.object(route.metadata, "tokens", return_value={"hpw_live": "s"})
+        marker.start()
+        self.addCleanup(marker.stop)
 
     def test_directory_worker_owns_the_recorded_checkout_even_after_cd(self):
-        tab = dict(name="writer", agent="claude", session="s", mode="dir", home="/r/.ignored/task")
+        tab = dict(name="writer", agent="claude", pane="p", mode="dir", home="/r/.ignored/task")
         with mock.patch.object(route.tabs, "get", return_value=tab):
             self.assertIsNone(self.write("writer", "/r/result.md"))
             self.assertIsNone(self.write("writer", "result.md", cwd=tab["home"]))
@@ -718,7 +729,7 @@ class HomeVariableTest(unittest.TestCase):
             self.assertIsNotNone(decide_fake(event("Edit", sub=True, cwd="/w/a", file_path="x"), MAIN_ENV, self.NAMES))
 
     def test_directory_in_an_unclaimed_linked_checkout_owns_the_checkout(self):
-        tab = dict(name="writer", agent="claude", session="s", mode="dir", home="/w/b/task")
+        tab = dict(name="writer", agent="claude", pane="p", mode="dir", home="/w/b/task")
         with mock.patch.object(route.tabs, "get", return_value=tab):
             self.assertIsNone(self.write("writer", "/w/b/result.md", cwd="/r", names={}))
             self.assertIn("/r", reason(self.write("writer", "result.md", cwd="/r")))
@@ -726,7 +737,7 @@ class HomeVariableTest(unittest.TestCase):
             self.assertIsNotNone(self.write("writer", "/w/b/result.md"))
 
     def test_directory_inside_another_workers_checkout_grants_only_that_directory(self):
-        tab = dict(name="writer", agent="claude", session="s", mode="dir", home="/w/b/.ignored/task")
+        tab = dict(name="writer", agent="claude", pane="p", mode="dir", home="/w/b/.ignored/task")
         with mock.patch.object(route.tabs, "get", return_value=tab):
             self.assertIsNone(self.write("writer", "result.md", cwd=tab["home"]))
             for path in ("../../tracked.py", "/w/b/tracked.py", "/w/b/.ignored/task-other/x"):
@@ -742,7 +753,7 @@ class HomeVariableTest(unittest.TestCase):
     def write(self, name, path, home=None, **kw):
         """A Write by worker `name` with HERDR_PW_HOME `home`; `sub`, `cwd` (default /w/a) and `names` go along."""
         e = event("Write", sub=kw.get("sub", False), cwd=kw.get("cwd", "/w/a"), file_path=path)
-        return decide_fake(e, self.env(name, home), kw.get("names", self.NAMES))
+        return decide_fake(e, dict(self.env(name, home), HERDR_PANE_ID="p"), kw.get("names", self.NAMES))
 
     def test_own_home_writes_its_worktree_and_nothing_else_in_git(self):
         self.assertIsNone(self.write("p-impl", "/w/a/x.py", home="/w/a"))
@@ -766,8 +777,8 @@ class HomeVariableTest(unittest.TestCase):
         self.assertEqual(reason(self.write("p-rev", "/w/a/x.py", home="", names={})),
                          not_yours_worker(("none", None, "/w/a"), "/r"))
 
-    def test_older_claude_worker_owns_only_its_recorded_worktree(self):
-        tab = dict(name="b", agent="claude", mode="worktree", home="/w/b", session="s")
+    def test_claude_worker_owns_only_its_recorded_worktree(self):
+        tab = dict(name="b", agent="claude", mode="worktree", home="/w/b", pane="p")
         with mock.patch.object(route.tabs, "get", return_value=tab):
             self.assertIsNone(self.write("b", "/w/b/x.py", cwd="/w/a"))
             self.assertIsNone(self.write("b", "x.py", cwd="/w/b", sub=True))
@@ -777,7 +788,7 @@ class HomeVariableTest(unittest.TestCase):
     def test_before_session_start_only_the_recorded_pane_can_use_the_home(self):
         edit = event("Write", cwd="/w/b", file_path="result.md")
         for mode in ("worktree", "dir"):
-            tab = dict(name="b", agent="claude", mode=mode, home="/w/b", session=None, pane="new")
+            tab = dict(name="b", agent="claude", mode=mode, home="/w/b", pane="new")
             with self.subTest(mode=mode), mock.patch.object(route.tabs, "get", return_value=tab), mock.patch.object(
                     route.metadata, "tokens", return_value={}):
                 current = dict(self.env("b"), HERDR_PANE_ID="new")
@@ -786,12 +797,12 @@ class HomeVariableTest(unittest.TestCase):
                 self.assertIn("/w/b", reason(decide_fake(edit, stale, self.NAMES)))
                 self.assertIsNotNone(decide_fake(edit, self.env("b"), self.NAMES))
                 # Once the marker arrives, the recorded session must match even in the same pane.
-                tab["session"] = "another-session"
+                route.metadata.tokens.return_value = {"hpw_live": "another-session"}
                 self.assertIsNotNone(decide_fake(edit, current, self.NAMES))
 
     def test_wrong_record_cannot_grant_the_current_worktree(self):
-        tab = dict(name="b", agent="claude", mode="worktree", home="/w/b", session="s")
-        for change in (dict(name="other"), dict(agent="codex"), dict(session="old"), dict(mode="tab-of"),
+        tab = dict(name="b", agent="claude", mode="worktree", home="/w/b", pane="p")
+        for change in (dict(name="other"), dict(agent="codex"), dict(pane="old"), dict(mode="tab-of"),
                        dict(home=None)):
             with self.subTest(change=change), mock.patch.object(route.tabs, "get", return_value=dict(tab, **change)):
                 self.assertIn("/w/b", reason(self.write("b", "x.py", cwd="/w/b")))
@@ -1022,8 +1033,8 @@ class NestedWorktreeTest(unittest.TestCase):
         os.makedirs(folder, exist_ok=True)
         for form in ("absent", "path-only", "full", "reused-tab-name"):
             with self.subTest(form=form), tempfile.TemporaryDirectory() as data:
-                env = dict(MAIN_ENV, HERDR_SKILLS_DATA_HOME=data, HERDR_PW_WORKER="reviewer")
-                tab = dict(name="reviewer", agent="claude", mode="dir", session="s", home=folder)
+                env = dict(MAIN_ENV, HERDR_SKILLS_DATA_HOME=data, HERDR_PW_WORKER="reviewer", HERDR_PANE_ID="p")
+                tab = dict(name="reviewer", agent="claude", mode="dir", pane="p", home=folder)
                 if form == "path-only":
                     brief_files.write_brief(data, "unused", self.wb, None, worker_line=False, title=False)
                 if form in ("full", "reused-tab-name"):
@@ -1031,7 +1042,7 @@ class NestedWorktreeTest(unittest.TestCase):
                 if form == "reused-tab-name":
                     # The tab ended. Its brief remains, but the new directory worker replaced its registry entry.
                     brief_files.write_brief(data, "reviewer", self.wb, "b", mtime=2)
-                with mock.patch.dict(os.environ, env):
+                with mock.patch.dict(os.environ, env), mock.patch.object(route.metadata, "tokens", return_value={}):
                     route.tabs.record(tab)
                     lookup = mock.Mock(wraps=owners.owner_name)
                     edit = event("Edit", cwd=folder, file_path="result.md")

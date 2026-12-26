@@ -5,7 +5,7 @@ Rule A: the main session hands task work to a worker (deny_task_work). Rule B: a
 own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours); a subagent of the main session may
 write only in the main checkout and linked worktrees no brief names, wherever they run. HERDR_PW_WORKER
 marks a worker, `agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty: none).
-Without the variable, the worker record gives its worktree or the directory whose checkout it owns.
+Without the variable, the worker record and pane session marker identify its worktree or directory.
 Owners come from git and the briefs (owners.py).
 
 """
@@ -287,8 +287,6 @@ def claude_home(env, event, probe, named):
     name = env[WORKER_VAR]
     tab = tabs.get(name)
     if not tab or tab.get("agent") != "claude" or tab.get("name") != name:
-        return None
-    if not (tab.get("pane") or tab.get("session")):
         return None
     if not metadata.matches(tab, env.get("HERDR_PANE_ID"), event.get("session_id")):
         return None
