@@ -313,7 +313,7 @@ def check_replaceable(a, clock=time):
             if clock.monotonic() > deadline:
                 break
             status = observed
-        entry = recorded_tab(a.name)   # the user may have focused the tab during the wait
+        # Use the recorded location at the deadline. close_replaced checks focus again before closing.
     refuse_busy(a, entry["tab"], entry["focused"], status)
 
 

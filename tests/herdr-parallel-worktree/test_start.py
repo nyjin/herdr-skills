@@ -637,7 +637,7 @@ class StartTest(StartFixture):
                 clock = Mock()
                 clock.monotonic.side_effect = lambda: clock.sleep.call_count * 0.5
                 replies = [({"agent": {"agent_status": status}}, None) for status in ["working"] * polls + [final]]
-                with patch.object(start, "recorded_tab", return_value=entry), \
+                with patch.object(start, "recorded_tab", return_value=entry) as location, \
                      patch.object(start.tabs, "get", return_value=entry), \
                      patch.object(start, "herdr", return_value=replies[0]) as get, \
                      patch.object(start.herdr_cli, "call", side_effect=replies[1:]) as poll:
@@ -646,10 +646,24 @@ class StartTest(StartFixture):
                     else:
                         with self.assertRaisesRegex(start.Failed, "busy is not replaced: its agent is working"):
                             start.check_replaceable(args, clock)
+                    location.assert_called_once_with("busy")
                     get.assert_called_once_with("agent", "get", "busy")
                     self.assertEqual(poll.call_args_list, [call("agent", "get", "busy", timeout=5 - i * 0.5)
                                                           for i in range(1, polls + 1)])
                     self.assertEqual(clock.sleep.call_args_list, [call(0.5)] * (10 if final == "working" and polls else polls))
+
+    def test_agy_timeout_keeps_working_refusal_without_location_lookup(self):
+        args = SimpleNamespace(name="busy", force_replace=False)
+        entry = {"agent": "agy", "tab": "t", "focused": False}
+        clock = Mock()
+        clock.monotonic.side_effect = [0, 0, 0.5, 5, 5]
+        with patch.object(start, "recorded_tab", return_value=entry) as location, \
+             patch.object(start.tabs, "get", return_value=entry), \
+             patch.object(start, "herdr", return_value=({"agent": {"agent_status": "working"}}, None)), \
+             patch.object(start.herdr_cli, "call", return_value=(None, start.herdr_cli.UNAVAILABLE)):
+            with self.assertRaisesRegex(start.Failed, "its agent is working"):
+                start.check_replaceable(args, clock)
+            location.assert_called_once_with("busy")
 
     def test_agy_poll_deadline(self):
         for arrival in (4.99, 5.0, 5.01):
@@ -658,7 +672,7 @@ class StartTest(StartFixture):
                 entry = {"agent": "agy", "tab": "t", "focused": False}
                 clock = Mock()
                 clock.monotonic.side_effect = [0, 0, 0.5, arrival]
-                with patch.object(start, "recorded_tab", return_value=entry), \
+                with patch.object(start, "recorded_tab", return_value=entry) as location, \
                      patch.object(start.tabs, "get", return_value=entry), \
                      patch.object(start, "herdr", return_value=({"agent": {"agent_status": "working"}}, None)), \
                      patch.object(start.herdr_cli, "call", return_value=({"agent": {"agent_status": "idle"}}, None)) as poll:
@@ -667,6 +681,7 @@ class StartTest(StartFixture):
                     else:
                         with self.assertRaisesRegex(start.Failed, "its agent is working"):
                             start.check_replaceable(args, clock)
+                    location.assert_called_once_with("busy")
                     poll.assert_called_once_with("agent", "get", "busy", timeout=4.5)
 
     def test_agy_resumes_before_old_tab_closes(self):
