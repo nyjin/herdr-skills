@@ -11,7 +11,7 @@ from skill_paths import SKILL_DIR
 SCRIPT = os.path.join(SKILL_DIR, "scripts", "finalize-brief.py")
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")
-# report.py uses the last matching heading, so a second heading can change the reported outcome.
+# Old generated closings should be removed on a second pass.
 ONE = "End with one of these two headings, never both. "
 EXACT = ONE + "The heading is a line that reads exactly `## Result` or `## Question`. "
 TAIL = (
@@ -40,6 +40,18 @@ OLD_TAIL = (   # the closing paragraph without the ## Question sentence
     "with a `## Result` heading that covers the change summary, test results and open issues. "
     "Do not push or open a pull request."
 )
+LAST = "Do not push or open a pull request."
+DECLARE = os.path.join(os.path.dirname(os.path.realpath(SCRIPT)), "declare.py")
+REPORT = (f'When you finish the task, run `python3 "{DECLARE}" --kind result` as your last command, then end '
+          'the turn with your result, including the change summary, test results and open issues. '
+          f'If you need a decision to proceed, run `python3 "{DECLARE}" --kind question` as your last command, '
+          'then end the turn with your question. '
+          'Declare only one kind per turn. ' + LAST)
+TAIL = "Commit any changes you made to this branch when the work is done. " + REPORT
+NO_BRANCH_TAIL = "You have no branch of your own: do not commit, and change no file git tracks. " + REPORT
+READ_ONLY_TAIL = ("You are a read-only worker: do not commit, and write only in the owner's worker folder "
+                  "your brief gives. " + REPORT)
+RULES = RULES.replace("in `## Result`", "in your result reply")
 BRIEF = "# [t] x\n\n## Goal\ndone\n"
 ENV_ARGS = ["--role", "reviewer", "--worktree", "/w/a", "--branch", "b", "--outside", "/o/data", "shared output"]
 ENV_BLOCK = (
@@ -114,7 +126,7 @@ class FinalizeTest(unittest.TestCase):
         self.assertNotIn("- Worker:", self.read())
         self.assertIsNone(owners.read_brief(self.brief))
 
-    def test_tail_asks_for_question_and_keeps_its_last_sentence(self):
+    def test_tail_declares_one_kind_and_keeps_its_last_sentence(self):
         self.write("brief.md", BRIEF + "\n" + OLD_TAIL + "\n")
         r = self.run_script("--worktree", "/w/a")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -122,7 +134,7 @@ class FinalizeTest(unittest.TestCase):
         self.assertTrue(text.endswith(TAIL + "\n"), text)
         self.assertNotIn(OLD_TAIL, text)
         # The last version specified the exact heading but still let workers include both.
-        self.write("brief.md", BRIEF + "\n" + TAIL.replace(ONE, "") + "\n")
+        self.write("brief.md", BRIEF + "\n" + PREVIOUS_TAIL.replace(ONE, "") + "\n")
         self.run_script("--worktree", "/w/a")
         self.assertEqual(self.read().count("Do not push"), 1)
         self.write("brief.md", BRIEF + "\n" + PREVIOUS_TAIL + "\n")

@@ -12,7 +12,7 @@ Every closing includes write limits, HERDR-HANDOFF, pane and nesting rules.
 Codex worktree owners get git escalation guidance.
 Ends the brief with the instruction on subagents (no review, verification or
 evaluation subagents unless the brief asks for that review), and one closing paragraph: commit work on the branch,
-report under exactly one heading (## Result or ## Question, never both), and do not push or open a pull request.
+declare a result or question with declare.py as the last command before the final message, and do not push or open a pull request.
 For --workdir the closing paragraph forbids commits and changes to git-tracked files; for --read-only it forbids commits
 and limits writes to the owner's worker folder.
 
@@ -28,11 +28,11 @@ import os
 import re
 import sys
 
+# Recognize old generated paragraphs only to remove them when refreshing an existing brief.
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")
-# report.py uses the last matching heading, so a second heading can change the reported outcome.
 ONE = "End with one of these two headings, never both. "
-EXACT = ONE + "The heading is a line that reads exactly `## Result` or `## Question`. "   # report.py matches no variant
+EXACT = ONE + "The heading is a line that reads exactly `## Result` or `## Question`. "
 LAST = "Do not push or open a pull request."   # start.py waits for this sentence on the worker's screen
 TAIL = (
     "When the work is done, commit any changes you made to this branch, and end your final response "
@@ -52,12 +52,24 @@ READ_ONLY_TAIL = (
 SUBAGENTS = ("Use subagents for your own task as you need (searches, helpers), but start none to review, verify or "
              "evaluate your work unless a step of this brief asks for that review.")
 # every closing paragraph a rerun replaces, including earlier versions of the heading instructions
-TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
+LEGACY_TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
               for q in ("", QUESTION) for e in ("", ONE, EXACT))
+DECLARE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "declare.py")
+REPORT = (f'When you finish the task, run `python3 "{DECLARE}" --kind result` as your last command, then end '
+          'the turn with your result, including the change summary, test results and open issues. '
+          f'If you need a decision to proceed, run `python3 "{DECLARE}" --kind question` as your last command, '
+          'then end the turn with your question. '
+          'Declare only one kind per turn. ' + LAST)
+TAIL = "Commit any changes you made to this branch when the work is done. " + REPORT
+NO_BRANCH_TAIL = "You have no branch of your own: do not commit, and change no file git tracks. " + REPORT
+READ_ONLY_TAIL = ("You are a read-only worker: do not commit, and write only in the owner's worker folder "
+                  "your brief gives. " + REPORT)
+TAILS = (*LEGACY_TAILS, TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
 ROLE = "## Worker role"
-RULES = ("Write only in the worktree or directory your brief gives you and the outside paths it lists. "
+OLD_RULES = ("Write only in the worktree or directory your brief gives you and the outside paths it lists. "
          "Return work elsewhere as a HERDR-HANDOFF block in `## Result`. Send nothing to the orchestrator's pane. "
          "Do not start workers or create worktrees.")
+RULES = OLD_RULES.replace("in `## Result`", "in your result reply")
 CODEX = ('In your own linked worktree, the sandbox keeps `.git` read-only, so when `git add` or `git commit` '
          'is blocked, request escalated permission (`sandbox_permissions="require_escalated"`) for that command '
          'and complete the commit yourself.')
@@ -116,15 +128,15 @@ def check(text):
         if "[NEEDS CLARIFICATION" in line:
             problems.append(f"line {n}: unresolved clarification: {line.strip()}")
     # empty section: a heading followed directly by a same-or-higher heading or end of file
-    lines = [l for l in text.splitlines()]
-    heads = [(i, len(m.group(1))) for i, l in enumerate(lines) if (m := re.match(r"^(#{2,6})\s", l))]
+    lines = text.splitlines()
+    heads = [(i, len(m.group(1))) for i, line in enumerate(lines) if (m := re.match(r"^(#{2,6})\s", line))]
     for idx, (i, level) in enumerate(heads):
         j = len(lines)
         for k, lv in heads[idx + 1:]:
             if lv <= level:
                 j = k
                 break
-        if not any(l.strip() for l in lines[i + 1:j]):
+        if not any(line.strip() for line in lines[i + 1:j]):
             problems.append(f"line {i + 1}: empty section: {lines[i].strip()} (fill or delete it)")
     return problems
 
@@ -210,7 +222,7 @@ def closing_paragraph(args, lines):
         return NO_BRANCH_TAIL
     if args.worktree or args.branch:
         return TAIL
-    return NO_BRANCH_TAIL if any(l.startswith(WORKDIR_LINE) for l in section(lines, "## Environment")) else TAIL
+    return NO_BRANCH_TAIL if any(line.startswith(WORKDIR_LINE) for line in section(lines, "## Environment")) else TAIL
 
 
 class BriefError(ValueError):
@@ -237,12 +249,12 @@ def read_text(path, description):
 
 
 def replace_environment(args, lines):
-    kept = next((l for l in section(lines, "## Environment") if l.startswith(WORKDIR_LINE)), None)
+    kept = next((line for line in section(lines, "## Environment") if line.startswith(WORKDIR_LINE)), None)
     env = environment_block(args, kept)
     if not env:
         return
     drop_section(lines, "## Environment")
-    at = next((i + 1 for i, l in enumerate(lines) if l.startswith("# ")), 0)
+    at = next((i + 1 for i, line in enumerate(lines) if line.startswith("# ")), 0)
     lines[at:at] = ([""] if at else []) + env + [""]
 
 
@@ -258,8 +270,8 @@ def brief_content(args, text):
         body = strip_comments(text)
     except ValueError as e:
         raise BriefError(f"{args.brief}: {e}") from e
-    endings = (*TAILS, SUBAGENTS, RULES, CODEX)
-    lines = [l for l in body.splitlines() if l.strip() not in endings]
+    endings = (*TAILS, SUBAGENTS, OLD_RULES, RULES, CODEX)
+    lines = [line for line in body.splitlines() if line.strip() not in endings]
     return lines
 
 

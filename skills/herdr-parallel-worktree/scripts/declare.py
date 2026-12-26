@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Declare the worker's result or question on its herdr pane as the last command, then end
+"""Usage: declare.py --kind result|question [--file PATH]
+
+Declare the worker's result or question on its herdr pane as the last command, then end
 the turn with the reply. Use one kind per turn. herdr-pw tokens: kind, seq (epoch ms),
 file (optional), replaces (number of earlier pending reports replaced).
 Exit 0 when delivered or queued for the turn-end hook, 1 on storage failure, 2 on invalid usage
-or outside a worker. A queued declaration is under $TMPDIR/herdr-pw, keyed by pane.
+or outside a worker. Print delivered or queued on success. A queued declaration is under $TMPDIR/herdr-pw, keyed by pane.
 """
 import argparse
 import json
