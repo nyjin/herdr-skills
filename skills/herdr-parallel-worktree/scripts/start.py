@@ -347,8 +347,9 @@ def check_replaceable(a, clock=time):
             if clock.monotonic() > deadline:
                 break
             status = observed
-        if status != "working":
-            entry = recorded_tab(a.name)   # focus and location may have changed during the wait
+    if status != "working" and not a.force_replace:
+        # A Stop hook can publish a background task as the turn settles, even on the first lookup.
+        entry = recorded_tab(a.name)
     refuse_busy(a, entry, status)
 
 

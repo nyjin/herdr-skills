@@ -668,6 +668,22 @@ class StartTest(StartFixture):
         self.assertEqual(self.registry()["p-impl"]["pane"], new["pane"])
         self.assertEqual(self.registry()["p-impl"]["model"], "fable")
 
+    def test_replace_checks_background_after_the_agent_settles(self):
+        args = SimpleNamespace(name="busy", force_replace=False)
+        pane_tokens = {}
+
+        def snapshot(name):
+            return {"agent": "claude", "tab": "t", "focused": False, "tokens": pane_tokens.copy()}
+
+        def settle(name, tab):
+            pane_tokens["background"] = "1"
+            return "done"
+
+        with (patch.object(start, "recorded_tab", side_effect=snapshot),
+              patch.object(start, "replacement_status", side_effect=settle),
+              self.assertRaisesRegex(start.Failed, "its own background task runs")):
+            start.check_replaceable(args)
+
     def test_replace_waits_only_for_working_agy(self):
         for agent, polls, final in (("agy", 2, "idle"), ("agy", 9, "idle"), ("agy", 9, "working"),
                                     ("claude", 0, "working"), ("codex", 0, "working")):
