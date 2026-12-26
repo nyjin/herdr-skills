@@ -144,6 +144,20 @@ class WaitTest(unittest.TestCase):
             self.assertEqual(self.lookup.call_args.args[-1]["ref"], "error")
             self.assertIsNone(self.poll())
 
+    def test_declaration_after_old_mark_gets_independent_grace_once(self):
+        self.status("done", 4)
+        values = dict(declaration(20), mark="11", declaration="", ref="old")
+        self.assertEqual(self.poll(values)["reason"], "no report")
+        with patch.object(wait.time, "monotonic") as clock:
+            clock.return_value = 2
+            self.assertIsNone(self.poll(grace=100))
+            clock.return_value = 2.1
+            self.assertEqual(self.poll(grace=100)["seq"], 20)
+        self.assertNotIn("ref", self.lookup.call_args.args[-1])
+        self.assertIsNone(self.poll(values))
+        self.assertIsNone(self.poll(marked(20)))
+        self.clear.assert_called_once()
+
     def test_mark_names_only_its_declaration(self):
         out = self.poll(dict(declaration(20), mark="11", declaration="10"))
         self.assertEqual(out["reason"], "no report")
