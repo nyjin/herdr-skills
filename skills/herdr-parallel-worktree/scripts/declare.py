@@ -53,7 +53,7 @@ def end_turn(pane, turn, current):
         if named:
             metadata.update(pane, stop, generation=named)
         elif current.get("stop_seq") != mark and int(seq) < int(mark):
-            metadata.publish(pane, stop, current)
+            metadata.publish(pane, stop, current.get("following", {}) if current.get("kind") else current)
     facts = {k: turn[k] for k in ("background", "transcript") if k in turn}
     metadata.update(pane, facts, [] if "background" in facts else [metadata.key("background")])
     fields = {"mark": mark, "declaration": named, "ref": turn["ref"]}

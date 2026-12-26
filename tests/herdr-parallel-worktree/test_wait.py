@@ -84,6 +84,21 @@ class WaitTest(unittest.TestCase):
         out = self.poll(marked(20, stop="error", stop_seq="21"))
         self.assertEqual((out["kind"], out["reason"]), ("question", "error"))
 
+    def test_pending_question_then_separate_stop_each_once(self):
+        question = marked()
+        failure = {"stop": "quota", "stop_seq": "22", "mark": "22", "reply_ref": "error", "declaration": ""}
+        for values in (dict(raw(question), **raw(failure)), dict(raw(failure), **raw(question))):
+            self.register()
+            values.update(raw(failure))
+            first = self.poll(metadata.decode(values))
+            self.assertEqual((first["kind"], first["reason"]), ("question", None))
+            self.assertEqual(self.lookup.call_args.args[-1]["ref"], "uuid")
+            self.assertNotIn("stop", self.clear.call_args.args[-1])
+            second = self.poll()
+            self.assertEqual((second["kind"], second["reason"]), ("stopped", "quota"))
+            self.assertEqual(self.lookup.call_args.args[-1]["ref"], "error")
+            self.assertIsNone(self.poll())
+
     def test_mark_names_only_its_declaration(self):
         out = self.poll(dict(declaration(20), mark="11", declaration="10"))
         self.assertEqual(out["reason"], "no report")

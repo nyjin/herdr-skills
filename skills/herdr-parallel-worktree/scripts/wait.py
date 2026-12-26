@@ -79,6 +79,8 @@ def cursor_for(tab):
 
 def marked(tab, pane, cursor, pending, seq):
     facts = pane["tokens"]
+    if pending.get("kind") and "following" in facts:
+        return deliver(tab, pane, cursor, pending)
     cursor["mark"] = int(facts["mark"])
     # Stop often precedes herdr's settling transition. Account for that edge across invocations.
     late = seq <= cursor.get("seq", -1) and pane.get("agent_status") in ("idle", "done")

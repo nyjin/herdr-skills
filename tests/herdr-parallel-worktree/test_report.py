@@ -186,6 +186,18 @@ class ReportTest(unittest.TestCase):
         self.hook("claude", "stop", fixture("claude-stop-result.json"))
         self.assertNotIn("background", self.tokens())
 
+    def test_later_failure_preserves_the_question_and_its_own_reference(self):
+        self.worker("codex")
+        self.declare("question")
+        stop = fixture("codex-stop-result.json")
+        self.hook("codex", "stop", stop)
+        self.worker()
+        self.hook("claude", "stop-failure", {"session_id":stop["session_id"], "error":"limit"})
+        facts = self.tokens()
+        self.assertEqual(facts["kind"], "question")
+        self.assertEqual(facts["stop"], "limit")
+        self.assertIn(stop["turn_id"], self.pane()["tokens"].values())
+
     def test_failure_attaches_to_same_turn_declaration(self):
         self.worker()
         self.declare("result")

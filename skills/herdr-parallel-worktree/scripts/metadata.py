@@ -1,4 +1,4 @@
-"""Read and update the worker's herdr pane. One pending declaration or stop per pane."""
+"""Read and update the worker's herdr pane. Keep a declaration and a later stop in separate generations."""
 import re
 import time
 
@@ -31,6 +31,7 @@ def decode(raw):
     for field in ("hpw_ack", "mark", "dropped"):
         if not re.fullmatch(r"[0-9]{1,20}", values.get(field, "0")):
             values.pop(field)
+    reports = []
     for name, seq in raw.items():
         match = SEQUENCE.fullmatch(name)
         if match and seq == match[1]:
@@ -39,9 +40,15 @@ def decode(raw):
                 continue
             if report.get("stop") and not re.fullmatch(r"[0-9]{1,20}", report.get("stop_seq", "")):
                 continue
+            if match[2] == "stop_seq" and "kind" in report:
+                continue  # an attached stop is already indexed by the declaration
             if report.get("stop") or (report.get("seq") and report.get("kind") in ("result", "question")):
-                values.update(report)
-                break
+                reports.append(report)
+    if reports:
+        reports.sort(key=lambda r: int(sequence(r)))
+        values.update(reports[0])
+        if len(reports) > 1:
+            values["following"] = reports[-1]
     return values
 
 
@@ -50,12 +57,11 @@ def pending(tab, values):
     cursor = tab.get("cursor", {})
     if cursor.get("pane") != tab.get("pane"):
         cursor = {}
-    if values.get("kind"):
-        if int(values["seq"]) <= int(cursor.get("declared", 0)):
-            return {}
-    elif not values.get("stop") or int(values["stop_seq"]) <= int(cursor.get("mark", 0)):
+    if values.get("kind") and int(values["seq"]) <= int(cursor.get("declared", 0)):
+        values = {**{k: values[k] for k in FACTS if k in values}, **values.get("following", {})}
+    if not values.get("kind") and int(values.get("stop_seq", 0)) <= int(cursor.get("mark", 0)):
         return {}
-    report = dict(values)
+    report = {k: v for k, v in values.items() if k != "following"}
     if "reply_ref" in values:
         report.update(ref=values["reply_ref"], transcript=values.get("path"))
     elif sequence(values) != values.get("declaration") and values.get("stop_seq") != values.get("mark"):
