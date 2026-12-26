@@ -61,6 +61,7 @@ Exit codes:
      whether the tab it was to replace was already closed.
 """
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -591,11 +592,23 @@ def post_start(a, s):
     if not s.first_in_argv and not first_line_answered(a, s):
         return
     first_sent = s.sent_at if s.first_in_argv else None
-    opts = steps.Options(STEP_WAIT_MS, wait_last=True, first_sent_at=first_sent, take_reports=True,
+    opts = steps.Options(STEP_WAIT_MS, wait_last=True, first_sent_at=first_sent, take_reports=True, reserved=True,
                          results=s.steps["post-start"])   # filled as steps run: an interrupt still reports them
     _, s.failed_step = steps.run_event(worker(a, s), "post-start", post, opts)
     if not s.failed_step:
         send_task(a, s)
+
+
+def launch(a, s, argv):
+    record_tab(a, s)
+    s.sent_at = now_ms()
+    s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
+    if s.dialog is None:
+        s.dialog = visible_dialog(s.pane["pane"])
+    if s.dialog is not None:
+        tabs.update(a.name, start_dialog=True)
+    s.hooks_live = wait_for_marker(tabs.get(a.name), dialog=s.dialog is not None)
+    s.recorded = ["agents.json"]
 
 
 def start(a, s):
@@ -616,16 +629,11 @@ def start(a, s):
     close_replaced(a, s)
     show_brief(s.pane["pane"], a.brief)
     argv = agent_command(a, s)
-    record_tab(a, s)
-    s.sent_at = now_ms()
-    s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
-    if s.dialog is None:
-        s.dialog = visible_dialog(s.pane["pane"])
-    if s.dialog is not None:
-        tabs.update(a.name, start_dialog=True)
-    s.hooks_live = wait_for_marker(tabs.get(a.name), dialog=s.dialog is not None)
-    s.recorded = ["agents.json"]
-    post_start(a, s)
+    # The first post-start prompt can run in agent start, before run_event is called.
+    reserve = events_of(a, s, "post-start")
+    with tabs.report_turn(a.name, step=True) if reserve else contextlib.nullcontext():
+        launch(a, s, argv)
+        post_start(a, s)
     try:
         s.notice = config.mark_initialized(s.home)
     except (OSError, config.ConfigError):   # the worker runs: a notice that cannot be marked is left for next time

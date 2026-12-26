@@ -6,6 +6,7 @@ another step or the caller's next message follows, waited for until its turn end
 the first step runs.
 """
 import collections
+import contextlib
 import os
 import subprocess
 import time
@@ -22,8 +23,8 @@ GONE_AFTER = wait.GONE_AFTER
 HOOKLESS_QUIET_MS = 120000   # a worker without live reports that never turned working: its turn counts as ended
 
 Worker = collections.namedtuple("Worker", "name dir branch root agent")
-Options = collections.namedtuple("Options", "wait_ms wait_last agent_runs first_sent_at take_reports results",
-                                 defaults=(False, lambda: True, None, False, None))
+Options = collections.namedtuple("Options", "wait_ms wait_last agent_runs first_sent_at take_reports results reserved",
+                                 defaults=(False, lambda: True, None, False, None, False))
 
 
 class StepFailed(Exception):
@@ -184,9 +185,12 @@ def send_prompt(worker, text, wait_ms):
 
 
 def prompt_step(worker, i, prepared, opts):
-    since = (opts.first_sent_at if i == 0 else None) or send_prompt(worker, prepared[i][2], opts.wait_ms)
-    waits = opts.wait_last or i < len(prepared) - 1
-    return wait_turn(worker.name, since, opts.wait_ms, opts.take_reports) if waits else None
+    since = opts.first_sent_at if i == 0 else None
+    reserve = opts.take_reports and not opts.reserved
+    with tabs.report_turn(worker.name, step=True) if reserve else contextlib.nullcontext():
+        since = since or send_prompt(worker, prepared[i][2], opts.wait_ms)
+        waits = opts.wait_last or i < len(prepared) - 1
+        return wait_turn(worker.name, since, opts.wait_ms, opts.take_reports) if waits else None
 
 
 def step_result(worker, index, prepared, opts):

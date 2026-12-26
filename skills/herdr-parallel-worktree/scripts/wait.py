@@ -179,9 +179,11 @@ def check_worker(name, tab, state, grace_ms):
 
 def worker_event(name, state, grace_ms, check_agent=True):
     """Check a recorded worker while its agent is in scope."""
-    tab = tabs.get(name)
-    if tab and check_agent:
-        return check_worker(name, tab, state, grace_ms)
+    if not check_agent:
+        return None
+    with tabs.report_turn(name) as available:
+        if available and (tab := tabs.get(name)):
+            return check_worker(name, tab, state, grace_ms)
     return None
 
 
