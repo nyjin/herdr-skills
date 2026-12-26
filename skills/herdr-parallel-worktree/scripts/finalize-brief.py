@@ -53,7 +53,7 @@ SUBAGENTS = ("Use subagents for your own task as you need (searches, helpers), b
              "evaluate your work unless a step of this brief asks for that review.")
 # every closing paragraph a rerun replaces, including earlier versions of the heading instructions
 LEGACY_TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
-              for q in ("", QUESTION) for e in ("", ONE, EXACT))
+                     for q in ("", QUESTION) for e in ("", ONE, EXACT))
 DECLARE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "declare.py")
 REPORT = (f'When you finish the task, run `python3 "{DECLARE}" --kind result` as your last command, then end '
           'the turn with your result, including the change summary, test results and open issues. '

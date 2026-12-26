@@ -2,7 +2,7 @@
 """Registry of every tab the skill starts: DATA_DIR/agents.json, one entry per worker name.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree, read at each call.
 
-An entry: name, agent, model, effort, mode ("worktree" | "dir" | "tab-of"), pane, tab, workspace, placement, root
+An entry: name, agent, model, effort, mode ("worktree" | "dir" | "tab-of"), pane, tab, placement, root
 (the checkout a worktree worker started from), home (its worktree or directory), started_at (ms),
 orchestrator_pane and orchestrator_session (the caller of start.py), and the
 wait state: start_dialog (an opening dialog still pending), reported, quiet, gone_told, approval_told.

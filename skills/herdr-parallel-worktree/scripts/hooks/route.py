@@ -18,9 +18,9 @@ import time
 
 HOOKS = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HOOKS, os.path.dirname(HOOKS)]
-import metadata  # noqa: E402
-import owners  # noqa: E402
-import tabs  # noqa: E402
+import metadata
+import owners
+import tabs
 
 SKILL = "herdr-parallel-worktree"
 WORKER_VAR = "HERDR_PW_WORKER"

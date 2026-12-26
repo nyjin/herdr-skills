@@ -28,11 +28,11 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import replies  # noqa: E402
-import metadata  # noqa: E402
-import herdr_cli  # noqa: E402
-import steps  # noqa: E402
-import tabs  # noqa: E402
+import herdr_cli
+import metadata
+import replies
+import steps
+import tabs
 
 PLAIN_LIMIT = 800
 

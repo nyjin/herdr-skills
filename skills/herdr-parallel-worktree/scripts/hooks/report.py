@@ -6,9 +6,9 @@ import sys
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
 
-import declare  # noqa: E402
-import metadata  # noqa: E402
-import tabs  # noqa: E402
+import declare
+import metadata
+import tabs
 
 ASK_DENY = (f'Run python3 "{os.path.join(SCRIPTS, "declare.py")}" --kind question as your last command, '
             'then end your turn with the question for the orchestrator.')
@@ -25,14 +25,18 @@ def stop_reason(agent, arg, event):
     return None
 
 
+def background_running(event):
+    return any(isinstance(task, dict) and task.get("status") == "running"
+               for task in event.get("background_tasks") or [])
+
+
 def finish(agent, arg, event, pane):
     declare.deliver(pane)
     reason = stop_reason(agent, arg, event)
     if reason:
         metadata.publish(pane, {"stop": reason, "stop_seq": metadata.now_ms()}, metadata.tokens(pane))
     if agent == "claude":
-        running = any(isinstance(task, dict) and task.get("status") == "running"
-                      for task in event.get("background_tasks") or [])
+        running = background_running(event)
         if running:
             metadata.update(pane, {"background": "1"})
         else:

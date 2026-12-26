@@ -7,7 +7,8 @@ Usage:
                              config of CHECKOUT's repository. --worker (a worker reopened in pane P) also arms its
                              reports: claude's --settings, and a fresh pane for its session marker.
                              Reopening preserves placement and caller identity and removes legacy result_path and result_seen.
-                             --arg replaces the configured args. An invalid config exits 1.
+                             --arg replaces the configured args.
+Exit 0 on success, 1 on invalid config, 2 for invalid arguments.
 
 Claude worker settings attach entry.py for SessionStart, Stop, StopFailure and PreToolUse (AskUserQuestion).
 No agent gets --add-dir, although the brief lives outside the worktree. claude asks whether to trust an added

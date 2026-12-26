@@ -12,9 +12,9 @@ import time
 
 import dialogs
 import herdr_cli
+import metadata
 import tabs
 import wait
-import metadata
 
 RUNNING = ("working", "idle", "done", "blocked")
 POLL_S = 0.5
@@ -128,15 +128,20 @@ def turn_outcome(name, turn):
         return ended
     if not agent.get("pane_id"):
         return "herdr did not report the worker pane"
-    tab = tabs.get(name) or {"name": name, "agent": agent.get("agent") or "claude"}
     try:
-        report = wait.take_report(tab, agent, turn.since, turn.take)
-        if report:
-            return judged(report)
-        if metadata.tokens(agent["pane_id"]).get("background"):
-            return None
+        return settled_outcome(name, agent, turn, ended)
     except RuntimeError as error:
         return str(error)
+
+
+def settled_outcome(name, agent, turn, ended):
+    """An explicit report wins. A background task can keep a quiet worker busy."""
+    tab = tabs.get(name) or {"name": name, "agent": agent.get("agent") or "claude"}
+    report = wait.take_report(tab, agent, turn.since, turn.take)
+    if report:
+        return judged(report)
+    if metadata.tokens(agent["pane_id"]).get("background"):
+        return None
     return ended
 
 

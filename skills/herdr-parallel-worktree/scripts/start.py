@@ -76,16 +76,16 @@ from types import SimpleNamespace
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "hooks"))
-import agents  # noqa: E402
-import agy_trust  # noqa: E402
-import config  # noqa: E402
-import dialogs  # noqa: E402
-import herdr_cli  # noqa: E402
-import metadata  # noqa: E402
-import owners  # noqa: E402
-import steps  # noqa: E402
-import tabs  # noqa: E402
-from start_location import (  # noqa: E402
+import agents
+import agy_trust
+import config
+import dialogs
+import herdr_cli
+import metadata
+import owners
+import steps
+import tabs
+from start_location import (
     Failed,
     checked_out_base,
     close_if_labelled,
