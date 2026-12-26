@@ -143,12 +143,16 @@ def newest(kind):
 STORES = {kind: newest(kind) for kind in SESSIONS}
 
 
-def records(path):
+def records(path, end=None):
+    """Read complete JSONL records up to an optional turn-end byte offset."""
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:   # a log being written may end mid-character
-            for line in f:
+        with open(path, "rb") as f:
+            while end is None or f.tell() < end:
+                line = f.readline() if end is None else f.readline(end - f.tell())
+                if not line:
+                    break
                 try:
-                    rec = json.loads(line)
+                    rec = json.loads(line.decode("utf-8", errors="replace"))
                 except ValueError:
                     continue
                 if isinstance(rec, dict):

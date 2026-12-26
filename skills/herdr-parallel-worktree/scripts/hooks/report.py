@@ -30,6 +30,22 @@ def background_running(event):
                for task in event.get("background_tasks") or [])
 
 
+def mark_transcript(pane, path):
+    """Pin the first Stop after a declaration, even when later turns append to the same log."""
+    current = metadata.tokens(pane)
+    seq = current.get("seq")
+    if seq and current.get("transcript_turn") == seq:
+        return
+    fields = {"transcript": path, "transcript_seq": metadata.now_ms()}
+    if seq:
+        try:
+            end = os.path.getsize(path)
+        except OSError:
+            end = 0
+        fields.update(transcript_turn=seq, transcript_end=str(end))
+    metadata.update(pane, fields)
+
+
 def finish(agent, arg, event, pane):
     declare.deliver(pane)
     reason = stop_reason(agent, arg, event)
@@ -42,7 +58,7 @@ def finish(agent, arg, event, pane):
         else:
             metadata.clear(pane, ["background"])
     if agent == "agy" and event.get("transcriptPath"):
-        metadata.update(pane, {"transcript": event["transcriptPath"], "transcript_seq": metadata.now_ms()})
+        mark_transcript(pane, event["transcriptPath"])
 
 
 def handle(agent, arg, event):

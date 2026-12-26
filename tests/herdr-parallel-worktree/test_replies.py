@@ -1,4 +1,5 @@
 """Turn selection in temporary agent stores. No real agent or herdr is contacted."""
+import json
 import os
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from skill_paths import SKILL_DIR
 
 sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
 import replies
+from hooks import report
 
 
 class ReplyTest(unittest.TestCase):
@@ -17,7 +19,7 @@ class ReplyTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = os.path.realpath(tmp.name)
-        env = patch.dict(os.environ, {"HOME": self.home, "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": ""})
+        env = patch.dict(os.environ, {"HOME": self.home, "TMPDIR": self.home, "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": ""})
         env.start()
         self.addCleanup(env.stop)
         self.store = Stores(self.home)
@@ -41,3 +43,22 @@ class ReplyTest(unittest.TestCase):
             {"payload": {"type": "task_complete", "last_agent_message": "unrelated"}}])
         out = self.lookup("codex", {"hpw_live": "owner"})
         self.assertEqual((out["session"], out["reply"]), ("owner", None))
+
+    def test_agy_first_stop_owns_the_declaring_turn_even_when_a_later_turn_appends(self):
+        path = self.store.write_jsonl("logs/agy.jsonl", [
+            {"type": "PLANNER_RESPONSE", "content": "earlier"},
+            {"type": "PLANNER_RESPONSE", "content": "declared", "input_tokens": 4}])
+        values = {"hpw_live": "s", "kind": "result", "seq": "2000"}
+        with patch.object(report.metadata, "tokens", return_value=values), \
+                patch.object(report.metadata, "update", side_effect=lambda pane, fields: values.update(fields)):
+            report.finish("agy", "stop", {"transcriptPath": path}, "p")
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "later", "input_tokens": 5}) + "\n")
+            report.finish("agy", "stop", {"transcriptPath": path}, "p")
+            self.assertEqual(self.lookup("agy", values)["reply"], "declared")
+            report.finish("agy", "stop", {"transcriptPath": path + ".other"}, "p")
+            self.assertEqual(self.lookup("agy", values)["reply"], "declared")
+            values.update(seq="3000", kind="question")
+            self.assertIsNone(self.lookup("agy", values)["reply"])
+            report.finish("agy", "stop", {"transcriptPath": path}, "p")
+            self.assertEqual(self.lookup("agy", values)["reply"], "later")

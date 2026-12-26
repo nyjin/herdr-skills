@@ -76,6 +76,8 @@ def find_session(kind, home, session):
 
 def current_transcript(path, tokens):
     """Allow the turn-end hook time to identify the declaring turn's transcript."""
+    if tokens.get("seq") and tokens.get("transcript_turn"):
+        return tokens["transcript_turn"] == tokens["seq"]
     try:
         return int(tokens.get("transcript_seq") or os.path.getmtime(path) * 1000) >= int(tokens.get("seq") or 0)
     except OSError:
@@ -103,5 +105,8 @@ def lookup(tab, agent, tokens):
     kind = tab["agent"]
     session, path = conversation(tab, agent, tokens)
     seq = int(tokens.get("seq") or 0)
-    reply, context = READ[kind](after(sessions.records(path), seq)) if path else (None, None)
+    end = None
+    if kind == "agy" and seq and tokens.get("transcript_turn") == tokens.get("seq"):
+        end = int(tokens["transcript_end"])
+    reply, context = READ[kind](after(sessions.records(path, end), seq)) if path else (None, None)
     return {"session": session, "reply": reply, "context_tokens": context}
