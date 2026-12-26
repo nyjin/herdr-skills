@@ -45,9 +45,9 @@ class AgentsTest(unittest.TestCase):
         # dialog as `idle`; in auto mode it reads the brief without --add-dir anyway.
         # An --arg the orchestrator passes still goes through.
         self.assertNotIn("add_dir", agents.agent_argv.__code__.co_varnames)
-        for config in ({}, {"agents": {"claude": {"args": ["--dangerously-skip-permissions"]}}}):
-            cfg = self.cfg(config)
-            with self.subTest(config=config):
+        for settings in ({}, {"agents": {"claude": {"args": ["--dangerously-skip-permissions"]}}}):
+            cfg = self.cfg(settings)
+            with self.subTest(config=settings):
                 self.assertNotIn("--add-dir", agents.agent_argv("claude", cfg, "LINE"))
         cfg = self.cfg({})
         self.assertEqual(agents.agent_argv("claude", cfg, "L", args=["--add-dir=/x"]), ["--add-dir=/x", "--", "L"])
@@ -87,7 +87,9 @@ class AgentsTest(unittest.TestCase):
             self.assertEqual(set(json.load(f)["hooks"]), {"SessionStart", "Stop", "StopFailure", "PreToolUse"})
         with open(os.path.join(data, "agents.json")) as f:
             entry = json.load(f)["w"]
-        self.assertEqual((entry["pane"], entry["session"], entry["hooks_live"]), ("w9:p1", None, None))
+        self.assertEqual(entry["pane"], "w9:p1")
+        for old in ("session", "hooks_live", "background"):
+            self.assertNotIn(old, entry)
         self.assertFalse(entry["reported"])
         self.assertFalse(entry["quiet"])
         for old in ("marker_until", "starting", "hooks_told", "start_dialog"):

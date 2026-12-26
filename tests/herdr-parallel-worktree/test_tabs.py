@@ -17,8 +17,7 @@ import tabs  # noqa: E402
 
 def entry(name, **over):
     e = {"name": name, "agent": "claude", "model": None, "effort": None, "mode": "worktree", "pane": "w1:p1",
-         "tab": "w1:t1", "home": "/wt", "started_at": 1000,
-         "session": None, "hooks_live": None}
+         "tab": "w1:t1", "home": "/wt", "started_at": 1000}
     e.update(over)
     return e
 
@@ -41,13 +40,6 @@ class TabsTest(unittest.TestCase):
         tabs.drop("a")
         self.assertIsNone(tabs.get("a"))
         self.assertEqual(tabs.registry_path(), os.path.join(self.tmp, "herdr-parallel-worktree", "agents.json"))
-
-    def test_first_marker_binds_the_session_even_after_a_missed_start(self):
-        tabs.record(entry("a", hooks_live=False))
-        self.assertTrue(tabs.take_marker("a", "s1"))
-        self.assertFalse(tabs.take_marker("a", "s2"))
-        self.assertEqual((tabs.get("a")["session"], tabs.get("a")["hooks_live"]), ("s1", True))
-        self.assertFalse(tabs.take_marker("nobody", "s4"))
 
     def test_concurrent_records_keep_both(self):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import tabs\n"
