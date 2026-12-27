@@ -13,7 +13,7 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_SOURCE_WS the space `worktree list` says herdr knows for the repository (unset: none)
   FAKE_HERDR_REPO      the repository `worktree create` uses when called without --cwd (e.g. with --workspace)
   FAKE_HERDR_AGENT_START  how `agent start` answers: unset `working`; `idle`, `done` or `blocked` as its status;
-                       `timeout`, `agent_not_ready` or `agent_pane_busy` as herdr's error code
+                       `timeout`, `agent_name_not_found`, `agent_not_ready` or `agent_pane_busy` as herdr's error code
   FAKE_HERDR_PANE_STATUS  the agent_status `pane get` reports (default working)
   FAKE_HERDR_AGENT_STATUS the agent_status `agent get` reports (default idle)
   FAKE_HERDR_PROMPT    set to a herdr error code (agent_blocked, ...) for `agent prompt` to answer with
@@ -114,7 +114,7 @@ def start_agent(name, opt, state, state_path, save, reply):
                 state.update(json.load(f))
         turn_end(state, save, opt("--pane"))
     how = os.environ.get("FAKE_HERDR_AGENT_START", "working")
-    if how in ("timeout", "agent_not_ready", "agent_pane_busy"):
+    if how in ("timeout", "agent_name_not_found", "agent_not_ready", "agent_pane_busy"):
         reply({"error": {"code": how, "message": f"fake herdr: {how}"}}, 1)
     reply({"result": {"type": "agent_started", "status": how}})
 
