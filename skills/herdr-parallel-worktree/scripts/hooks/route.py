@@ -420,7 +420,9 @@ def decide(event, env, probe=owners.probe, main_of=owners.main_checkout_of, refs
         return deny(deny_not_yours(NEW, who == "worker"))
     if tool in ("Agent", "Task") and who == "main" and args.get("subagent_type") not in READ_ONLY_AGENTS:
         home = probe(cwd)
-        if home and home.git_dir == home.common_dir and isinstance(sid, str) and sid:
+        if home and home.git_dir != home.common_dir:
+            return None  # a linked worktree
+        if isinstance(sid, str) and sid:
             store = store or session_store("herdr-pw-dispatch")
             if not store.seen(sid):
                 draft = (save or save_draft)(env, sid, args)

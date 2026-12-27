@@ -1167,12 +1167,19 @@ class FirstDispatchTest(unittest.TestCase):
         return route.decide(e, env, fake_probe, store=Store(), save=lambda *a, **k: draft), saved
 
     def test_first_task_dispatch_is_stopped_once(self):
-        saved = set()
-        out, _ = self.run_decide(event("Agent", **self.AGENT), saved=saved)
-        self.assertEqual(reason(out), route.deny_task_work(self.DRAFT))
-        self.assertIn(self.DRAFT, reason(out))
-        again, _ = self.run_decide(event("Agent", **self.AGENT), saved=saved)
-        self.assertIsNone(again)
+        for cwd in ("/r", "/outside"):
+            with self.subTest(cwd=cwd):
+                dispatch = event("Agent", cwd=cwd, **self.AGENT)
+                out, saved = self.run_decide(dispatch)
+                self.assertEqual(reason(out), route.deny_task_work(self.DRAFT))
+                self.assertIn(self.DRAFT, reason(out))
+                again, _ = self.run_decide(dispatch, saved=saved)
+                self.assertIsNone(again)
+
+    def test_linked_worktree_passes_without_marking(self):
+        out, saved = self.run_decide(event("Agent", cwd="/w/a", **self.AGENT))
+        self.assertIsNone(out)
+        self.assertEqual(saved, set())
 
     def test_saved_draft_keeps_the_prompt_verbatim(self):
         prompt = "Line one `code`\nuse $VAR and ${HOME}\n\n  indented \\ end"
@@ -1199,8 +1206,7 @@ class FirstDispatchTest(unittest.TestCase):
 
     def test_others_pass(self):
         cases = [(event("Agent", **self.AGENT), WORKER_ENV),
-                 (event("Agent", sub=True, **self.AGENT), MAIN_ENV),
-                 (event("Agent", cwd="/w/a", **self.AGENT), MAIN_ENV)]
+                 (event("Agent", sub=True, **self.AGENT), MAIN_ENV)]
         for e, env in cases:
             with self.subTest(sub="agent_id" in e, cwd=e["cwd"], worker=bool(env.get("HERDR_PW_WORKER"))):
                 out, saved = self.run_decide(e, env)
