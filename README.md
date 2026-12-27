@@ -9,7 +9,7 @@ Agent Skills for [herdr](https://herdr.dev), the agent multiplexer that runs in 
 <!-- skills:start -->
 | Skill | Description |
 |---|---|
-| [`herdr-parallel-worktree`](skills/herdr-parallel-worktree/SKILL.md) | Hands coding work inside herdr to workers you can see. Each task gets its own git worktree and agent; you watch its progress in the sidebar and can step in. |
+| [`herdr-parallel-worktree`](skills/herdr-parallel-worktree/SKILL.md) | Hands coding work inside herdr to workers you can see. Each task gets its own git worktree and agent; you watch its progress in the sidebar and can step in. Work in a folder outside git goes to a worker in that folder, without a worktree. |
 <!-- skills:end -->
 
 ## herdr-parallel-worktree
@@ -19,6 +19,7 @@ Agent Skills for [herdr](https://herdr.dev), the agent multiplexer that runs in 
 When you give a coding task to a Claude session inside herdr, the session does not do it itself: it hands it to a worker. Each task gets one worker, with its own git worktree and branch, running an agent in a herdr tab. Unlike a hidden subagent, a worker shows up in the herdr sidebar with its status (working, idle, …). You can watch it work and step into its tab at any time.
 
 - A single ticket and several independent tasks are handed off the same way. Several tasks run at the same time.
+- Work in a folder outside git also goes to a worker, in that folder, without a worktree or branch. That one worker takes the folder's tasks one after another, and read-only workers can open beside it.
 - A worker runs `claude` by default, or `codex` or `agy` (Antigravity CLI) when you ask.
 - Only that worker writes in its worktree. Ask for a read-only worker to review or test, and it opens in a tab beside it, in the same worktree. What read-only workers do and which model each worker runs are yours to set, in your request or your standing instructions.
 - A worker reports when it finishes its task or needs a decision: it declares a result or a question, and the sidebar shows which. Reports travel through herdr, not through files of the skill's own. The main session sums up the reports for you and asks you only the questions no evidence settles.
@@ -61,6 +62,7 @@ If you installed the old Claude Code plugin (`herdr-skills@herdr-skills`), remov
 The hooks make sure the skill is used when it should be. They act only inside herdr.
 
 - When the main session, in the repository's main checkout, first hands a task to a subagent, they stop that dispatch once and point it to the skill, so the task runs as a worker. A dispatch from a linked worktree is not stopped. They also stop a worktree-isolated subagent and a `git worktree add` that creates a branch. `EnterWorktree`, which moves this session itself into a worktree, is not stopped.
+- When the main session first runs an agent headless from Bash (`claude -p`, `codex exec`, `agy -p`), they stop it once per session and point it to the skill, so the work runs as a worker. A tool that wraps an agent CLI under another name is not stopped, nor is any run inside a worker.
 - When a worker or subagent tries to edit another worker's worktree, they stop it. That work comes back to the main session as a `HERDR-HANDOFF` block that names the worktree's owner, and the main session routes it by that owner.
 
 The hooks only act once registered in `~/.claude/settings.json`, so they are off after installing. Tell Claude:
