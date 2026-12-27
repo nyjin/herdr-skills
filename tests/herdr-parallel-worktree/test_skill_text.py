@@ -206,7 +206,8 @@ class SkillTextTest(unittest.TestCase):
     def test_list_after_start_leaves_out_this_runs_workers(self):
         # user decision: workers started a moment ago are not candidates for anything, so the list shown after
         # starting them neither lists nor names them; a cleanup the user asks for lists every worker
-        self.assertIn("leave out every worker this run started", section(read(CLEANUP), "2. Show and ask"))
+        self.assertIn("leave out the workers whose start this same report announces",
+                      section(read(CLEANUP), "2. Show and ask"))
         self.assertIn("`references/cleanup.md` sections 1 and 2", section(read(SKILL_MD), "4. Wait and watch"))
 
     def test_list_shows_status_first_in_the_scans_order(self):
@@ -215,8 +216,49 @@ class SkillTextTest(unittest.TestCase):
         show = section(read(CLEANUP), "2. Show and ask")
         header = next((l for l in show.splitlines() if l.startswith("| ") and "Name" in l), "")
         self.assertTrue(header.startswith("| Status | # | Name |"), header)
-        self.assertIn("in the scan's order (by status)", show)
+        self.assertIn("entries of `workers`, then of `tab_workers`, each in the scan's order", show)
         self.assertIn("in the same order", show)
+
+    def test_cleanup_comes_up_at_three_moments_and_says_whether_the_work_is_finished(self):
+        # user decision: the end report of a task or plan lists the cleanable workers too, those without a worktree
+        # included, each with whether its work is finished; the pick stays the user's
+        text, cleanup = read(SKILL_MD), read(CLEANUP)
+        self.assertEqual(len([l for l in section(cleanup, "When").splitlines() if l.startswith("- **")]), 3)
+        self.assertIn("**Cleanable workers**", section(text, "5. Collect results"))
+        never = next(l for l in section(text, "Never").splitlines() if "Clean up a worker the user did not pick" in l)
+        self.assertIn("(step 4), the end report of a task or plan (step 5) and the user's own request", never)
+        show = section(cleanup, "2. Show and ask")
+        for value in ("`finished`", "`not finished: <what is left>`", "`unknown`"):
+            self.assertIn(value, show)
+
+    def test_open_questions_follow_the_report_in_full(self):
+        # user decision: users kept asking what a question named by its number was about
+        deciding = section(read(SKILL_MD), "Deciding and stopping")
+        self.assertIn("the report, then the open questions, then the cleanable workers", deciding)
+        self.assertIn("again in full, never by its number alone", deciding)
+        self.assertIn("Only the cleanup pick carries no recommendation", deciding)
+
+    def test_briefs_and_follow_ups_avoid_shell_expansion_and_finished_briefs(self):
+        # user decision: only the two ways with a reason against them are out; a quoted heredoc is not one of them
+        text = read(SKILL_MD)
+        step = section(text, "2. Write the brief")
+        self.assertIn("a quoted heredoc such as `<<'EOF'`", step)
+        self.assertIn("text the shell expands (an unquoted heredoc, text inside double quotes)", step)
+        self.assertIn("copying or editing a finished brief", step)
+        self.assertIn("Write it like a brief (SKILL.md step 2)", section(read(DELIVER), "2. Write the follow-up"))
+        self.assertIn("never in the worker's worktree or target folder", section(text, "4. Wait and watch"))
+
+    def test_wait_is_the_only_way_to_wait_for_a_worker(self):
+        step = section(read(SKILL_MD), "4. Wait and watch")
+        self.assertIn("no `sleep` before reading its state or its screen, no loop or script over herdr", step)
+        self.assertIn('runs.py" scan --all --name <name>', step)
+
+    def test_merge_message_needs_no_file(self):
+        # `git merge -F -` fails: git merge reads no message from standard input
+        parallel = read(os.path.join(REFS, "parallel-branches.md"))
+        self.assertIn("merge --no-ff <branch> -m '<subject>' -m '<body>' -m '<trailers>'", parallel)
+        self.assertIn("Write no message file", parallel)
+        self.assertIn("`references/parallel-branches.md`", section(read(SKILL_MD), "7. Clean up and reopen"))
 
     def test_replace_refusals_in_the_command_and_state_rows(self):
         text = read(SKILL_MD)
@@ -277,7 +319,7 @@ class SkillTextTest(unittest.TestCase):
                        "Never start such a session with a bare `herdr tab create`",
                        "Its name must differ from every running worker's",
                        "step 4's wait without names covers it",
-                       "`start.py --replace` starts a fresh session", "When the user asks to clean it up, close its tab"):
+                       "`start.py --replace` starts a fresh session", "The cleanable list shows it while its agent runs"):
             self.assertIn(phrase, without)
         template = read(BRIEF_TEMPLATE)
         self.assertIn("Environment and Worker role sections", template)

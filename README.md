@@ -30,7 +30,7 @@ When you give a coding task to a Claude session inside herdr, the session does n
 - [herdr](https://herdr.dev/tui/) (terminal app): the skill works only inside a herdr session (`HERDR_ENV=1`).
 - `git`: for worktrees, branches, cleanup and reopening. Git 2.38 or later is needed only for the parallel-branch conflict check.
 - `python3`: for the skill's scripts.
-- `jq`: for commands the orchestrator types to change config or close a worker without a worktree.
+- `jq`: for commands the orchestrator types to change config.
 - `claude` (Claude Code), `codex`, `agy` (Antigravity CLI): each needed only for workers using that agent.
 - Node (`npx`): only for the cost report, which runs [ccusage](https://github.com/ryoppippi/ccusage).
 
@@ -92,7 +92,7 @@ Ask the Claude session inside herdr as you normally would:
 
 A worker opens as a workspace named after its task, under the repository's herdr space. If there is no such space, it opens as a tab in the current space.
 
-After workers start, and whenever you ask, you get the list of workers that can be cleaned up now. For each it shows the status, what the worker was for, its branch, its last activity, where its work stands, and the git-ignored files that go with it; only the ones you pick are cleaned up. Branches stay, and reopening a cleaned worker by name starts a fresh session on its branch; the old conversation is not continued.
+After workers start, at the end of a task or plan, and whenever you ask, you get the list of workers that can be cleaned up now, those without a worktree included. For each it shows the status, what the worker was for, whether its work is finished, and, when it has a worktree, its branch, its last activity, where its work stands, and the git-ignored files that go with it. Only the ones you pick are cleaned up; for a worker without a worktree that closes its tab and leaves its files in place. Branches stay, and reopening a cleaned worker by name starts a fresh session on its branch; the old conversation is not continued.
 
 Ask what a worker cost and it counts every agent session that ran in that worktree, with tokens and cost (USD) per session and per model.
 

@@ -10,6 +10,8 @@ When the request does not settle something, do not guess silently: take what evi
 
 If the user wants the same procedure for several tasks, every brief gets the same steps. Only the title, goal and references differ per task.
 
+When several briefs share most of their text, or a round repeats, the shared text may be a template written for it, with `{{…}}` where they differ; a script may fill it. `start.py` and `send.py --file` refuse a file with a placeholder left.
+
 ## Pasted text
 
 Ticket bodies or documents the user pasted, or text the orchestrator fetched, never go into the brief directly. Save them verbatim to `$BRIEFS/<name>-<timestamp>-ref.md` and list only the path under the references section:

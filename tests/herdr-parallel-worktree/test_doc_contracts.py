@@ -24,6 +24,7 @@ START_PY = os.path.join(SKILL_DIR, "scripts", "start.py")
 SEND_PY = os.path.join(SKILL_DIR, "scripts", "send.py")
 CONFIG_PY = os.path.join(SKILL_DIR, "scripts", "config.py")
 WAIT_PY = os.path.join(SKILL_DIR, "scripts", "wait.py")
+COST_PY = os.path.join(SKILL_DIR, "scripts", "cost.py")
 MANAGE_PY = os.path.join(SKILL_DIR, "scripts", "hooks", "manage.py")
 DISPATCH = os.path.join(REFS, "dispatch.md")
 CLEANUP = os.path.join(REFS, "cleanup.md")
@@ -106,9 +107,13 @@ class DocContractsTest(unittest.TestCase):
                 with self.subTest(doc=os.path.basename(path), call=f"wait.py{rest}"):
                     self.assertEqual(set(OPTION.findall(rest)) - offered, set())
         step = section(read(SKILL_MD), "4. Wait and watch")
-        self.assertIn('wait.py" --timeout-ms', step)
+        self.assertIn('wait.py" --plain --timeout-ms', step)
         self.assertIn("Run it without names", step)
         self.assertIn("`wait.py` without names", section(read(DISPATCH), "4. Waiting"))
+
+    def test_cost_command_prints_the_table(self):
+        self.assertIn('cost.py" --table --name', section(read(SKILL_MD), "7. Clean up and reopen"))
+        self.assertIn("--table", OPTION.findall(help_text(COST_PY)))
 
     def test_manage_calls_in_docs_exist(self):
         help_output = help_text(MANAGE_PY)

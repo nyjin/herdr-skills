@@ -50,7 +50,7 @@ BRIEFS="${HERDR_SKILLS_DATA_HOME:-$HOME/.local/share/herdr-skills}/herdr-paralle
 echo "$BRIEFS/<name>-followup-$(date +%Y%m%d-%H%M%S).md"
 ```
 
-It prints the follow-up's path, `<follow-up>` below. Write it with the Write tool, and send it in step 4. A path outside its worktree that the worker may now write in goes into the follow-up's text, with why.
+It prints the follow-up's path, `<follow-up>` below. Write it like a brief (SKILL.md step 2), with its title written out, since `send.py` fills nothing, and send it in step 4. A path outside its worktree that the worker may now write in goes into the follow-up's text, with why.
 
 Workers started by this skill can read `BRIEFS` without asking (claude in auto mode or bypassing, codex and agy as they are).
 
