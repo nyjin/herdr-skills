@@ -40,7 +40,7 @@ import time
 from itertools import pairwise
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fake_herdr_locations import answer_locations, next_workspace, workspace_closed
+from fake_herdr_locations import answer_locations, next_workspace, tab_closed, workspace_closed
 from fake_herdr_state import agent_get_error, answer_tabs, made_worktrees, remember_tab  # noqa: E402
 from skill_paths import SKILL_DIR  # noqa: E402
 
@@ -145,9 +145,17 @@ def main():
         print(os.environ.get("FAKE_HERDR_INTEGRATION", ""))
         return
     if args[:2] == ["pane", "report-metadata"]:
+        if not {"--token", "--clear-token", "--state-label", "--clear-state-labels"}.intersection(args[3:]):
+            print("missing metadata field to set or clear", file=sys.stderr)
+            sys.exit(2)
+        pane_id = args[2]
+        if tab_closed(state, pane_id.replace(":p", ":t")):
+            error = {"code": "pane_not_found", "message": f"pane {pane_id} not found"}
+            print(json.dumps({"error": error, "id": "cli:request"}, separators=(",", ":")), file=sys.stderr)
+            sys.exit(1)
         report_metadata(state, args)
         save()
-        reply({"result": {"type": "ok"}})
+        return
     answer_locations(args, state, opt, save, reply)
     if args[:2] == ["worktree", "list"]:
         key = os.environ.get("FAKE_HERDR_REPO_KEY", "")
