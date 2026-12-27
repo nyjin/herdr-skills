@@ -21,6 +21,7 @@ or worktree (base: null), placed again if its former tab or workspace is closed.
 --dir fire pre-start and post-start. A name a herdr agent has is refused (--replace takes its own), and --root also
 refuses a name whose brief names a worktree that still exists. A replacement owner must still hold the
 worktree on the branch in its brief. Outside git, a replacement --dir owner must also pass the overlap check.
+Both --dir and --replace say "started by another session" when another orchestrator pane holds the folder.
 --replace refuses, and leaves the tab open, while the
 agent is working or blocked, its own background task runs, the user is looking at its tab, or its pane
 holds a declaration or hook-reported stop newer than the wait cursor. For an agy worker still shown as
@@ -384,7 +385,10 @@ def check_target_folder(directory, exclude=None):
         if (owners.inside(target, home) or owners.inside(home, target)) and outside_git(home):
             _, error = herdr("agent", "get", name)
             if error is None:
-                raise Failed(f"{directory} overlaps worker {name}'s target folder {home}")
+                message = f"{directory} overlaps worker {name}'s target folder {home}"
+                if entry.get("orchestrator_pane") != os.environ.get("HERDR_PANE_ID"):
+                    message += ", started by another session"
+                raise Failed(message)
 
 
 def precheck(a, cfg):
