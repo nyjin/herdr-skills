@@ -99,6 +99,23 @@ def reason(out):
     return hso["permissionDecisionReason"]
 
 
+class HeadlessTest(unittest.TestCase):
+    def test_program_positions(self):
+        for command in ("claude -p task", "claude --print", "codex exec", "codex e", "agy -p", "agy --print",
+                        "agy --prompt task", "true; codex exec", "true && claude -p", "false || agy -p",
+                        "cat | codex e", "pwd\nagy --print", "(claude -p)", "echo $(codex exec task)", 'echo "$(claude -p)"',
+                        "A=1 env B=x nohup timeout 20 time /opt/bin/codex exec"):
+            with self.subTest(command=command):
+                self.assertTrue(route.runs_headless(command))
+
+    def test_interactive_wrappers_and_data(self):
+        for command in ("claude", "codex", "agy -i", "agy-delegate -p", "echo codex exec", "codex explain",
+                        "echo 'ok; claude -p'", "cat <<EOF\nagy --prompt\nEOF", "echo ok # codex exec",
+                        "echo ';' codex exec", "echo '$(codex exec)'"):
+            with self.subTest(command=command):
+                self.assertFalse(route.runs_headless(command))
+
+
 class ActorTest(unittest.TestCase):
     def test_four_actors(self):
         self.assertEqual(route.actor(event("Bash"), MAIN_ENV), "main")
@@ -634,6 +651,24 @@ class EntryPointTest(unittest.TestCase):
     def tearDown(self):
         subprocess.run(["rm", "-rf", self.data], check=False)
 
+    def test_headless_once_per_main_session(self):
+        env = {"HERDR_ENV": "1", "TMPDIR": self.data}
+
+        def run(command, sid="one", sub=False, **extra):
+            payload = _json.dumps(dict(event("Bash", sub=sub, command=command), session_id=sid))
+            return self.run_route("pre-tool-use", payload, dict(env, **extra), self.data)
+
+        self.assertEqual(run("codex exec", HERDR_ENV="0"), "")
+        self.assertEqual(run("codex exec", HERDR_PW_WORKER="w"), "")
+        self.assertEqual(run("codex exec", sub=True), "")
+        self.assertEqual(run("agy -i"), "")
+        self.assertEqual(run("codex exec", sid=""), "")
+        self.assertIn("herdr-parallel-worktree", reason(_json.loads(run("codex exec"))))
+        self.assertEqual(run("claude -p"), "")
+        self.assertIn("deny", run("agy --prompt", sid="two"))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "herdr-parallel-worktree", "briefs")))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "herdr-pw-dispatch")))
+
     def test_pre_upgrade_guards(self):
         env = dict(os.environ, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=self.data)
         cmd = [_sys.executable, "-S", ROUTE_PATH]
@@ -656,6 +691,9 @@ class EntryPointTest(unittest.TestCase):
         with open(os.path.join(self.data, "herdr-parallel-worktree", "config.json"), "w") as f:
             f.write('{"hooks": "off"}')
         self.assertEqual(self.run_route("pre-tool-use", self.payload, {"HERDR_ENV": "1"}, self.data), "")
+
+        payload = _json.dumps(event("Bash", command="codex exec"))
+        self.assertEqual(self.run_route("pre-tool-use", payload, {"HERDR_ENV": "1", "TMPDIR": self.data}, self.data), "")
 
     def test_silent_on_bad_input_or_argument(self):
         self.assertEqual(self.run_route("pre-tool-use", "not json", {"HERDR_ENV": "1"}, self.data), "")

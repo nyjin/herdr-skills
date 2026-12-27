@@ -2,7 +2,7 @@
 """Dispatch one herdr hook. Read JSON on stdin, emit a decision or reminder only when needed.
 
 Usage: entry.py --agent claude|codex|agy EVENT
-  pre-tool-use       worktree and write rules, Claude task dispatch, worker AskUserQuestion denial
+  pre-tool-use       worktree and write rules, Claude task dispatch and headless agent runs, worker AskUserQuestion denial
   user-prompt-submit Claude orchestrator's unread reports
   session-start      publish the worker session id on its own pane
   stop               retry queued reports, publish facts, then mark turn end (codex receives JSON)
