@@ -3,6 +3,7 @@
 
 Usage:
   runs.py root --path P                   {"root": the main checkout of P's repository, "checkout": P's checkout}
+                                          outside git: exit 3 with {"target_folder": absolute path}; bare: exit 1
   runs.py scan (--root ROOT | --all) [--fetch]
                                           {workers, open_elsewhere, untracked_worktrees}: each worker worktree with
                                           its work state, ignored files and what blocks cleanup, by status
@@ -82,7 +83,8 @@ show:
   from_branch, created_at, workspace, pane, placement, agent, model and effort. --name matches any of names and
   enables session-store settings lookup when the worker's own agent is not running. Unknown values are null.
 
-Output is JSON on stdout; root, scan and show exit 0 on success, 1 on errors with a reason on stderr.
+Output is JSON on stdout; root exits 3 for a target folder. Otherwise root, scan and show exit 0 on success,
+1 on errors with a reason on stderr.
 Invalid CLI arguments exit 2.
 DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
@@ -131,12 +133,16 @@ def main_checkout(path):
     return owners.main_checkout_of(path, git_out) if os.path.isdir(path) else None
 
 
-def norm_root(root):
-    """The repository `root` belongs to, named by its main checkout. Exits 1 when there is none to name."""
+def norm_root(root, *, allow_target=False):
+    """The repository `root` belongs to, named by its main checkout. Outside git, return None only for root --path."""
     main = main_checkout(root)
     if main:
         return main
-    if not os.path.isdir(root) or git(root, "rev-parse", "--git-dir")[0] != 0:
+    if not os.path.isdir(root):
+        die(f"not a git repository: {root}")
+    if git(root, "rev-parse", "--git-dir")[0] != 0:
+        if allow_target:
+            return None
         die(f"not a git repository: {root}")
     entries = owners.worktree_list(root, git_out)
     if entries and entries[0]["bare"]:
@@ -703,7 +709,10 @@ def cmd_show(a):
 
 
 def cmd_root(a):
-    root = norm_root(a.path)
+    root = norm_root(a.path, allow_target=True)
+    if root is None:
+        print(json.dumps({"target_folder": os.path.realpath(a.path)}, ensure_ascii=False))
+        return 3
     rc, checkout = git(a.path, "rev-parse", "--show-toplevel")
     if rc != 0:
         die(f"not inside a checkout: {a.path}")
@@ -713,7 +722,8 @@ def cmd_root(a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("root"); s.add_argument("--path", required=True)
+    s = sub.add_parser("root", description="Outside git, exit 3 with target_folder (absolute path). Bare repositories exit 1.")
+    s.add_argument("--path", required=True)
     s = sub.add_parser("scan")
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--root")
