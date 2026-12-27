@@ -63,7 +63,8 @@ scan:
   untracked_worktrees entries are {root, path, branch} for linked worktrees no brief names.
 
   tab_workers lists agents.json entries in mode dir or tab-of for this HERDR_PANE_ID (orchestrator_pane),
-  across repositories, while herdr lists an agent on the recorded pane. Outside herdr: []; when herdr cannot
+  across repositories, while herdr lists an agent on the recorded pane under the worker's name or with no name.
+  Outside herdr: []; when herdr cannot
   tell which agents run: null with tab_workers_error (herdr error code), so these workers are unknown.
   A brief names its `- Worker:` first, else the name in its `# [<name>]` title. Use the newest matching title.
   Each entry has name, summary (newest task title, or null), beside (owner name for a

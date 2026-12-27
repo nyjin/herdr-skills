@@ -76,8 +76,9 @@ def select(records, caller, name, workers):
 
 
 def running(selected, agents):
-    """A running agent on the recorded pane counts even after changing directory."""
-    return [r for r in selected.values() if r["pane"] in agents]
+    """Closing the recorded tab would close a replacement agent. An unnamed agent still counts by pane."""
+    return [r for r in selected.values() if r["pane"] in agents
+            and (agents[r["pane"]].get("name") or r["name"]) == r["name"]]
 
 
 def entries(states, agents, tokens, summaries, name, workers):

@@ -22,8 +22,8 @@ class TabWorkersTest(unittest.TestCase):
         self.records.update(tree=record("tree", "worktree"), foreign=record("foreign", caller="there"))
         selected = tw.select(self.records, "here", None, [])
         self.assertEqual(set(selected), {"owner", "reader", "busy", "other"})
-        states = tw.running(selected, {"reader": {}})
-        self.assertEqual([r["name"] for r in states], ["reader"])
+        agents = {"owner": {"name": "owner"}, "reader": {}, "busy": {"name": "replacement"}}
+        self.assertEqual([r["name"] for r in tw.running(selected, agents)], ["owner", "reader"])
 
     def test_named_reader_has_its_own_command(self):
         selected = tw.select(self.records, "here", "reader", [])
