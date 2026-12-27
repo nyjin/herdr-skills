@@ -99,6 +99,23 @@ def reason(out):
     return hso["permissionDecisionReason"]
 
 
+class HeadlessTest(unittest.TestCase):
+    def test_program_positions(self):
+        for command in ("claude -p task", "claude --print", "codex exec", "codex e", "agy -p", "agy --print",
+                        "agy --prompt task", "true; codex exec", "true && claude -p", "false || agy -p",
+                        "cat | codex e", "pwd\nagy --print", "(claude -p)", "echo $(codex exec task)", 'echo "$(claude -p)"',
+                        "A=1 env B=x nohup timeout 20 time /opt/bin/codex exec"):
+            with self.subTest(command=command):
+                self.assertTrue(route.runs_headless(command))
+
+    def test_interactive_wrappers_and_data(self):
+        for command in ("claude", "codex", "agy -i", "agy-delegate -p", "echo codex exec", "codex explain",
+                        "echo 'ok; claude -p'", "cat <<EOF\nagy --prompt\nEOF", "echo ok # codex exec",
+                        "echo ';' codex exec", "echo '$(codex exec)'"):
+            with self.subTest(command=command):
+                self.assertFalse(route.runs_headless(command))
+
+
 class ActorTest(unittest.TestCase):
     def test_four_actors(self):
         self.assertEqual(route.actor(event("Bash"), MAIN_ENV), "main")
@@ -634,6 +651,24 @@ class EntryPointTest(unittest.TestCase):
     def tearDown(self):
         subprocess.run(["rm", "-rf", self.data], check=False)
 
+    def test_headless_once_per_main_session(self):
+        env = {"HERDR_ENV": "1", "TMPDIR": self.data}
+
+        def run(command, sid="one", sub=False, **extra):
+            payload = _json.dumps(dict(event("Bash", sub=sub, command=command), session_id=sid))
+            return self.run_route("pre-tool-use", payload, dict(env, **extra), self.data)
+
+        self.assertEqual(run("codex exec", HERDR_ENV="0"), "")
+        self.assertEqual(run("codex exec", HERDR_PW_WORKER="w"), "")
+        self.assertEqual(run("codex exec", sub=True), "")
+        self.assertEqual(run("agy -i"), "")
+        self.assertEqual(run("codex exec", sid=""), "")
+        self.assertIn("herdr-parallel-worktree", reason(_json.loads(run("codex exec"))))
+        self.assertEqual(run("claude -p"), "")
+        self.assertIn("deny", run("agy --prompt", sid="two"))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "herdr-parallel-worktree", "briefs")))
+        self.assertFalse(os.path.exists(os.path.join(self.data, "herdr-pw-dispatch")))
+
     def test_pre_upgrade_guards(self):
         env = dict(os.environ, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=self.data)
         cmd = [_sys.executable, "-S", ROUTE_PATH]
@@ -656,6 +691,9 @@ class EntryPointTest(unittest.TestCase):
         with open(os.path.join(self.data, "herdr-parallel-worktree", "config.json"), "w") as f:
             f.write('{"hooks": "off"}')
         self.assertEqual(self.run_route("pre-tool-use", self.payload, {"HERDR_ENV": "1"}, self.data), "")
+
+        payload = _json.dumps(event("Bash", command="codex exec"))
+        self.assertEqual(self.run_route("pre-tool-use", payload, {"HERDR_ENV": "1", "TMPDIR": self.data}, self.data), "")
 
     def test_silent_on_bad_input_or_argument(self):
         self.assertEqual(self.run_route("pre-tool-use", "not json", {"HERDR_ENV": "1"}, self.data), "")
@@ -1129,12 +1167,19 @@ class FirstDispatchTest(unittest.TestCase):
         return route.decide(e, env, fake_probe, store=Store(), save=lambda *a, **k: draft), saved
 
     def test_first_task_dispatch_is_stopped_once(self):
-        saved = set()
-        out, _ = self.run_decide(event("Agent", **self.AGENT), saved=saved)
-        self.assertEqual(reason(out), route.deny_task_work(self.DRAFT))
-        self.assertIn(self.DRAFT, reason(out))
-        again, _ = self.run_decide(event("Agent", **self.AGENT), saved=saved)
-        self.assertIsNone(again)
+        for cwd in ("/r", "/outside"):
+            with self.subTest(cwd=cwd):
+                dispatch = event("Agent", cwd=cwd, **self.AGENT)
+                out, saved = self.run_decide(dispatch)
+                self.assertEqual(reason(out), route.deny_task_work(self.DRAFT))
+                self.assertIn(self.DRAFT, reason(out))
+                again, _ = self.run_decide(dispatch, saved=saved)
+                self.assertIsNone(again)
+
+    def test_linked_worktree_passes_without_marking(self):
+        out, saved = self.run_decide(event("Agent", cwd="/w/a", **self.AGENT))
+        self.assertIsNone(out)
+        self.assertEqual(saved, set())
 
     def test_saved_draft_keeps_the_prompt_verbatim(self):
         prompt = "Line one `code`\nuse $VAR and ${HOME}\n\n  indented \\ end"
@@ -1161,8 +1206,7 @@ class FirstDispatchTest(unittest.TestCase):
 
     def test_others_pass(self):
         cases = [(event("Agent", **self.AGENT), WORKER_ENV),
-                 (event("Agent", sub=True, **self.AGENT), MAIN_ENV),
-                 (event("Agent", cwd="/w/a", **self.AGENT), MAIN_ENV)]
+                 (event("Agent", sub=True, **self.AGENT), MAIN_ENV)]
         for e, env in cases:
             with self.subTest(sub="agent_id" in e, cwd=e["cwd"], worker=bool(env.get("HERDR_PW_WORKER"))):
                 out, saved = self.run_decide(e, env)

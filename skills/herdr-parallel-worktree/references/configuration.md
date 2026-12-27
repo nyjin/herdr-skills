@@ -8,7 +8,7 @@ One schema (`references/config.schema.json`), read from three layers and merged 
 |---|---|---|
 | built-in | the skill's `assets/config.json` | the defaults below |
 | user | `DATA_DIR/config.json` | what the user changes; may be absent |
-| repository | `DATA_DIR/repos/<key>/config.json` | what differs for one repository, and `initialized`. `<key>` is the repository's main checkout path with every character outside `[A-Za-z0-9]` replaced by `-` |
+| repository | `DATA_DIR/repos/<key>/config.json` | what differs for one repository, and `initialized`. `<key>` is the repository's main checkout path with every character outside `[A-Za-z0-9]` replaced by `-`. Outside git there is none (`config.py show` without `--root`) |
 
 `DATA_DIR` (SKILL.md, "Workers") does not depend on how the skill was installed, so settings survive skill updates, and per-repository settings live there too, never in the repository.
 
@@ -24,7 +24,7 @@ Every key is optional. The skill runs on the defaults without asking anything; t
 
 ## Events
 
-Each event is an ordered list of steps: a command (`{"run": "npm ci"}`, `sh -c` in the worker's worktree or directory, with `HERDR_PW_WORKER`, `HERDR_PW_BRANCH`, `HERDR_PW_ROOT` (the main checkout) and `HERDR_PW_AGENT` set; a non-zero exit fails it) or something sent to the worker (`{"prompt": "…"}`, or `{"prompt_file": "finish.md"}`, read from that layer's folder). A skill is invoked by writing its call, e.g. `/<skill name>` (claude, agy) or `$<skill name>` (codex). Steps run one at a time, in order; a prompt's turn is waited for before the next step.
+Each event is an ordered list of steps: a command (`{"run": "npm ci"}`, `sh -c` in the worker's worktree or directory, with `HERDR_PW_WORKER`, `HERDR_PW_BRANCH`, `HERDR_PW_ROOT` (the main checkout) and `HERDR_PW_AGENT` set (outside git, `HERDR_PW_BRANCH` and `HERDR_PW_ROOT` are empty); a non-zero exit fails it) or something sent to the worker (`{"prompt": "…"}`, or `{"prompt_file": "finish.md"}`, read from that layer's folder). A skill is invoked by writing its call, e.g. `/<skill name>` (claude, agy) or `$<skill name>` (codex). Steps run one at a time, in order; a prompt's turn is waited for before the next step.
 
 | Event | Fired by | When | Steps | A failing step |
 |---|---|---|---|---|

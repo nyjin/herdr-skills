@@ -6,7 +6,7 @@ own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours); 
 write only in the main checkout and linked worktrees no brief names, wherever they run. HERDR_PW_WORKER
 marks a worker, `agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty: none).
 Without the variable, the worker record and pane session marker identify its worktree or directory.
-Owners come from git and the briefs (owners.py).
+Owners come from git and the briefs (owners.py). Rule C stops the first headless agent command in the main session.
 
 """
 import json
@@ -99,10 +99,8 @@ CONTROL = re.compile(r"^[;&|()]+$")
 GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 
 
-def worktree_adds(command):
-    """[(the -C directory or None, the arguments after `worktree add`, whether a cd/pushd came first)] for each
-    `git … worktree add` in command position; None when the quotes do not balance."""
-    found, moved = [], False
+def shell_tokens(command):
+    """Shell words and control operators, or None for unbalanced quotes."""
     toks, chunk = [], ""
     for line in HEREDOC.sub("<<HEREDOC", command).replace("\\\n", " ").split("\n"):
         # a quoted string may span lines: join a line with the next until its quotes balance
@@ -116,6 +114,16 @@ def worktree_adds(command):
         chunk = ""
     if chunk:
         return None                              # a quote that never closes
+    return toks
+
+
+def worktree_adds(command):
+    """[(the -C directory or None, the arguments after `worktree add`, whether a cd/pushd came first)] for each
+    `git … worktree add` in command position; None when the quotes do not balance."""
+    toks = shell_tokens(command)
+    if toks is None:
+        return None
+    found, moved = [], False
     seg, skip = [], False
     for t in toks:
         if skip:
@@ -134,6 +142,47 @@ def worktree_adds(command):
         else:
             seg.append(t)
     return found
+
+
+def headless_program(words):
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if re.match(r"^[A-Za-z_]\w*=", word) or word in ("env", "nohup", "time"):
+            i += 1
+        elif word == "timeout" and i + 1 < len(words) and words[i + 1].isdigit():
+            i += 2
+        else:
+            break
+    if i >= len(words):
+        return False
+    program, args = os.path.basename(words[i]), words[i + 1:]
+    if program == "codex":
+        return args[:1] in (["exec"], ["e"])
+    if program == "claude":
+        return any(arg in ("-p", "--print") for arg in args)
+    if program == "agy":
+        return any(arg in ("-p", "--print", "--prompt") for arg in args)
+    return False
+
+
+def runs_headless(command):
+    """Check program words, including simple substitutions inside double quotes."""
+    command = HEREDOC.sub("<<HEREDOC", command)
+    for quoted in QUOTED.findall(command):
+        if quoted.startswith('"') and any(runs_headless(body) for body in re.findall(r"\$\(([^()]*)\)", quoted)):
+            return True
+    # shlex drops quotes, so keep a quoted operator from becoming a command boundary.
+    command = QUOTED.sub(lambda m: "Q" if CONTROL.match(m[0][1:-1]) else m[0], command)
+    segment = []
+    for token in shell_tokens(command) or []:
+        if CONTROL.match(token):
+            if headless_program(segment):
+                return True
+            segment = []
+        else:
+            segment.append(token)
+    return False
 
 
 def parse_add(seg):
@@ -238,9 +287,21 @@ class DispatchStore:
             pass
 
 
-def real_dispatch_store():
+def session_store(folder):
     import tempfile
-    return DispatchStore(os.path.join(tempfile.gettempdir(), "herdr-pw-dispatch"))
+    return DispatchStore(os.path.join(tempfile.gettempdir(), folder))
+
+
+def stop_first_headless(sid, command):
+    """Rule C has its own session marks and saves no draft."""
+    if not isinstance(sid, str) or not sid or not runs_headless(command):
+        return None
+    store = session_store("herdr-pw-headless")
+    if store.seen(sid):
+        return None
+    store.mark(sid)
+    return deny(f"herdr: start this task as a visible herdr worker with the {SKILL} skill. "
+                "Only the first headless agent command in this session is stopped.")
 
 
 def save_draft(env, session_id, tool_input, now=time.time):
@@ -344,6 +405,11 @@ def decide(event, env, probe=owners.probe, main_of=owners.main_checkout_of, refs
     cwd = event.get("cwd") or os.getcwd()
     if hook != "PreToolUse":
         return None
+    sid = event.get("session_id")
+    if tool == "Bash" and who == "main":
+        denial = stop_first_headless(sid, args.get("command") or "")
+        if denial:
+            return denial
     if creates_worktree(tool, args):
         if tool == "Bash" and not main_bash_makes_branch(args.get("command") or "", cwd, refs or branch_ref):
             return None                          # a detached checkout for reading passes for every caller
@@ -354,9 +420,10 @@ def decide(event, env, probe=owners.probe, main_of=owners.main_checkout_of, refs
         return deny(deny_not_yours(NEW, who == "worker"))
     if tool in ("Agent", "Task") and who == "main" and args.get("subagent_type") not in READ_ONLY_AGENTS:
         home = probe(cwd)
-        sid = event.get("session_id")
-        if home and home.git_dir == home.common_dir and isinstance(sid, str) and sid:
-            store = store or real_dispatch_store()
+        if home and home.git_dir != home.common_dir:
+            return None  # a linked worktree
+        if isinstance(sid, str) and sid:
+            store = store or session_store("herdr-pw-dispatch")
             if not store.seen(sid):
                 draft = (save or save_draft)(env, sid, args)
                 if draft:

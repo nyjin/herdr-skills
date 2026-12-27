@@ -1,6 +1,6 @@
 # Cleaning up workers
 
-Every run leaves a worktree behind, with its workspace or, for a worker placed as a tab, its tab. Nothing marks a worker as finished: after it commits, the user may review and have it commit again, or keep it open to look at its history. So this skill never decides which workers may go. It lists the workers that can be cleaned up now, with the facts needed to decide, and the user picks.
+Every worker with a worktree leaves it behind (a worker without one is closed as `references/without-worktree.md` says), with its workspace or, for a worker placed as a tab, its tab. Nothing marks a worker as finished: after it commits, the user may review and have it commit again, or keep it open to look at its history. So this skill never decides which workers may go. It lists the workers that can be cleaned up now, with the facts needed to decide, and the user picks.
 
 Cleaning up removes the worktree and closes its workspace, or a tab worker's own tabs (a read-only worker's such as `<name>-rev` beside it included), never the space that tab is in. The branch, its commits and the briefs stay, which is what makes reopening possible; the agent's own session history stays too, for the user to resume by hand (section 4). Files git ignores in the worktree do not: the worker's notes, ledgers or `.env` go with it, so the list shows them before the user picks.
 

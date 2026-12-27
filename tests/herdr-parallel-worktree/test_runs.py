@@ -347,7 +347,12 @@ class RunsTest(runs_fixture.RunsCase):
         # a missing path inside a checkout is not that checkout
         gone = os.path.join(self.repo, ".worktrees", "gone")
         self.assertIn("not a git repository", self.runs("show", "--root", gone, ok=False))
-        self.assertIn("not a git repository", self.runs("root", "--path", os.path.join(self.tmp, "bin"), ok=False))
+
+    def test_root_outside_git_returns_the_target_folder(self):
+        result = subprocess.run([sys.executable, RUNS_PY, "root", "--path", "bin"], cwd=self.tmp,
+                                env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"target_folder": os.path.realpath(os.path.join(self.tmp, "bin"))})
 
     def test_a_bare_repository_has_no_root(self):
         bare, bwt = os.path.join(self.tmp, "bare.git"), os.path.join(self.tmp, "bwt")

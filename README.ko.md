@@ -9,7 +9,7 @@
 <!-- skills:start -->
 | 스킬 | 설명 |
 |---|---|
-| [`herdr-parallel-worktree`](skills/herdr-parallel-worktree/SKILL.md) | herdr 안에서 코딩 작업을 눈에 보이는 작업자에게 맡깁니다. 작업마다 git worktree와 에이전트가 하나씩 붙고, 사이드바에서 진행을 지켜보다가 직접 들어가 볼 수 있습니다. |
+| [`herdr-parallel-worktree`](skills/herdr-parallel-worktree/SKILL.md) | herdr 안에서 코딩 작업을 눈에 보이는 작업자에게 맡깁니다. 작업마다 git worktree와 에이전트가 하나씩 붙고, 사이드바에서 진행을 지켜보다가 직접 들어가 볼 수 있습니다. git 밖 폴더의 작업은 worktree 없이 그 폴더에서 작업자가 맡습니다. |
 <!-- skills:end -->
 
 ## herdr-parallel-worktree
@@ -19,6 +19,7 @@
 herdr 안의 Claude 세션에 코딩 작업을 맡기면, 그 세션은 작업을 직접 하지 않고 작업자(worker)에게 넘깁니다. 작업자는 작업마다 하나씩 뜨며, 저마다 git worktree와 브랜치를 받아 herdr 탭에서 에이전트를 실행합니다. 보이지 않는 서브에이전트와 달리 작업자는 herdr 사이드바에 상태(작업 중, 대기 등)와 함께 나타납니다. 일하는 모습을 보다가 언제든 그 탭에 들어가 끼어들 수 있습니다.
 
 - 티켓 한 건도, 서로 독립적인 여러 작업도 같은 방식으로 맡깁니다. 여러 작업은 동시에 돌아갑니다.
+- git 밖 폴더의 작업도 작업자가 맡습니다. worktree나 브랜치 없이 그 폴더에서 일하며, 그 폴더의 작업은 이 작업자 하나가 차례로 처리합니다. 읽기 전용 작업자를 옆에 띄울 수도 있습니다.
 - 작업자의 에이전트는 기본이 `claude`이고, 요청하면 `codex`나 `agy`(Antigravity CLI)를 씁니다.
 - worktree에 쓰는 것은 그 작업자 하나뿐입니다. 리뷰나 테스트를 맡길 읽기 전용 작업자를 요청하면 같은 worktree에서 옆 탭으로 띄웁니다. 읽기 전용 작업자에게 무엇을 맡길지, 작업자마다 어떤 모델을 쓸지는 요청이나 평소 지시로 정합니다.
 - 작업자는 할 일을 마치거나 결정이 필요하면 결과인지 질문인지 선언하고, 사이드바에 그 종류가 표시됩니다. 보고는 스킬이 만든 파일을 거치지 않고 herdr로 전달됩니다. 메인 세션은 보고를 정리해 알려 주고, 근거로 정할 수 없는 질문만 사용자에게 묻습니다.
@@ -61,6 +62,7 @@ npx skills add nyjin/herdr-skills -s herdr-parallel-worktree -a claude-code -g
 훅은 스킬이 제때 쓰이게 하며, herdr 안에서만 동작합니다.
 
 - 메인 세션이 저장소의 main checkout에서 처음으로 작업을 서브에이전트에게 넘기면, 그 위임을 한 번 막고 스킬로 안내해 작업자로 띄우게 합니다. linked worktree에서 넘기는 위임은 막지 않습니다. worktree로 격리한 서브에이전트와 브랜치를 만드는 `git worktree add`도 막습니다. 이 세션 자체를 worktree로 옮기는 `EnterWorktree`는 막지 않습니다.
+- 메인 세션이 Bash에서 에이전트를 헤드리스로 처음 실행하면(`claude -p`, `codex exec`, `agy -p`) 세션마다 한 번 막고 스킬로 안내해 작업자로 띄우게 합니다. 에이전트 CLI를 다른 이름으로 감싼 도구나 작업자 안에서의 실행은 막지 않습니다.
 - 작업자나 서브에이전트가 남의 worktree를 고치려 하면 막습니다. 그 일은 그 worktree의 주인을 적은 `HERDR-HANDOFF` 블록으로 메인 세션에 돌아오고, 메인 세션은 주인에 따라 처리합니다.
 
 훅은 `~/.claude/settings.json`에 등록해야 동작하므로 설치 직후에는 꺼져 있습니다. Claude에게 이렇게 말하면 됩니다.

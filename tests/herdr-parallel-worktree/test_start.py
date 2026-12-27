@@ -266,12 +266,35 @@ class StartTest(StartFixture):
         self.assertEqual(self.registry()["d"]["mode"], "dir")
         self.assert_closing(brief, NO_BRANCH_TAIL)
 
-    def test_a_tab_beside_a_dir_worker_names_no_worktree(self):
+    def test_target_overlap_across_orchestrators(self):
+        own = os.path.join(self.tmp, "task")
+        child = os.path.join(own, "child")
+        sibling = own + "2"
+        os.makedirs(child)
+        os.mkdir(sibling)
+        self.start("owner", "--dir", own, worktree=False)
+        other = {"HERDR_PANE_ID": "other", "FAKE_HERDR_AGENT_STATUS": "done"}
+        for folder in (own, child, self.tmp):
+            with self.subTest(folder=folder):
+                self.start("second", "--dir", folder, worktree=False, env=other, expect=1,
+                           error=f"worker owner's target folder {own}")
+        self.start("neighbor", "--dir", sibling, worktree=False)
+        self.start("fresh", "--dir", own, worktree=False, env={"FAKE_HERDR_AGENTS": "[]"})
+
+    def test_no_read_only_worker_beside_a_directory_worker_inside_git(self):
         # the --dir worker works in a linked worktree the user made: no brief may claim it for cleanup
         own = os.path.join(self.tmp, "users-own")
         subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", "-b", "own", own], env=self.env, check=True)
         self.start("d", "--dir", own, worktree=False)
+        self.start("drev", "--tab-of", "d", worktree=False, expect=1, error="without a worktree")
+        self.start("another", "--dir", own, worktree=False)
+
+    def test_read_only_worker_beside_a_target_folder_owner(self):
+        own = os.path.join(self.tmp, "target")
+        os.mkdir(own)
+        self.start("d", "--dir", own, worktree=False)
         out, brief = self.start("drev", "--tab-of", "d", worktree=False)
+        self.assertEqual(self.registry()["drev"]["mode"], "tab-of")
         self.assert_closing(brief, READ_ONLY_TAIL)
         self.assertEqual((out["mode"], out["home"]), ("tab-of", own))
         with open(brief) as f:

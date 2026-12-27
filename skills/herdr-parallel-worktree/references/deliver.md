@@ -1,6 +1,6 @@
 # Delivering work to an existing worker
 
-Use this when a `HERDR-HANDOFF` block names a worker as its `owner:`, when the user asks to give more work to a worker they already have ("give this to proj-101 too"), or when a read-only worker's report goes to the owner or its next look to itself (SKILL.md, "Workers"). The work goes to that worker, in its own worktree; never start a second worker for it, except for a new plan, which gets an owner of its own (SKILL.md step 1). First decide whether it goes into the worker's running session or into a fresh one (below).
+Use this when a `HERDR-HANDOFF` block names a worker as its `owner:`, when the user asks to give more work to a worker they already have ("give this to proj-101 too"), or when a read-only worker's report goes to the owner or its next look to itself (SKILL.md, "Workers"). The work goes to that worker, in its own worktree or directory (for a target folder outside git, `references/without-worktree.md`); never start a second worker for it, except for a new plan, which gets an owner of its own (SKILL.md step 1). First decide whether it goes into the worker's running session or into a fresh one (below).
 
 More work for a running worker is work that starts (SKILL.md, "Deciding and stopping"). Afterwards, report yourself the worker's name, the goal, the steps and the assumptions you delivered, so the user can correct it through that worker: with the wait running (SKILL.md step 4; start it only if none runs), as the turn's last message (SKILL.md, "Deciding and stopping").
 
@@ -39,7 +39,7 @@ What drives the cost is the receiver's context at that moment, not the text's si
 python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
 ```
 
-`ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`); any checkout of it will do. Result and errors: `runs.py show` (SKILL.md, "Commands"). `[]`: if `herdr agent get <name>` finds a worker without a worktree that this skill started, it has none by design: skip step 3. If it finds no agent, it may be a worker without a worktree whose tab is closed: write the work as a brief and start a fresh session for it with `start.py --replace --name <name>` ("For a separate task" above), which places it again. If that fails with `no tab named <name> is recorded`, no record exists: tell the user that `<name>` is not a worker this skill started, and handle the block as `owner: none` only if they agree.
+`ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`); any checkout of it will do. A target folder's owner has no repository: skip this command and take it as `[]` below. Result and errors: `runs.py show` (SKILL.md, "Commands"). `[]`: if `herdr agent get <name>` finds a worker without a worktree that this skill started, it has none by design: skip step 3. If it finds no agent, it may be a worker without a worktree whose tab is closed: write the work as a brief and start a fresh session for it with `start.py --replace --name <name>` ("For a separate task" above), which places it again. If that fails with `no tab named <name> is recorded`, no record exists: tell the user that `<name>` is not a worker this skill started, and handle the block as `owner: none` only if they agree.
 
 ## 2. Write the follow-up
 

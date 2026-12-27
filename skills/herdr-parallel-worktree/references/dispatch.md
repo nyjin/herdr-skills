@@ -15,7 +15,7 @@ Each dispatch maps onto the template (SKILL.md, "Workers"). An agent that writes
 
 | The other skill says | You do |
 |---|---|
-| dispatch the first agent that writes | start the owner (SKILL.md steps 1–3); a sequential plan runs in its one worktree and branch, and when the skill asks for an isolated worktree for the plan, this is it. Independent tasks dispatched in parallel each get their own owner |
+| dispatch the first agent that writes | start the owner (SKILL.md steps 1–3); a sequential plan runs in its one worktree and branch, and when the skill asks for an isolated worktree for the plan, this is it. Independent tasks dispatched in parallel each get their own owner; outside git they go to the target folder's one owner, one after another (`without-worktree.md`) |
 | dispatch another agent that writes (the next task's implementer, a fresh implementer, a fixer) | a fresh owner session, `start.py --replace --name <name>` (`deliver.md`, "Same session or a fresh one") |
 | dispatch an agent that only reads | the first time, start a read-only worker (SKILL.md step 6); later, a fresh session of it with `--replace` |
 | send findings back, resume or message an agent it dispatched | a follow-up into that worker's session (`deliver.md` steps 2, 4 and 5) |
