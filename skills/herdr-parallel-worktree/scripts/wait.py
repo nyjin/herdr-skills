@@ -7,7 +7,7 @@ Usage:
 Watch registered workers owned by HERDR_PANE_ID, or just the names specified. Subscribe on
 HERDR_SOCKET_PATH and refresh workers every --poll-ms. Exit 0 with one JSON object including
 timeout, 2 for invalid arguments. Unknown names are skipped. Each pane has one agents.json
-cursor (pane, mark, declared, seq, seen, gone). Reopening starts a fresh cursor.
+cursor (pane, mark, declared, seq, settling, seen, gone). Reopening starts a fresh cursor.
 
 - At the turn-end mark return {name, agent, kind: result | question, seq (monotonic report id),
   reply (message by record reference), file (optional task output path), replaces (count),
@@ -18,7 +18,12 @@ cursor (pane, mark, declared, seq, seen, gone). Reopening starts a fresh cursor.
   the worker is focused or its own background task runs.
 - With neither, return stopped with reason "no report". While focused or running a
   background task, withhold only this notice and advance the cursor.
-- After --grace-ms idle or done following work without a mark, use the last final message
+- state_change_seq is server-wide. Only compare it to the last handled seq for this pane.
+  Handling a mark (even withheld) while neither idle nor done, or returning approval, sets settling.
+  The next newer idle or done clears settling and advances silently unless a newer declaration
+  is pending. A newer working state also clears settling. Either new work or a newer declaration
+  starts a separate turn. A mark handled while idle or done clears settling.
+- After --grace-ms idle or done without a mark, even on first detection, use the last final message
   for a pending declaration, otherwise return stopped with "no report" or, without a start
   marker, "report hooks are not live". Viewing and dialogs withhold only this stop.
   Grace applies again when the dialog closes.
@@ -56,6 +61,7 @@ def advance(tab, cursor, event=None, clear=None):
     """Compare and save before clearing. An uncertain clear cannot retract delivery."""
     if not tabs.update(tab["name"], expected=tab, cursor=cursor):
         return None
+    tab["cursor"] = cursor
     if clear:
         try:
             metadata.consume(tab["pane"], clear)
@@ -78,14 +84,16 @@ def cursor_for(tab):
     return cursor.copy() if cursor.get("pane") == tab["pane"] else {"pane": tab["pane"]}
 
 
-def marked(tab, pane, cursor, pending, seq):
+def marked(tab, pane, cursor, pending, agent):
     facts = pane["tokens"]
     if pending.get("kind") and "following" in facts:
         return deliver(tab, pane, cursor, pending)
     cursor["mark"] = int(facts["mark"])
-    # Stop often precedes herdr's settling transition. Account for that edge across invocations.
-    late = seq <= cursor.get("seq", -1) and pane.get("agent_status") in ("idle", "done")
-    if pane.get("agent_status") != "blocked":
+    status = agent.get("agent_status")
+    seq = agent.get("state_change_seq", 0)
+    cursor["settling"] = status not in ("idle", "done")
+    late = not cursor["settling"] and seq <= cursor.get("seq", -1)
+    if status != "blocked":  # leave the approval for the next wait
         cursor["seq"] = max(cursor.get("seq", -1), seq)
     if pending.get("kind") and pending["seq"] == facts.get("declaration"):
         return deliver(tab, pane, cursor, pending)
@@ -118,18 +126,20 @@ def observe(tab, pane, agent, grace, timers):
         return advance(tab, dict(cursor, gone=True), {"name": name, "kind": "gone"})
     cursor["seen"] = True
     if int(tokens.get("mark", 0)) > cursor.get("mark", 0):
-        return marked(tab, pane, cursor, pending, seq)
+        return marked(tab, pane, cursor, pending, agent)
     if status != agent.get("agent_status"):
         return None
-    if status == "blocked" and seq > cursor.get("seq", -1):
-        screen = herdr_cli.pane_text(tab["pane"])
-        return advance(tab, dict(cursor, seq=seq), {"name": name, "kind": "approval", "screen": screen})
-    if status not in ("idle", "done") or seq <= cursor.get("seq", 0):
+    if seq <= cursor.get("seq", -1):
         return None
-    if "seq" in cursor and seq == cursor["seq"] + 1:
-        return None  # settling alone cannot establish another working-to-quiet turn
-    if status == "idle" and seq < 2:
-        return None  # initial idle before any working transition
+    if status == "blocked":
+        screen = herdr_cli.pane_text(tab["pane"])
+        return advance(tab, dict(cursor, seq=seq, settling=True), {"name": name, "kind": "approval", "screen": screen})
+    if status not in ("idle", "done"):
+        if status == "working" and cursor.get("settling"):
+            return advance(tab, dict(cursor, seq=seq, settling=False))
+        return None
+    if cursor.pop("settling", False) and not pending.get("kind"):
+        return advance(tab, dict(cursor, seq=seq))
     return unmarked(tab, pane, cursor, pending, seq, grace, timers)
 
 

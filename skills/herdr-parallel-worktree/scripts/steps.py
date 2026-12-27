@@ -147,7 +147,7 @@ def settled_outcome(name, agent, turn, ended):
         return None
     reserved = turn.take and tab.get("pane") == agent["pane_id"]
     cursor = wait.cursor_for(tab) if reserved else {}
-    cursor.update(mark=int(tokens.get("mark", 0)), seq=agent.get("state_change_seq", 0))
+    cursor.update(settling=False, mark=int(tokens.get("mark", 0)), seq=agent.get("state_change_seq", 0))
     if pending and int(metadata.sequence(pending)) >= turn.since * 1000:
         if reserved:
             report = wait.deliver(tab, pane, cursor, pending)
