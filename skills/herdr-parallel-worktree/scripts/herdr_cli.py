@@ -30,8 +30,10 @@ def answered(data, rc):
 
 
 def call(*args, timeout=60):
-    """(result, None), or (None, herdr's error code, else herdr_unavailable)."""
-    data, rc, _ = reply(args, timeout)
+    """(result, None) on success, using {} for a silent pane metadata write, or (None, error code)."""
+    data, rc, output = reply(args, timeout)
+    if args[:2] == ("pane", "report-metadata") and rc == 0 and not output:
+        return {}, None
     if data is None:
         return None, UNAVAILABLE
     err = data.get("error")
