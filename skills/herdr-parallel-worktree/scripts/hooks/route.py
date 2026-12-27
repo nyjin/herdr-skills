@@ -144,14 +144,39 @@ def worktree_adds(command):
     return found
 
 
+def after_options(words, i, flags, value_options):
+    while i < len(words):
+        option = words[i]
+        if option == "--":
+            return i + 1
+        if option in flags:
+            i += 1
+        elif option in value_options:
+            i += 2
+        elif option.partition("=")[0] in value_options or option[:2] in value_options:
+            i += 1  # attached value, e.g. --kill-after=5 or -sKILL
+        else:
+            break
+    return i
+
+
 def headless_program(words):
     i = 0
     while i < len(words):
         word = words[i]
-        if re.match(r"^[A-Za-z_]\w*=", word) or word in ("env", "nohup", "time"):
+        if re.match(r"^[A-Za-z_]\w*=", word) or word == "nohup":
             i += 1
-        elif word == "timeout" and i + 1 < len(words) and words[i + 1].isdigit():
-            i += 2
+        elif word == "env":
+            i = after_options(words, i + 1, {"-", "-i", "--ignore-environment", "-v", "--debug"},
+                              {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"})
+        elif word == "time":
+            i = after_options(words, i + 1, {"-p"}, set())
+        elif word == "timeout":
+            i = after_options(words, i + 1, {"--foreground", "--preserve-status", "-v", "--verbose"},
+                              {"-s", "--signal", "-k", "--kill-after"})
+            if i >= len(words) or not re.fullmatch(r"(?:\d+\.?\d*|\.\d+)[smhd]?", words[i]):
+                return False
+            i += 1
         else:
             break
     if i >= len(words):
