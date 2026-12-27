@@ -87,12 +87,12 @@ WORKTREE_ADD = re.compile(r"(?:^|[;&|(\n]|\$\()\s*(?:\w+=\S*\s+)*(?:command\s+)?
 WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 QUOTED = re.compile(r"""("[^"]*"|'[^']*')""")
 # A heredoc from `<<WORD` (or <<'WORD', <<-WORD) through the line holding only WORD: its body is data, not commands.
-HEREDOC = re.compile(r"""<<-?[ \t]*(['"]?)(\w+)\1[^\n]*\n(?:.*?\n)?[ \t]*\2[ \t]*(?=\n|$)""", re.S)
+HEREDOC = re.compile(r"""<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n(?:.*?\n)?[ \t]*\2[ \t]*(?=\n|$)""", re.S)
 
 
 def code_only(command):
     """`command` without heredoc bodies and quoted spans, so data (a commit message, an echo) is never a command."""
-    return QUOTED.sub("Q", HEREDOC.sub("<<HEREDOC", command))
+    return QUOTED.sub("Q", HEREDOC.sub(r"<<HEREDOC\3", command))
 
 
 CONTROL = re.compile(r"^[;&|()]+$")
@@ -193,7 +193,7 @@ def headless_program(words):
 
 def runs_headless(command):
     """Check program words, including simple substitutions inside double quotes."""
-    command = HEREDOC.sub("<<HEREDOC", command)
+    command = HEREDOC.sub(r"<<HEREDOC\3", command)
     for quoted in QUOTED.findall(command):
         if quoted.startswith('"') and any(runs_headless(body) for body in re.findall(r"\$\(([^()]*)\)", quoted)):
             return True

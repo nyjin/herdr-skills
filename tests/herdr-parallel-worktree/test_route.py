@@ -117,6 +117,10 @@ class HeadlessTest(unittest.TestCase):
         self.assertTrue(route.runs_headless("env -u CODEX_HOME claude -p task"))
         self.assertTrue(route.runs_headless("time -p agy --prompt task"))
 
+    def test_heredoc_pipeline_and_body(self):
+        self.assertTrue(route.runs_headless("cat <<'EOF' | codex exec -\nReview this\nEOF"))
+        self.assertFalse(route.runs_headless("cat <<'EOF'\ncodex exec task\nEOF"))
+
     def test_interactive_wrappers_and_data(self):
         for command in ("claude", "codex", "agy -i", "agy-delegate -p", "echo codex exec", "codex explain",
                         "echo 'ok; claude -p'", "cat <<EOF\nagy --prompt\nEOF", "echo ok # codex exec",
