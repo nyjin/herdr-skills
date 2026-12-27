@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Wait for the next report of an orchestrator's workers. Run it in the background: it ends with one JSON object.
+"""Wait for the next report of an orchestrator's workers. Run it in the background: it ends with one report.
 
 Usage:
-  wait.py [--name N [--name M]...] [--timeout-ms 1800000] [--grace-ms 120000] [--poll-ms 2000]
+  wait.py [--plain] [--name N [--name M]...] [--timeout-ms 1800000] [--grace-ms 120000] [--poll-ms 2000]
 
 Watch registered workers owned by HERDR_PANE_ID, or just the names specified. Subscribe on
-HERDR_SOCKET_PATH and refresh workers every --poll-ms. Exit 0 with one JSON object including
+HERDR_SOCKET_PATH and refresh workers every --poll-ms. Exit 0 with one report including
 timeout, 2 for invalid arguments. Unknown names are skipped. Each pane has one agents.json
 cursor (pane, mark, declared, seq, settling, seen, gone). Reopening starts a fresh cursor.
+
+Print one JSON object by default. --plain prints one field: value per line for kind, then
+name, reason and file when present, then replaces when positive. After a blank line print
+the declaration reply verbatim (reply: none for null) or the approval screen. For stopped,
+gone and timeout print the fields alone.
 
 - At the turn-end mark return {name, agent, kind: result | question, seq (monotonic report id),
   reply (message by record reference), file (optional task output path), replaces (count),
@@ -276,13 +281,29 @@ def next_event(args):
             stream.close()
 
 
+def plain(report):
+    """Keep worker text intact below the report fields."""
+    lines = [f"{key}: {report[key]}" for key in ("kind", "name", "reason", "file") if report.get(key) is not None]
+    if report.get("replaces", 0) > 0:
+        lines.append(f"replaces: {report['replaces']}")
+    if report["kind"] in ("question", "result"):
+        reply = report["reply"]
+        lines.extend(("", "reply: none" if reply is None else reply))
+    elif report["kind"] == "approval":
+        lines.extend(("", report["screen"]))
+    return "\n".join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--name", action="append")
     parser.add_argument("--timeout-ms", type=int, default=1800000)
     parser.add_argument("--grace-ms", type=int, default=120000)
     parser.add_argument("--poll-ms", type=int, default=2000)
-    print(json.dumps(next_event(parser.parse_args(argv)), ensure_ascii=False))
+    parser.add_argument("--plain", action="store_true")
+    args = parser.parse_args(argv)
+    report = next_event(args)
+    print(plain(report) if args.plain else json.dumps(report, ensure_ascii=False))
     return 0
 
 
