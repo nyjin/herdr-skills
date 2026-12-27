@@ -268,7 +268,7 @@ class SkillTextTest(unittest.TestCase):
     def test_start_finalizes_each_worker_mode(self):
         text = read(SKILL_MD)
         self.assertIn("--outside \"<worker folder>\" \"worker folder\"", section(text, "3. Start the worker"))
-        self.assertIn("read-only closing paragraph (no commit, write only in the owner's folder)",
+        self.assertIn("read-only closing paragraph (no commit, write only in the owner's worker folder)",
                       section(text, "6. Read-only workers"))
         self.assertIn("`start.py --dir`", read(WITHOUT_WT))
         without = read(WITHOUT_WT)
