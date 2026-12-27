@@ -45,7 +45,7 @@ def finish(agent, arg, event, pane):
     if background_running(event):
         turn["background"] = "1"
     if agent == "agy" and event.get("transcriptPath"):
-        turn["transcript"] = event["transcriptPath"]
+        turn["transcript"] = replies.agy_transcript(event["transcriptPath"])
     declare.deliver(pane, turn)
 
 
