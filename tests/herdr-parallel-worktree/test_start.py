@@ -366,6 +366,17 @@ class StartTest(StartFixture):
         self.assertEqual(out["status"], "unknown")
         self.assertEqual(self.runs("u")[0]["state"], "open")
 
+    def test_agent_name_not_found_names_the_running_agent(self):
+        out, _ = self.start("lost", env={"FAKE_HERDR_AGENT_START": "agent_name_not_found",
+                                         "FAKE_HERDR_PANE_STATUS": "working"})
+        self.assertEqual(out["status"], "working")
+        self.assertEqual(self.calls("agent", "rename"), [["agent", "rename", out["pane"], "lost"]])
+
+    def test_agent_name_not_found_fails_without_an_agent(self):
+        self.start("empty", expect=1, error="herdr detected no agent in the worker's tab",
+                   env={"FAKE_HERDR_AGENT_START": "agent_name_not_found", "FAKE_HERDR_PANE_STATUS": ""})
+        self.assertEqual(self.calls("agent", "rename"), [])
+
     def test_refuses_inside_a_worker(self):
         r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
                             "--root", self.repo, "--branch", "x", "--base", "HEAD"],

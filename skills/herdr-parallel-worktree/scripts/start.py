@@ -532,7 +532,7 @@ def herdr_agent_start(name, agent, pane, argv):
 
 
 def name_running_agent(name, pane):
-    """(status, dialog screen or None) after `agent start` timed out; Failed when no agent runs in the pane."""
+    """(status, dialog screen or None) after `agent start` timed out or lost the name; Failed when no agent runs."""
     # herdr names the agent only when the turn ends: name it here
     info, _ = herdr("pane", "get", pane)
     status = ((info or {}).get("pane") or {}).get("agent_status")
@@ -550,7 +550,7 @@ def name_running_agent(name, pane):
 def start_agent(a, agent, pane, argv):
     """Returns (status, dialog screen or None)."""
     result, err = herdr_agent_start(a.name, agent, pane, argv)
-    if err == "timeout":
+    if err in ("timeout", "agent_name_not_found"):
         return name_running_agent(a.name, pane)
     if err == "agent_not_ready":
         return err, herdr_cli.pane_text(pane)
