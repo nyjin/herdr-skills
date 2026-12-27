@@ -13,8 +13,10 @@ Modes: --root, a new worker in a new worktree, named in its brief (--base resolv
 from; --existing starts a fresh session on an existing branch, including a cleaned worker under its old name;
 base in the JSON output is the existing branch tip at the start;
 pre-start and post-start run as for any new worker; a base at the tip of ROOT's branch starts from that branch
-by name; a relative --path resolves against the main checkout; --label names herdr's workspace, default N); --dir, a worker without a worktree, working in DIR; --tab-of
-W, another tab in recorded worker W's worktree; --replace, a fresh session in the recorded worker's directory
+by name; a relative --path resolves against the main checkout; --label names herdr's workspace, default N);
+--dir, work in DIR without a worktree (outside git, refuse overlap with a running owner's folder);
+--tab-of W, a read-only tab in owner W's worktree or target folder outside git;
+--replace, a fresh session in the recorded worker's directory
 or worktree (base: null), placed again if its former tab or workspace is closed. Only --root and
 --dir fire pre-start and post-start. A name a herdr agent has is refused (--replace takes its own), and --root also
 refuses a name whose brief names a worktree that still exists. A replacement owner must still hold the
@@ -207,8 +209,8 @@ def parse(argv):
     p.add_argument("--draft", metavar="FILE", help="a draft to delete once the brief is finalized")
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--root", help="worktree mode: the checkout the worker starts from")
-    mode.add_argument("--dir", help="a worker without a worktree, working in DIR")
-    mode.add_argument("--tab-of", metavar="WORKER", help="another tab in that recorded worker's worktree")
+    mode.add_argument("--dir", help="work in DIR without a worktree; outside git, refuse overlap with a running owner")
+    mode.add_argument("--tab-of", metavar="WORKER", help="a read-only tab in the owner's worktree or target folder outside git")
     mode.add_argument("--replace", action="store_true", help="a fresh tab in place of the recorded tab --name")
     p.add_argument("--branch")
     base = p.add_mutually_exclusive_group()
@@ -365,6 +367,24 @@ def refuse_busy(a, entry, status):
                      "Wait for its report, or ask the user; once they agree, --force-replace replaces it anyway.")
 
 
+def outside_git(folder):
+    return git(folder, "rev-parse", "--git-dir")[0] != 0
+
+
+def check_target_folder(directory):
+    target = os.path.realpath(directory)
+    if not outside_git(target):
+        return
+    for name, entry in tabs.read_all().items():
+        if entry.get("mode") != "dir" or not entry.get("home"):
+            continue
+        home = os.path.realpath(entry["home"])
+        if (owners.inside(target, home) or owners.inside(home, target)) and outside_git(home):
+            _, error = herdr("agent", "get", name)
+            if error is None:
+                raise Failed(f"{directory} overlaps worker {name}'s target folder {home}")
+
+
 def precheck(a, cfg):
     """Everything that can fail before anything is made."""
     check_name_and_brief(a)
@@ -373,10 +393,14 @@ def precheck(a, cfg):
         return
     check_name_free(a.name)
     if a.tab_of:
+        owner = tabs.get(a.tab_of)
+        if owner and owner.get("mode") == "dir" and not outside_git(owner["home"]):
+            raise Failed(f"{a.tab_of} works inside a repository without a worktree and cannot have read-only workers")
         return
     if a.dir:
         if not os.path.isdir(a.dir):
             raise Failed(f"--dir must be an existing directory: {a.dir}")
+        check_target_folder(a.dir)
         return
     check_worktree_mode(a, cfg)
 
