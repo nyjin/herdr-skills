@@ -1,4 +1,5 @@
 """Resolve a turn mark in the agent's own record. Only unmarked reports use the latest answer."""
+import os
 import time
 
 import sessions
@@ -24,6 +25,13 @@ CLAUDE_INPUT = ("input_tokens", "cache_read_input_tokens", "cache_creation_input
 AGY_INPUT = ("input_tokens", "cache_read_tokens")
 
 
+def agy_transcript(path):
+    """agy may give its brain folder or the transcript file itself."""
+    if path and os.path.isdir(path):
+        return os.path.join(path, ".system_generated", "logs", "transcript.jsonl")
+    return path
+
+
 def reference(agent, event, previous=None):
     """Allow a transcript writer to finish flushing before publishing the turn mark."""
     if agent == "codex":
@@ -31,7 +39,7 @@ def reference(agent, event, previous=None):
     path = event.get("transcriptPath") or event.get("transcript_path")
     expected = event.get("last_assistant_message")
     after = 0
-    if agent == "agy" and previous and previous.get("transcript") == path:
+    if agent == "agy" and previous and agy_transcript(previous.get("transcript")) == agy_transcript(path):
         position = previous.get("ref") or ""
         if not position.isdigit():
             return ""
@@ -65,7 +73,7 @@ def agy(path, ref, prompt, after):
     """Only mark a complete planner row. A new input or a partial line invalidates its predecessor."""
     found, reply, context = "", None, None
     same_turn = not after and not prompt
-    for number, row in sessions.rows(path):
+    for number, row in sessions.rows(agy_transcript(path)):
         context = usage_total(row, AGY_INPUT, context)
         if "USER_INPUT" in row.values():
             request = (row.get("content") or "").strip()
@@ -116,7 +124,7 @@ def conversation(tab, agent, tokens):
     home = tab.get("home") or agent.get("cwd")
     if kind == "agy":
         session = session or find_session(kind, home, None).get("id")
-        path = tokens.get("transcript")
+        path = agy_transcript(tokens.get("transcript"))
     else:
         found = find_session(kind, home, session)
         session = session or found.get("id")
