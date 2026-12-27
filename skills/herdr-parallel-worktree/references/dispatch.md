@@ -37,6 +37,6 @@ Agent, model and effort come as SKILL.md step 1 says: what the dispatch names (t
 
 Wait for every worker of the dispatch with `wait.py` without names in the background (SKILL.md step 4), which covers every worker this orchestrator started, and act on each report by its row in SKILL.md, "States":
 
-- Report `result`: read its `reply` and the `file` it names, and check them against the files in the worker folder and `git -C "<home>" log`. Trust the files: no verdict file means no verdict yet, so wait again.
+- Report `result`: read its `reply` and the `file` it names, and check them against the files in the worker folder and, for a worker with a branch, `git -C "<home>" log`. A target folder's owner has no history: check its `reply`, the `file` it names and the files in the worker folder. Trust the files: no verdict file means no verdict yet, so wait again.
 - You decide every next step by that skill's steps and record it in its ledger. The workers count nothing.
 - Never send anything to the orchestrator's pane (yours), and never tell a worker to: herdr submits the line together with whatever the user has half-typed there.
