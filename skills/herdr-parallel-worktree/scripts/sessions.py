@@ -30,9 +30,9 @@ import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import herdr_cli  # noqa: E402
-import owners  # noqa: E402
-import tabs  # noqa: E402
+import herdr_cli
+import owners
+import tabs
 
 RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "agy": "agy --conversation {}"}
 
@@ -143,18 +143,22 @@ def newest(kind):
 STORES = {kind: newest(kind) for kind in SESSIONS}
 
 
-def records(path):
+def rows(path):
+    """Keep physical JSONL line numbers stable even while the last row is incomplete."""
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:   # a log being written may end mid-character
-            for line in f:
+        with open(path, "rb") as f:
+            for number, line in enumerate(f, 1):
                 try:
                     rec = json.loads(line)
                 except ValueError:
-                    continue
-                if isinstance(rec, dict):
-                    yield rec
+                    rec = {}
+                yield str(number), rec if isinstance(rec, dict) else {}
     except OSError:
         return
+
+
+def records(path):
+    return (row for _, row in rows(path) if row)
 
 
 def claude_settings(path):

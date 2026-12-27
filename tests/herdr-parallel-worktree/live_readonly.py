@@ -8,15 +8,7 @@ from skill_paths import SKILL_DIR
 
 sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
 
-# Pin the whole paragraph so a missing heading instruction fails the read-only acceptance check.
-READ_ONLY_TAIL = (
-    "When the work is done, end your final response with a `## Result` heading that covers what you did, "
-    "test results and open issues. You are a read-only worker: do not commit, and write only in the owner's worker "
-    "folder your brief gives. If you need a decision before you can go on, end your turn with a `## Question` "
-    "heading that says what you need, instead of asking in this pane. End with one of these two headings, never both. "
-    "The heading is a line that reads exactly "
-    "`## Result` or `## Question`. Do not push or open a pull request."
-)
+READ_ONLY_TAIL = importlib.import_module("finalize-brief").READ_ONLY_TAIL
 
 
 def read_only_tail(text):

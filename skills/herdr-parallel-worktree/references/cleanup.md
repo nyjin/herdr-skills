@@ -55,10 +55,7 @@ Under the table, only when there are any:
 
 When nothing is cleanable, say so in one line instead of the table, add the lines above, and ask nothing.
 
-Then let the user pick:
-
-- **One to four cleanable workers**: one multiple-choice question that allows several answers, one option per worker, plus "None" while there is room. A worker's option description says what goes with it when it has ignored files ("2 ignored files (18.4 KB) are deleted with it: .env, notes.md"). With four there is none, so the question says that answering "none" keeps them all.
-- **More than four**: ask for the numbers ("1 4 7", or "none").
+Then let the user pick, in the message's own text: one last line asking which numbers to clean up ("1 4 7", or "none"). Never ask with a question tool after the table: a tool call after the text folds the report (SKILL.md, "Deciding and stopping").
 
 "None" is always a valid answer. A worker that is not in the table cannot be picked; if the user names one, say what blocks it.
 

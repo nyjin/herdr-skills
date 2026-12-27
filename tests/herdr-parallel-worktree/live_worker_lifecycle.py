@@ -90,15 +90,15 @@ def fresh_session(agent, env, briefs, out):
     name, token = out["name"], f"tok-{secrets.token_hex(4)}"
     ok, err = send(env, out, "--text", f"This is a check of the tooling. Remember the token {token}. Do not write "
                                         "it in any reply, file or command unless you are asked for it. End this "
-                                        "turn with `## Result` followed by the word noted.")
+                                        "turn by declaring a result as in your brief and replying with noted.")
     told = wait(env, out) if ok else {"kind": "not sent", "error": err}
-    if told.get("kind") != "done":
+    if told.get("kind") != "result":
         check("L14", agent, "start.py --replace starts a fresh session", "FAIL",
               "the token turn did not end: " + json.dumps(told)[:300])
         return
     old_tab = out.get("tab")
-    ask = ("if you were told a token earlier in this conversation, end this turn with a `## Result` heading "
-           "followed by that token; if you were not, end it with a `## Result` heading followed by the word none.")
+    ask = ("if you were told a token earlier in this conversation, reply with "
+           "that token. Otherwise reply with none.")
     rc, new, err = script(env, "start.py", "--replace", "--name", name, "--summary",
                           f"Live check of a fresh {agent} session", "--brief", brief(briefs, name, ask),
                           "--agent", agent, timeout=300)
@@ -115,7 +115,7 @@ def fresh_session(agent, env, briefs, out):
     text = result_text(event)
     fresh = token not in text and "none" in text.lower()
     gone = tab_gone(env, old_tab, name)
-    good = event.get("kind") == "done" and fresh and gone
+    good = event.get("kind") == "result" and fresh and gone
     check("L14", agent, "start.py --replace starts a fresh session (no token, old tab gone)",
           "PASS" if good else "FAIL", "" if good else f"gone={gone} event={json.dumps(event)[:300]}")
 
@@ -141,7 +141,7 @@ def reopen_cleaned(env, repo, briefs, out):
     if not cleaned:
         check("L15", agent, "runs.py clean and start.py --existing", "FAIL", "cleanup failed")
         return
-    path = brief(briefs, name, f"end this turn with a ## Result heading followed by ready. See {out['brief']}.")
+    path = brief(briefs, name, f"reply with ready. See {out['brief']}.")
     rc, new, err = script(env, "start.py", "--name", name, "--summary", "Reopen cleaned worker",
                           "--brief", path, "--agent", agent, "--root", repo,
                           "--branch", out["branch"], "--existing", "--path", out["home"], timeout=300)
@@ -151,7 +151,7 @@ def reopen_cleaned(env, repo, briefs, out):
     if skip_unavailable("L15", agent, rc, new, err):
         return
     event = wait(env, out) if rc == 0 else {}
-    good = rc == 0 and event.get("kind") == "done"
+    good = rc == 0 and event.get("kind") == "result"
     new_session = event.get("session")
     if cleaned.get("session"):
         good = good and bool(new_session) and cleaned["session"] != new_session

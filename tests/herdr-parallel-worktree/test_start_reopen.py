@@ -21,7 +21,7 @@ class ReopenTest(StartFixture):
         subprocess.run(["herdr", kind, "close", old[kind]], env=self.env, check=True, capture_output=True)
         new, _ = self.start("retained", "--replace", worktree=False, env={"FAKE_HERDR_SESSION_START": "new"})
         self.assertEqual((new["home"], new["branch"], self.tip(home)), (home, old["branch"], tip))
-        self.assertEqual(self.registry()["retained"]["session"], "new")
+        self.assertTrue(new["hooks_live"])
         self.assertNotEqual(new["pane"], old["pane"])
         self.assertEqual(len(self.calls("worktree", "create")), 1)
         self.assertEqual(len(self.calls("worktree", "open")), 1)
@@ -75,18 +75,7 @@ class ReopenTest(StartFixture):
     def test_replace_after_workspace_closed(self):
         old, new = self.reopen_after_close("workspace")
         self.assertNotEqual(new["workspace"], old["workspace"])
-        self.assertEqual(self.registry()["retained"]["workspace"], new["workspace"])
-
-    def test_closed_worker_with_background_task_is_still_refused(self):
-        old, _ = self.start("retained")
-        subprocess.run(["herdr", "tab", "close", old["tab"]], env=self.env, check=True, capture_output=True)
-        entries = self.registry()
-        entries["retained"]["background"] = True
-        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
-            json.dump(entries, f)
-        self.start("retained", "--replace", worktree=False, expect=1)
-        self.assertEqual(self.calls("worktree", "open"), [])
-        self.assertEqual(len(self.calls("agent", "start")), 1)
+        self.assertNotIn("workspace", self.registry()["retained"])
 
     def test_existing_branch_reopens_cleaned_worker_with_fresh_session_and_steps(self):
         first, old_brief = self.start("reopen", env={"FAKE_HERDR_SESSION_START": "old"})
@@ -112,7 +101,7 @@ class ReopenTest(StartFixture):
         self.assertEqual(out["base"], tip)
         self.assertEqual([x["result"] for x in out["steps"]["pre-start"]], ["ok"])
         self.assertEqual([x["result"] for x in out["steps"]["post-start"]], ["ok"])
-        self.assertEqual(self.registry()["reopen"]["session"], "new")
+        self.assertTrue(out["hooks_live"])
         self.assertNotIn("--resume", self.calls("agent", "start")[-1])
         self.assertNotIn("--base", self.calls("worktree", "create")[-1])
         self.assertTrue(os.path.isfile(old_brief))

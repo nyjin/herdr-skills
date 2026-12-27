@@ -2,13 +2,13 @@
 
 Use this when a `HERDR-HANDOFF` block names a worker as its `owner:`, when the user asks to give more work to a worker they already have ("give this to proj-101 too"), or when a read-only worker's report goes to the owner or its next look to itself (SKILL.md, "Workers"). The work goes to that worker, in its own worktree; never start a second worker for it, except for a new plan, which gets an owner of its own (SKILL.md step 1). First decide whether it goes into the worker's running session or into a fresh one (below).
 
-More work for a running worker is work that starts (SKILL.md, "Deciding and stopping"). Afterwards, report yourself the worker's name, the goal, the steps and the assumptions you delivered, so the user can correct it through that worker.
+More work for a running worker is work that starts (SKILL.md, "Deciding and stopping"). Afterwards, report yourself the worker's name, the goal, the steps and the assumptions you delivered, so the user can correct it through that worker: with the wait running (SKILL.md step 4; start it only if none runs), as the turn's last message (SKILL.md, "Deciding and stopping").
 
 ## Same session or a fresh one
 
 The session rule is in SKILL.md, "Workers". Beyond it:
 
-- **Continuation**: more of the task the worker has, and also an answer to its `## Question`, a handoff block for its work, and another skill's message to an agent it dispatched. Steps 1 to 5 below send it into the same session; a read-only worker is a tab in its owner's worktree, so skip steps 1 and 3 for it.
+- **Continuation**: more of the task the worker has, and also an answer to its report `question`, a handoff block for its work, and another skill's message to an agent it dispatched. Steps 1 to 5 below send it into the same session; a read-only worker is a tab in its owner's worktree, so skip steps 1 and 3 for it.
 - **Separate task**: it stands on its own and does not build on the worker's current task or its conversation, or the user or the request says it is new or unrelated. It starts in a fresh session in the same worktree, under the same name.
 
 When unsure, continue in the same session.
@@ -69,4 +69,4 @@ Result and errors: `send.py --text`, `send.py --file` (SKILL.md, "Commands").
 
 ## 5. Check that it was taken up
 
-`sent: true`: tell the user, in one line, that `<name>` has the follow-up, and continue with SKILL.md steps 4 and 5 for that worker: its next report says what it made of it.
+`sent: true`: tell the user, in one line in that last message, that `<name>` has the follow-up. Its next report says what it made of it (SKILL.md step 5).

@@ -5,9 +5,10 @@ Usage:
   agents.py argv [--agent A] [--model M] [--effort E] [--arg=X]... [--root CHECKOUT] [--worker N --pane P]
                              the arguments after `--` in `herdr agent start ... --kind A`, as a JSON list, from the
                              config of CHECKOUT's repository. --worker (a worker reopened in pane P) also arms its
-                             reports: claude's --settings, and a fresh session that accepts its first start marker at any time.
-                             Reopening preserves placement and caller identity and removes legacy result_path and result_seen.
-                             --arg replaces the configured args. An invalid config exits 1.
+                             reports: claude's --settings, and a fresh pane for its session marker.
+                             Reopening preserves placement and caller identity and resets the wait cursor.
+                             --arg replaces the configured args.
+Exit 0 on success, 1 on invalid config, 2 for invalid arguments.
 
 Claude worker settings attach entry.py for SessionStart, Stop, StopFailure and PreToolUse (AskUserQuestion).
 No agent gets --add-dir, although the brief lives outside the worktree. claude asks whether to trust an added
@@ -69,11 +70,11 @@ def arm_worker(name, agent, pane):
     """Reset report state for a new session, keeping placement and caller identity."""
     now = int(time.time() * 1000)
     entry = tabs.get(name) or {"name": name, "mode": "worktree"}
-    for obsolete in ("result_path", "result_seen", "starting", "marker_until", "hooks_told"):
+    for obsolete in ("result_path", "result_seen", "starting", "marker_until", "hooks_told",
+                     "session", "hooks_live", "background", "gone_told", "gone_pending", "approval_told",
+                     "start_dialog", "reported", "quiet"):
         entry.pop(obsolete, None)
-    entry.pop("start_dialog", None)
-    entry.update(agent=agent, pane=pane, session=None, hooks_live=None, started_at=now,
-                 reported=False, quiet=False, background=False)
+    entry.update(agent=agent, pane=pane, started_at=now, cursor={})
     tabs.record(entry)
 
 

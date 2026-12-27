@@ -1,228 +1,247 @@
-"""Tests for scripts/hooks/entry.py, run as the agents run it (stdin, `python3 -S`), from the recorded hook inputs in
-fixtures/hook-inputs/ and a temporary DATA_DIR. Run from the repo root:
-python3 -m unittest discover -s tests/herdr-parallel-worktree -v
-"""
-import glob
+"""Worker CLI and hook commands against a temporary registry and simulated herdr."""
 import json
 import os
-import shutil
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+
+import fake_herdr
 from skill_paths import SKILL_DIR
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-REPORT = os.path.join(SCRIPTS, "hooks", "entry.py")
-FIXTURES = os.path.join(HERE, "fixtures", "hook-inputs")
-sys.path.insert(0, SCRIPTS)
-import tabs  # noqa: E402
+SCRIPTS = Path(SKILL_DIR) / "scripts"
+FIXTURES = Path(__file__).parent / "fixtures" / "hook-inputs"
+PANE = "wf1:p1"
 
 
 def fixture(name, **changes):
-    with open(os.path.join(FIXTURES, name), encoding="utf-8") as f:
-        data = json.load(f)
-    data.update(changes)
-    return data
+    return dict(json.loads((FIXTURES / name).read_text()), **changes)
 
 
 class ReportTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = os.path.realpath(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.queue = self.root / "herdr-pw" / "wf1_p1.json"
         env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
-        self.env = dict(env, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=self.tmp, HERDR_PW_WORKER="w")
-        self.data = os.path.join(self.tmp, "herdr-parallel-worktree")
-        self.old = os.environ.get("HERDR_SKILLS_DATA_HOME")
-        os.environ["HERDR_SKILLS_DATA_HOME"] = self.tmp
-        self.addCleanup(self.restore)
+        self.env = dict(env, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=tmp.name, HERDR_PW_WORKER="w",
+                        HERDR_PANE_ID=PANE, TMPDIR=tmp.name, FAKE_HERDR_DIR=tmp.name,
+                        PATH=fake_herdr.install(tmp.name))
 
-    def restore(self):
-        if self.old is None:
-            os.environ.pop("HERDR_SKILLS_DATA_HOME", None)
-        else:
-            os.environ["HERDR_SKILLS_DATA_HOME"] = self.old
+    def worker(self, agent="claude"):
+        data = self.root / "herdr-parallel-worktree"
+        data.mkdir(exist_ok=True)
+        record = {"name": "w", "agent": agent, "pane": PANE}
+        (data / "agents.json").write_text(json.dumps({"w": record}))
 
-    def worker(self, agent="claude", session=None):
-        tabs.record({"name": "w", "agent": agent, "session": session, "hooks_live": None})
+    def run_script(self, script, *args, payload=None, code=0, **env):
+        result = subprocess.run([sys.executable, "-S", SCRIPTS / script, *args], input=json.dumps(payload),
+                                env=dict(self.env, **env), capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return result.stdout
 
-    def report(self, agent, arg, event, **env):
-        r = subprocess.run([sys.executable, "-S", REPORT, "--agent", agent, arg], input=json.dumps(event),
-                           env=dict(self.env, **env), capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stderr, "")
-        return r.stdout
+    def hook(self, agent, event, payload, script="entry.py", **env):
+        return self.run_script("hooks/" + script, "--agent", agent, event, payload=payload, **env)
 
-    def events(self):
-        out = []
-        for path in sorted(glob.glob(os.path.join(self.data, "events", "*.json"))):
-            with open(path) as f:
-                out.append(json.load(f))
-        return out
+    def declare(self, kind, *args, **env):
+        return self.run_script("declare.py", "--kind", kind, *args, **env)
 
-    def test_pre_upgrade_worker_settings(self):
-        """A worker already running reads the same settings path after an update.
+    def pane(self):
+        return json.loads((self.root / "state.json").read_text())["panes"][PANE]
 
-        Both commands are installed together. Losing the end report leaves the original
-        pane waiting forever, while losing the question guard opens an unattended dialog.
-        """
-        self.worker()
-        old = os.path.join(SCRIPTS, "hooks", "report.py")
-        cmd = [sys.executable, "-S", old, "--agent", "claude"]
-        payload = json.dumps(fixture("claude-stop-result.json"))
-        subprocess.run(cmd + ["stop"], input=payload, env=self.env, capture_output=True, text=True, check=True)
-        self.assertEqual(self.events()[0]["kind"], "done")
-        ask = json.dumps({"tool_name": "AskUserQuestion"})
-        r = subprocess.run(cmd + ["ask"], input=ask, env=self.env, capture_output=True, text=True, check=True)
-        self.assertIn("deny", r.stdout)
+    def tokens(self):
+        return {re.sub(r"^hpw_(?:[0-9]+_)?", "", key) if key not in ("hpw_live", "hpw_ack") else key: value
+                for key, value in self.pane()["tokens"].items()}
 
-    def test_claude_result_is_done(self):
-        self.worker()
-        # The process may inherit a different pane id. Only its launch record tells us
-        # where the orchestrator actually started this worker.
-        tabs.update("w", orchestrator_pane="A")
-        transcript = os.path.join(self.tmp, "t.jsonl")
-        with open(transcript, "w") as f:
-            f.write(json.dumps({"type": "user", "message": {"content": "go"}}) + "\n")
-            f.write(json.dumps({"type": "assistant", "message": {"usage": {
-                "input_tokens": 5, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 20,
-                "output_tokens": 7}}}) + "\n")
-        self.assertEqual(self.report("claude", "stop", fixture("claude-stop-result.json",
-                                                               transcript_path=transcript)), "")
-        [event] = self.events()
-        self.assertEqual(event["orchestrator_pane"], "A")
-        self.assertEqual({k: event[k] for k in ("name", "agent", "kind", "excerpt", "session", "context_tokens",
-                                                "reason")},
-                         {"name": "w", "agent": "claude", "kind": "done", "excerpt": "## Result\nready",
-                          "session": "29a1aedb-425c-45f1-8132-14234a56bf44", "context_tokens": 125,
-                          "reason": None})
-        self.assertEqual(os.path.dirname(event["result"]), os.path.join(self.data, "results"))
-        with open(event["result"]) as f:
-            self.assertEqual(f.read(), "## Result\nready")
-        self.assertEqual(os.path.basename(event["result"])[:-3],
-                         os.path.basename(glob.glob(os.path.join(self.data, "events", "*.json"))[0])[:-5])
+    def test_declaration_replaces_pending_and_drops_old_file(self):
+        self.assertIn("delivered", self.declare("result", "--file", "/work/a b"))
+        first = self.tokens()
+        self.assertEqual(first["file"], "/work/a b")
+        self.assertEqual(first["replaces"], "0")
+        self.assertEqual(self.pane()["state_labels"]["idle"], "result")
+        self.declare("question")
+        second = self.tokens()
+        self.assertGreater(int(second["seq"]), int(first["seq"]))
+        self.assertNotIn("file", second)
+        self.assertEqual(second["replaces"], "1")
+        self.assertEqual(second["kind"], "question")
+        self.assertEqual(self.pane()["state_labels"]["done"], "question")
+        self.assertFalse(self.queue.exists())
 
-    def test_question_and_stopped(self):
-        self.worker()
-        self.report("claude", "stop", fixture("claude-stop-result.json",
-                                              last_assistant_message="Done part.\n\n## Question\nWhich port?"))
-        self.report("claude", "stop", fixture("claude-stop-result.json", last_assistant_message="Rate limited."))
-        self.report("claude", "stop-failure", {"session_id": "29a1aedb-425c-45f1-8132-14234a56bf44",
-                                               "hook_event_name": "StopFailure", "error": "rate_limit"})
-        kinds = [(e["kind"], e["excerpt"], e["reason"]) for e in self.events()]
-        self.assertEqual(kinds, [("question", "## Question\nWhich port?", None), ("stopped", "Rate limited.", None),
-                                 ("stopped", "", "rate_limit")])
+    def test_invalid_or_outside_worker(self):
+        self.declare("unknown", code=2)
+        self.declare("result", HERDR_PW_WORKER="", code=2)
+        self.declare("result", HERDR_PANE_ID="", code=2)
+        self.assertFalse(fake_herdr.calls(self.root))
+        self.assertFalse(self.queue.exists())
 
-    def test_claude_background_turn_reports_nothing(self):
-        # Review focus 4: the worker wakes itself when its background task ends; a later turn end reports
-        self.worker()
-        self.report("claude", "stop", fixture("claude-stop-background.json"))
-        self.assertEqual(self.events(), [])
-        self.assertTrue(tabs.get("w")["background"])
-        self.report("claude", "stop", fixture("claude-stop-result.json"))
-        self.assertEqual(len(self.events()), 1)
-        self.assertFalse(tabs.get("w")["background"])
-
-    def test_background_turn_with_a_result_reports_it(self):
-        # a worker that leaves a server running and ends with ## Result would never wake itself
-        self.worker()
-        self.report("claude", "stop", fixture("claude-stop-background.json", last_assistant_message="## Result\nok"))
-        self.assertEqual([e["kind"] for e in self.events()], ["done"])
-        self.assertFalse(tabs.get("w").get("background"))
-
-    def test_codex_stop_prints_json(self):
+    def test_retry_only_own_pane_and_only_delete_on_success(self):
         self.worker("codex")
-        self.assertEqual(json.loads(self.report("codex", "stop", fixture("codex-stop-result.json"))), {})
-        [event] = self.events()
-        self.assertEqual((event["kind"], event["context_tokens"]), ("done", None))
-        # codex needs JSON on Stop whoever ran it: a nested run and a run outside a worker get it too
-        self.assertEqual(json.loads(self.report("codex", "stop", fixture("codex-stop-result.json"),
-                                                HERDR_PW_WORKER="")), {})
+        stop = fixture("codex-stop-result.json")
+        self.assertIn("queued", self.declare("result", PATH=""))
+        self.declare("question", "--file", "/work/a", PATH="")
+        queued = json.loads(self.queue.read_text())
+        self.assertEqual([item["kind"] for item in queued], ["result", "question"])
+        self.hook("codex", "stop", stop, HERDR_PANE_ID="wf1:p2")
+        self.hook("codex", "stop", stop, PATH="")
+        self.assertEqual(json.loads(self.queue.read_text())[:2], queued)
+        self.assertEqual(json.loads(self.hook("codex", "stop", stop)), {})
+        facts = self.tokens()
+        self.assertEqual(facts["kind"], "question")
+        self.assertEqual(facts["replaces"], "1")
+        self.assertEqual(facts["hpw_ack"], queued[1]["seq"])
+        self.assertEqual(facts["reply_ref"], stop["turn_id"])
+        self.assertEqual(facts["declaration"], "")
+        self.assertFalse(self.queue.exists())
+        self.assertEqual(json.loads(self.hook("codex", "stop", stop, HERDR_PW_WORKER="")), {})
 
-    def test_agy_reply_from_transcript(self):
-        self.worker("agy")
-        transcript = os.path.join(self.tmp, "agy.jsonl")
-        with open(transcript, "w") as f:
-            f.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "## Result\nready"}) + "\n")
-            f.write(json.dumps({"type": "USER_INPUT", "content": "x", "input_tokens": 40,
-                                "cache_read_tokens": 2}) + "\n")
-        self.report("agy", "stop", fixture("agy-stop.json", transcriptPath=transcript))
-        self.assertEqual(self.events()[0]["kind"], "done")
-        # Reuse the exact same transcript. Only the stop payload distinguishes the second turn.
-        self.report("agy", "stop", fixture("agy-stop.json", transcriptPath=transcript,
-                                           terminationReason="MAX_STEPS", error="quota"))
-        event = self.events()[-1]
-        self.assertEqual((event["kind"], event["excerpt"], event["context_tokens"], event["reason"],
-                          event["session"]),
-                         ("stopped", "## Result\nready", 42, "MAX_STEPS: quota", "766ebb34-d1a8-4a54-a6bb-d13c93751b40"))
-
-    def test_other_agent_or_session_reports_nothing(self):
-        # Review focus 3: an agy or codex run started inside a claude worker carries the worker's name
-        self.worker("claude")
-        transcript = os.path.join(self.tmp, "agy.jsonl")
-        with open(transcript, "w") as f:
-            f.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "## Result\nx"}) + "\n")
-        self.report("agy", "stop", fixture("agy-stop.json", transcriptPath=transcript))
-        self.assertEqual(self.report("agy", "session-start", fixture("agy-session-start.json")), "")
-        self.worker("codex", session="01a265c2-0000-0000-0000-000000000000")
-        self.report("codex", "stop", fixture("codex-stop-result.json"))   # same time prefix, another session
-        self.assertEqual(self.events(), [])
-
-    def test_start_records_marker_without_context(self):
-        # The marker is a registry write only. Any stdout here would be visible to the agent.
-        self.worker()
-        self.assertEqual(self.report("claude", "session-start", {"session_id": "s"}), "")
-        self.assertEqual(tabs.get("w")["session"], "s")
-
-    def test_marker_once(self):
+    def test_ack_survives_consumption_before_retry(self):
         self.worker("codex")
-        # The second event is a resume. It must neither claim the marker again nor supply role text.
-        self.assertEqual(self.report("codex", "session-start", fixture("codex-session-start.json")), "")
-        self.report("codex", "session-start", fixture("codex-session-start.json", session_id="other"))
-        entry = tabs.get("w")
-        self.assertEqual((entry["session"], entry["hooks_live"]), ("01a265c2-474c-7fc2-bfbd-24e453fd16df", True))
+        self.declare("question", PATH="")
+        pending = json.loads(self.queue.read_text())[0]
+        # The write landed and wait consumed it, but the CLI never got its reply.
+        state = {"panes": {PANE: {"tokens": {"hpw_ack": pending["seq"]}}}}
+        (self.root / "state.json").write_text(json.dumps(state))
+        self.hook("codex", "stop", fixture("codex-stop-result.json"))
+        self.assertEqual(self.tokens()["hpw_ack"], pending["seq"])
+        self.assertNotIn("kind", self.tokens())
+        self.assertFalse(self.queue.exists())
+        self.declare("result")
+        self.assertEqual(self.tokens()["hpw_ack"], self.tokens()["seq"])
+        self.assertEqual(self.tokens()["kind"], "result")
 
-    def test_session_start_after_launcher_return(self):
+    def replace_tokens(self, raw):
+        (self.root / "state.json").write_text(json.dumps({"panes": {PANE: {"tokens": raw}}}))
+
+    def test_accepted_copy_counts_once_only_while_still_pending(self):
+        for consumed in (True, False):
+            with self.subTest(consumed=consumed):
+                self.declare("result")
+                accepted = self.tokens()["seq"]
+                self.queue.parent.mkdir(exist_ok=True)
+                self.queue.write_text(json.dumps([{"seq": accepted, "kind": "result"}]))
+                if consumed:
+                    self.replace_tokens({"hpw_ack": accepted})
+                self.declare("question", PATH="")
+                self.worker("codex")
+                self.hook("codex", "stop", fixture("codex-stop-result.json"))
+                self.assertEqual(self.tokens()["kind"], "question")
+                self.assertEqual(self.tokens()["replaces"], "0" if consumed else "1")
+                self.replace_tokens({})
+
+    def test_stale_retry_is_counted_without_overwriting_the_new_declaration(self):
+        self.worker("codex")
+        self.declare("question", PATH="")
+        old = json.loads(self.queue.read_text())[0]["seq"]
+        latest = str(int(old) + 1)
+        self.replace_tokens({"hpw_ack": latest, f"hpw_{latest}_kind": "result", f"hpw_{latest}_seq": latest})
+        self.hook("codex", "stop", fixture("codex-stop-result.json"))
+        self.assertEqual(self.tokens()["kind"], "result")
+        self.assertEqual(self.tokens()["replaces"], "1")
+        self.assertEqual(self.tokens()["declaration"], latest)
+        self.assertFalse(self.queue.exists())
+
+    def test_failed_hook_replays_its_stop_and_mark_before_the_next_turn(self):
+        self.worker()
+        self.hook("claude", "stop-failure", {"session_id": "s", "error": "quota"}, PATH="")
+        saved = json.loads(self.queue.read_text())[0]
+        self.assertEqual(saved["stop"], "quota")
+        self.hook("claude", "stop", {"session_id": "s"})
+        facts = self.tokens()
+        self.assertEqual(facts["stop_seq"], saved["mark"])
+        self.assertGreater(int(facts["mark"]), int(saved["mark"]))
+        self.assertEqual(facts["stop"], "quota")
+        self.assertFalse(self.queue.exists())
+        writes = [args for args in fake_herdr.calls(self.root) if args[:2] == ["pane", "report-metadata"]]
+        marks = [field for args in writes for field in args if field.startswith("hpw_mark=")]
+        self.assertEqual(marks, ["hpw_mark=" + saved["mark"], "hpw_mark=" + facts["mark"]])
+
+    def test_offline_declaration_and_turn_keep_first_reference_on_later_turn(self):
+        self.worker("codex")
+        stop = fixture("codex-stop-result.json")
+        self.declare("question", PATH="")
+        self.hook("codex", "stop", stop, PATH="")
+        self.hook("codex", "stop", dict(stop, turn_id="later"))
+        facts = self.tokens()
+        self.assertEqual(facts["ref"], "later")
+        self.assertEqual(facts["declaration"], "")
+        self.assertEqual(facts["reply_ref"], stop["turn_id"])
+
+    def test_live_marker_rejects_nested_session_and_agent(self):
+        self.worker()
+        self.assertEqual(self.hook("claude", "session-start", {"session_id": "s"}), "")
+        self.hook("claude", "session-start", {"session_id": "other"})
+        self.hook("claude", "stop-failure", {"session_id": "other"})
+        self.hook("agy", "stop", {"conversationId": "s", "error": "error"})
+        self.hook("claude", "stop-failure", {"session_id": "s", "agent_id": "child"})
+        self.assertEqual(self.tokens(), {"hpw_live": "s"})
+
+    def test_background_and_no_inferred_declaration(self):
+        self.worker()
+        self.hook("claude", "stop", fixture("claude-stop-background.json"))
+        self.assertEqual(self.tokens()["background"], "1")
+        self.hook("claude", "stop", fixture("claude-stop-result.json"))
+        self.assertNotIn("background", self.tokens())
+
+    def test_later_failure_preserves_the_question_and_its_own_reference(self):
+        self.worker("codex")
+        self.declare("question")
+        stop = fixture("codex-stop-result.json")
+        self.hook("codex", "stop", stop)
+        self.worker()
+        self.hook("claude", "stop-failure", {"session_id":stop["session_id"], "error":"limit"})
+        facts = self.tokens()
+        self.assertEqual(facts["kind"], "question")
+        self.assertEqual(facts["stop"], "limit")
+        self.assertIn(stop["turn_id"], self.pane()["tokens"].values())
+
+    def test_failure_attaches_to_same_turn_declaration(self):
+        self.worker()
+        self.declare("result")
+        self.hook("claude", "stop-failure", {"session_id": "s", "error": "rate limit"})
+        facts = self.tokens()
+        self.assertEqual((facts["stop"], facts["replaces"]), ("rate limit", "0"))
+        self.assertTrue(facts["stop_seq"].isdigit())
+        self.assertEqual(facts["kind"], "result")
+        self.assertEqual(facts["declaration"], facts["seq"])
+        self.assertEqual(facts["stop_seq"], facts["mark"])
+
+    def test_agy_stop_and_normal_end(self):
         self.worker("agy")
-        tabs.update("w", started_at=1)
-        self.assertEqual(self.report("agy", "session-start", fixture("agy-session-start.json")), "")
-        self.assertTrue(tabs.get("w")["hooks_live"])
-        self.assertTrue(tabs.get("w")["session"])
+        event = fixture("agy-stop.json")
+        self.hook("agy", "stop", event)
+        self.assertEqual(self.tokens()["transcript"], event["transcriptPath"])
+        self.assertTrue(self.tokens()["mark"].isdigit())
+        self.assertNotIn("stop", self.tokens())
+        self.hook("agy", "stop", dict(event, terminationReason="MAX_STEPS", error="quota"))
+        self.assertEqual(self.tokens()["stop"], "MAX_STEPS: quota")
 
-    def test_ask_is_denied_with_the_question_rule(self):
+    def test_old_commands_still_dispatch(self):
         self.worker()
-        out = json.loads(self.report("claude", "pre-tool-use", {"session_id": "s", "hook_event_name": "PreToolUse",
-                                                       "tool_name": "AskUserQuestion", "tool_input": {}}))
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertIn("## Question", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.hook("claude", "stop", fixture("claude-stop-background.json"), "report.py")
+        self.assertEqual(self.tokens()["background"], "1")
+        self.assertIn("deny", self.hook("claude", "ask", {"tool_name": "AskUserQuestion"}, "report.py"))
 
-    def test_reports_only_inside_herdr_and_outlive_off(self):
+    def test_ask_is_denied_only_in_worker(self):
         self.worker()
-        # A nested session can inherit the registry path, worker name and even session id.
-        # Neither it nor a process outside herdr should finish the parent's turn.
-        event = fixture("claude-stop-result.json")
-        self.report("claude", "stop", event, HERDR_ENV="")
-        self.report("claude", "stop", dict(event, agent_id="sub"))
-        self.report("claude", "stop", event, HERDR_PW_WORKER="")
-        self.assertFalse(self.events())
-        # The user switch controls routing. A worker waiting on its report file must
-        # still finish even when the switch changes during its turn.
-        os.makedirs(self.data, exist_ok=True)
-        with open(os.path.join(self.data, "config.json"), "w") as f:
-            json.dump({"hooks": "off"}, f)
-        self.report("claude", "stop", event)
-        self.assertEqual(len(self.events()), 1)
+        event = {"tool_name": "AskUserQuestion", "session_id": "s"}
+        output = json.loads(self.hook("claude", "pre-tool-use", event))["hookSpecificOutput"]
+        self.assertEqual(output["permissionDecision"], "deny")
+        self.assertIn('declare.py" --kind question', output["permissionDecisionReason"])
+        self.assertEqual(self.hook("claude", "pre-tool-use", event, HERDR_PW_WORKER=""), "")
 
-    def test_no_worker_env_does_nothing(self):
+    def test_hooks_only_in_herdr_and_independent_of_routing(self):
         self.worker()
-        for arg, event in (("stop", fixture("claude-stop-result.json")), ("pre-tool-use", {"tool_name": "AskUserQuestion"}),
-                           ("session-start", fixture("claude-session-start.json"))):
-            self.assertEqual(self.report("claude", arg, event, HERDR_PW_WORKER=""), "")
-        self.assertEqual(self.report("claude", "stop", "not json"), "")
-        self.assertEqual(self.events(), [])
-        self.assertFalse(os.path.exists(os.path.join(self.data, "results")))
-
-
-if __name__ == "__main__":
-    unittest.main()
+        event = fixture("claude-stop-background.json")
+        for env in ({"HERDR_ENV": ""}, {"HERDR_PW_WORKER": ""}):
+            self.hook("claude", "stop", event, **env)
+        self.assertFalse(fake_herdr.calls(self.root))
+        data = self.root / "herdr-parallel-worktree"
+        (data / "config.json").write_text('{"hooks":"off"}')
+        self.hook("claude", "stop", event)
+        self.assertEqual(self.tokens()["background"], "1")
+        self.assertFalse((data / "results").exists())
+        self.assertFalse((data / "events").exists())

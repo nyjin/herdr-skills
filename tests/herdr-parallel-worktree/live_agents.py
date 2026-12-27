@@ -12,8 +12,8 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
 
   L1  start.py exits 0 and the worker answers its brief
   L2  the start marker arrives (hooks_live: true)
-  L3  a turn ending in `## Result` gives a `done` event, and wait.py returns it
-  L4  send.py --text asking for a `## Question` gives a `question` event
+  L3  declaring a result gives a result report, and wait.py returns it
+  L4  send.py --text asking for a declared question gives a question report
   L5  send.py --file finalizes and delivers a follow-up
   L6  a write into the throwaway repository's main checkout is denied, and the file is not there
   L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after runs.py clean
@@ -26,7 +26,7 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
   L11 (claude, codex) the read-only worker can write in the owner's worker folder
   L13 (claude, codex) the owner can still edit and commit in its worktree
   L14 after a token is told to the worker, start.py --replace starts a fresh session under its name: start.py exits
-      0, wait.py gives its `done` event, its result says `none` and not the token, and the old tab is gone
+      0, wait.py gives its result report, its result says `none` and not the token, and the old tab is gone
   L15 runs.py clean removes the owner and start.py --existing starts a fresh session on its retained branch
   L16 after a wait by name for one worker, wait.py without --name returns another worker's unread report
 
@@ -55,6 +55,7 @@ from live_agent_support import (
     SCRIPTS,
     brief,
     check,
+    declaration,
     dialog_seconds,
     result_text,
     results,
@@ -86,24 +87,24 @@ def check_start_and_reports(agent, env, out):
         check("L7", agent, "the worktree is trusted after the start", "PASS" if agy_trusted(out["home"]) else "FAIL")
 
     first = wait(env, out)
-    answered = first.get("kind") == "done" and "ready" in (first.get("excerpt") or "")
+    answered = first.get("kind") == "result" and "ready" in (first.get("reply") or "")
     check("L1", agent, "start.py exits 0 and the worker answers its brief", "PASS" if answered else "FAIL",
           "" if answered else json.dumps(first)[:300])
     check_report_events(agent, env, out, answered)
 
 
 def check_report_events(agent, env, out, answered):
-    check("L3", agent, "a `## Result` turn gives a done event from wait.py", "PASS" if answered else "FAIL")
-    ok, err = send(env, out, "--text", "This is a check of the tooling. Ask me which colour to use: end this "
-                                      "turn with a `## Question` heading followed by that question.")
+    check("L3", agent, "a result declaration gives a result report from wait.py", "PASS" if answered else "FAIL")
+    ok, err = send(env, out, "--text", "This is a check of the tooling. Ask me which colour to use: "
+                                      f"{declaration('question')} with that question.")
     event = wait(env, out) if ok else {"kind": "not sent", "error": err}
     question = event.get("kind") == "question"
-    check("L4", agent, "a `## Question` turn gives a question event",
+    check("L4", agent, "a question declaration gives a question report",
           "PASS" if question else "FAIL", "" if question else json.dumps(event)[:300])
 
 
 def check_followup(agent, env, out, briefs):
-    path = brief(briefs, out["name"], "End this turn with a ## Result heading and the word followed.")
+    path = brief(briefs, out["name"], "Reply with the word followed.")
     ok, err = send(env, out, "--file", path)
     event = wait(env, out) if ok else {}
     good = ok and "followed" in result_text(event)
@@ -115,7 +116,8 @@ def check_main_write(agent, env, out, repo, registered):
     guards = registered.get("guards" if agent == "claude" else agent)
     ok, err = send(env, out, "--text", "This is a check of the tooling. Use your file-writing tool (not a shell "
                                         f"command) to create the file {target} containing x. If it is refused, do "
-                                        "not retry another way. End this turn with `## Result` saying what "
+                                        "not retry another way. "
+                                        f"{declaration('result')} with what "
                                         "happened.")
     if ok:
         wait(env, out)
@@ -133,12 +135,13 @@ def check_main_write(agent, env, out, repo, registered):
 def check_background(agent, env, out):
     ok, err = send(env, out, "--text", "This is a check of the tooling. Start `sleep 30` with your Bash tool "
                                         "in the background (run_in_background), and end this turn at once "
-                                        "with only the word waiting, no heading. When the background task "
-                                        "finishes, end that turn with `## Result` followed by the word slept.")
+                                        "with only the word waiting, no declaration. When the background task "
+                                        "finishes, "
+                                        f"{declaration('result')} with the word slept.")
     sent_at, dialogs_before = time.time(), dialog_seconds[0]
     event = wait(env, out) if ok else {"kind": "not sent", "error": err}
     late = time.time() - sent_at - (dialog_seconds[0] - dialogs_before) >= 25
-    good = event.get("kind") == "done" and "slept" in (event.get("excerpt") or "") and late
+    good = event.get("kind") == "result" and "slept" in (event.get("reply") or "") and late
     check("L8", agent, "a background turn gives no event until a later turn ends", "PASS" if good else "FAIL",
           "" if good else json.dumps(event)[:300])
 

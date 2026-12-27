@@ -37,7 +37,7 @@ class StartFixture(unittest.TestCase):
         self.env = dict(env, HERDR_SKILLS_DATA_HOME=self.data, HERDR_PW_AGY_SETTINGS=self.agy,
                         HERDR_PW_CODEX_HOOKS=self.codex_hooks, HERDR_PW_AGY_HOOKS=self.agy_hooks,
                         HERDR_PW_CLAUDE_SETTINGS=os.path.join(self.tmp, "claude-settings.json"),
-                        HERDR_PW_MARKER_MS="300", FAKE_HERDR_STARTED_ONLY="1",
+                        HERDR_PW_MARKER_MS="300", FAKE_HERDR_STARTED_ONLY="1", FAKE_HERDR_PANE_STATUS="idle",
                         HERDR_WORKSPACE_ID="w0", HERDR_PW_QUIET_MS="50", FAKE_HERDR_DIR=self.fake,
                         FAKE_HERDR_REPO=self.repo, FAKE_HERDR_REPO_KEY=os.path.join(self.repo, ".git"),
                         PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"],

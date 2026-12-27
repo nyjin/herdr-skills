@@ -94,14 +94,14 @@ def send(env, worker, *what):
             return False, err
 
 
-def brief(briefs, name, ask="end this turn with a `## Result` heading followed by the word ready."):
+def brief(briefs, name, ask="reply with the word ready."):
     path = os.path.join(briefs, f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.md")
     while os.path.exists(path):   # a second brief within the same second
         time.sleep(1)
         path = os.path.join(briefs, f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.md")
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"# [{name}] Live check\n\n## Goal\nThis is a check of the tooling, not a coding task. Change no "
-                f"file, run no command, and {ask}\n")
+                f"file and {ask}\n")
     return path
 
 
@@ -117,21 +117,28 @@ def reports_unavailable(rc, out, err):
     return rc == 0 and not (out or {}).get("hooks_live")
 
 
+def session_marker(env, entry):
+    pane = entry["pane"]
+    rc, text, _ = run(["herdr", "pane", "get", pane], env)
+    if rc or not text:
+        return None
+    return (json.loads(text)["result"]["pane"].get("tokens") or {}).get("hpw_live")
+
+
 def marker_after_dialog(env, name, timeout_s=MARKER_S):
-    """hooks_live from the registry once the agent started behind the dialog: start.py's output had none."""
+    """hooks_live from pane metadata once the agent started behind the dialog: start.py's output had none."""
     deadline = time.time() + timeout_s
     while True:
-        live = readonly.worker_entry(readonly.read_registry(env), name).get("hooks_live")
+        entry = readonly.worker_entry(readonly.read_registry(env), name)
+        live = entry.get("pane") and session_marker(env, entry)
         if live or time.time() >= deadline:
             return bool(live)
         time.sleep(1)
 
 
 def result_text(event):
-    """The event's excerpt and its result file (the report hook's copy)."""
-    try:
-        with open(event.get("result") or "", encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
-        text = ""
-    return (event.get("excerpt") or "") + "\n" + text
+    return event.get("reply") or ""
+
+
+def declaration(kind):
+    return f'run `python3 "{SCRIPTS}/declare.py" --kind {kind}` as your last command and then reply'

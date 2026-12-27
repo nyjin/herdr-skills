@@ -20,5 +20,5 @@ def check_unnamed_wait(agent, env, second):
         return
     _, report, err = script(env, "wait.py", "--timeout-ms", "600000", timeout=660)
     report = report or {}
-    good = (report.get("name"), report.get("kind")) == (second["name"], "done")
+    good = (report.get("name"), report.get("kind")) == (second["name"], "result")
     check("L16", agent, desc, "PASS" if good else "FAIL", str(report or err)[:300])

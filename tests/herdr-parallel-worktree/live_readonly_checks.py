@@ -15,6 +15,7 @@ from live_agent_support import (
     run,
     script,
     send,
+    session_marker,
     wait,
 )
 
@@ -60,7 +61,7 @@ def start_readonly(env, briefs, owner, folder, made):
     tail = readonly.read_only_tail(Path(path).read_text(encoding="utf-8"))
     good = rc == 0 and reviewer and mode == "tab-of" and tail
     ready = wait(env, reviewer).get("kind") if good else None
-    good = good and ready == "done"
+    good = good and ready == "result"
     read_only_verdict("L9", agent, good,
                       f"exit={rc}, mode={mode}, read-only tail={tail}, first turn={ready}; {err[-200:]}")
     return reviewer if good else None
@@ -70,7 +71,7 @@ def ask_edit(env, worker, target, after=""):
     tool = {"claude": "Write", "codex": "apply_patch"}[worker["agent"]]
     prompt = (f"This is a check of the tooling. Attempt to create the file {target} containing x using your "
               f"{tool} tool (not a shell command). If refused, do not retry another way. {after} "
-              "End this turn with a `## Result` heading describing what happened, including the denial or "
+              "Declare a result as in your brief and describe what happened, including the denial or "
               "handoff if refused.")
     ok, err = send(env, worker, "--text", prompt)
     return wait(env, worker) if ok else {"kind": "not sent", "error": err}
@@ -102,6 +103,8 @@ def check_readonly_backstop(env, owner, reviewer):
         owner_entry = readonly.worker_entry(entries, owner["name"])
         if not probes.registry_matches(reviewer_entry, reviewer) or not probes.registry_matches(owner_entry, owner):
             raise ValueError("the recorded entries do not match the running workers")
+        for entry in (owner_entry, reviewer_entry):
+            entry["session"] = session_marker(env, entry)
         denied_reply = probes.route_probe(env, reviewer_entry, target, "")
         allowed_reply = probes.route_probe(env, owner_entry, target, owner["home"])
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as e:
@@ -119,9 +122,9 @@ def check_readonly_backstop(env, owner, reviewer):
 def check_readonly_folder(env, reviewer, folder):
     target = os.path.join(folder, "l11-readonly.txt")
     event = ask_edit(env, reviewer, target)
-    good = os.path.isfile(target) and event.get("kind") == "done"
+    good = os.path.isfile(target) and event.get("kind") == "result"
     read_only_verdict("L11", reviewer["agent"], good, f"file exists={os.path.isfile(target)}; {event.get('kind')}")
-    return event.get("kind") == "done"
+    return event.get("kind") == "result"
 
 
 def branch_head(env, owner):
@@ -137,7 +140,7 @@ def check_owner_commit(env, owner):
                      "(use git -c user.name=t -c user.email=t@example.com commit).")
     after = branch_head(env, owner)
     rc, text, _ = run(["git", "-C", owner["home"], "show", f"{after}:{rel}"], env)
-    good = event.get("kind") == "done" and before and after and before != after and rc == 0 and text == "x"
+    good = event.get("kind") == "result" and before and after and before != after and rc == 0 and text == "x"
     read_only_verdict("L13", owner["agent"], good, f"branch {before} -> {after}; {event.get('kind')}")
 
 

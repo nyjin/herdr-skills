@@ -21,8 +21,6 @@ import brief_files  # noqa: E402
 # (default idle), per workspace $WS_STATUS_MAP ({workspace: status or null}), focused when listed in $FOCUSED_WS.
 # `agent list` reports $AGENTS. $HERDR_DOWN makes every call print something that is not JSON.
 # $AGENT_GET_ERROR fails a single command family while the scan can still reach herdr.
-# $TURN_KIND and $TURN_REASON are independent because an older hook could have left a
-# successful heading alongside a failure reason. A missing reason is the usual turn end.
 FAKE_HERDR = r"""#!/usr/bin/env python3
 import json, os, subprocess, sys
 args = sys.argv[1:]
@@ -70,11 +68,16 @@ if cmd == ["agent", "get"]:
 if cmd == ["pane", "read"]:
     sys.exit(0)
 if cmd == ["agent", "prompt"]:
-    events = os.path.join(os.environ["HERDR_SKILLS_DATA_HOME"], "herdr-parallel-worktree", "events")
-    os.makedirs(events, exist_ok=True)
-    with open(os.path.join(events, args[2] + "-turn.json"), "w") as f:
-        json.dump({"name": args[2], "kind": os.environ.get("TURN_KIND", "done"),
-                   "reason": os.environ.get("TURN_REASON"), "excerpt": "step response"}, f)
+    out({"type": "ok"})
+if cmd == ["pane", "get"]:
+    import time
+    values = {"kind": os.environ.get("TURN_KIND", "result"), "seq": str(time.monotonic_ns() // 1000)}
+    if os.environ.get("TURN_REASON"):
+        values = {"stop": os.environ["TURN_REASON"], "stop_seq": values["seq"]}
+    # A settled step leaves one report on the worker pane.
+    seq = values.get("seq") or values["stop_seq"]
+    out({"pane": {"agent_status": "idle", "tokens": {f"hpw_{seq}_{key}": value for key, value in values.items()}}})
+if cmd == ["pane", "report-metadata"]:
     out({"type": "ok"})
 if cmd == ["tab", "close"]:
     if os.environ.get("TAB_CLOSE_FAIL"):

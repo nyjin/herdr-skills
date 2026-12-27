@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 
+import fake_herdr
 from skill_paths import SKILL_DIR
 
 PROMPT = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
@@ -16,18 +17,26 @@ class PromptTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.data = os.path.join(tmp.name, "herdr-parallel-worktree")
-        self.events = os.path.join(self.data, "events")
-        os.makedirs(self.events)
+        os.makedirs(self.data)
+        self.path = os.path.join(tmp.name, "state.json")
+        self.panes = {}
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("HERDR_")}
-        self.env.update(HERDR_ENV="1", HERDR_PANE_ID="w0:p1", HERDR_SKILLS_DATA_HOME=tmp.name)
+        self.env.update(FAKE_HERDR_DIR=tmp.name,
+                        PATH=fake_herdr.install(os.path.join(tmp.name, "bin")) + os.pathsep + os.environ["PATH"],
+                        HERDR_ENV="1", HERDR_PANE_ID="w0:p1", HERDR_SKILLS_DATA_HOME=tmp.name)
         with open(os.path.join(self.data, "agents.json"), "w") as f:
-            json.dump({"a": {"orchestrator_pane": "w0:p1"}, "b": {"orchestrator_pane": "w0:p1"},
-                       "other": {"orchestrator_pane": "w0:p2"}, "legacy": {}}, f)
+            json.dump({name: {"pane": f"wf1:p{i}", "orchestrator_pane": owner}
+                       for i, (name, owner) in enumerate([("a", "w0:p1"), ("b", "w0:p1"), ("other", "w0:p2"),
+                                                         ("legacy", None)], 1)}, f)
 
-    def event(self, name, stamp, kind, **extra):
-        path = os.path.join(self.events, f"{name}-{stamp}.json")
-        with open(path, "w") as f:
-            json.dump({"name": name, "kind": kind, "time": stamp, **extra}, f)
+    def pending(self, number, **tokens):
+        tokens["stop_seq" if "stop" in tokens else "seq"] = "12"
+        raw = {"hpw_12_" + k: v for k, v in tokens.items()}
+        if "stop" in tokens:
+            raw["hpw_mark"] = "12"
+        self.panes[f"wf1:p{number}"] = {"tokens": raw}
+        with open(self.path, "w") as f:
+            json.dump({"panes": self.panes}, f)
 
     def prompt(self, event=None, **env):
         # Exercise the same dispatcher that sees worker reports and pre-tool events.
@@ -43,36 +52,48 @@ class PromptTest(unittest.TestCase):
         Compare complete stdout, including the wrapper Claude expects around its note.
         A forwarding command that merely exits successfully would hide unread reports.
         """
-        self.event("a", "01", "done")
+        self.pending(1, kind="result")
         old = os.path.join(os.path.dirname(PROMPT), "prompt.py")
         cmd = [sys.executable, "-S", old, "claude"]
         r = subprocess.run(cmd, input="{}", text=True, capture_output=True, env=self.env, check=True)
         self.assertEqual(r.stdout, self.prompt())
 
-    def test_reminder_lists_latest_kind_time_and_count_per_worker(self):
-        self.event("a", "01", "question")
-        self.event("a", "02", "done")
-        self.event("b", "03", "stopped")
-        self.event("other", "00", "done")
-        self.event("legacy", "00", "done")
+    def test_reminder_lists_kind_and_replacements_without_clearing(self):
+        self.pending(1, kind="question", replaces="2")
+        self.pending(2, stop="limit")
+        self.pending(3, kind="result")
+        self.pending(4, kind="result")
         expected = ["Unread worker reports. Take them with wait.py without --name.",
-                    "- a: done at 02 (2 unread)", "- b: stopped at 03 (1 unread)"]
+                    "- a: question (2 replaced)", "- b: stopped (0 replaced)"]
         output = json.loads(self.prompt())["hookSpecificOutput"]
         self.assertEqual(output["hookEventName"], "UserPromptSubmit")
         self.assertEqual(output["additionalContext"].splitlines(), expected)
-        self.assertEqual(len(os.listdir(self.events)), 5)
+        with open(self.path) as f:
+            self.assertEqual(json.load(f)["panes"], self.panes)
+        self.assertIn("- other: result", self.prompt(HERDR_PANE_ID="w0:p2"))
 
-    def test_name_reused_in_another_pane(self):
-        self.event("a", "01", "done", orchestrator_pane="other")
-        self.assertEqual(self.prompt(), "")
-        self.assertIn("- a: done", self.prompt(HERDR_PANE_ID="other"))
+    def test_reminder_ignores_handled_tokens(self):
+        self.pending(1, kind="question")
+        self.pending(2, stop="limit")
+        path = os.path.join(self.data, "agents.json")
+        with open(path) as stream:
+            entries = json.load(stream)
+        for position in (11, 12, 13):
+            for name in ("a", "b"):
+                entries[name]["cursor"] = {"pane": entries[name]["pane"], "declared": position, "mark": position}
+            with open(path, "w") as stream:
+                json.dump(entries, stream)
+            with self.subTest(position=position):
+                reminder = self.prompt()
+                self.assertEqual("- a: question" in reminder, position < 12)
+                self.assertEqual("- b: stopped" in reminder, position < 12)
 
     def test_silent_without_unread_reports(self):
-        self.event("other", "01", "done")
+        self.pending(3, kind="result")
         self.assertEqual(self.prompt(), "")
 
     def test_silent_in_workers_outside_herdr_and_while_off(self):
-        self.event("a", "01", "done")
+        self.pending(1, kind="result")
         self.assertEqual(self.prompt(HERDR_PW_WORKER="a"), "")
         self.assertEqual(self.prompt(HERDR_ENV=""), "")
         self.assertEqual(self.prompt(HERDR_PANE_ID=""), "")

@@ -63,7 +63,7 @@ def pane_get(state, pane, reply):
     reply({"result": {"pane": {"pane_id": pane, "tab_id": tab, "workspace_id": pane.split(":")[0],
                                "agent_status": os.environ.get("FAKE_HERDR_PANE_STATUS", "working"),
                                "agent": "claude", "session_id": "fake-session",
-                               "focused": os.environ.get("FAKE_HERDR_FOCUSED") == "1"}}})
+                               "focused": os.environ.get("FAKE_HERDR_FOCUSED") == "1", **state.get("panes", {}).get(pane, {})}}})
 
 
 def answer_locations(args, state, opt, save, reply):

@@ -6,6 +6,7 @@ import sys
 import time
 
 import herdr_cli
+import metadata
 import tabs
 from hooks import owners
 
@@ -55,8 +56,8 @@ def recorded_tab(name):
         raise Failed(f"no tab named {name} is recorded in {tabs.registry_path()}")
     pane = location_of("pane", entry.get("pane"))
     entry = dict(entry, tab=pane.get("tab_id") or entry.get("tab"),
-                 workspace=pane.get("workspace_id") or entry.get("workspace"),
-                 focused=bool(pane.get("focused")), pane_missing=not pane)
+                 workspace=pane.get("workspace_id"), tokens=metadata.decode(pane.get("tokens") or {}),
+                 agent_status=pane.get("agent_status"), focused=bool(pane.get("focused")), pane_missing=not pane)
     if not pane:
         tab = location_of("tab", entry["tab"])
         entry["tab_missing"] = tab.get("label") != name
