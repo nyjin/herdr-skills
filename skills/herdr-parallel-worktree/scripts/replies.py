@@ -68,7 +68,10 @@ def agy(path, ref, prompt, after):
     for number, row in sessions.rows(path):
         context = usage_total(row, AGY_INPUT, context)
         if "USER_INPUT" in row.values():
-            same_turn = int(number) > after and (not prompt or row.get("content") == prompt)
+            request = (row.get("content") or "").strip()
+            if request.startswith("<USER_REQUEST>"):
+                request = request.removeprefix("<USER_REQUEST>").partition("</USER_REQUEST>")[0].strip()
+            same_turn = int(number) > after and (not prompt or request == prompt.strip())
         found = ""
         if "PLANNER_RESPONSE" in row.values() and same_turn and row.get("content"):
             found, reply = number, row["content"]
