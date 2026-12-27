@@ -30,6 +30,17 @@ class ReopenTest(StartFixture):
             self.assertEqual(f.read(), "keep this work")
         return old, new
 
+    def test_replace_directory_owner_checks_other_owners(self):
+        target = os.path.join(self.tmp, "target")
+        child = os.path.join(target, "child")
+        os.makedirs(child)
+        self.start("alpha", "--dir", target, worktree=False)
+        current, _ = self.start("alpha", "--replace", worktree=False)
+        subprocess.run(["herdr", "tab", "close", current["tab"]], env=self.env, check=True, capture_output=True)
+        self.start("beta", "--dir", child, worktree=False, env={"HERDR_PANE_ID": "other"})
+        self.start("alpha", "--replace", worktree=False, expect=1,
+                   error=f"{target} overlaps worker beta's target folder {child}, started by another session\n")
+
     def test_replace_refuses_recycled_worktree(self):
         """Removal keeps the old branch, registry entry and brief.
 

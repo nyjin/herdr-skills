@@ -20,7 +20,9 @@ by name; a relative --path resolves against the main checkout; --label names her
 or worktree (base: null), placed again if its former tab or workspace is closed. Only --root and
 --dir fire pre-start and post-start. A name a herdr agent has is refused (--replace takes its own), and --root also
 refuses a name whose brief names a worktree that still exists. A replacement owner must still hold the
-worktree on the branch in its brief. --replace refuses, and leaves the tab open, while the
+worktree on the branch in its brief. Outside git, a replacement --dir owner must also pass the overlap check.
+Both --dir and --replace say "started by another session" when another orchestrator pane holds the folder.
+--replace refuses, and leaves the tab open, while the
 agent is working or blocked, its own background task runs, the user is looking at its tab, or its pane
 holds a declaration or hook-reported stop newer than the wait cursor. For an agy worker still shown as
 working after its report, --replace checks again every 0.5 s for up to 5 s.
@@ -357,6 +359,7 @@ def check_replaceable(a, clock=time):
         if entry.get("agent_status") in herdr_cli.LIVE:
             status = entry["agent_status"]   # another turn can begin while the user leaves the pane
     refuse_busy(a, entry, status)
+    return entry
 
 
 def refuse_busy(a, entry, status):
@@ -371,25 +374,30 @@ def outside_git(folder):
     return git(folder, "rev-parse", "--git-dir")[0] != 0
 
 
-def check_target_folder(directory):
+def check_target_folder(directory, exclude=None):
     target = os.path.realpath(directory)
     if not outside_git(target):
         return
     for name, entry in tabs.read_all().items():
-        if entry.get("mode") != "dir" or not entry.get("home"):
+        if name == exclude or entry.get("mode") != "dir" or not entry.get("home"):
             continue
         home = os.path.realpath(entry["home"])
         if (owners.inside(target, home) or owners.inside(home, target)) and outside_git(home):
             _, error = herdr("agent", "get", name)
             if error is None:
-                raise Failed(f"{directory} overlaps worker {name}'s target folder {home}")
+                message = f"{directory} overlaps worker {name}'s target folder {home}"
+                if entry.get("orchestrator_pane") != os.environ.get("HERDR_PANE_ID"):
+                    message += ", started by another session"
+                raise Failed(message)
 
 
 def precheck(a, cfg):
     """Everything that can fail before anything is made."""
     check_name_and_brief(a)
     if a.replace:   # the one mode that takes a live name: its own
-        check_replaceable(a)
+        entry = check_replaceable(a)
+        if entry.get("mode") == "dir":
+            check_target_folder(entry["home"], exclude=a.name)
         return
     check_name_free(a.name)
     if a.tab_of:

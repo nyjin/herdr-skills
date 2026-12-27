@@ -15,7 +15,7 @@ When unsure, continue in the same session.
 
 For a separate task, find the worker with step 1. Replace it only when the entry is `state: open` with `pane` set (its tab is there); otherwise go to step 3. A worker without a worktree (step 1 gives `[]` and `herdr agent get` finds it) is replaced the same way, also once its tab is gone: `start.py --replace` places it again. For a worker with a worktree, run `git -C <worktree> status --porcelain` first: changes it lists reach the fresh session without their story. Name them in the new brief, or ask the user whether they go first.
 
-Note the worktree's `HEAD` (`git -C <worktree> rev-parse HEAD`): it is the new task's `<base>` in SKILL.md step 5. Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
+For a worker with a branch, note the worktree's `HEAD` (`git -C <worktree> rev-parse HEAD`): it is the new task's `<base>` in SKILL.md step 5. A target folder's owner has no base to note: check its next report by its `reply`, the `file` it names and the files in the worker folder. Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
 
 ```bash
 python3 "<skill directory>/scripts/start.py" --replace --name <name> --summary '<one line: the new task>' --brief "<brief>"

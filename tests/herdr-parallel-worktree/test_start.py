@@ -272,12 +272,15 @@ class StartTest(StartFixture):
         sibling = own + "2"
         os.makedirs(child)
         os.mkdir(sibling)
-        self.start("owner", "--dir", own, worktree=False)
+        caller = {"HERDR_PANE_ID": "first"}
+        self.start("owner", "--dir", own, worktree=False, env=caller)
+        self.start("same", "--dir", own, worktree=False, env=caller, expect=1,
+                   error=f"{own} overlaps worker owner's target folder {own}\n")
         other = {"HERDR_PANE_ID": "other", "FAKE_HERDR_AGENT_STATUS": "done"}
         for folder in (own, child, self.tmp):
             with self.subTest(folder=folder):
                 self.start("second", "--dir", folder, worktree=False, env=other, expect=1,
-                           error=f"worker owner's target folder {own}")
+                           error=f"{folder} overlaps worker owner's target folder {own}, started by another session\n")
         self.start("neighbor", "--dir", sibling, worktree=False)
         self.start("fresh", "--dir", own, worktree=False, env={"FAKE_HERDR_AGENTS": "[]"})
 

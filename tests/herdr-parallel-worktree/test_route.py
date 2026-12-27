@@ -108,6 +108,19 @@ class HeadlessTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertTrue(route.runs_headless(command))
 
+    def test_prefix_options(self):
+        for prefix in ("timeout 30s", "timeout -s KILL --kill-after=5 10m", "timeout -k 2s 20",
+                       "env -u CODEX_HOME", "env -i -- A=x", "time -p"):
+            with self.subTest(prefix=prefix):
+                self.assertTrue(route.runs_headless(f"{prefix} codex exec task"))
+                self.assertFalse(route.runs_headless(f"{prefix} agy-delegate -p task"))
+        self.assertTrue(route.runs_headless("env -u CODEX_HOME claude -p task"))
+        self.assertTrue(route.runs_headless("time -p agy --prompt task"))
+
+    def test_heredoc_pipeline_and_body(self):
+        self.assertTrue(route.runs_headless("cat <<'EOF' | codex exec -\nReview this\nEOF"))
+        self.assertFalse(route.runs_headless("cat <<'EOF'\ncodex exec task\nEOF"))
+
     def test_interactive_wrappers_and_data(self):
         for command in ("claude", "codex", "agy -i", "agy-delegate -p", "echo codex exec", "codex explain",
                         "echo 'ok; claude -p'", "cat <<EOF\nagy --prompt\nEOF", "echo ok # codex exec",
