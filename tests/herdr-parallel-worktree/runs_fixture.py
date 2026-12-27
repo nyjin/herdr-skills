@@ -70,6 +70,9 @@ if cmd == ["pane", "read"]:
 if cmd == ["agent", "prompt"]:
     out({"type": "ok"})
 if cmd == ["pane", "get"]:
+    for t in tabs:
+        if pane(t) == args[2] and "tokens" in t:
+            out({"pane": {"tokens": t["tokens"]}})
     import time
     values = {"kind": os.environ.get("TURN_KIND", "result"), "seq": str(time.monotonic_ns() // 1000)}
     if os.environ.get("TURN_REASON"):

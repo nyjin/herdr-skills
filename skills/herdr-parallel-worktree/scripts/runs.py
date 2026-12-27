@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""The worktree workers herdr-parallel-worktree started, derived when asked: cleanup and reopening.
+"""The workers herdr-parallel-worktree started, derived when asked: cleanup and reopening.
 
 Usage:
   runs.py root --path P                   {"root": the main checkout of P's repository, "checkout": P's checkout}
                                           outside git: exit 3 with {"target_folder": absolute path}; bare: exit 1
-  runs.py scan (--root ROOT | --all) [--fetch]
-                                          {workers, open_elsewhere, untracked_worktrees}: each worker worktree with
-                                          its work state, ignored files and what blocks cleanup, by status
+  runs.py scan (--root ROOT | --all) [--fetch] [--name NAME]
+                                          {workers, open_elsewhere, untracked_worktrees, tab_workers}
+                                          worktrees by status and the caller's running tabs without a worktree
   runs.py clean --root ROOT --worktree PATH --name NAME --branch BRANCH [--wait-ms 600000]
                                           clean one picked worker from scan (owner only)
   runs.py show --root ROOT [--name N]     the workers of ROOT's repository: open ones first, newest first; exits 1
                                           when herdr cannot say where an open one is
 
-A worker is a linked worktree that a brief directly in DATA_DIR/briefs names by its `- Worktree:` line, while the
+A worktree worker is a linked worktree named by a brief directly in DATA_DIR/briefs on its `- Worktree:` line, while the
 branch on that line is checked out there; once its directory is gone and the branch is still in ROOT, it is cleaned,
 when the brief's `- Repository:` line names ROOT (a brief from before that line: when the worktree was inside ROOT or
 in herdr's default folder for ROOT's worktrees).
@@ -24,6 +24,8 @@ scan:
   --all scans every repository known from briefs naming existing worktrees. --fetch runs git fetch --all --prune
   for each scanned repository before checking merge and push status. Without it remote-tracking refs may be stale;
   a failed fetch leaves the scan using the refs available locally.
+  --name omits open_elsewhere and untracked_worktrees. Match NAME against any of names for a worktree, the record name
+  for a tab, before grouping companions. No match gives two empty lists, exit 0.
   workers is sorted by agent_status (done, working, idle, then all others), oldest created_at first within each
   group. Each entry has:
     name (null for an unnamed worker), names (all brief names for the worktree), branch, root (main checkout),
@@ -59,6 +61,18 @@ scan:
   followed by herdr tab close for the worker's own and companion tabs (matching brief names with panes inside
   the worktree). open_elsewhere counts open workers in known repositories outside the scan.
   untracked_worktrees entries are {root, path, branch} for linked worktrees no brief names.
+
+  tab_workers lists agents.json entries in mode dir or tab-of for this HERDR_PANE_ID (orchestrator_pane),
+  across repositories, while herdr lists an agent on the recorded pane. Outside herdr: []; when herdr cannot
+  tell which agents run: null with tab_workers_error (herdr error code), so these workers are unknown.
+  A brief names its `- Worker:` first, else the name in its `# [<name>]` title. Use the newest matching title.
+  Each entry has name, summary (newest task title, or null), beside (owner name for a
+  read-only tab sharing its home, else null), home, tab, agent, agent_status, focused, cleanable, blockers
+  and close_command (herdr tab close; files stay). Working, blocked, the user viewing its tab, its own background
+  task running and a declaration or hook stop wait.py has yet to return block closing.
+  A cleanable read-only tab goes with a cleanable owner in either list and is omitted unless sought by name.
+  A directory owner's close_command also closes those omitted tabs, even with --name. A named scan reads
+  only the named tab and its read-only companions and lists only the named entry.
 
 clean:
   Clean the picked worker identified by root, worktree, name and branch from scan.
@@ -101,8 +115,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hoo
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cleanup  # noqa: E402
 import herdr_cli  # noqa: E402
+import metadata  # noqa: E402
 import owners  # noqa: E402
 import sessions  # noqa: E402
+import tab_workers  # noqa: E402
+from tab_workers import herdr_blockers  # noqa: E402
+import tabs  # noqa: E402
 
 
 def die(msg):
@@ -524,19 +542,6 @@ def place_facts(w, facts):
     return workspace_facts(ws, facts) if placement == "workspace" else tab_facts(w["name"], tabs, facts)
 
 
-def herdr_blockers(facts):
-    """Blockers in herdr's view of the worker and the other tabs named by its briefs."""
-    blockers = [facts["agent_status"]] if facts["agent_status"] in LIVE else []
-    if facts["focused"]:
-        blockers.append(f"user is viewing its {'workspace' if facts['placement'] == 'workspace' else 'tab'}")
-    for c in facts["companions"]:
-        if c["agent_status"] in LIVE:
-            blockers.append(f"{c['label']} is {c['agent_status']}")
-        if c["focused"]:
-            blockers.append(f"user is viewing {c['label']}")
-    return blockers
-
-
 def judged_ids(w, facts):
     """The tab or pane ids whose agents the worker's own checks already judged: its pane when it is in the workspace
     judged (a tab worker whose worktree the user opened as a workspace is not), or its tabs."""
@@ -620,18 +625,49 @@ def repositories(briefs):
     return list(dict.fromkeys(m for m in map(main_checkout, paths) if m))
 
 
+def scan_tabs(workers, name, briefs):
+    """Read tab and pane state only for running workers in the selection."""
+    caller = os.environ.get("HERDR_PANE_ID")
+    if not caller:
+        return [], None
+    selected = tab_workers.select(tabs.read_all(), caller, name, workers)
+    if not selected:
+        return [], None
+    agents, err = all_agents()
+    if err:
+        return None, err
+    by_pane = {a.get("pane_id"): a for a in agents}
+    states, err = tab_states(tab_workers.running(selected, by_pane))
+    if err:
+        return None, err
+    try:
+        tokens = {r["pane"]: metadata.tokens(r["pane"]) for r in states}
+    except RuntimeError as e:
+        return None, str(e)
+    summaries = tab_workers.tab_summaries(briefs)
+    return tab_workers.entries(states, by_pane, tokens, summaries, name, workers), None
+
+
 def cmd_scan(a):
-    briefs = owners.worktree_briefs()
+    records = owners.worktree_briefs(include_tabs=bool(os.environ.get("HERDR_PANE_ID")))
+    briefs = [b for b in records if b["worktree"]]
     known = repositories(briefs)
     roots = known if a.all else [norm_root(a.root)]
-    out = {"workers": [], "open_elsewhere": 0, "untracked_worktrees": []}
+    out = {"workers": []}
+    untracked_paths = []
     for root in roots:
         if a.fetch:
             git(root, "fetch", "--quiet", "--all", "--prune")
         workers, untracked = open_workers(root, briefs)
-        out["workers"] += [scan_entry(w) for w in sorted(workers, key=lambda w: w["created_at"])]
-        out["untracked_worktrees"] += untracked
-    out["open_elsewhere"] = sum(len(open_workers(r, briefs)[0]) for r in known if r not in roots)
+        out["workers"] += [scan_entry(w) for w in sorted(workers, key=lambda w: w["created_at"])
+                           if a.name is None or a.name in w["names"]]
+        untracked_paths.extend(untracked)
+    if a.name is None:
+        elsewhere = sum(len(open_workers(r, briefs)[0]) for r in known if r not in roots)
+        out.update(open_elsewhere=elsewhere, untracked_worktrees=untracked_paths)
+    out["tab_workers"], err = scan_tabs(out["workers"], a.name, records)
+    if err:
+        out["tab_workers_error"] = err
     out["workers"].sort(key=status_rank)
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
@@ -725,6 +761,7 @@ def main():
     s = sub.add_parser("root", description="Outside git, exit 3 with target_folder (absolute path). Bare repositories exit 1.")
     s.add_argument("--path", required=True)
     s = sub.add_parser("scan")
+    s.add_argument("--name", help="match a worker by name before grouping read-only tabs")
     g = s.add_mutually_exclusive_group(required=True)
     g.add_argument("--root")
     g.add_argument("--all", action="store_true", help="scan every repository known from existing worker worktrees")

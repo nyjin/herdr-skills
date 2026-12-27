@@ -70,6 +70,11 @@ class BriefTest(unittest.TestCase):
     def tearDown(self):
         subprocess.run(["rm", "-rf", self.data], check=False)
 
+    def test_worker_overrides_title(self):
+        lines = ["# [old] Task", "## Environment", "- Worker: `new`"]
+        self.assertEqual(owners.brief_worker(lines), "new")
+        self.assertEqual(owners.brief_worker(lines[:1]), "old")
+
     def test_worker_line_title_or_no_name(self):
         brief_files.write_brief(self.data, "a", "/w/a", "a", summary="Fix a")
         brief_files.write_brief(self.data, "b", "/w/b", "b", worker_line=False, file="other-name.md")
