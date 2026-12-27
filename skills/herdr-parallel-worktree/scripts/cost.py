@@ -4,6 +4,7 @@
 Usage:
   cost.py --name N      worker N's directory: agents.json's home, else its brief's Worktree, else Working directory
   cost.py --dir PATH    the directory PATH
+  --table               with either choice, print aligned tables instead of JSON
 Every worker of the directory counts (tabs beside it share it): add up the sessions by name for one of them.
 Sessions are every one sessions.py's store rules find there while the stores keep them (claude prunes logs after 30
 days by default; compressed codex rollouts, .jsonl.zst, are not read). Each run uses `npx --before` to resolve the
@@ -20,6 +21,11 @@ Prints JSON {ccusage (version), pricing, dir, sessions, models, usd, unpriced}:
 Tokens (input, cache_creation, cache_read, output) are ccusage's inputTokens, cacheCreationTokens, cacheReadTokens,
 outputTokens; usd its cost. Claude's cache_creation holds 1-hour tokens; codex input is uncached, cache_read cached,
 output holds reasoning tokens. An unlisted session costs 0 only when its agent has a row of the expected period form.
+
+--table shows the directory, total USD, ccusage version and price table, online models and time when used, and
+unpriced models when present. Sessions are grouped by name (name, agent, session, USD), with a subtotal per name;
+unnamed sessions show "-" without a subtotal. Each model has input, cache_creation, cache_read and output tokens
+with thousands separators, and USD. All USD amounts in the tables are rounded to four decimal places.
 
 Exits 0 on a report (no sessions: empty list; failed online call: warning and built-in prices); 1 for missing npx,
 failed version resolution or ccusage (its stderr follows), a changed listing shape, a found agent with no row of the
@@ -67,13 +73,6 @@ def brief_lines(path):
         return []
 
 
-def brief_worker(lines):
-    """The worker a brief names: its `- Worker:` line, else its `# [<name>]` title, else None."""
-    worker = next((m.group(1) for m in map(owners.WORKER_LINE.match, owners.environment(lines)) if m), None)
-    title = next((m.group(1) for m in map(owners.TITLE.match, lines) if m), None)
-    return worker or title
-
-
 def workdir_dir(name):
     """The `- Working directory:` of the newest brief naming worker `name` (a --dir worker), or None."""
     folder = owners.briefs_dir()
@@ -84,7 +83,7 @@ def workdir_dir(name):
     for path in sorted(paths, key=os.path.getmtime, reverse=True):
         lines = brief_lines(path)
         found = next((m.group(1) for m in map(WORKDIR_LINE.match, owners.environment(lines)) if m), None)
-        if found and brief_worker(lines) == name:
+        if found and owners.brief_worker(lines) == name:
             return found
     return None
 
@@ -99,7 +98,7 @@ def name_of(line):
     if not path:
         return None
     bracket = TASK_NAME.match(line)
-    return brief_worker(brief_lines(path.group(1))) or (bracket.group(1) if bracket else None)
+    return owners.brief_worker(brief_lines(path.group(1))) or (bracket.group(1) if bracket else None)
 
 
 def typed(text):
@@ -413,6 +412,44 @@ def report(d, version, sessions_rows, pricing):
             "usd": money(sum(s["usd"] for s in out)), "unpriced": sorted(unpriced_in(sessions_rows))}
 
 
+def table(result):
+    """Group sessions before rounding so each name's subtotal uses the reported amounts."""
+    def aligned(rows, text_columns):
+        widths = [max(map(len, column)) for column in zip(*rows)]
+        for row in rows:
+            labels = [value.ljust(width) for value, width in zip(row[:text_columns], widths)]
+            numbers = [value.rjust(width) for value, width in zip(row[text_columns:], widths[text_columns:])]
+            yield "  ".join(labels + numbers)
+
+    pricing = result["pricing"]
+    lines = [result["dir"], f"Total USD: {result['usd']:.4f}", f"ccusage {result['ccusage']}",
+             f"Price table: {pricing['table']}"]
+    if pricing["online"]:
+        lines.append(f"Online: {', '.join(pricing['online'])} at {pricing['online_at']}")
+    if result["unpriced"]:
+        lines.append("Unpriced: " + ", ".join(result["unpriced"]))
+
+    groups = {}
+    for session in result["sessions"]:
+        groups.setdefault(session["name"], []).append(session)
+    rows = [("Name", "Agent", "Session", "USD")]
+    for name, group in groups.items():
+        for session in group:
+            rows.append((name or "-", session["agent"], session["session"], f"{session['usd']:.4f}"))
+        if name:
+            subtotal = sum(session["usd"] for session in group)
+            rows.append((name, "Subtotal", "", f"{subtotal:.4f}"))
+    lines.append("")
+    lines.extend(aligned(rows, 3))
+
+    models = [("Model", *TOKENS, "USD")]
+    for model in result["models"]:
+        models.append((model["model"], *(f"{model[k]:,}" for k in TOKENS), f"{model['usd']:.4f}"))
+    lines.append("")
+    lines.extend(aligned(models, 1))
+    return "\n".join(lines)
+
+
 def count(d):
     version = resolve_version(datetime.datetime.now(datetime.timezone.utc))
     found = found_sessions(d)
@@ -426,6 +463,7 @@ def main():
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--name")
     g.add_argument("--dir")
+    p.add_argument("--table", action="store_true", help="print aligned session and model costs")
     try:
         a = p.parse_args()
     except SystemExit as e:   # argparse exits 2 on bad arguments; this script's contract is 1
@@ -438,7 +476,7 @@ def main():
     except Failed as e:
         print(e, file=sys.stderr)
         sys.exit(1)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(table(result) if a.table else json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
