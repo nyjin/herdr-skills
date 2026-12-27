@@ -78,7 +78,15 @@ if cmd == ["pane", "get"]:
     seq = values.get("seq") or values["stop_seq"]
     out({"pane": {"agent_status": "idle", "tokens": {f"hpw_{seq}_{key}": value for key, value in values.items()}}})
 if cmd == ["pane", "report-metadata"]:
-    out({"type": "ok"})
+    if not {"--token", "--clear-token", "--state-label", "--clear-state-labels"}.intersection(args[3:]):
+        print("missing metadata field to set or clear", file=sys.stderr)
+        sys.exit(2)
+    pane_id = args[2]
+    if not any(pane(t) == pane_id for t in tabs):
+        error = {"code": "pane_not_found", "message": f"pane {pane_id} not found"}
+        print(json.dumps({"error": error, "id": "cli:request"}, separators=(",", ":")), file=sys.stderr)
+        sys.exit(1)
+    sys.exit(0)
 if cmd == ["tab", "close"]:
     if os.environ.get("TAB_CLOSE_FAIL"):
         err("tab_close_failed")
