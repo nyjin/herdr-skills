@@ -76,9 +76,9 @@ def select(records, caller, name, workers):
 
 
 def running(selected, agents):
-    """Closing the recorded tab would close a replacement agent. An unnamed agent still counts by pane."""
-    return [r for r in selected.values() if r["pane"] in agents
-            and (agents[r["pane"]].get("name") or r["name"]) == r["name"]]
+    """Follow the named worker on its recorded pane to its current tab."""
+    return [dict(r, tab=agent["tab_id"]) for r in selected.values()
+            if (agent := agents.get(r["pane"])) and agent.get("name") == r["name"]]
 
 
 def entries(states, agents, tokens, summaries, name, workers):
