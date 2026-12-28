@@ -7,7 +7,7 @@ Usage:
 Watch registered workers owned by HERDR_PANE_ID, or just the names specified. Subscribe on
 HERDR_SOCKET_PATH and refresh workers every --poll-ms. Exit 0 with one report including
 timeout, 2 for invalid arguments. Unknown names are skipped. Each pane has one agents.json
-cursor (pane, mark, declared, seq, settling, seen, gone). Reopening starts a fresh cursor.
+cursor (pane, mark, declared, seq, settled, seen, gone). Reopening starts a fresh cursor.
 
 Print one JSON object by default. --plain prints one field: value per line for kind, then
 name, reason and file when present, then replaces when positive. After a blank line print
@@ -23,11 +23,11 @@ gone and timeout print the fields alone.
   the worker is focused or its own background task runs.
 - With neither, return stopped with reason "no report". While focused or running a
   background task, withhold only this notice and advance the cursor.
-- state_change_seq is server-wide. Only compare it to the last handled seq for this pane.
-  Handling a mark (even withheld) while neither idle nor done, or returning approval, sets settling.
-  The next newer idle or done clears settling and advances silently unless a newer declaration
-  is pending. A newer working state also clears settling. Either new work or a newer declaration
-  starts a separate turn. A mark handled while idle or done clears settling.
+- seq records the last state_change_seq handled or returned for this pane. Approval or a mark
+  handled before idle or done sets settled to 0. The next newer idle or done without a declaration
+  records its sequence in settled and returns nothing. At that state a new declaration still
+  gets grace and a new mark counts as the first mark. A newer working state from agent get
+  clears settled even if the pane has moved on. Status notifications alone have no sequence.
 - After --grace-ms idle or done without a mark, even on first detection, use the last final message
   for a pending declaration, otherwise return stopped with "no report" or, without a start
   marker, "report hooks are not live". Viewing and dialogs withhold only this stop.
@@ -96,8 +96,12 @@ def marked(tab, pane, cursor, pending, agent):
     cursor["mark"] = int(facts["mark"])
     status = agent.get("agent_status")
     seq = agent.get("state_change_seq", 0)
-    cursor["settling"] = status not in ("idle", "done")
-    late = not cursor["settling"] and seq <= cursor.get("seq", -1)
+    quiet = status in ("idle", "done")
+    late = quiet and seq <= cursor.get("seq", -1)
+    if quiet:
+        cursor.pop("settled", None)
+    else:
+        cursor["settled"] = 0
     if status != "blocked":  # leave the approval for the next wait
         cursor["seq"] = max(cursor.get("seq", -1), seq)
     if pending.get("kind") and pending["seq"] == facts.get("declaration"):
@@ -132,19 +136,24 @@ def observe(tab, pane, agent, grace, timers):
     cursor["seen"] = True
     if int(tokens.get("mark", 0)) > cursor.get("mark", 0):
         return marked(tab, pane, cursor, pending, agent)
-    if status != agent.get("agent_status"):
-        return None
     if seq <= cursor.get("seq", -1):
+        return None
+    if agent.get("agent_status") == "working" and "settled" in cursor:
+        cursor.pop("settled")
+        return advance(tab, dict(cursor, seq=seq))
+    if status != agent.get("agent_status"):
         return None
     if status == "blocked":
         screen = herdr_cli.pane_text(tab["pane"])
-        return advance(tab, dict(cursor, seq=seq, settling=True), {"name": name, "kind": "approval", "screen": screen})
+        return advance(tab, dict(cursor, seq=seq, settled=0), {"name": name, "kind": "approval", "screen": screen})
     if status not in ("idle", "done"):
-        if status == "working" and cursor.get("settling"):
-            return advance(tab, dict(cursor, seq=seq, settling=False))
         return None
-    if cursor.pop("settling", False) and not pending.get("kind"):
-        return advance(tab, dict(cursor, seq=seq))
+    if not pending.get("kind"):
+        if cursor.get("settled") == seq:
+            return None
+        if cursor.get("settled") == 0:
+            return advance(tab, dict(cursor, settled=seq))
+    cursor.pop("settled", None)
     return unmarked(tab, pane, cursor, pending, seq, grace, timers)
 
 

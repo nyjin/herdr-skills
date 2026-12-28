@@ -376,13 +376,47 @@ class WaitTest(unittest.TestCase):
                         self.status("idle", 2 + gap)
                         self.assertEqual(self.poll()["kind"], "stopped")
 
-    def test_approval_settles_without_a_stop(self):
+    def after_approval(self, data=None):
         self.status("blocked", 2)
-        self.assertEqual(self.poll()["kind"], "approval")
-        self.status("idle", 24)
+        self.assertEqual(self.poll({"hpw_live": "s"})["kind"], "approval")
+        self.status("done", 24)
+        self.assertIsNone(self.poll(data=data))
+
+    def test_approval_settles_without_a_stop(self):
+        self.after_approval({"type": "pane_agent_status_changed", "pane_id": "p", "agent_status": "working"})
+        cursor = tabs.get("a")["cursor"]
+        self.assertEqual((cursor["seq"], cursor["settled"]), (2, 24))
         self.assertIsNone(self.poll())
         self.status("idle", 25)
         self.assertEqual(self.poll()["kind"], "stopped")
+
+    def test_declaration_after_quiet_done_gets_grace(self):
+        self.after_approval()
+        with patch.object(wait.time, "monotonic", return_value=1) as clock:
+            self.assertIsNone(self.poll(declaration(), grace=500))
+            clock.return_value = 1.5
+            self.assertEqual(self.poll(grace=500)["seq"], 10)
+        self.assertIsNone(self.poll())
+
+    def test_first_mark_after_quiet_done(self):
+        stop = {"stop": "usage limit", "stop_seq": "11"}
+        for tokens, kind, reason in ((marked(), "question", None), ({"mark": "11"}, "stopped", "no report"),
+                                     (dict(stop, mark="11"), "stopped", "usage limit")):
+            with self.subTest(tokens=tokens):
+                self.register()
+                self.after_approval()
+                out = self.poll(tokens)
+                self.assertEqual((out["kind"], out["reason"]), (kind, reason))
+                self.assertIsNone(self.poll())
+
+    def test_done_between_stop_and_mark(self):
+        self.status("blocked", 2)
+        self.assertEqual(self.poll()["kind"], "approval")
+        self.status("done", 24)
+        stop = {"stop": "usage limit", "stop_seq": "11"}
+        self.assertIsNone(self.poll(stop))
+        self.assertEqual(self.poll(dict(stop, mark="11"))["reason"], "usage limit")
+        self.assertIsNone(self.poll())
 
     def test_new_declaration_after_approval_survives_settling(self):
         self.status("blocked", 2)
@@ -394,16 +428,18 @@ class WaitTest(unittest.TestCase):
         self.status("working", 1)
         self.assertEqual(self.poll(marked())["kind"], "question")
         self.assertIsNone(self.poll())
-        self.assertTrue(tabs.get("a")["cursor"]["settling"])
+        self.assertEqual(tabs.get("a")["cursor"]["settled"], 0)
         self.status("working", 23)
+        self.pane["agent_status"] = "done"
         self.assertIsNone(self.poll())
-        self.assertFalse(tabs.get("a")["cursor"]["settling"])
+        self.assertNotIn("settled", tabs.get("a")["cursor"])
         self.status("done", 24)
         with patch.object(wait.time, "monotonic") as clock:
             clock.return_value = 1
             self.assertIsNone(self.poll({}, grace=500))
             clock.return_value = 1.5
             self.assertEqual(self.poll(grace=500)["kind"], "stopped")
+            self.assertIsNone(self.poll())
 
     def test_repeated_poll_does_not_consume_declaration_without_mark_during_work(self):
         self.status("working", 3)
