@@ -19,15 +19,17 @@ worker's tab goes), "worktree" and "since" (ms, just before herdr or git acted) 
 overwritten, on an existing branch with --base (a missing one with --existing), an occupied path, or a failed git
 or herdr call (including an untrusted repository). Exits 0 on success, 2 for invalid arguments.
 """
+from __future__ import annotations
+
 import argparse
 import json
 import os
-import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import git_cli  # noqa: E402
 import herdr_cli  # noqa: E402
 import owners  # noqa: E402
 import spaces  # noqa: E402
@@ -51,14 +53,9 @@ def herdr_or_die(args):
     return result
 
 
-def git(*args):
-    p = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
-    return p.returncode, p.stdout.strip(), p.stderr.strip()
-
-
 def toplevel(path):
-    rc, out, _ = git("-C", path, "rev-parse", "--show-toplevel")
-    return out if rc == 0 else None
+    rc, out, _ = git_cli.run(["rev-parse", "--show-toplevel"], cwd=path)
+    return out.strip() if rc == 0 else None
 
 
 def now_ms():
@@ -85,8 +82,8 @@ def repo_name(root):
     name = (listed.get("source") or {}).get("repo_name")
     if isinstance(name, str) and name:
         return name
-    rc, common, _ = git("-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return os.path.basename(os.path.dirname(common)) if rc == 0 else os.path.basename(root)
+    rc, common, _ = git_cli.run(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root)
+    return os.path.basename(os.path.dirname(common.strip())) if rc == 0 else os.path.basename(root)
 
 
 def default_path(root, branch):
@@ -101,10 +98,10 @@ def prune_if_stale(root, path):
 
     def norm(p):   # the directory is gone, so resolve symlinks (macOS /var -> /private/var) through its parent
         return os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p))
-    rc, listed, _ = git("-C", root, "worktree", "list", "--porcelain")
-    registered = {norm(l[len("worktree "):]) for l in listed.splitlines() if l.startswith("worktree ")}
+    rc, listed, _ = git_cli.run(["worktree", "list", "--porcelain"], cwd=root)
+    registered = {norm(l[len("worktree "):]) for l in listed.strip().splitlines() if l.startswith("worktree ")}
     if rc == 0 and norm(path) in registered:
-        git("-C", root, "worktree", "prune")
+        git_cli.run(["worktree", "prune"], cwd=root)
 
 
 def roots(result, fresh):
@@ -126,12 +123,16 @@ def cmd_where(a):
     print(json.dumps({"placement": placement, "space": space, "why": why, "root_tab": None, "root_pane": None}))
 
 
+def add_worktree(root: str, add: list[str]) -> tuple[int | None, str, str]:
+    return git_cli.run(["worktree", "add", *add], cwd=root, timeout=None)
+
+
 def cmd_worktree(a):
     cur = current()
     root = toplevel(a.root) or die(f"not a git repository: {a.root}")
     path = os.path.normpath(os.path.join(root, os.path.expanduser(a.path))) if a.path else None
     # herdr would check an existing branch out: a new worker must not start on its commits
-    exists = git("-C", root, "rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}")[0] == 0
+    exists = git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}"], cwd=root)[0] == 0
     if a.base and exists:
         die(f"branch {a.branch} already exists: nothing was created (reopen its worker, or pick another branch)")
     if a.existing and not exists:
@@ -156,9 +157,9 @@ def cmd_worktree(a):
             die(f"{path} already exists and is not empty: nothing was created")
         add = ["-b", a.branch, path, a.base] if a.base else [path, a.branch]
         since = now_ms()
-        rc, _, err = git("-C", root, "worktree", "add", *add)
+        rc, _, err = add_worktree(root, add)
         if rc != 0:
-            die(f"git worktree add failed: {err}")
+            die(f"git worktree add failed: {err.strip()}")
         workspace = cur
         root_tab, root_pane = None, None
     print(json.dumps({"placement": placement, "space": space, "workspace": workspace, "worktree": path,

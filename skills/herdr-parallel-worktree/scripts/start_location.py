@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 
+import git_cli
 import herdr_cli
 import metadata
 import tabs
@@ -33,10 +34,6 @@ def run(cmd, env=None):
 
 def herdr(*args):
     return herdr_cli.call(*args, timeout=120)
-
-
-def git(cwd, *args):
-    return run(["git", "-C", cwd, *args])
 
 
 def location_of(kind, identifier):
@@ -75,7 +72,8 @@ def close_if_labelled(tab, name):
 
 
 def home_branch(home):
-    rc, branch, _ = git(home, "symbolic-ref", "--short", "-q", "HEAD")
+    rc, branch, _ = git_cli.run(["symbolic-ref", "--short", "-q", "HEAD"], cwd=home)
+    branch = branch.strip()
     return branch if rc == 0 and branch else None
 
 
@@ -84,24 +82,27 @@ def resolve_source(a):
     by name when the base is its tip, so the new branch's reflog names it (runs.py reads it back), else the commit.
     With --existing, base is the existing branch's tip and the start point is None."""
     if a.existing:   # the branch's tip: what the worker starts from
-        rc, base, err = git(a.root, "rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}")
+        rc, base, err = git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}"], cwd=a.root)
         if rc != 0:
             raise Failed(f"branch {a.branch} does not exist in {a.root}")
-        return base, None
-    rc, base, err = git(a.root, "rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}")
+        return base.strip(), None
+    rc, base, err = git_cli.run(["rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}"], cwd=a.root)
     if rc != 0:
-        raise Failed(f"cannot resolve --base {a.base} in {a.root}: {err or 'not a commit'}")
+        raise Failed(f"cannot resolve --base {a.base} in {a.root}: {err.strip() or 'not a commit'}")
+    base = base.strip()
     branch = home_branch(a.root)
-    tip = git(a.root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[1] if branch else None
+    tip = None
+    if branch:
+        tip = git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=a.root)[1].strip()
     return base, (branch if base == tip else base)
 
 
 def checked_out_base(home):
     """The commit the newly checked-out worktree actually starts from."""
-    rc, tip, err = git(home, "rev-parse", "--verify", "HEAD")
+    rc, tip, err = git_cli.run(["rev-parse", "--verify", "HEAD"], cwd=home)
     if rc != 0:
-        raise Failed(f"cannot read the starting commit in {home}: {err}")
-    return tip
+        raise Failed(f"cannot read the starting commit in {home}: {err.strip()}")
+    return tip.strip()
 
 
 def in_a_worktree(entry):

@@ -87,6 +87,7 @@ import agents
 import agy_trust
 import config
 import dialogs
+import git_cli
 import herdr_cli
 import metadata
 import owners
@@ -96,7 +97,6 @@ from start_location import (
     Failed,
     checked_out_base,
     close_if_labelled,
-    git,
     herdr,
     home_branch,
     now_ms,
@@ -373,7 +373,7 @@ def refuse_busy(a, entry, status):
 
 
 def outside_git(folder):
-    return git(folder, "rev-parse", "--git-dir")[0] != 0
+    return git_cli.run(["rev-parse", "--git-dir"], cwd=folder)[0] != 0
 
 
 def check_target_folder(directory, exclude=None):
@@ -430,7 +430,7 @@ def prepare_home(a, s):
     s.mode = "tab-of" if a.tab_of else s.placed["mode"] if a.replace else "dir" if a.dir else "worktree"
     s.home = a.dir if a.dir else s.placed["worktree"]
     if not a.dir and not a.repository:   # --replace and --tab-of have no root precheck
-        a.repository = owners.main_checkout_of(s.home, lambda args: owners.git(args, timeout=60))
+        a.repository = owners.main_checkout_of(s.home, owners.git_reader(timeout=60))
     if a.root:
         s.made.append(f"worktree {s.home} (branch {a.branch}{'' if a.existing else ', new'})")
         if s.placed.get("placement") == "workspace":
@@ -729,15 +729,14 @@ def brief_facts(lines):
 
 def source_changes(root):
     """Capture changes before creating the worktree adds its own untracked directory."""
-    # The first column of porcelain status can be a space. run() strips it.
-    command = ["git", "-c", "core.quotePath=true", "-C", root, "status", "--porcelain"]
-    try:
-        status = subprocess.run(command, capture_output=True, check=False)
-    except OSError as error:
-        return None, str(error)
-    if status.returncode:
-        return None, status.stderr.decode("utf-8", errors="backslashreplace").strip() or f"git status exited with {status.returncode}"
-    return status.stdout.decode("utf-8", errors="backslashreplace").splitlines(), None
+    # The first column of porcelain status can be a space. Keep it intact.
+    args = ["-c", "core.quotePath=true", "-C", root, "status", "--porcelain"]
+    rc, out, err = git_cli.run(args, raw_status=True)
+    if rc is None:
+        return None, err
+    if rc != 0:
+        return None, err.strip() or f"git status exited with {rc}"
+    return out.splitlines(), None
 
 
 def start_facts(a, home, uncommitted):
@@ -753,11 +752,11 @@ def start_facts(a, home, uncommitted):
     target = os.path.realpath(home)
     if os.path.commonpath([main, target]) != main:
         return facts   # outside the checkout, so no ignore rule is needed
-    rc, _, error = git(main, "check-ignore", "-q", "--", target)
+    rc, _, error = git_cli.run(["check-ignore", "-q", "--", target], cwd=main)
     if rc in (0, 1):
         facts["gitignore_missing"] = rc == 1
     else:
-        facts["gitignore_error"] = error or f"git check-ignore exited with {rc}"
+        facts["gitignore_error"] = error.strip() or f"git check-ignore exited with {rc}"
     return facts
 
 

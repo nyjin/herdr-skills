@@ -110,12 +110,12 @@ import functools
 import json
 import os
 import shlex
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cleanup  # noqa: E402
+import git_cli  # noqa: E402
 import herdr_cli  # noqa: E402
 import metadata  # noqa: E402
 import owners  # noqa: E402
@@ -130,22 +130,7 @@ def die(msg):
     sys.exit(1)
 
 
-def run(cmd, cwd=None):
-    """Run a command; return (returncode, stdout). Never raises for a non-zero exit."""
-    try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=60, check=False)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return 1, str(e)
-    return p.returncode, p.stdout.strip()
-
-
-def git(root, *args):
-    return run(["git", "-C", root, *args])
-
-
-def git_out(args):
-    """owners.git with a longer timeout: the hooks fail open after 2 seconds, this script waits and fails clearly."""
-    return owners.git(args, timeout=60)
+git_out = owners.git_reader(timeout=60)
 
 
 def main_checkout(path):
@@ -160,7 +145,7 @@ def norm_root(root, *, allow_target=False):
         return main
     if not os.path.isdir(root):
         die(f"not a git repository: {root}")
-    if git(root, "rev-parse", "--git-dir")[0] != 0:
+    if git_cli.run(["rev-parse", "--git-dir"], cwd=root, timeout=60)[0] != 0:
         if allow_target:
             return None
         die(f"not a git repository: {root}")
@@ -180,8 +165,9 @@ CREATED = "branch: Created from "
 
 def creation(root, branch):
     """(commit, start point, time) of the branch's oldest reflog entry when it records the creation, else None."""
-    rc, out = git(root, "reflog", "show", "--date=iso-strict", "--format=%H%x09%gd%x09%gs", f"refs/heads/{branch}",
-                  "--")
+    args = ["reflog", "show", "--date=iso-strict", "--format=%H%x09%gd%x09%gs", f"refs/heads/{branch}", "--"]
+    rc, out, _ = git_cli.run(args, cwd=root, timeout=60)
+    out = out.strip()
     oldest = out.splitlines()[-1].split("\t", 2) if rc == 0 and out else []
     if len(oldest) != 3 or not oldest[2].startswith(CREATED):
         return None
@@ -197,7 +183,8 @@ def local_branch(root, point, branch):
 
 
 def default_branch(root):
-    rc, out = git(root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+    rc, out, _ = git_cli.run(["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"], cwd=root, timeout=60)
+    out = out.strip()
     names = ([out.split("/", 1)[-1]] if rc == 0 and out else []) + ["main", "master"]
     return next((b for b in names if resolves(root, f"refs/heads/{b}")), None)
 
@@ -209,8 +196,9 @@ def source(root, branch):
     fb = (made and local_branch(root, made[1], branch)) or default_branch(root)
     if made:
         return {"base": made[0], "from_branch": fb, "created_at": made[2]}
-    rc, base = git(root, "merge-base", fb, branch) if fb else (1, "")
-    tip = git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")[1]
+    rc, base, _ = git_cli.run(["merge-base", fb, branch], cwd=root, timeout=60) if fb else (1, "", "")
+    base = base.strip()
+    tip = git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=root, timeout=60)[1].strip()
     return {"base": base if rc == 0 and base and base != tip else None, "from_branch": fb, "created_at": None}
 
 
@@ -275,16 +263,20 @@ def plural(n, word):
 
 def resolves(root, ref):
     """Whether ref (None: no ref) names a commit in root."""
-    return ref is not None and git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")[0] == 0
+    if ref is None:
+        return False
+    return git_cli.run(["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=root, timeout=60)[0] == 0
 
 
 def count(root, *revs):
-    rc, out = git(root, "rev-list", "--count", *revs)
+    rc, out, _ = git_cli.run(["rev-list", "--count", *revs], cwd=root, timeout=60)
+    out = out.strip()
     return int(out) if rc == 0 and out.isdigit() else None
 
 
 def lines(root, *args):
-    rc, out = git(root, *args)
+    rc, out, _ = git_cli.run(args, cwd=root, timeout=60)
+    out = out.strip()
     return out.splitlines() if rc == 0 and out else ([] if rc == 0 else None)
 
 
@@ -292,7 +284,7 @@ def landed(r, has_base, targets):
     """(state, target, text) when one of the targets already holds the branch's work, else None."""
     root, branch = r["root"], r["branch"]
     for t in targets:
-        if git(root, "merge-base", "--is-ancestor", branch, t)[0] == 0:
+        if git_cli.run(["merge-base", "--is-ancestor", branch, t], cwd=root, timeout=60)[0] == 0:
             return "merged", t, f"merged into {t}"
     for t in targets:
         # "-" marks a commit whose patch t has; no line at all compares nothing
@@ -316,7 +308,7 @@ def work_state(r):
         return {**w, "text": "unknown: repository not found"}
     if not resolves(root, f"refs/heads/{branch}"):
         return {**w, "text": "unknown: branch not found"}
-    if git(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}")[0] == 0:
+    if git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"], cwd=root, timeout=60)[0] == 0:
         w["pushed"] = count(root, f"origin/{branch}..{branch}") == 0
     own = count(root, f"{base}..{branch}") if resolves(root, base) else None
     fb = r.get("from_branch")
@@ -366,7 +358,9 @@ def size_text(n):
 def ignored_listing(wt):
     """(git's ignored entries, those under a CACHES name (not walked), every other ignored file), relative paths;
     None when git cannot tell. A symlink is a file and is never followed."""
-    rc, out = run(["git", "-C", wt, "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=normal"])
+    args = ["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=normal"]
+    rc, out, _ = git_cli.run(args, cwd=wt, timeout=60)
+    out = out.strip()
     if rc != 0:
         return None
     paths, caches, files = [], [], []
@@ -566,7 +560,8 @@ def herdr_view(w, facts):
 
 def git_blockers(wt):
     """(blockers, ignored files or None) from the worktree's git state."""
-    rc, dirty = git(wt, "status", "--porcelain", "--untracked-files=all")
+    rc, dirty, _ = git_cli.run(["status", "--porcelain", "--untracked-files=all"], cwd=wt, timeout=60)
+    dirty = dirty.strip()
     if rc != 0:
         return ["git status failed"], None
     # a worker's branch is checked out (a detached worktree is no worker), so HEAD's commits are on a branch
@@ -595,7 +590,8 @@ def classify(w):
 def last_activity(w, work):
     """The branch's last commit (committer date), or when the worker started if it has no commits of its own."""
     if work["state"] not in ("no_commits", "unknown"):
-        rc, out = git(w["root"], "log", "-1", "--format=%cI", w["branch"])
+        rc, out, _ = git_cli.run(["log", "-1", "--format=%cI", w["branch"]], cwd=w["root"], timeout=60)
+        out = out.strip()
         if rc == 0 and out:
             return out
     return w["created_at"]
@@ -659,7 +655,7 @@ def cmd_scan(a):
     untracked_paths = []
     for root in roots:
         if a.fetch:
-            git(root, "fetch", "--quiet", "--all", "--prune")
+            git_cli.run(["fetch", "--quiet", "--all", "--prune"], cwd=root, timeout=60)
         workers, untracked = open_workers(root, briefs)
         out["workers"] += [scan_entry(w) for w in sorted(workers, key=lambda w: w["created_at"])
                            if a.name is None or a.name in w["names"]]
@@ -751,7 +747,8 @@ def cmd_root(a):
     if root is None:
         print(json.dumps({"target_folder": os.path.realpath(a.path)}, ensure_ascii=False))
         return 3
-    rc, checkout = git(a.path, "rev-parse", "--show-toplevel")
+    rc, checkout, _ = git_cli.run(["rev-parse", "--show-toplevel"], cwd=a.path, timeout=60)
+    checkout = checkout.strip()
     if rc != 0:
         die(f"not inside a checkout: {a.path}")
     print(json.dumps({"root": root, "checkout": checkout}, ensure_ascii=False))

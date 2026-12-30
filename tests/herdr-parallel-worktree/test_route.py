@@ -453,14 +453,14 @@ class GitProbeTest(unittest.TestCase):
         self.assertIsNone(owners.probe(os.path.join(self.tmp, "f.py")))
 
     def test_git_timeout_allows(self):
-        with mock.patch.object(owners.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 2)):
+        with mock.patch.object(owners.git_cli.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 2)):
             self.assertIsNone(owners.probe(self.wt))
             out = route.decide(event("Write", sub=True, cwd=self.repo, file_path=os.path.join(self.wt, "f")),
                                MAIN_ENV)
             self.assertIsNone(out)
 
     def test_missing_git_allows(self):
-        with mock.patch.object(owners.subprocess, "run", side_effect=FileNotFoundError("git")):
+        with mock.patch.object(owners.git_cli.subprocess, "run", side_effect=FileNotFoundError("git")):
             self.assertIsNone(owners.probe(self.wt))
 
 
