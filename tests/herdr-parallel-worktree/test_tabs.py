@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+
 from skill_paths import SKILL_DIR
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")

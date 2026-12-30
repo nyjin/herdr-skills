@@ -1,0 +1,27 @@
+# main runs on Python 3.9 until the 3.15 cutover sets this to "py315".
+target-version = "py39"
+
+[lint]
+extend-select = ["C901"]
+ignore = [
+    "UP",     # Wait for the Python 3.15 cutover.
+    "EXE001", # Scripts run through an interpreter.
+]
+# Keep the E402 suppressions until the cutover removes the sys.path edits.
+external = ["E402"]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.per-file-ignores]
+# Complexity applies to production code. Tests deliberately share class fixtures.
+"tests/**" = ["C901", "RUF012"]
+"scripts/tests/**" = ["C901"]
+
+# Remove each exception when the file is restructured.
+"skills/herdr-parallel-worktree/scripts/finalize-brief.py" = ["C901"]
+"skills/herdr-parallel-worktree/scripts/hooks/manage.py" = ["C901"]
+"skills/herdr-parallel-worktree/scripts/hooks/route.py" = ["C901"]
+"skills/herdr-parallel-worktree/scripts/metadata.py" = ["C901"]
+"skills/herdr-parallel-worktree/scripts/wait.py" = ["C901"]
+"skills/herdr-parallel-worktree/scripts/worker-pane.py" = ["C901"]

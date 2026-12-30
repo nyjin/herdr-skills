@@ -87,7 +87,7 @@ WORKTREE_ADD = re.compile(r"(?:^|[;&|(\n]|\$\()\s*(?:\w+=\S*\s+)*(?:command\s+)?
 WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 QUOTED = re.compile(r"""("[^"]*"|'[^']*')""")
 # A heredoc from `<<WORD` (or <<'WORD', <<-WORD) through the line holding only WORD: its body is data, not commands.
-HEREDOC = re.compile(r"""<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n(?:.*?\n)?[ \t]*\2[ \t]*(?=\n|$)""", re.S)
+HEREDOC = re.compile(r"""<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n(?:.*?\n)?[ \t]*\2[ \t]*(?=\n|$)""", re.DOTALL)
 
 
 def code_only(command):
@@ -268,7 +268,7 @@ def main_bash_makes_branch(command, cwd, refs):
     adds = worktree_adds(command)
     if not adds:
         return True                                    # matched as a command but not understood: a branch
-    unknown = lambda *_: True   # noqa: E731  (after a cd the hook does not know the repository)
+    unknown = lambda *_: True
     return any(makes_branch(args, os.path.normpath(os.path.join(cwd, os.path.expanduser(cdir))) if cdir else cwd,
                             unknown if moved and not (cdir and os.path.isabs(os.path.expanduser(cdir))) else refs)
                for cdir, args, moved in adds)
@@ -300,7 +300,7 @@ class DispatchStore:
     def seen(self, session_id):
         try:
             return os.path.exists(self._file(session_id))
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
 
     def mark(self, session_id):
@@ -308,7 +308,7 @@ class DispatchStore:
             os.makedirs(self.path, exist_ok=True)
             with open(self._file(session_id), "w"):
                 pass
-        except Exception:
+        except Exception:  # noqa: S110, BLE001
             pass
 
 
@@ -345,7 +345,7 @@ def save_draft(env, session_id, tool_input, now=time.time):
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
         return path
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -468,8 +468,8 @@ def normalize(event, agent):
     Only the tool's own arguments are read, never the prompt."""
     cwd = event.get("cwd") or os.getcwd()
     base = {"hook_event_name": "PreToolUse", "cwd": cwd, "session_id": event.get("session_id")}
-    bash = lambda c: [dict(base, tool_name="Bash", tool_input={"command": c})] if isinstance(c, str) else []  # noqa
-    write = lambda p: dict(base, tool_name="Write",  # noqa: E731
+    bash = lambda c: [dict(base, tool_name="Bash", tool_input={"command": c})] if isinstance(c, str) else []
+    write = lambda p: dict(base, tool_name="Write",
                            tool_input={"file_path": os.path.normpath(os.path.join(cwd, os.path.expanduser(p)))})
     if agent == "codex":
         tool, args = event.get("tool_name"), event.get("tool_input") or {}

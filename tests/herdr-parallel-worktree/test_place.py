@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from skill_paths import SKILL_DIR
 
 SCRIPT = os.path.join(SKILL_DIR, "scripts", "place.py")
@@ -88,7 +89,7 @@ class PlaceTest(unittest.TestCase):
             return [json.loads(line) for line in f if line.strip()]
 
     def place(self, *args, ok=True, env=None):
-        r = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, env=env or self.env)
+        r = subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True, env=env or self.env, check=False)
         if ok:
             self.assertEqual(r.returncode, 0, r.stderr)
             return json.loads(r.stdout)

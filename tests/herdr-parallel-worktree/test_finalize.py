@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from skill_paths import SKILL_DIR
 
 SCRIPT = os.path.join(SKILL_DIR, "scripts", "finalize-brief.py")
@@ -79,7 +80,7 @@ class FinalizeTest(unittest.TestCase):
             return f.read()
 
     def run_script(self, *args):
-        return subprocess.run([sys.executable, SCRIPT, self.brief, *args], capture_output=True, text=True)
+        return subprocess.run([sys.executable, SCRIPT, self.brief, *args], capture_output=True, text=True, check=False)
 
     def test_title_with_one_placeholder(self):
         for title in ("# [{{name}}] Task", "# [t] {{summary}}"):
@@ -219,7 +220,7 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(self.read(), BRIEF + "\n" + RULES + "\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
 
     def test_help_lists_every_option(self):
-        r = subprocess.run([sys.executable, SCRIPT, "--help"], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, SCRIPT, "--help"], capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0)
         for opt in ("--role", "--worktree", "--branch", "--workdir", "--outside", "--mode", "--read-only"):
             self.assertIn(opt, r.stdout)

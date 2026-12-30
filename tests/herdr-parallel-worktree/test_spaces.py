@@ -4,6 +4,7 @@ Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-wor
 import os
 import sys
 import unittest
+
 from skill_paths import SKILL_DIR
 
 sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))

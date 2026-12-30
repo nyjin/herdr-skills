@@ -207,7 +207,7 @@ def found_sessions(d):
 def run_text(cmd):
     """The command's stdout; Failed if it cannot run or exits non-zero (its stderr)."""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Failed(f"{' '.join(cmd)} failed: {e}") from e
     if p.returncode != 0:

@@ -44,7 +44,7 @@ class StartTest(StartFixture):
         self.assertEqual((run["state"], run["summary"], run["worktree"], run["placement"], run["pane"]),
                          ("open", "Task", wt, "workspace", out["pane"]))
         self.assertEqual(run["base"], subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"], env=self.env,
-                                                     capture_output=True, text=True).stdout.strip())
+                                                     capture_output=True, text=True, check=False).stdout.strip())
         self.assertEqual(run["from_branch"], "main")   # --base HEAD went to herdr as the branch's name
         self.assertEqual(self.calls("worktree", "create")[0][self.calls("worktree", "create")[0].index("--base") + 1],
                          "main")
@@ -99,7 +99,7 @@ class StartTest(StartFixture):
         brief = self.brief("f")
         r = subprocess.run([sys.executable, START, "--name", "f", "--summary", "s", "--brief", brief, "--root",
                             self.repo, "--branch", "b-f", "--base", "HEAD", "--path", ".worktrees/f"], env=self.env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
         wt = os.path.join(self.repo, ".worktrees", "f")
         self.assertEqual(self.calls("agent", "start"), [])
@@ -165,7 +165,7 @@ class StartTest(StartFixture):
             hooks = json.load(f)["hooks"]
         # These four commands come from --settings even on a fresh install with no user hooks.
         entry = os.path.join(SCRIPTS, "hooks", "entry.py")
-        cmd = lambda arg: f'python3 -S "{entry}" --agent claude {arg}'   # noqa: E731
+        cmd = lambda arg: f'python3 -S "{entry}" --agent claude {arg}'
         self.assertEqual({e: [(g.get("matcher"), [h["command"] for h in g["hooks"]]) for g in groups]
                           for e, groups in hooks.items()},
                          {"SessionStart": [(None, [cmd("session-start")])], "Stop": [(None, [cmd("stop")])],
@@ -247,11 +247,11 @@ class StartTest(StartFixture):
         brief = self.brief("z")
         r = subprocess.run([sys.executable, START, "--name", "z", "--summary", "s", "--brief", brief, "--root", co,
                             "--branch", "b-z", "--base", "HEAD", "--path", ".worktrees/z"], env=self.env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         run = self.runs("z")[0]
         head = subprocess.run(["git", "-C", co, "rev-parse", "HEAD"], env=self.env, capture_output=True,
-                              text=True).stdout.strip()
+                              text=True, check=False).stdout.strip()
         self.assertEqual((run["worktree"], run["root"], run["base"], run["from_branch"]),
                          (os.path.join(self.repo, ".worktrees", "z"), self.repo, head, "side"))
         with open(brief) as f:   # the brief names the repository by its main checkout, not the checkout it came from
@@ -335,7 +335,7 @@ class StartTest(StartFixture):
         r = subprocess.run([sys.executable, START, "--name", "n", "--summary", "s", "--brief", self.brief("n"),
                             "--root", self.repo, "--branch", "b-n", "--base", "HEAD"],
                            env=dict(self.env, FAKE_HERDR_AGENT_START="timeout", FAKE_HERDR_RENAME="name_taken"),
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn("name_taken", r.stderr)
         self.assertIn("Left in place: worktree", r.stderr)
@@ -383,7 +383,7 @@ class StartTest(StartFixture):
     def test_refuses_inside_a_worker(self):
         r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
                             "--root", self.repo, "--branch", "x", "--base", "HEAD"],
-                           env=dict(self.env, HERDR_PW_WORKER="w1"), capture_output=True, text=True)
+                           env=dict(self.env, HERDR_PW_WORKER="w1"), capture_output=True, text=True, check=False)
         self.assertEqual((r.returncode, r.stdout), (1, ""))
         self.assertIn("w1", r.stderr)
         self.assertEqual(self.runs("x"), [])
@@ -392,10 +392,10 @@ class StartTest(StartFixture):
     def test_usage_error_is_not_the_dialog_code(self):
         # exit 2 means "a dialog is open, the worker is recorded"; a mistyped call must not read that way
         r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
-                            "--root", self.repo, "--branch", "b"], env=self.env, capture_output=True, text=True)
+                            "--root", self.repo, "--branch", "b"], env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1, r.stderr)
         r = subprocess.run([sys.executable, START, "--name", "x", "--arg", "--yolo"], env=self.env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1, r.stderr)
 
     def test_agy_trust_is_taken_back_when_the_start_fails(self):
@@ -575,7 +575,7 @@ class StartTest(StartFixture):
         with open(brief, "w") as f:
             f.write("<!-- guidance -->\n\n# [{{name}}] {{summary}}\n\n## Goal\nDo it.\n")
         r = subprocess.run([sys.executable, START, "--name", "title", "--summary", summary, "--brief", brief,
-                            "--dir", self.repo], env=self.env, capture_output=True, text=True)
+                            "--dir", self.repo], env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(brief) as f:
             self.assertEqual(f.readline(), f"# [title] {summary}\n")
@@ -585,7 +585,7 @@ class StartTest(StartFixture):
             f.write("# [x] Task\n\n## Goal\n{{goal}}\n")
         r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief",
                             os.path.join(self.briefs, "bad.md"), "--root", self.repo, "--branch", "b-x",
-                            "--base", "HEAD"], env=self.env, capture_output=True, text=True)
+                            "--base", "HEAD"], env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn("{{goal}}", r.stderr)
         self.start("a")
@@ -615,7 +615,7 @@ class StartTest(StartFixture):
         impl, _ = self.start("p-impl")
         self.start("p-rev", "--tab-of", "p-impl", worktree=False)
         subprocess.run(["git", "-C", impl["home"], "checkout", "-q", "--detach"], env=self.env, check=True)
-        out, brief = self.start("p-rev", "--replace", worktree=False)
+        _out, brief = self.start("p-rev", "--replace", worktree=False)
         self.assert_closing(brief, READ_ONLY_TAIL)
         self.assertIn("HERDR_PW_HOME=", self.calls("tab", "create")[-1])
         with open(brief) as f:
@@ -644,11 +644,11 @@ class StartTest(StartFixture):
         _, _ = self.start("busy", "--dir", work, worktree=False, expect=1, env={"FAKE_HERDR_STARTED_ONLY": ""})
         r = subprocess.run([sys.executable, START, "--name", "busy", "--summary", "s", "--brief", self.brief("busy"),
                             "--dir", work], env=dict(self.env, FAKE_HERDR_STARTED_ONLY=""), capture_output=True,
-                           text=True)
+                           text=True, check=False)
         self.assertIn("a herdr agent named busy is running (idle): pick another name", r.stderr)
         r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
                             "--dir", work], env=dict(self.env, FAKE_HERDR_AGENT_GET="server_unavailable", FAKE_HERDR_STARTED_ONLY=""),
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         self.assertIn("cannot tell whether a herdr agent is named x", r.stderr)
         self.assertEqual(self.calls("tab", "create"), [])
         # --root also refuses a name whose brief names a worktree that still exists, until that worktree is gone
@@ -662,13 +662,13 @@ class StartTest(StartFixture):
         os.rename(os.path.join(self.briefs, "kept-1.md"), old)
         r = subprocess.run([sys.executable, START, "--name", "kept", "--summary", "s", "--brief", self.brief("kept"),
                             "--root", self.repo, "--branch", "b-kept2", "--base", "HEAD"], env=self.env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"worker kept still has its worktree {out['home']}", r.stderr)
         subprocess.run(["git", "-C", self.repo, "worktree", "remove", out["home"]], env=self.env, check=True)
         r = subprocess.run([sys.executable, START, "--name", "kept", "--summary", "s", "--brief", self.brief("kept"),
                             "--root", self.repo, "--branch", "b-kept2", "--base", "HEAD"], env=self.env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)                    # the old worker is cleaned: the name is free
         _, _ = self.start("busy", "--tab-of", "kept", worktree=False, expect=1,
                           env={"FAKE_HERDR_STARTED_ONLY": ""})                          # --tab-of
@@ -744,7 +744,7 @@ class StartTest(StartFixture):
                 args = SimpleNamespace(name="busy", force_replace=False)
                 entry = {"agent": agent, "tab": "t", "focused": False}
                 clock = Mock()
-                clock.monotonic.side_effect = lambda: clock.sleep.call_count * 0.5
+                clock.monotonic.side_effect = lambda clock=clock: clock.sleep.call_count * 0.5
                 replies = [({"agent": {"agent_status": status}}, None) for status in ["working"] * polls + [final]]
                 with patch.object(start, "recorded_tab", return_value=entry) as location, \
                      patch.object(start, "herdr", return_value=replies[0]) as get, \
@@ -858,7 +858,7 @@ class StartTest(StartFixture):
                     self.publish(old["pane"], background="1")
                 r = subprocess.run([sys.executable, START, "--name", name, "--summary", "s", "--brief",
                                     self.brief(name), "--replace"], env=dict(self.env, **env), capture_output=True,
-                                   text=True)
+                                   text=True, check=False)
                 self.assertEqual(r.returncode, 1)
                 self.assertIn(why, r.stderr)
                 self.assertIn(f"its tab {old['tab']} was not closed", r.stderr)
@@ -899,14 +899,14 @@ class StartTest(StartFixture):
         old, _ = self.start("gone")
         r = subprocess.run([sys.executable, START, "--name", "gone", "--summary", "s", "--brief", self.brief("gone"),
                             "--replace"], env=dict(self.env, FAKE_HERDR_AGENT_START="timeout",
-                                                   FAKE_HERDR_RENAME="name_taken"), capture_output=True, text=True)
+                                                   FAKE_HERDR_RENAME="name_taken"), capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"its tab {old['tab']} was already closed", r.stderr)
         bad = self.brief("gone")   # a brief that fails before anything is placed
         with open(bad, "a") as f:
             f.write("{{left}}\n")
         r = subprocess.run([sys.executable, START, "--name", "gone", "--summary", "s", "--brief", bad, "--replace"],
-                           env=self.env, capture_output=True, text=True)
+                           env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"its tab {self.registry()['gone']['tab']} was not closed", r.stderr)
 

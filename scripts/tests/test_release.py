@@ -51,7 +51,7 @@ class ReleaseTest(unittest.TestCase):
         self.git("commit", "-q", "-m", subject, *(["-m", body] if body else []))
 
     def release(self, *args):
-        r = subprocess.run(["bash", SCRIPT, *args], cwd=self.repo, env=self.env, capture_output=True, text=True)
+        r = subprocess.run(["bash", SCRIPT, *args], cwd=self.repo, env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout
 
@@ -161,7 +161,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.gh_calls(), [])
 
     def test_unknown_argument_is_refused(self):
-        r = subprocess.run(["bash", SCRIPT, "--publish"], cwd=self.repo, env=self.env, capture_output=True, text=True)
+        r = subprocess.run(["bash", SCRIPT, "--publish"], cwd=self.repo, env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 2)
         self.assertIn("usage", r.stderr)
         self.assertEqual(self.gh_calls(), [])

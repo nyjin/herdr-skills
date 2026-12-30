@@ -13,7 +13,7 @@ def reply(args, timeout=60):
     """(herdr's JSON object or None, exit code, output). None when herdr could not be run, did not answer within
     `timeout` seconds or printed no JSON object; the output then says why."""
     try:
-        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError) as e:
         return None, None, str(e)
     out = p.stdout.strip() or p.stderr.strip()   # herdr writes error JSON to stderr
@@ -48,7 +48,7 @@ def pane_text(pane, source="visible", lines=40, timeout=60):
     """What the pane shows (`herdr pane read` prints plain text), or "" when it cannot be read."""
     try:
         p = subprocess.run(["herdr", "pane", "read", pane, "--source", source, "--lines", str(lines)],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
     return p.stdout.rstrip() if p.returncode == 0 else ""

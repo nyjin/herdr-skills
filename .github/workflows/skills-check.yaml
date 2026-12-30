@@ -42,6 +42,11 @@ jobs:
       - name: release.sh version decision
         run: scripts/check.sh release
 
+      - uses: astral-sh/setup-uv@v10
+
+      - name: Lint and complexity (ruff)
+        run: scripts/check.sh lint
+
       - name: Unit tests
         run: scripts/check.sh unit
 

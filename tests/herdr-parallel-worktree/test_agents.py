@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from skill_paths import SKILL_DIR
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
@@ -78,7 +79,7 @@ class AgentsTest(unittest.TestCase):
                              "cursor": {"pane": "old", "gone": True}, "result_path": "/old.md", "result_seen": 1,
                              "placement": "tab", "orchestrator_pane": "p0"}}, f)
         r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "claude",
-                            "--worker", "w", "--pane", "w9:p1"], env=env, capture_output=True, text=True)
+                            "--worker", "w", "--pane", "w9:p1"], env=env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         argv = json.loads(r.stdout)
         settings = os.path.join(data, "settings", "w.json")
@@ -98,7 +99,7 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual((entry["placement"], entry["orchestrator_pane"]), ("tab", "p0"))
         # codex and agy also start with a fresh session, without --settings
         r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "codex",
-                            "--worker", "x", "--pane", "w9:p2"], env=env, capture_output=True, text=True)
+                            "--worker", "x", "--pane", "w9:p2"], env=env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn("--settings", json.loads(r.stdout))
         with open(os.path.join(data, "agents.json")) as f:

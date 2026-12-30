@@ -732,7 +732,7 @@ def source_changes(root):
     # The first column of porcelain status can be a space. run() strips it.
     command = ["git", "-c", "core.quotePath=true", "-C", root, "status", "--porcelain"]
     try:
-        status = subprocess.run(command, capture_output=True)
+        status = subprocess.run(command, capture_output=True, check=False)
     except OSError as error:
         return None, str(error)
     if status.returncode:

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -46,7 +47,7 @@ class SessionsTest(unittest.TestCase):
             json.dump(data, f)
 
     def run_sessions(self, *args):
-        p = subprocess.run([sys.executable, SESSIONS_PY, *args], capture_output=True, text=True, env=self.env)
+        p = subprocess.run([sys.executable, SESSIONS_PY, *args], capture_output=True, text=True, env=self.env, check=False)
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.loads(p.stdout)
 

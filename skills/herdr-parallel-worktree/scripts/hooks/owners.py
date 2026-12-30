@@ -139,14 +139,14 @@ def nested_root(path, home):
 def git(args, timeout=2):
     """stdout of `git --no-optional-locks <args>`, or None on any failure."""
     try:
-        r = subprocess.run(["git", "--no-optional-locks", *args], capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(["git", "--no-optional-locks", *args], capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout if r.returncode == 0 else None
 
 
 def short_branch(ref):
-    return ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+    return ref.removeprefix("refs/heads/")
 
 
 def parse_worktree_list_z(data):

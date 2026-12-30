@@ -121,8 +121,8 @@ import metadata  # noqa: E402
 import owners  # noqa: E402
 import sessions  # noqa: E402
 import tab_workers  # noqa: E402
-from tab_workers import herdr_blockers  # noqa: E402
 import tabs  # noqa: E402
+from tab_workers import herdr_blockers  # noqa: E402
 
 
 def die(msg):
