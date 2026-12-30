@@ -36,7 +36,9 @@ The current workspace, start marker (hpw_live), session and background state com
 omit placement and other start-only fields. orchestrator_pane and orchestrator_session identify the caller (when known).
 --replace refreshes those from the caller, or keeps the recorded identity when no caller pane is available.
 Optional cursor records the pane, last handled turn mark, herdr state_change_seq and declaration id,
-and whether wait.py returned gone. A replacement starts with a fresh cursor.
+and whether wait.py returned gone. A handled turn awaiting idle or done sets settled to 0. A silent
+settlement stores its state_change_seq in settled, leaving seq for handled turns so a declaration
+or first mark can still arrive. Otherwise settled is absent. A replacement starts with a fresh cursor.
 
 Exit codes:
   0  started. JSON on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab, pane, home,

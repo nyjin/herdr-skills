@@ -51,35 +51,40 @@ def read_text(path, mention):
         return None, None
 
 
-def read_brief(path, mention=""):
-    """{path, name, summary, worktree, branch, repository, mtime} of a brief whose Environment names a worktree, else
-    None (also when its text lacks `mention`). The name is its `- Worker:` line, else its `# [<name>]` title, else
-    None; the repository is its `- Repository:` line, else None."""
+def brief_worker(lines):
+    """An explicit Worker line takes precedence over the name in the title."""
+    worker = next((m[1] for m in map(WORKER_LINE.match, environment(lines)) if m), None)
+    return worker or next((m[1] for m in map(TITLE.match, lines) if m), None)
+
+
+def read_brief(path, mention="", *, include_tabs=False):
+    """{path, name, summary, worktree, branch, repository, mtime}, or None when the brief lacks `mention` or
+    names no worktree. With include_tabs, also return briefs without a worktree, with worktree and branch None."""
     text, mtime = read_text(path, mention)
     if mtime is None:
         return None
     lines = text.splitlines()
     env = environment(lines)
     found = next((m for m in map(WORKTREE_LINE.match, env) if m), None)
-    if not found:
+    if not found and not include_tabs:
         return None
-    worker = next((m.group(1) for m in map(WORKER_LINE.match, env) if m), None)
-    repository = next((m.group(1) for m in map(REPOSITORY_LINE.match, env) if m), None)
+    repository = next((m[1] for m in map(REPOSITORY_LINE.match, env) if m), None)
     title = next((m for m in map(TITLE.match, lines) if m), None)
-    return {"path": path, "name": worker or (title.group(1) if title else None),
-            "summary": (title.group(2) or None) if title else None,
-            "worktree": found.group(1), "branch": found.group(2), "repository": repository, "mtime": mtime}
+    return {"path": path, "name": brief_worker(lines), "summary": (title[2] or None) if title else None,
+            "worktree": found[1] if found else None, "branch": found[2] if found else None,
+            "repository": repository, "mtime": mtime}
 
 
-def worktree_briefs(env=None, mention=""):
-    """Every brief directly in the briefs folder that names a worktree (and holds the text `mention`), oldest
-    first."""
+def worktree_briefs(env=None, mention="", *, include_tabs=False):
+    """Every brief directly in the briefs folder that names a worktree and holds `mention`, oldest first.
+    With include_tabs, also include briefs holding `mention` that name no worktree."""
     folder = briefs_dir(env)
     try:
         names = os.listdir(folder)
     except OSError:
         return []
-    found = [read_brief(os.path.join(folder, n), mention) for n in names if n.endswith(".md")]
+    found = [read_brief(os.path.join(folder, n), mention, include_tabs=include_tabs)
+             for n in names if n.endswith(".md")]
     return sorted((b for b in found if b), key=lambda b: (b["mtime"], b["path"]))
 
 

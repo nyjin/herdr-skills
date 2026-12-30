@@ -84,7 +84,37 @@ class CostTest(unittest.TestCase):
         self.assertEqual(p.returncode, rc, p.stderr)
         if stderr is not None:
             self.assertIn(stderr, p.stderr)
-        return json.loads(p.stdout) if rc == 0 else p.stderr
+        if rc:
+            return p.stderr
+        return p.stdout if "--table" in args else json.loads(p.stdout)
+
+    def test_table_groups_sessions_and_shows_price_sources(self):
+        pricing = {"table": "ccusage 1 built-in", "online": ["fresh"], "online_at": "2026-12-28T12:00Z"}
+        rows = [(("codex", {"id": S1}, "writer"), [breakdown("fresh", (1234, 2, 3, 4), 1.23456)]),
+                (("claude", {"id": S2}, None), [breakdown("unknown", (0, 0, 0, 1), 0, missingPricing=True)]),
+                (("codex", {"id": S3}, "writer"), [breakdown("fresh", (0, 0, 0, 0), 2)]),
+                (("claude", {"id": S4}, None), [])]
+        table = cost.table(cost.report(self.dir, "1", rows, pricing))
+        for value in ("ccusage 1 built-in", "Online: fresh", pricing["online_at"], "Unpriced: unknown",
+                      "Total USD: 3.2346", "input", "cache_creation", "cache_read", "output"):
+            self.assertIn(value, table)
+        lines = table.splitlines()
+        sessions = [line for line in lines if any(s in line for s in (S1, S2, S3, S4))]
+        self.assertCountEqual([line.split() for line in sessions],
+                              [["writer", "codex", S1, "1.2346"], ["writer", "codex", S3, "2.0000"],
+                               ["-", "claude", S2, "0.0000"], ["-", "claude", S4, "0.0000"]])
+        self.assertEqual(len(set(map(len, sessions))), 1)
+        self.assertEqual([line.split() for line in lines if "Subtotal" in line], [["writer", "Subtotal", "3.2346"]])
+        self.assertIn(["fresh", "1,234", "2", "3", "4", "3.2346"], [line.split() for line in lines])
+
+    def test_empty_table_from_cli(self):
+        pricing = {"table": f"ccusage {VERSION} built-in", "online": [], "online_at": None}
+        table = cost.table(cost.report(self.dir, VERSION, [], pricing))
+        self.assertIn("Total USD: 0.0000", table)
+        self.assertNotIn("Online:", table)
+        self.assertNotIn("Unpriced:", table)
+        self.assertNotIn("Subtotal", table)
+        self.assertEqual(self.run_cost("--dir", self.dir, "--table"), table + "\n")
 
     def task_line(self, name, brief):
         return f"[{name}] Do the task. Read the brief at {brief} and follow it."

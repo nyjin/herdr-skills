@@ -14,7 +14,7 @@ class ToolsTextTest(unittest.TestCase):
         tools = read(TOOLS)
         for phrase in ("only what uses it waits", "Workers do not install tools.",
                        "2.38 or later for the parallel-branch conflict check",
-                       "config changes, closing a worker without a worktree", "workers on claude",
+                       "commands you type for config changes", "workers on claude",
                        "workers on codex", "workers on agy", "`cost.py`"):
             self.assertIn(phrase, tools)
         for url in ("https://herdr.dev/install.sh", "https://claude.ai/install.sh",

@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Wait for the next report of an orchestrator's workers. Run it in the background: it ends with one JSON object.
+"""Wait for the next report of an orchestrator's workers. Run it in the background: it ends with one report.
 
 Usage:
-  wait.py [--name N [--name M]...] [--timeout-ms 1800000] [--grace-ms 120000] [--poll-ms 2000]
+  wait.py [--plain] [--name N [--name M]...] [--timeout-ms 1800000] [--grace-ms 120000] [--poll-ms 2000]
 
 Watch registered workers owned by HERDR_PANE_ID, or just the names specified. Subscribe on
-HERDR_SOCKET_PATH and refresh workers every --poll-ms. Exit 0 with one JSON object including
+HERDR_SOCKET_PATH and refresh workers every --poll-ms. Exit 0 with one report including
 timeout, 2 for invalid arguments. Unknown names are skipped. Each pane has one agents.json
-cursor (pane, mark, declared, seq, seen, gone). Reopening starts a fresh cursor.
+cursor (pane, mark, declared, seq, settled, seen, gone). Reopening starts a fresh cursor.
+
+Print one JSON object by default. --plain prints one field: value per line for kind, then
+name, reason and file when present, then replaces when positive. After a blank line print
+the declaration reply verbatim (reply: none for null) or the approval screen. For stopped,
+gone and timeout print the fields alone.
 
 - At the turn-end mark return {name, agent, kind: result | question, seq (monotonic report id),
   reply (message by record reference), file (optional task output path), replaces (count),
@@ -18,7 +23,12 @@ cursor (pane, mark, declared, seq, seen, gone). Reopening starts a fresh cursor.
   the worker is focused or its own background task runs.
 - With neither, return stopped with reason "no report". While focused or running a
   background task, withhold only this notice and advance the cursor.
-- After --grace-ms idle or done following work without a mark, use the last final message
+- seq records the last state_change_seq handled or returned for this pane. Approval or a mark
+  handled before idle or done sets settled to 0. The next newer idle or done without a declaration
+  records its sequence in settled and returns nothing. At that state a new declaration still
+  gets grace and a new mark counts as the first mark. A newer working state from agent get
+  clears settled even if the pane has moved on. Status notifications alone have no sequence.
+- After --grace-ms idle or done without a mark, even on first detection, use the last final message
   for a pending declaration, otherwise return stopped with "no report" or, without a start
   marker, "report hooks are not live". Viewing and dialogs withhold only this stop.
   Grace applies again when the dialog closes.
@@ -56,6 +66,7 @@ def advance(tab, cursor, event=None, clear=None):
     """Compare and save before clearing. An uncertain clear cannot retract delivery."""
     if not tabs.update(tab["name"], expected=tab, cursor=cursor):
         return None
+    tab["cursor"] = cursor
     if clear:
         try:
             metadata.consume(tab["pane"], clear)
@@ -78,14 +89,20 @@ def cursor_for(tab):
     return cursor.copy() if cursor.get("pane") == tab["pane"] else {"pane": tab["pane"]}
 
 
-def marked(tab, pane, cursor, pending, seq):
+def marked(tab, pane, cursor, pending, agent):
     facts = pane["tokens"]
     if pending.get("kind") and "following" in facts:
         return deliver(tab, pane, cursor, pending)
     cursor["mark"] = int(facts["mark"])
-    # Stop often precedes herdr's settling transition. Account for that edge across invocations.
-    late = seq <= cursor.get("seq", -1) and pane.get("agent_status") in ("idle", "done")
-    if pane.get("agent_status") != "blocked":
+    status = agent.get("agent_status")
+    seq = agent.get("state_change_seq", 0)
+    quiet = status in ("idle", "done")
+    late = quiet and seq <= cursor.get("seq", -1)
+    if quiet:
+        cursor.pop("settled", None)
+    else:
+        cursor["settled"] = 0
+    if status != "blocked":  # leave the approval for the next wait
         cursor["seq"] = max(cursor.get("seq", -1), seq)
     if pending.get("kind") and pending["seq"] == facts.get("declaration"):
         return deliver(tab, pane, cursor, pending)
@@ -118,18 +135,25 @@ def observe(tab, pane, agent, grace, timers):
         return advance(tab, dict(cursor, gone=True), {"name": name, "kind": "gone"})
     cursor["seen"] = True
     if int(tokens.get("mark", 0)) > cursor.get("mark", 0):
-        return marked(tab, pane, cursor, pending, seq)
+        return marked(tab, pane, cursor, pending, agent)
+    if seq <= cursor.get("seq", -1):
+        return None
+    if agent.get("agent_status") == "working" and "settled" in cursor:
+        cursor.pop("settled")
+        return advance(tab, dict(cursor, seq=seq))
     if status != agent.get("agent_status"):
         return None
-    if status == "blocked" and seq > cursor.get("seq", -1):
+    if status == "blocked":
         screen = herdr_cli.pane_text(tab["pane"])
-        return advance(tab, dict(cursor, seq=seq), {"name": name, "kind": "approval", "screen": screen})
-    if status not in ("idle", "done") or seq <= cursor.get("seq", 0):
+        return advance(tab, dict(cursor, seq=seq, settled=0), {"name": name, "kind": "approval", "screen": screen})
+    if status not in ("idle", "done"):
         return None
-    if "seq" in cursor and seq == cursor["seq"] + 1:
-        return None  # settling alone cannot establish another working-to-quiet turn
-    if status == "idle" and seq < 2:
-        return None  # initial idle before any working transition
+    if not pending.get("kind"):
+        if cursor.get("settled") == seq:
+            return None
+        if cursor.get("settled") == 0:
+            return advance(tab, dict(cursor, settled=seq))
+    cursor.pop("settled", None)
     return unmarked(tab, pane, cursor, pending, seq, grace, timers)
 
 
@@ -266,13 +290,29 @@ def next_event(args):
             stream.close()
 
 
+def plain(report):
+    """Keep worker text intact below the report fields."""
+    lines = [f"{key}: {report[key]}" for key in ("kind", "name", "reason", "file") if report.get(key) is not None]
+    if report.get("replaces", 0) > 0:
+        lines.append(f"replaces: {report['replaces']}")
+    if report["kind"] in ("question", "result"):
+        reply = report["reply"]
+        lines.extend(("", "reply: none" if reply is None else reply))
+    elif report["kind"] == "approval":
+        lines.extend(("", report["screen"]))
+    return "\n".join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--name", action="append")
     parser.add_argument("--timeout-ms", type=int, default=1800000)
     parser.add_argument("--grace-ms", type=int, default=120000)
     parser.add_argument("--poll-ms", type=int, default=2000)
-    print(json.dumps(next_event(parser.parse_args(argv)), ensure_ascii=False))
+    parser.add_argument("--plain", action="store_true")
+    args = parser.parse_args(argv)
+    report = next_event(args)
+    print(plain(report) if args.plain else json.dumps(report, ensure_ascii=False))
     return 0
 
 
