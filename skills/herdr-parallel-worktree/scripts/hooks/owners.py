@@ -13,10 +13,10 @@ import collections
 import json
 import os
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import git_cli  # noqa: E402
 import tabs  # noqa: E402
 
 Checkout = collections.namedtuple("Checkout", "git_dir common_dir top")   # absolute, as git prints them
@@ -136,13 +136,16 @@ def nested_root(path, home):
     return None
 
 
-def git(args, timeout=2):
-    """stdout of `git --no-optional-locks <args>`, or None on any failure."""
-    try:
-        r = subprocess.run(["git", "--no-optional-locks", *args], capture_output=True, text=True, timeout=timeout, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return r.stdout if r.returncode == 0 else None
+def git_reader(timeout):
+    """Build the stdout-or-None callback shared by ownership probes and ref lookups."""
+    def read(args):
+        rc, out, _ = git_cli.run(args, timeout=timeout, locks=False)
+        return out if rc == 0 else None
+
+    return read
+
+
+git = git_reader(timeout=2)
 
 
 def short_branch(ref):

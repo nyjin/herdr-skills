@@ -25,6 +25,27 @@ import fake_herdr  # noqa: E402
 import start  # noqa: E402
 
 
+class GitLaunchFailureTests(unittest.TestCase):
+    @patch.object(start.git_cli, "run", return_value=(None, "", "cannot launch git"))
+    def test_outside_git_stops_on_launch_failure(self, run):
+        with self.assertRaisesRegex(start.Failed, "cannot launch git"):
+            start.outside_git("/repo")
+
+    @patch.object(start.git_cli, "run")
+    def test_symbolic_ref_launch_failure_stops_source_resolution(self, run):
+        args = SimpleNamespace(root="/repo", existing=False, base="HEAD")
+        run.side_effect = [(0, "abc", ""), (None, "", "cannot launch git")]
+        with self.assertRaisesRegex(start.Failed, "cannot launch git"):
+            start.resolve_source(args)
+
+    @patch.object(start.git_cli, "run")
+    def test_tip_launch_failure_stops_source_resolution(self, run):
+        args = SimpleNamespace(root="/repo", existing=False, base="HEAD")
+        run.side_effect = [(0, "abc", ""), (0, "topic", ""), (None, "", "cannot launch git")]
+        with self.assertRaisesRegex(start.Failed, "cannot launch git"):
+            start.resolve_source(args)
+
+
 class StartTest(StartFixture):
     def test_worktree_worker_starts_and_is_recorded(self):
         self.config({"agents": {"claude": {"model": "opus", "effort": "medium"}}})
@@ -551,7 +572,7 @@ class StartTest(StartFixture):
 
     def test_ignore_query_error_is_distinct_from_external_worktree(self):
         args = SimpleNamespace(root=self.repo, repository=self.repo, brief=self.brief("outside"))
-        with patch.object(start, "git", return_value=(128, "", "bad rules")) as query:
+        with patch.object(start.git_cli, "run", return_value=(128, "", "bad rules")) as query:
             outside = start.start_facts(args, self.repo + "-other", [])
             query.assert_not_called()
             self.assertFalse(outside["gitignore_missing"])
