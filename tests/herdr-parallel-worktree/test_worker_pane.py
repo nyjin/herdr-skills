@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from skill_paths import SKILL_DIR
 
 SCRIPT = os.path.join(SKILL_DIR, "scripts", "worker-pane.py")
@@ -108,7 +109,7 @@ class WorkerPaneTest(unittest.TestCase):
             (["--home", home] if home is not None else [])
         r = subprocess.run([sys.executable, SCRIPT, "--workspace", "w1", "--worktree", "/wt", "--name", "proj-1",
                             "--since", "1000", "--poll-ms", "10", "--quiet-ms", "50", "--timeout-ms", str(timeout_ms),
-                            *extra], capture_output=True, text=True, env=self.env)
+                            *extra], capture_output=True, text=True, env=self.env, check=False)
         return r.returncode, json.loads(r.stdout) if r.stdout.strip() else None, r.stderr
 
     def calls(self):
@@ -160,7 +161,7 @@ class WorkerPaneTest(unittest.TestCase):
         self.assertIsNone(out["log_error"])
 
     def test_tab_carries_the_worker_variable_cwd_and_label(self):
-        rc, out, err = self.run_script([[log("a", "succeeded")]])
+        rc, _out, err = self.run_script([[log("a", "succeeded")]])
         self.assertEqual(rc, 0, err)
         tab = self.tab_create()[0]
         self.assertIn("HERDR_PW_WORKER=proj-1", tab)
@@ -342,7 +343,7 @@ class WorkerPaneTest(unittest.TestCase):
         self.assert_new_tab(out, "split-failed")
 
     def test_herdr_error_on_tab_create_fails(self):
-        rc, out, err = self.run_script([[]], tab_error=True)
+        rc, _out, err = self.run_script([[]], tab_error=True)
         self.assertEqual(rc, 1)
         self.assertIn("workspace_not_found", err)
 

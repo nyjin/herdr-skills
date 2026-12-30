@@ -52,7 +52,7 @@ def herdr_or_die(args):
 
 
 def git(*args):
-    p = subprocess.run(["git", *args], capture_output=True, text=True)
+    p = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
     return p.returncode, p.stdout.strip(), p.stderr.strip()
 
 

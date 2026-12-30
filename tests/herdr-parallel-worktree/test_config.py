@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from skill_paths import SKILL_DIR
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
@@ -158,12 +159,12 @@ class ConfigTest(unittest.TestCase):
     def test_show_prints_the_merged_config(self):
         self.repository({"defaultAgent": "agy"})
         r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "config.py"), "show", "--root", self.repo],
-                           env=self.env, capture_output=True, text=True)
+                           env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["defaultAgent"], "agy")
         self.user({"agents": 1})
         r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "config.py"), "show"], env=self.env,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn(os.path.join(self.data, "config.json"), r.stderr)
 

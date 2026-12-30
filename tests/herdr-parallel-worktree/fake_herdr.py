@@ -40,7 +40,12 @@ import time
 from itertools import pairwise
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fake_herdr_locations import answer_locations, next_workspace, tab_closed, workspace_closed
+from fake_herdr_locations import (
+    answer_locations,
+    next_workspace,
+    tab_closed,
+    workspace_closed,
+)
 from fake_herdr_state import agent_get_error, answer_tabs, made_worktrees, remember_tab  # noqa: E402
 from skill_paths import SKILL_DIR  # noqa: E402
 
@@ -67,7 +72,7 @@ def report_hook(agent, name, pane, arg, event):
     """Run the skill's entry.py hook as the worker's agent would."""
     report = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
     subprocess.run([sys.executable, "-S", report, "--agent", agent, arg], input=json.dumps(event), text=True,
-                   env=dict(os.environ, HERDR_ENV="1", HERDR_PANE_ID=pane, HERDR_PW_WORKER=name))
+                   env=dict(os.environ, HERDR_ENV="1", HERDR_PANE_ID=pane, HERDR_PW_WORKER=name), check=False)
 
 
 TURN_ENDS = {"prompt": "FAKE_HERDR_TURN_END", "wait": "FAKE_HERDR_WAIT_TURN_END"}
@@ -172,7 +177,7 @@ def main():
         branch = opt("--branch") or f"fake-{len(state['workspaces']) + 1}"
         path = opt("--path") or os.path.join(d, "worktrees", branch.replace("/", "-"))
         add = ["-b", branch, path, opt("--base")] if opt("--base") else [path, branch]
-        r = subprocess.run(["git", "-C", repo, "worktree", "add", "-q", *add], capture_output=True, text=True)
+        r = subprocess.run(["git", "-C", repo, "worktree", "add", "-q", *add], capture_output=True, text=True, check=False)
         if r.returncode != 0:
             reply({"error": {"code": "git_failed", "message": r.stderr.strip()}}, 1)
         wid = next_workspace(state)

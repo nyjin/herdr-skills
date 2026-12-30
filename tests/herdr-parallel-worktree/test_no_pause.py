@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import unittest
+
 from skill_paths import SKILL_DIR
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

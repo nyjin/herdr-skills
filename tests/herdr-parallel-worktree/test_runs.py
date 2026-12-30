@@ -276,17 +276,17 @@ class RunsTest(runs_fixture.RunsCase):
         trust = [sys.executable, os.path.join(SCRIPTS, "agy_trust.py"), "remove"]
         env = dict(self.env, HERDR_PW_AGY_SETTINGS=agy)
         for path, removed in (("/w/a", True), ("/w/a", False), ("/w/b", False)):
-            r = subprocess.run(trust + [path], capture_output=True, text=True, env=env)
+            r = subprocess.run(trust + [path], capture_output=True, text=True, env=env, check=False)
             self.assertEqual((r.returncode, json.loads(r.stdout)), (0, {"removed": removed}), r.stderr)
         with open(agy) as f:
             self.assertEqual(json.load(f), {"model": "m", "trustedWorkspaces": ["/x"]})
         os.symlink(self.tmp, os.path.join(self.tmp, "lnk"))
         with open(agy, "w") as f:                                       # start.py trusted the path as place.py gave it
             json.dump({"trustedWorkspaces": [os.path.join(self.tmp, "lnk", "wt")]}, f)
-        r = subprocess.run(trust + [os.path.join(self.tmp, "wt")], capture_output=True, text=True, env=env)
+        r = subprocess.run(trust + [os.path.join(self.tmp, "wt")], capture_output=True, text=True, env=env, check=False)
         self.assertEqual(json.loads(r.stdout), {"removed": True})       # cleanup passes the resolved path
         gone = dict(env, HERDR_PW_AGY_SETTINGS=os.path.join(self.tmp, "none", "settings.json"))
-        r = subprocess.run(trust + ["/w/a"], capture_output=True, text=True, env=gone)
+        r = subprocess.run(trust + ["/w/a"], capture_output=True, text=True, env=gone, check=False)
         self.assertEqual(json.loads(r.stdout), {"removed": False})
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "none")))   # no folder made for nothing
 

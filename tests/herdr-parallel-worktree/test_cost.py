@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -80,7 +81,7 @@ class CostTest(unittest.TestCase):
         self.assertEqual(calls, list(pricing))
 
     def run_cost(self, *args, rc=0, stderr=None):
-        p = subprocess.run([sys.executable, COST_PY, *args], capture_output=True, text=True, env=self.env)
+        p = subprocess.run([sys.executable, COST_PY, *args], capture_output=True, text=True, env=self.env, check=False)
         self.assertEqual(p.returncode, rc, p.stderr)
         if stderr is not None:
             self.assertIn(stderr, p.stderr)

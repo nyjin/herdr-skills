@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -147,7 +148,7 @@ class RunsCase(unittest.TestCase):
 
     def runs(self, *args, ok=True, tabs=(), **env):
         env = dict(self.env, TABS=json.dumps(self.tabs + list(tabs)), OPEN_WS=json.dumps(self.open_ws), **env)
-        r = subprocess.run([sys.executable, RUNS_PY, *args], capture_output=True, text=True, env=env)
+        r = subprocess.run([sys.executable, RUNS_PY, *args], capture_output=True, text=True, env=env, check=False)
         if ok:
             self.assertEqual(r.returncode, 0, r.stderr)
             return json.loads(r.stdout)

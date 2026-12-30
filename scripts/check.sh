@@ -4,7 +4,7 @@
 # Usage: scripts/check.sh [check ...]     no argument runs every check, in order
 #        scripts/check.sh --list          print the check names
 #
-# Checks: skill-spec names readme language finalize-brief hooks runs release unit
+# Checks: skill-spec names readme language lint finalize-brief hooks runs release unit
 # Errors are printed as GitHub annotations (::error ...), which read fine in a terminal too.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.." || exit 1
 # HERDR_PW_WORKER would make every simulated caller a worker; drop it, its home and the tab's workspace with it.
 unset HERDR_PW_WORKER HERDR_PW_HOME HERDR_WORKSPACE_ID
 
-CHECKS=(skill-spec names readme language finalize-brief hooks runs release unit)
+CHECKS=(skill-spec names readme language lint finalize-brief hooks runs release unit)
 TMP="${RUNNER_TEMP:-$(mktemp -d)}"
 SKILL=skills/herdr-parallel-worktree
 
@@ -100,6 +100,14 @@ for path in files:
             found += 1
 sys.exit(1 if found else 0)
 PY
+}
+
+check_lint() {
+  if ! command -v uvx >/dev/null 2>&1; then
+    echo "::error::uv is not installed (scripts/check.sh lint runs ruff through uvx): https://docs.astral.sh/uv/"
+    return 1
+  fi
+  uvx ruff@0.17.8 check --no-cache .
 }
 
 # An unfilled template must be rejected; a filled brief gets the closing paragraph appended.

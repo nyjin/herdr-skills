@@ -70,7 +70,7 @@ def main(args):
         result = dispatch(agent, arg, event)
         if result is not None or (agent, arg) == ("codex", "stop"):
             print(json.dumps(result or {}))
-    except Exception:  # never interrupt a session on a malformed input or broken hook
+    except Exception:  # noqa: BLE001  # never interrupt a session on a malformed input or broken hook
         return
 
 

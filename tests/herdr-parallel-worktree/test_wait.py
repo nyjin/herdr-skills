@@ -449,33 +449,33 @@ class WaitTest(unittest.TestCase):
         self.assertEqual(self.poll(marked())["kind"], "question")
 
     def test_plain_declaration(self):
-        report = dict(kind="result", name="a", file="out", replaces=2, reason="limit", reply="  one\ntwo")
+        report = {"kind": "result", "name": "a", "file": "out", "replaces": 2, "reason": "limit", "reply": "  one\ntwo"}
         expected = "kind: result\nname: a\nreason: limit\nfile: out\nreplaces: 2\n\n  one\ntwo"
         self.assertEqual(wait.plain(report), expected)
 
     def test_plain_zero_replaces(self):
-        report = dict(kind="question", name="a", replaces=0, file=None, reason=None, reply="Ready?")
+        report = {"kind": "question", "name": "a", "replaces": 0, "file": None, "reason": None, "reply": "Ready?"}
         self.assertEqual(wait.plain(report), "kind: question\nname: a\n\nReady?")
 
     def test_plain_missing_reply(self):
-        self.assertEqual(wait.plain(dict(kind="result", name="a", reply=None)), "kind: result\nname: a\n\nreply: none")
+        self.assertEqual(wait.plain({"kind": "result", "name": "a", "reply": None}), "kind: result\nname: a\n\nreply: none")
 
     def test_plain_approval(self):
-        report = dict(kind="approval", name="a", screen="Ready\n  > Yes")
+        report = {"kind": "approval", "name": "a", "screen": "Ready\n  > Yes"}
         self.assertEqual(wait.plain(report), "kind: approval\nname: a\n\nReady\n  > Yes")
 
     def test_plain_stopped(self):
-        report = dict(kind="stopped", name="a", reason="limit", reply=None)
+        report = {"kind": "stopped", "name": "a", "reason": "limit", "reply": None}
         self.assertEqual(wait.plain(report), "kind: stopped\nname: a\nreason: limit")
 
     def test_plain_gone(self):
-        self.assertEqual(wait.plain(dict(kind="gone", name="a")), "kind: gone\nname: a")
+        self.assertEqual(wait.plain({"kind": "gone", "name": "a"}), "kind: gone\nname: a")
 
     def test_plain_timeout(self):
-        self.assertEqual(wait.plain(dict(kind="timeout")), "kind: timeout")
+        self.assertEqual(wait.plain({"kind": "timeout"}), "kind: timeout")
 
     def test_output_option(self):
-        report = dict(kind="question", name="a", reply="進捗?")
+        report = {"kind": "question", "name": "a", "reply": "進捗?"}
         with patch.object(wait, "next_event", return_value=report), patch("sys.stdout", io.StringIO()) as out:
             self.assertEqual(wait.main([]), 0)
             self.assertEqual(out.getvalue(), '{"kind": "question", "name": "a", "reply": "進捗?"}\n')

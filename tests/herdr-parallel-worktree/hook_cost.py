@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+
 from skill_paths import SKILL_DIR
 
 sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
@@ -29,7 +30,7 @@ def ms(cmd, event, env, n=15):
     times = []
     for _ in range(n):
         t = time.perf_counter()
-        subprocess.run(["sh", "-c", cmd], input=payload, capture_output=True, text=True, env=env)
+        subprocess.run(["sh", "-c", cmd], input=payload, capture_output=True, text=True, env=env, check=False)
         times.append((time.perf_counter() - t) * 1000)
     return statistics.median(times)
 
@@ -65,7 +66,7 @@ def main():
         ("subagent Write into its own worktree", ms(edit, write(os.path.join(home, "f.txt"), True), base), 150),
         ("worker Write into another worktree", ms(edit, write(os.path.join(wt, "d1", "f.txt"), False), worker), 300),
     ]
-    subprocess.run(["rm", "-rf", tmp])
+    subprocess.run(["rm", "-rf", tmp], check=False)
     bad = False
     for name, v, limit in rows:
         ok = v <= limit

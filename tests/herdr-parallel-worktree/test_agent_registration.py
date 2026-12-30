@@ -115,7 +115,7 @@ class AgentHooksTest(unittest.TestCase):
         self.install("codex")
         self.manage("on")
         data = self.load(self.codex)
-        c = lambda *a: {"type": "command", "command": self.cmd(*a)}   # noqa: E731
+        c = lambda *a: {"type": "command", "command": self.cmd(*a)}
         self.assertEqual(data, {"x": 1, "hooks": {
             "Stop": [{"hooks": [{"type": "command", "command": "other"}]}, {"hooks": [c("entry.py", "codex", "stop")]}],
             "SessionStart": [{"hooks": [c("entry.py", "codex", "session-start")]}],
@@ -135,7 +135,7 @@ class AgentHooksTest(unittest.TestCase):
         self.install("agy")
         self.manage("on")
         data = self.load(self.agy)
-        c = lambda *a: {"type": "command", "command": self.cmd(*a)}   # noqa: E731
+        c = lambda *a: {"type": "command", "command": self.cmd(*a)}
         self.assertEqual(data, dict(other, **{"herdr-parallel-worktree": {
             "SessionStart": [c("entry.py", "agy", "session-start")],
             "Stop": [c("entry.py", "agy", "stop")],

@@ -184,7 +184,7 @@ def step_env(worker):
 def run_command(worker, command):
     try:
         p = subprocess.run(["sh", "-c", command], cwd=worker.dir, env=step_env(worker), capture_output=True,
-                           text=True)
+                           text=True, check=False)
     except OSError as e:   # the worker's directory is gone
         return str(e)
     if p.returncode != 0:

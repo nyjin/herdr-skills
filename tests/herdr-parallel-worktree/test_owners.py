@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
 from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -32,9 +33,8 @@ PROBE = {top: owners.Checkout(*info) for top, info in {
 def fake_probe(path):
     best = None
     for top, info in PROBE.items():
-        if path == top or path.startswith(top + "/"):
-            if best is None or len(top) > len(best[0]):
-                best = (top, info)
+        if (path == top or path.startswith(top + "/")) and (best is None or len(top) > len(best[0])):
+            best = (top, info)
     return best[1] if best else None
 
 
@@ -189,7 +189,7 @@ class RealGitTest(unittest.TestCase):
     def test_owner_of_with_real_probe(self):
         common = self.real(os.path.join(self.repo, ".git"))
         main = self.real(self.repo)
-        own = lambda p: owners.owner_of(p, owners.probe, common, main)  # noqa: E731
+        own = lambda p: owners.owner_of(p, owners.probe, common, main)
         self.assertEqual(own(os.path.join(self.wt, "new", "f.py")), ("none", None, self.real(self.wt)))
         self.assertEqual(own(os.path.join(self.repo, "f.py")), ("main-checkout", None, main))
         self.assertIsNone(own(os.path.join(self.sep, "f.py")))   # another repository
