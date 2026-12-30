@@ -72,7 +72,9 @@ def close_if_labelled(tab, name):
 
 
 def home_branch(home):
-    rc, branch, _ = git_cli.run(["symbolic-ref", "--short", "-q", "HEAD"], cwd=home)
+    rc, branch, err = git_cli.run(["symbolic-ref", "--short", "-q", "HEAD"], cwd=home)
+    if rc is None:
+        raise Failed(err)
     branch = branch.strip()
     return branch if rc == 0 and branch else None
 
@@ -93,7 +95,10 @@ def resolve_source(a):
     branch = home_branch(a.root)
     tip = None
     if branch:
-        tip = git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=a.root)[1].strip()
+        rc, tip, err = git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=a.root)
+        if rc is None:
+            raise Failed(err)
+        tip = tip.strip()
     return base, (branch if base == tip else base)
 
 

@@ -54,7 +54,9 @@ def herdr_or_die(args):
 
 
 def toplevel(path):
-    rc, out, _ = git_cli.run(["rev-parse", "--show-toplevel"], cwd=path)
+    rc, out, err = git_cli.run(["rev-parse", "--show-toplevel"], cwd=path)
+    if rc is None:
+        die(err)
     return out.strip() if rc == 0 else None
 
 
@@ -132,7 +134,10 @@ def cmd_worktree(a):
     root = toplevel(a.root) or die(f"not a git repository: {a.root}")
     path = os.path.normpath(os.path.join(root, os.path.expanduser(a.path))) if a.path else None
     # herdr would check an existing branch out: a new worker must not start on its commits
-    exists = git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}"], cwd=root)[0] == 0
+    rc, _, err = git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}"], cwd=root)
+    if rc is None:
+        die(err)
+    exists = rc == 0
     if a.base and exists:
         die(f"branch {a.branch} already exists: nothing was created (reopen its worker, or pick another branch)")
     if a.existing and not exists:

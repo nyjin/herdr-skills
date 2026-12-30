@@ -25,6 +25,27 @@ import fake_herdr  # noqa: E402
 import start  # noqa: E402
 
 
+class GitLaunchFailureTests(unittest.TestCase):
+    @patch.object(start.git_cli, "run", return_value=(None, "", "cannot launch git"))
+    def test_outside_git_stops_on_launch_failure(self, run):
+        with self.assertRaisesRegex(start.Failed, "cannot launch git"):
+            start.outside_git("/repo")
+
+    @patch.object(start.git_cli, "run")
+    def test_symbolic_ref_launch_failure_stops_source_resolution(self, run):
+        args = SimpleNamespace(root="/repo", existing=False, base="HEAD")
+        run.side_effect = [(0, "abc", ""), (None, "", "cannot launch git")]
+        with self.assertRaisesRegex(start.Failed, "cannot launch git"):
+            start.resolve_source(args)
+
+    @patch.object(start.git_cli, "run")
+    def test_tip_launch_failure_stops_source_resolution(self, run):
+        args = SimpleNamespace(root="/repo", existing=False, base="HEAD")
+        run.side_effect = [(0, "abc", ""), (0, "topic", ""), (None, "", "cannot launch git")]
+        with self.assertRaisesRegex(start.Failed, "cannot launch git"):
+            start.resolve_source(args)
+
+
 class StartTest(StartFixture):
     def test_worktree_worker_starts_and_is_recorded(self):
         self.config({"agents": {"claude": {"model": "opus", "effort": "medium"}}})

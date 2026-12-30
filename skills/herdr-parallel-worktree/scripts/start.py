@@ -373,7 +373,10 @@ def refuse_busy(a, entry, status):
 
 
 def outside_git(folder):
-    return git_cli.run(["rev-parse", "--git-dir"], cwd=folder)[0] != 0
+    rc, _, err = git_cli.run(["rev-parse", "--git-dir"], cwd=folder)
+    if rc is None:
+        raise Failed(err)
+    return rc != 0
 
 
 def check_target_folder(directory, exclude=None):
