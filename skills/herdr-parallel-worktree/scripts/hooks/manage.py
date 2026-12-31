@@ -255,6 +255,44 @@ def agent_hooks(action, agent, skill_dir):
         save_agent_file(path, data)
 
 
+def apply_settings(action, skill_dir):
+    """Update Claude settings on install or removal and report any backup."""
+    out = {}
+    if action in ("on", "remove"):
+        settings = read_json(SETTINGS, {})
+        if not isinstance(settings, dict):
+            die(f"{SETTINGS} must contain a JSON object")
+        removed = strip_ours(settings)
+        if action == "on":
+            hooks = settings.setdefault("hooks", {})
+            for event, groups in hook_entries(skill_dir).items():
+                hooks.setdefault(event, []).extend(groups)
+        if action == "on" or removed:
+            out["settings_backup"] = save_settings(settings)
+        out["settings"] = SETTINGS
+    return out
+
+
+def apply_agents(action, skill_dir):
+    """Install hooks for available agents or remove them for every supported agent."""
+    for agent in AGENT_FILES:
+        if action == "on" and shutil.which(agent):
+            agent_hooks("on", agent, skill_dir)
+        elif action == "remove":
+            agent_hooks("off", agent, skill_dir)
+
+
+def status(skill_dir):
+    """Report the configured mode, registrations and Codex trust instructions."""
+    cfg = read_json(data_config(), {})
+    mode = cfg.get("hooks", "on") if isinstance(cfg, dict) else "on"
+    out = {"mode": mode, "registered_in_settings": registered()}
+    out.update({agent: agent_registered(agent, skill_dir) for agent in AGENT_FILES})
+    out["prompt_hooks"] = {"claude": prompt_registered()}
+    out["codex_trust"] = CODEX_TRUST
+    return out
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("action", choices=["on", "off", "remove", "status"])
@@ -271,30 +309,9 @@ def main():
 
     if a.action in ("on", "off", "remove"):
         set_mode("on" if a.action == "on" else "off")
-    if a.action in ("on", "remove"):
-        settings = read_json(SETTINGS, {})
-        if not isinstance(settings, dict):
-            die(f"{SETTINGS} must contain a JSON object")
-        removed = strip_ours(settings)
-        if a.action == "on":
-            hooks = settings.setdefault("hooks", {})
-            for event, groups in hook_entries(skill_dir).items():
-                hooks.setdefault(event, []).extend(groups)
-        if a.action == "on" or removed:
-            out["settings_backup"] = save_settings(settings)
-        out["settings"] = SETTINGS
-    for agent in AGENT_FILES:
-        if a.action == "on" and shutil.which(agent):
-            agent_hooks("on", agent, skill_dir)
-        elif a.action == "remove":
-            agent_hooks("off", agent, skill_dir)
-
-    cfg = read_json(data_config(), {})
-    out["mode"] = cfg.get("hooks", "on") if isinstance(cfg, dict) else "on"
-    out["registered_in_settings"] = registered()
-    out.update({agent: agent_registered(agent, skill_dir) for agent in AGENT_FILES})
-    out["prompt_hooks"] = {"claude": prompt_registered()}
-    out["codex_trust"] = CODEX_TRUST
+    out.update(apply_settings(a.action, skill_dir))
+    apply_agents(a.action, skill_dir)
+    out.update(status(skill_dir))
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
 
