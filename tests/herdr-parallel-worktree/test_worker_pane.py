@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from pure_support import PureCase, load
 from skill_paths import SKILL_DIR
 
 SCRIPT = os.path.join(SKILL_DIR, "scripts", "worker-pane.py")
@@ -80,6 +82,44 @@ if args[:2] == ["pane", "process-info"]:
     sys.exit(0)
 print(json.dumps({"error": {"code": "unsupported"}}), file=sys.stderr); sys.exit(1)
 '''
+
+
+worker = load("worker-pane.py")
+
+
+class PaneDecisionTest(PureCase):
+    def test_place_unfit_boundaries(self):
+        with tempfile.TemporaryDirectory() as worktree:
+            link = os.path.join(worktree, "link")
+            os.symlink(worktree, link)
+            tab = {"workspace_id": "w", "pane_count": 1}
+            pane = {"tab_id": "t", "workspace_id": "w", "cwd": link, "agent": ""}
+            for tab_change, pane_change, reason in [
+                ({}, {}, None),
+                ({"workspace_id": "other"}, {}, "tab-changed"),
+                ({"pane_count": 2}, {"agent": "codex"}, "tab-changed"),
+                ({}, {"tab_id": "other"}, "pane-changed"),
+                ({}, {"workspace_id": "other"}, "pane-changed"),
+                ({}, {"cwd": os.path.dirname(worktree), "agent": "codex"}, "pane-changed"),
+                ({}, {"agent": "codex"}, "agent-running"),
+            ]:
+                with self.subTest(tab=tab_change, pane=pane_change):
+                    self.assertEqual(worker.place_unfit(tab | tab_change, pane | pane_change, "w", "t", worktree), reason)
+
+    def test_undo_choice_lost(self):
+        self.assertEqual(worker.undo_choice(False, False), "lost")
+        self.assertEqual(worker.undo_choice(False, True), "lost")
+
+    def test_undo_choice_keep(self):
+        self.assertEqual(worker.undo_choice(True, False), "keep")
+
+    def test_undo_choice_close(self):
+        self.assertEqual(worker.undo_choice(True, True), "close")
+
+    def test_undo_choice_skips_root_check_when_lost(self):
+        with patch.object(worker, "pane_exists", return_value=False), patch.object(worker, "root_remains") as remains:
+            self.assertEqual(worker.undo_split(None, "new", "root-changed", True), (None, "root-changed", False))
+            remains.assert_not_called()
 
 
 def log(plugin, status, started=2000, event="worktree.created"):

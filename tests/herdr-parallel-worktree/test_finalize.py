@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+from pure_support import PureCase, load
 from skill_paths import SKILL_DIR
 
 SCRIPT = os.path.join(SKILL_DIR, "scripts", "finalize-brief.py")
@@ -61,6 +62,41 @@ ENV_BLOCK = (
     "- Worktree: `/w/a` (branch `b`)\n"
     "- Outside path: `/o/data` — shared output\n"
 )
+
+
+brief = load("finalize-brief.py")
+
+
+class StripDecisionTest(PureCase):
+    def test_fence_update_opens_and_closes(self):
+        self.assertEqual(brief.fence_update("```", False, ""), (True, "```"))
+        self.assertEqual(brief.fence_update("````", True, "```"), (False, "```"))
+        self.assertEqual(brief.fence_update("```", True, "````"), (True, "````"))
+        self.assertIsNone(brief.fence_update("``", False, ""))
+        self.assertIsNone(brief.fence_update("    ```", False, ""))
+
+    def test_backticks_do_not_close_tilde_fence(self):
+        self.assertEqual(brief.fence_update("```", True, "~~~"), (True, "~~~"))
+        text = "~~~\n```\n<!-- keep -->\n~~~"
+        self.assertEqual(brief.strip_comments(text), text)
+
+    def test_fence_inside_comment_is_text(self):
+        self.assertEqual(brief.strip_comments("<!--\n```\n-->\nx"), "x")
+
+    def test_strip_line_inline(self):
+        self.assertEqual(brief.strip_line("a<!-- b -->c", False), ("ac", False))
+
+    def test_strip_line_open(self):
+        self.assertEqual(brief.strip_line("a<!-- b", False), ("a", True))
+        self.assertEqual(brief.strip_line("b -->c", True), ("c", False))
+
+    def test_kept_line_drops_comment_only(self):
+        self.assertIsNone(brief.kept_line("  <!-- x -->", "  "))
+        self.assertEqual(brief.kept_line("", ""), "")
+
+    def test_kept_line_trims_space(self):
+        self.assertEqual(brief.kept_line("  a <!-- x -->", "  a "), "  a")
+        self.assertEqual(brief.kept_line("  <!-- x --> a ", "   a "), "a")
 
 
 class FinalizeTest(unittest.TestCase):

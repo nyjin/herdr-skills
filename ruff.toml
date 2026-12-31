@@ -19,9 +19,7 @@ max-complexity = 10
 "scripts/tests/**" = ["C901"]
 
 # Remove each exception when the file is restructured.
-"skills/herdr-parallel-worktree/scripts/finalize-brief.py" = ["C901"]
 "skills/herdr-parallel-worktree/scripts/hooks/manage.py" = ["C901"]
 "skills/herdr-parallel-worktree/scripts/hooks/route.py" = ["C901"]
 "skills/herdr-parallel-worktree/scripts/metadata.py" = ["C901"]
 "skills/herdr-parallel-worktree/scripts/wait.py" = ["C901"]
-"skills/herdr-parallel-worktree/scripts/worker-pane.py" = ["C901"]
