@@ -66,12 +66,19 @@ class StartFixture(unittest.TestCase):
             f.write(BRIEF.format(name=name))
         return path
 
+    def start_env(self, overrides):
+        env = dict(self.env, **(overrides or {}))
+        # Give the fake SessionStart hook the production deadline. Only shorten waits for absent markers.
+        if env.get("FAKE_HERDR_SESSION_START"):
+            env.pop("HERDR_PW_MARKER_MS", None)
+        return env
+
     def start(self, name, *extra, worktree=True, expect=0, env=None, error=None):
         brief = self.brief(name)
         where = (["--root", self.repo, "--branch", f"b-{name}", "--base", "HEAD", "--path", f".worktrees/{name}"]
                  if worktree else [])
         r = subprocess.run([sys.executable, START, "--name", name, "--summary", f"Task {name}", "--brief", brief,
-                            *where, *extra], env=dict(self.env, **(env or {})), capture_output=True, text=True, check=False)
+                            *where, *extra], env=self.start_env(env), capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, expect, r.stderr)
         if error:
             self.assertIn(error, r.stderr)
