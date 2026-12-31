@@ -1,4 +1,6 @@
 """herdr's JSON command line, for the skill's scripts: one way to call it and one error vocabulary."""
+from __future__ import annotations
+
 import contextlib
 import json
 import os
@@ -29,19 +31,41 @@ def answered(data, rc):
     return data is not None and rc == 0 and "result" in data
 
 
+class HerdrError(RuntimeError):
+    def __init__(self, args, error, output: str):
+        details = error if isinstance(error, dict) else {}
+        self.code: str | None = details.get("code")
+        self.reported_message = details.get("message", "")
+        self.message: str = self.reported_message or output[:200]
+        self.call_code = (self.code or "herdr_error") if error else UNAVAILABLE
+        super().__init__(f"herdr {' '.join(args[:2])}: {self.code or output[:200]}")
+
+
+def _result(args, timeout, *, strict):
+    data, rc, output = reply(args, timeout)
+    error = data.get("error") if data else None
+    # Only call() accepts silent metadata writes and prioritizes an error over a simultaneous result.
+    if not strict:
+        if args[:2] == ("pane", "report-metadata") and rc == 0 and not output:
+            return {}
+        if error:
+            raise HerdrError(args, error, output)
+    if data is not None and answered(data, rc):
+        return data["result"]
+    raise HerdrError(args, error, output)
+
+
+def result(*args: str, timeout: float = 60) -> dict:
+    """Return the result or raise HerdrError with the command and failure details."""
+    return _result(args, timeout, strict=True)
+
+
 def call(*args, timeout=60):
     """(result, None) on success, using {} for a silent pane metadata write, or (None, error code)."""
-    data, rc, output = reply(args, timeout)
-    if args[:2] == ("pane", "report-metadata") and rc == 0 and not output:
-        return {}, None
-    if data is None:
-        return None, UNAVAILABLE
-    err = data.get("error")
-    if err:
-        return None, (err.get("code") if isinstance(err, dict) else None) or "herdr_error"
-    if not answered(data, rc):
-        return None, UNAVAILABLE
-    return data["result"], None
+    try:
+        return _result(args, timeout, strict=False), None
+    except HerdrError as e:
+        return None, e.call_code
 
 
 def pane_text(pane, source="visible", lines=40, timeout=60):

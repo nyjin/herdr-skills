@@ -40,19 +40,6 @@ def die(msg):
     sys.exit(1)
 
 
-def herdr(args):
-    return herdr_cli.reply(args)[0]
-
-
-def herdr_or_die(args):
-    data = herdr(args)
-    result = (data or {}).get("result")
-    if not isinstance(result, dict):
-        err = (data or {}).get("error") or {}
-        die(f"herdr {' '.join(args[:2])} failed: {err.get('code', 'no answer')} {err.get('message', '')}".rstrip())
-    return result
-
-
 def toplevel(path):
     rc, out, err = git_cli.run(["rev-parse", "--show-toplevel"], cwd=path)
     if rc is None:
@@ -73,14 +60,14 @@ def current():
 
 def decide(root, cur):
     """(placement, space, why) for a worktree of the repository at root."""
-    space, why = spaces.repo_space(root, cur, herdr)
+    space, why = spaces.repo_space(root, cur, lambda args: herdr_cli.reply(args)[0])
     if why == "herdr-error":
         die(f"herdr could not tell which space {root} belongs under (herdr worktree list / workspace get failed)")
     return ("workspace", space, why) if space else ("tab", cur, why)
 
 
 def repo_name(root):
-    listed = (herdr(["worktree", "list", "--cwd", root]) or {}).get("result") or {}
+    listed = (herdr_cli.reply(["worktree", "list", "--cwd", root])[0] or {}).get("result") or {}
     name = (listed.get("source") or {}).get("repo_name")
     if isinstance(name, str) and name:
         return name
@@ -150,7 +137,12 @@ def cmd_worktree(a):
         args += ["--path", path] if path else []
         args += ["--label", a.name, "--no-focus"]
         since = now_ms()
-        made = herdr_or_die(args)
+        try:
+            made = herdr_cli.result(*args)
+        except herdr_cli.HerdrError as e:
+            die(f"herdr worktree create failed: {e.code or 'no answer'} {e.reported_message}".rstrip())
+        if not isinstance(made, dict):
+            die("herdr worktree create failed: no answer")
         workspace = (made.get("workspace") or {}).get("workspace_id")
         path = (made.get("worktree") or {}).get("path") or path
         if not workspace or not path:
@@ -180,8 +172,13 @@ def cmd_reopen(a):
     since = now_ms()
     workspace, root_tab, root_pane = cur, None, None
     if placement == "workspace":
-        opened = herdr_or_die(["worktree", "open", "--workspace", space, "--path", a.worktree, "--label", a.name,
-                               "--no-focus"])
+        args = ["worktree", "open", "--workspace", space, "--path", a.worktree, "--label", a.name, "--no-focus"]
+        try:
+            opened = herdr_cli.result(*args)
+        except herdr_cli.HerdrError as e:
+            die(f"herdr worktree open failed: {e.code or 'no answer'} {e.reported_message}".rstrip())
+        if not isinstance(opened, dict):
+            die("herdr worktree open failed: no answer")
         workspace = (opened.get("workspace") or {}).get("workspace_id") or die(
             f"herdr worktree open gave no workspace: {json.dumps(opened)[:300]}")
         # only an explicit "already_open": false says herdr made this workspace now

@@ -37,10 +37,6 @@ import tabs
 RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "agy": "agy --conversation {}"}
 
 
-def herdr(*args):
-    return herdr_cli.call(*args, timeout=30)[0] or {}
-
-
 real = functools.lru_cache(maxsize=None)(os.path.realpath)
 
 
@@ -222,10 +218,10 @@ def main():
     if a.dir is not None:
         a.dir = os.path.abspath(a.dir)
     if a.name is not None:
-        found = herdr("agent", "get", a.name).get("agent")
+        found = (herdr_cli.call("agent", "get", a.name, timeout=30)[0] or {}).get("agent")
         agents = [found] if isinstance(found, dict) else []
     else:
-        agents = [x for x in herdr("agent", "list").get("agents") or []
+        agents = [x for x in (herdr_cli.call("agent", "list", timeout=30)[0] or {}).get("agents") or []
                   if isinstance(x, dict) and same(x.get("cwd"), a.dir)]
     rec_dir, rec_agent = record(a.name) if a.name is not None else (a.dir, None)
     out = []

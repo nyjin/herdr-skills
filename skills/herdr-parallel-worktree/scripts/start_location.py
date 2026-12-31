@@ -32,15 +32,11 @@ def run(cmd, env=None):
     return p.returncode, p.stdout.strip(), p.stderr.strip()
 
 
-def herdr(*args):
-    return herdr_cli.call(*args, timeout=120)
-
-
 def location_of(kind, identifier):
     """Read a pane or tab, allowing only an explicit missing-location error."""
     if not identifier:
         return {}
-    info, err = herdr(kind, "get", identifier)
+    info, err = herdr_cli.call(kind, "get", identifier, timeout=120)
     if err and err not in MISSING_LOCATION:
         raise Failed(f"cannot tell the worker's {kind} {identifier}: herdr: {err}")
     return (info or {}).get(kind) or {}
@@ -65,9 +61,9 @@ def recorded_tab(name):
 def close_if_labelled(tab, name):
     """Close the tab only while it carries the worker's label: after a herdr restart its id may name another tab.
     Whether it was closed."""
-    info, _ = herdr("tab", "get", tab)
+    info, _ = herdr_cli.call("tab", "get", tab, timeout=120)
     if ((info or {}).get("tab") or {}).get("label") == name:
-        return herdr("tab", "close", tab)[1] is None
+        return herdr_cli.call("tab", "close", tab, timeout=120)[1] is None
     return False
 
 

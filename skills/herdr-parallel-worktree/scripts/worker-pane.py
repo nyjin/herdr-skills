@@ -33,16 +33,6 @@ import herdr_cli  # noqa: E402
 EVENTS = ("worktree.created", "worktree.opened")
 
 
-def herdr(*args):
-    """herdr's result; RuntimeError with its error code, or its output when it gave none."""
-    data, rc, out = herdr_cli.reply(args, timeout=30)
-    if not herdr_cli.answered(data, rc):
-        err = (data or {}).get("error")
-        code = err.get("code") if isinstance(err, dict) else None
-        raise RuntimeError(f"herdr {' '.join(args[:2])}: {code or out[:200]}")
-    return data["result"]
-
-
 UNSUPPORTED = ("unrecognized subcommand", "unsupported", "not_supported", "unknown_command")
 
 
@@ -50,7 +40,7 @@ def handlers(since, events=EVENTS):
     """(handlers, error, logged) for handlers of `events` (None: any) since `since`. A herdr without plugin logs
     gives ([], None, False): nothing to wait for, and no evidence that no plugin reacted."""
     try:
-        logs = herdr("plugin", "log", "list", "--limit", "100").get("logs") or []
+        logs = herdr_cli.result("plugin", "log", "list", "--limit", "100", timeout=30).get("logs") or []
     except RuntimeError as e:
         return ([], None, False) if any(k in str(e) for k in UNSUPPORTED) else ([], str(e), False)
     return [{"plugin": e.get("plugin_id"), "event": e.get("event"), "status": e.get("status"),
@@ -107,7 +97,8 @@ def shell_ready(pane, timeout_ms, poll_ms):
     start, streak = time.monotonic(), 0
     while True:
         try:
-            streak = streak + 1 if idle_shell(herdr("pane", "process-info", "--pane", pane).get("process_info") or {}) else 0
+            info = herdr_cli.result("pane", "process-info", "--pane", pane, timeout=30)
+            streak = streak + 1 if idle_shell(info.get("process_info") or {}) else 0
         except RuntimeError:
             streak = 0
         if streak >= 2:
@@ -119,7 +110,7 @@ def shell_ready(pane, timeout_ms, poll_ms):
 
 def idle_now(pane):
     try:
-        return idle_shell(herdr("pane", "process-info", "--pane", pane).get("process_info") or {})
+        return idle_shell(herdr_cli.result("pane", "process-info", "--pane", pane, timeout=30).get("process_info") or {})
     except RuntimeError:
         return False
 
@@ -141,8 +132,8 @@ def root_tab_unfit(a, settled, seen, log_error, logged):
     if seen or other_reaction(a.since):
         return "plugins-reacted"
     try:
-        tab = herdr("tab", "get", a.root_tab).get("tab") or {}
-        pane = herdr("pane", "get", a.root_pane).get("pane") or {}
+        tab = herdr_cli.result("tab", "get", a.root_tab, timeout=30).get("tab") or {}
+        pane = herdr_cli.result("pane", "get", a.root_pane, timeout=30).get("pane") or {}
     except RuntimeError:
         return "tab-changed"
     if tab.get("workspace_id") != a.workspace or tab.get("pane_count") != 1:
@@ -168,8 +159,8 @@ def reuse_root_tab(a):
     or (None, reason, False)."""
     split_ms = int(time.time() * 1000)
     try:
-        made = herdr("pane", "split", a.root_pane, "--direction", "right", "--cwd", a.worktree,
-                     *worker_env(a.name, a.home), "--no-focus")
+        made = herdr_cli.result("pane", "split", a.root_pane, "--direction", "right", "--cwd", a.worktree,
+                                *worker_env(a.name, a.home), "--no-focus", timeout=30)
     except RuntimeError:
         return None, "split-failed", False
     pane = (made.get("pane") or {}).get("pane_id")
@@ -179,22 +170,22 @@ def reuse_root_tab(a):
 
     def exists(p):
         try:
-            herdr("pane", "get", p)
+            herdr_cli.result("pane", "get", p, timeout=30)
             return True
         except RuntimeError:
             return False
 
     def root_still_there():
         try:
-            herdr("pane", "get", a.root_pane)
-            return (herdr("tab", "get", a.root_tab).get("tab") or {}).get("pane_count", 0) >= 2
+            herdr_cli.result("pane", "get", a.root_pane, timeout=30)
+            return (herdr_cli.result("tab", "get", a.root_tab, timeout=30).get("tab") or {}).get("pane_count", 0) >= 2
         except RuntimeError:
             return False
 
     def rename():
         for _ in range(2):
             try:
-                herdr("tab", "rename", a.root_tab, a.name)
+                herdr_cli.result("tab", "rename", a.root_tab, a.name, timeout=30)
                 return pane, None, ready
             except RuntimeError:
                 pass
@@ -207,7 +198,7 @@ def reuse_root_tab(a):
         if not root_still_there():
             return rename()
         try:
-            herdr("pane", "close", pane)
+            herdr_cli.result("pane", "close", pane, timeout=30)
         except RuntimeError:
             pass
         return None, reason, False
@@ -216,13 +207,13 @@ def reuse_root_tab(a):
         return undo("new-shell-not-ready")
     # look again: closing the root pane is the one step that cannot be undone
     try:
-        tab = herdr("tab", "get", a.root_tab).get("tab") or {}
+        tab = herdr_cli.result("tab", "get", a.root_tab, timeout=30).get("tab") or {}
     except RuntimeError:
         tab = {}
     if tab.get("pane_count") != 2 or not idle_now(a.root_pane) or other_reaction(a.since, split_ms):
         return undo("root-changed")
     try:
-        herdr("pane", "close", a.root_pane)
+        herdr_cli.result("pane", "close", a.root_pane, timeout=30)
     except RuntimeError:
         return undo("close-failed")
     return rename()
@@ -252,8 +243,8 @@ def main():
         tab_id = a.root_tab
     else:
         try:
-            tab = herdr("tab", "create", "--workspace", a.workspace, "--cwd", a.worktree, "--label", a.name,
-                        *worker_env(a.name, a.home), "--no-focus")
+            tab = herdr_cli.result("tab", "create", "--workspace", a.workspace, "--cwd", a.worktree, "--label", a.name,
+                                   *worker_env(a.name, a.home), "--no-focus", timeout=30)
         except RuntimeError as e:
             print(e, file=sys.stderr)
             sys.exit(1)

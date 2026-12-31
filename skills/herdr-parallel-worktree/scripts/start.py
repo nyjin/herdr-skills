@@ -97,7 +97,6 @@ from start_location import (
     Failed,
     checked_out_base,
     close_if_labelled,
-    herdr,
     home_branch,
     now_ms,
     place,
@@ -267,7 +266,7 @@ def set_up_agent(a, s):
 
 def check_name_free(name):
     """Failed when a herdr agent has the name: agents.json and the briefs go by it."""
-    info, err = herdr("agent", "get", name)
+    info, err = herdr_cli.call("agent", "get", name, timeout=120)
     if err == "agent_not_found":
         return
     if err:
@@ -329,7 +328,7 @@ def replace_blockers(status, entry):
 
 def replacement_status(name, tab, timeout=None):
     if timeout is None:
-        info, err = herdr("agent", "get", name)
+        info, err = herdr_cli.call("agent", "get", name, timeout=120)
     else:
         info, err = herdr_cli.call("agent", "get", name, timeout=timeout)
         if err == herdr_cli.UNAVAILABLE:
@@ -388,7 +387,7 @@ def check_target_folder(directory, exclude=None):
             continue
         home = os.path.realpath(entry["home"])
         if (owners.inside(target, home) or owners.inside(home, target)) and outside_git(home):
-            _, error = herdr("agent", "get", name)
+            _, error = herdr_cli.call("agent", "get", name, timeout=120)
             if error is None:
                 message = f"{directory} overlaps worker {name}'s target folder {home}"
                 if entry.get("orchestrator_pane") != os.environ.get("HERDR_PANE_ID"):
@@ -488,9 +487,10 @@ def close_replaced(a, s):
 
 
 def show_brief(pane, brief):
-    herdr("pane", "run", pane, f"command cat {shlex.quote(brief)}")   # an alias such as cat=bat must not change it
-    _, err = herdr("pane", "wait-output", pane, "--match", LAST_LINE, "--source", "recent-unwrapped",
-                   "--timeout", "15000")
+    # An alias such as cat=bat must not change the command.
+    herdr_cli.call("pane", "run", pane, f"command cat {shlex.quote(brief)}", timeout=120)
+    _, err = herdr_cli.call("pane", "wait-output", pane, "--match", LAST_LINE, "--source", "recent-unwrapped",
+                            "--timeout", "15000", timeout=120)
     if err:
         text = herdr_cli.pane_text(pane, "recent-unwrapped", 5)
         if LAST_LINE not in text:   # not just a shell slow to report it
@@ -534,8 +534,8 @@ def herdr_agent_start(name, agent, pane, argv):
     """(herdr's result, error) of `herdr agent start`, asked again while herdr finds the pane busy."""
     for attempt in range(4):
         tabs.update(name, started_at=now_ms())
-        result, err = herdr("agent", "start", name, "--kind", agent, "--pane", pane, "--timeout", "20000",
-                            "--", *argv)
+        result, err = herdr_cli.call("agent", "start", name, "--kind", agent, "--pane", pane, "--timeout", "20000",
+                                     "--", *argv, timeout=120)
         if err != "agent_pane_busy":
             return result, err
         if attempt < 3:
@@ -547,10 +547,10 @@ def herdr_agent_start(name, agent, pane, argv):
 def name_running_agent(name, pane):
     """(status, dialog screen or None) after `agent start` timed out or lost the name; Failed when no agent runs."""
     # herdr names the agent only when the turn ends: name it here
-    info, _ = herdr("pane", "get", pane)
+    info, _ = herdr_cli.call("pane", "get", pane, timeout=120)
     status = ((info or {}).get("pane") or {}).get("agent_status")
     if status in RUNNING + ("blocked", "unknown"):   # unknown: an agent is there, its state not yet read
-        _, err = herdr("agent", "rename", pane, name)
+        _, err = herdr_cli.call("agent", "rename", pane, name, timeout=120)
         if err:   # send.py, wait.py and the hooks find the worker by this name
             raise Failed(f"the agent runs in the worker's tab, but herdr could not name it {name}: {err}")
     if status in RUNNING + ("unknown",):
