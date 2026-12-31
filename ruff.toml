@@ -17,7 +17,3 @@ max-complexity = 10
 # Complexity applies to production code. Tests deliberately share class fixtures.
 "tests/**" = ["C901", "RUF012"]
 "scripts/tests/**" = ["C901"]
-
-# Remove each exception when the file is restructured.
-"skills/herdr-parallel-worktree/scripts/hooks/manage.py" = ["C901"]
-"skills/herdr-parallel-worktree/scripts/hooks/route.py" = ["C901"]

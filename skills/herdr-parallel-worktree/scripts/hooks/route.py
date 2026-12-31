@@ -160,7 +160,8 @@ def after_options(words, i, flags, value_options):
     return i
 
 
-def headless_program(words):
+def program_at(words):
+    """Rule C: find the program after assignments and wrappers with valid options and durations."""
     i = 0
     while i < len(words):
         word = words[i]
@@ -175,13 +176,15 @@ def headless_program(words):
             i = after_options(words, i + 1, {"--foreground", "--preserve-status", "-v", "--verbose"},
                               {"-s", "--signal", "-k", "--kill-after"})
             if i >= len(words) or not re.fullmatch(r"(?:\d+\.?\d*|\.\d+)[smhd]?", words[i]):
-                return False
+                return None
             i += 1
         else:
             break
-    if i >= len(words):
-        return False
-    program, args = os.path.basename(words[i]), words[i + 1:]
+    return i if i < len(words) else None
+
+
+def headless_args(program, args):
+    """Rule C: match each agent's non-interactive invocation."""
     if program == "codex":
         return args[:1] in (["exec"], ["e"])
     if program == "claude":
@@ -189,6 +192,12 @@ def headless_program(words):
     if program == "agy":
         return any(arg in ("-p", "--print", "--prompt") for arg in args)
     return False
+
+
+def headless_program(words):
+    """Rule C: check the program word and its arguments in one shell segment."""
+    i = program_at(words)
+    return i is not None and headless_args(os.path.basename(words[i]), words[i + 1:])
 
 
 def runs_headless(command):
@@ -229,13 +238,18 @@ def parse_add(seg):
     return (cdir, seg[i + 2:]) if seg[i:i + 2] == ["worktree", "add"] else None
 
 
-def makes_branch(args, repo, refs):
-    """Whether `git worktree add <args>` checks out or creates a branch, rather than a detached HEAD."""
+def branch_option(args):
+    """Rules A and B: explicit branch creation takes precedence over detaching."""
     # -b/-B alone or in a cluster (`-bname`, `-fb name`), and --orphan
     if any(re.match(r"^-[A-Za-z]*[bB]", a) or a == "--orphan" or a.startswith("--orphan=") for a in args):
         return True
     if "--detach" in args or "-d" in args:
         return False
+    return None
+
+
+def positionals(args):
+    """Rules A and B: collect the path and revision, skipping the value of --reason."""
     pos, skip = [], False
     for a in args:
         if skip:
@@ -244,6 +258,11 @@ def makes_branch(args, repo, refs):
             skip = True
         elif not a.startswith("-"):
             pos.append(a)
+    return pos
+
+
+def commitish_branch(pos, args):
+    """Rules A and B: count unresolved expansions as branches and leave plain names to refs."""
     if any("$" in a or "`" in a for a in args):
         return True                                    # an argument known only when the shell runs it
     if len(pos) < 2:
@@ -252,7 +271,17 @@ def makes_branch(args, repo, refs):
         return True                                    # known only when the shell or git runs it (`@{-1}`)
     if pos[1] == "HEAD" or re.search(r"[~^]", pos[1]):
         return False                                   # HEAD, main~1, other^0: a commit, never a branch
-    return refs(repo, pos[1])
+    return None
+
+
+def makes_branch(args, repo, refs):
+    """Whether `git worktree add <args>` checks out or creates a branch, rather than a detached HEAD."""
+    option = branch_option(args)
+    if option is not None:
+        return option
+    pos = positionals(args)
+    branch = commitish_branch(pos, args)
+    return refs(repo, pos[1]) if branch is None else branch
 
 
 def branch_ref(repo, name):
@@ -422,6 +451,43 @@ def write_target(event, env, probe, main_of, name_of, named=owners.named):
     return deny(deny_not_yours(own, who == "worker", main))
 
 
+def headless_rule(tool, who, sid, args):
+    """Rule C: stop the main session's first headless Bash invocation."""
+    if tool == "Bash" and who == "main":
+        return stop_first_headless(sid, args.get("command") or "")
+    return None
+
+
+def worktree_rule(tool, args, who, cwd, refs):
+    """Rules A and B: allow detached checkouts and the main session's EnterWorktree."""
+    if tool == "Bash" and not main_bash_makes_branch(args.get("command") or "", cwd, refs or branch_ref):
+        return None                          # a detached checkout for reading passes for every caller
+    if who == "main":
+        if tool == "EnterWorktree":
+            return None                      # Claude Code makes it as usual
+        return deny(deny_task_work())
+    return deny(deny_not_yours(NEW, who == "worker"))
+
+
+def dispatch_rule(tool, args, who, cwd, sid, env, probe, store, save):
+    """Rule A: stop the first saved task dispatch outside linked worktrees."""
+    if tool not in ("Agent", "Task") or who != "main" or args.get("subagent_type") in READ_ONLY_AGENTS:
+        return None
+    home = probe(cwd)
+    if home and home.git_dir != home.common_dir:
+        return None  # a linked worktree
+    if not isinstance(sid, str) or not sid:
+        return None
+    store = store or session_store("herdr-pw-dispatch")
+    if store.seen(sid):
+        return None
+    draft = (save or save_draft)(env, sid, args)
+    if not draft:
+        return None
+    store.mark(sid)
+    return deny(deny_task_work(draft))
+
+
 def decide(event, env, probe=owners.probe, main_of=owners.main_checkout_of, refs=None, store=None, save=None,
            name_of=owners.owner_name):
     hook, tool = event.get("hook_event_name"), event.get("tool_name")
@@ -431,30 +497,14 @@ def decide(event, env, probe=owners.probe, main_of=owners.main_checkout_of, refs
     if hook != "PreToolUse":
         return None
     sid = event.get("session_id")
-    if tool == "Bash" and who == "main":
-        denial = stop_first_headless(sid, args.get("command") or "")
-        if denial:
-            return denial
+    denial = headless_rule(tool, who, sid, args)
+    if denial:
+        return denial
     if creates_worktree(tool, args):
-        if tool == "Bash" and not main_bash_makes_branch(args.get("command") or "", cwd, refs or branch_ref):
-            return None                          # a detached checkout for reading passes for every caller
-        if who == "main":
-            if tool == "EnterWorktree":
-                return None                      # Claude Code makes it as usual
-            return deny(deny_task_work())
-        return deny(deny_not_yours(NEW, who == "worker"))
-    if tool in ("Agent", "Task") and who == "main" and args.get("subagent_type") not in READ_ONLY_AGENTS:
-        home = probe(cwd)
-        if home and home.git_dir != home.common_dir:
-            return None  # a linked worktree
-        if isinstance(sid, str) and sid:
-            store = store or session_store("herdr-pw-dispatch")
-            if not store.seen(sid):
-                draft = (save or save_draft)(env, sid, args)
-                if draft:
-                    store.mark(sid)
-                    return deny(deny_task_work(draft))
-        return None
+        return worktree_rule(tool, args, who, cwd, refs)
+    denial = dispatch_rule(tool, args, who, cwd, sid, env, probe, store, save)
+    if denial:
+        return denial
     if tool in WRITE_TOOLS:
         return write_target(event, env, probe, main_of, name_of)
     return None

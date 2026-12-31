@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 import fake_herdr
+from pure_support import PureCase
 from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -97,6 +98,105 @@ def reason(out):
     assert hso["hookEventName"] == "PreToolUse"
     assert hso["permissionDecision"] == "deny"
     return hso["permissionDecisionReason"]
+
+
+class RouteDecisionTest(PureCase):
+    def test_program_at_prefixes(self):
+        for words, index in (("FOO=1 nohup codex", 2), ("env -u X claude", 3), ("time -p codex", 2),
+                             ("timeout -k 5 30s agy", 4), ("timeout codex", None), ("timeout 1", None),
+                             ("env", None), ("codex", 0), ("", None)):
+            with self.subTest(words=words):
+                self.assertEqual(route.program_at(words.split()), index)
+
+    def test_headless_args(self):
+        for agent, flags in (("codex", ("exec", "e")), ("claude", ("-p", "--print")),
+                             ("agy", ("-p", "--print", "--prompt"))):
+            for flag in flags:
+                self.assertTrue(route.headless_args(agent, [flag]))
+            self.assertFalse(route.headless_args(agent, []))
+        self.assertFalse(route.headless_args("codex", ["help", "exec"]))
+        self.assertFalse(route.headless_args("claude", ["--prompt"]))
+        self.assertFalse(route.headless_args("other", ["-p"]))
+
+    def test_branch_option(self):
+        for flag in ("-b", "-B", "-fb", "-Bname", "--orphan", "--orphan=x"):
+            self.assertIs(route.branch_option(["-d", flag]), True)
+        for flag in ("--detach", "-d"):
+            self.assertIs(route.branch_option([flag]), False)
+        self.assertIsNone(route.branch_option(["-f"]))
+
+    def test_positionals(self):
+        self.assertEqual(route.positionals(["-f", "--reason", "why", "p", "topic"]), ["p", "topic"])
+        self.assertEqual(route.positionals(["p", "--reason=x", "topic"]), ["p", "topic"])
+
+    def test_commitish_branch(self):
+        for args, expected in ((["p"], True), (["p", "@{-1}"], True), (["p", "$X"], True),
+                               (["`pwd`", "HEAD"], True), (["p", "HEAD"], False), (["p", "main~1"], False),
+                               (["p", "other^0"], False), (["p", "topic"], None)):
+            with self.subTest(args=args):
+                self.assertIs(route.commitish_branch(route.positionals(args), args), expected)
+
+    def test_headless_rule_only_in_main_bash(self):
+        args = {"command": "codex exec"}
+        with mock.patch.object(route, "session_store") as factory:
+            store = factory.return_value
+            store.seen.side_effect = [False, True]
+            for who, tool in (("worker", "Bash"), ("sub", "Bash"), ("main", "Read")):
+                self.assertIsNone(route.headless_rule(tool, who, "s", args))
+            self.assertEqual(factory.mock_calls, [])
+            self.assertIsNotNone(route.headless_rule("Bash", "main", "s", args))
+            self.assertIsNone(route.headless_rule("Bash", "main", "s", args))
+            self.assertEqual(store.mock_calls, [mock.call.seen("s"), mock.call.mark("s"), mock.call.seen("s")])
+
+    def test_worktree_rule_detached(self):
+        refs = mock.Mock()
+        for who in ("main", "worker", "sub", "worker-sub"):
+            args = {"command": "git worktree add --detach p"}
+            self.assertIsNone(route.worktree_rule("Bash", args, who, "/r", refs))
+        refs.assert_not_called()
+
+    def test_worktree_rule_creation(self):
+        refs = mock.Mock(return_value=True)
+        self.assertIsNone(route.worktree_rule("EnterWorktree", {}, "main", "/r", refs))
+        args = {"command": "git worktree add -b topic p"}
+        denial = route.deny(route.deny_not_yours(route.NEW, True))
+        self.assertEqual(route.worktree_rule("Bash", args, "worker", "/r", refs), denial)
+        refs.assert_not_called()
+        args = {"command": "git worktree add p topic && git worktree add q next && git worktree add z last"}
+        refs.side_effect = [False, True]
+        self.assertEqual(route.worktree_rule("Bash", args, "worker", "/r", refs), denial)
+        self.assertEqual(refs.call_args_list, [mock.call("/r", "topic"), mock.call("/r", "next")])
+
+    def test_dispatch_rule_from_linked_worktree_passes(self):
+        calls = mock.Mock()
+        calls.probe.return_value = FAKE["/w/a"]
+        self.assertIsNone(route.dispatch_rule("Agent", {}, "main", "/w/a", "s", MAIN_ENV,
+                                              calls.probe, calls.store, calls.save))
+        self.assertEqual(calls.mock_calls, [mock.call.probe("/w/a")])
+
+    def test_dispatch_rule_ignores_other_tools(self):
+        calls = mock.Mock()
+        for tool, who, args in (("Write", "main", {}), ("Agent", "worker", {}),
+                                ("Task", "main", {"subagent_type": "Explore"})):
+            self.assertIsNone(route.dispatch_rule(tool, args, who, "/r", "s", MAIN_ENV,
+                                                  calls.probe, calls.store, calls.save))
+        self.assertEqual(calls.mock_calls, [])
+
+    def test_dispatch_rule_marks_only_after_saving(self):
+        for seen, draft in ((True, None), (False, None), (False, "/draft")):
+            calls = mock.Mock()
+            calls.probe.return_value = FAKE["/r"]
+            calls.store.seen.return_value = seen
+            calls.save.return_value = draft
+            result = route.dispatch_rule("Task", {}, "main", "/r", "s", MAIN_ENV,
+                                         calls.probe, calls.store, calls.save)
+            expected = [mock.call.probe("/r"), mock.call.store.seen("s")]
+            if not seen:
+                expected.append(mock.call.save(MAIN_ENV, "s", {}))
+            if draft:
+                expected.append(mock.call.store.mark("s"))
+            self.assertEqual(calls.mock_calls, expected)
+            self.assertEqual(result, route.deny(route.deny_task_work(draft)) if draft else None)
 
 
 class HeadlessTest(unittest.TestCase):
