@@ -75,13 +75,23 @@ def advance(tab, cursor, event=None, clear=None):
     return event
 
 
-def deliver(tab, pane, cursor, values):
-    report = report_for(tab, pane, values)
+ACTIONS = ("deliver", "advance", "report", "approval", "unmarked")
+
+
+def delivered(cursor, values):
+    """Record the delivered declaration and keep the furthest stop mark."""
+    cursor = cursor.copy()
     if values.get("stop_seq"):
         cursor["mark"] = max(cursor.get("mark", 0), int(values["stop_seq"]))
     if values.get("seq"):
         cursor["declared"] = int(values["seq"])
-    return advance(tab, cursor, report, values)
+    return cursor
+
+
+def deliver(tab, pane, cursor, values):
+    """Save the delivery before clearing its tokens."""
+    report = report_for(tab, pane, values)
+    return advance(tab, delivered(cursor, values), report, values)
 
 
 def cursor_for(tab):
@@ -89,11 +99,12 @@ def cursor_for(tab):
     return cursor.copy() if cursor.get("pane") == tab["pane"] else {"pane": tab["pane"]}
 
 
-def marked(tab, pane, cursor, pending, agent):
-    facts = pane["tokens"]
-    if pending.get("kind") and "following" in facts:
-        return deliver(tab, pane, cursor, pending)
-    cursor["mark"] = int(facts["mark"])
+def marked_step(cursor, tokens, pending, agent, focused):
+    """Deliver queued declarations in order before handling an empty mark."""
+    cursor = cursor.copy()
+    if pending.get("kind") and "following" in tokens:
+        return cursor, "deliver", pending
+    cursor["mark"] = int(tokens["mark"])
     status = agent.get("agent_status")
     seq = agent.get("state_change_seq", 0)
     quiet = status in ("idle", "done")
@@ -104,61 +115,96 @@ def marked(tab, pane, cursor, pending, agent):
         cursor["settled"] = 0
     if status != "blocked":  # leave the approval for the next wait
         cursor["seq"] = max(cursor.get("seq", -1), seq)
-    if pending.get("kind") and pending["seq"] == facts.get("declaration"):
-        return deliver(tab, pane, cursor, pending)
+    if pending.get("kind") and pending["seq"] == tokens.get("declaration"):
+        return cursor, "deliver", pending
     if "reply_ref" in pending and int(metadata.sequence(pending) or 0) < cursor["mark"] and not late:
         # A retry can replay a marked report immediately before a later, empty mark.
-        return deliver(tab, pane, cursor, pending)
+        return cursor, "deliver", pending
     if late:
-        return advance(tab, cursor)
-    if pending.get("stop_seq") == facts["mark"]:
-        return deliver(tab, pane, cursor, pending)
-    if facts.get("background") or pane.get("focused"):
-        return advance(tab, cursor)
-    return advance(tab, cursor, {"name": tab["name"], "kind": "stopped", "reason": "no report"})
+        return cursor, "advance", None
+    if pending.get("stop_seq") == tokens["mark"]:
+        return cursor, "deliver", pending
+    if tokens.get("background") or focused:
+        return cursor, "advance", None
+    return cursor, "report", {"kind": "stopped", "reason": "no report"}
 
 
-def observe(tab, pane, agent, grace, timers):
-    cursor = cursor_for(tab)
+def observe_step(cursor, pane, agent, pending):
+    """Handle exit and new marks before considering a newer agent state."""
+    cursor = cursor.copy()
     tokens = pane.get("tokens") or {}
-    pending = metadata.pending(tab, tokens)
-    name = tab["name"]
     status = pane.get("agent_status")
     seq = agent.get("state_change_seq", 0)
     if not agent:
         if pane and not cursor.get("seen") and not pane.get("exited"):
-            return None  # registration can precede herdr detecting the agent
+            return cursor, None, None  # registration can precede herdr detecting the agent
         if pending:
             # A surviving pane without a mark has no record identity on exit.
-            pending.setdefault("ref", "")
-            return deliver(tab, pane, cursor, pending)
-        return advance(tab, dict(cursor, gone=True), {"name": name, "kind": "gone"})
+            return cursor, "deliver", {"ref": "", **pending}
+        return dict(cursor, gone=True), "report", {"kind": "gone"}
     cursor["seen"] = True
     if int(tokens.get("mark", 0)) > cursor.get("mark", 0):
-        return marked(tab, pane, cursor, pending, agent)
+        return marked_step(cursor, tokens, pending, agent, pane.get("focused"))
     if seq <= cursor.get("seq", -1):
-        return None
+        return cursor, None, None
     if agent.get("agent_status") == "working" and "settled" in cursor:
         cursor.pop("settled")
-        return advance(tab, dict(cursor, seq=seq))
+        return dict(cursor, seq=seq), "advance", None
     if status != agent.get("agent_status"):
-        return None
+        return cursor, None, None
     if status == "blocked":
-        screen = herdr_cli.pane_text(tab["pane"])
-        return advance(tab, dict(cursor, seq=seq, settled=0), {"name": name, "kind": "approval", "screen": screen})
+        return dict(cursor, seq=seq, settled=0), "approval", None
     if status not in ("idle", "done"):
-        return None
+        return cursor, None, None
+    return quiet_step(cursor, pending, seq)
+
+
+def quiet_step(cursor, pending, seq):
+    """Absorb the first quiet state after approval unless a declaration needs grace."""
+    cursor = cursor.copy()
     if not pending.get("kind"):
         if cursor.get("settled") == seq:
-            return None
+            return cursor, None, None
         if cursor.get("settled") == 0:
-            return advance(tab, dict(cursor, settled=seq))
+            return dict(cursor, settled=seq), "advance", None
     cursor.pop("settled", None)
-    return unmarked(tab, pane, cursor, pending, seq, grace, timers)
+    return cursor, "unmarked", {"seq": seq}
+
+
+def observe(tab, pane, agent, grace, timers):
+    """Read the screen or write the cursor only as requested by the observation."""
+    pending = metadata.pending(tab, pane.get("tokens") or {})
+    cursor, action, values = observe_step(cursor_for(tab), pane, agent, pending)
+    if action is None:
+        return None
+    if action == "unmarked":
+        return unmarked(tab, pane, cursor, pending, values["seq"], grace, timers)
+    if action == "approval":
+        values = {"kind": "approval", "screen": herdr_cli.pane_text(tab["pane"])}
+    return apply_step(tab, pane, cursor, action, values)
+
+
+def apply_step(tab, pane, cursor, action, values):
+    """Save a delivery, a named event or just the cursor."""
+    if action == "deliver":
+        return deliver(tab, pane, cursor, values)
+    if action == "advance":
+        return advance(tab, cursor)
+    return advance(tab, cursor, {"name": tab["name"], **values})
+
+
+def grace_step(cursor, pending, seq, live):
+    """After grace, deliver without a turn reference or explain the missing report."""
+    cursor = dict(cursor, seq=seq)
+    if pending.get("kind"):
+        declaration = {k: v for k, v in pending.items() if k not in ("ref", "stop", "stop_seq")}
+        return cursor, "deliver", declaration
+    reason = "no report" if live else "report hooks are not live"
+    return cursor, "report", {"kind": "stopped", "reason": reason}
 
 
 def unmarked(tab, pane, cursor, pending, seq, grace, timers):
-    target, name = tab["pane"], tab["name"]
+    target = tab["pane"]
     tokens = pane["tokens"]
     key = (target, tab.get("started_at"), seq)
     if not pending.get("kind") and (pane.get("focused") or dialogs.open_dialog(herdr_cli.pane_text(target))):
@@ -167,12 +213,7 @@ def unmarked(tab, pane, cursor, pending, seq, grace, timers):
     now = time.monotonic()
     if now < timers.setdefault(key, now + grace / 1000):
         return None
-    cursor["seq"] = seq
-    if pending.get("kind"):
-        declaration = {k: v for k, v in pending.items() if k not in ("ref", "stop", "stop_seq")}
-        return deliver(tab, pane, cursor, declaration)
-    reason = "no report" if tokens.get("hpw_live") else "report hooks are not live"
-    return advance(tab, cursor, {"name": name, "kind": "stopped", "reason": reason})
+    return apply_step(tab, pane, *grace_step(cursor, pending, seq, tokens.get("hpw_live")))
 
 
 def identity(tab):
@@ -255,6 +296,21 @@ def receive(stream, delay):
     return data
 
 
+def refreshed(args, workers, stream):
+    """Reconnect only when the watch list changes or the stream is missing."""
+    latest = watched(args.name)
+    if latest != workers or not stream:
+        if stream:
+            stream.close()
+        return latest, connect(latest)
+    return workers, stream
+
+
+def wake_at(deadline, refresh, timers, now):
+    """Wake at the first future grace timer, refresh or deadline."""
+    return min(deadline, refresh, *(t for t in timers.values() if t > now))
+
+
 def next_event(args):
     deadline = time.monotonic() + args.timeout_ms / 1000
     timers, workers, stream = {}, {}, None
@@ -262,18 +318,14 @@ def next_event(args):
     try:
         while True:
             if time.monotonic() >= refresh:
-                latest = watched(args.name)
-                if latest != workers or not stream:
-                    if stream:
-                        stream.close()
-                    workers, stream = latest, connect(latest)
+                workers, stream = refreshed(args, workers, stream)
                 refresh = time.monotonic() + args.poll_ms / 1000
                 if report := poll(workers, timers, args.grace_ms):
                     return report
             now = time.monotonic()
             if now >= deadline:
                 return {"kind": "timeout"}
-            wake = min(deadline, refresh, *(t for t in timers.values() if t > now))
+            wake = wake_at(deadline, refresh, timers, now)
             try:
                 data = receive(stream, wake - now)
             except (OSError, ValueError, KeyError):

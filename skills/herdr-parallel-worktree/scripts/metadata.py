@@ -25,25 +25,36 @@ def sequence(values):
     return values.get("seq") or values.get("stop_seq")
 
 
-def decode(raw):
-    """Ignore foreign tokens and incomplete reports, even if they look like a question."""
+def facts(raw):
+    """Keep string facts and discard malformed counters."""
     values = {name: raw[key(name)] for name in FACTS if isinstance(raw.get(key(name)), str)}
     for field in ("hpw_ack", "mark", "dropped"):
         if not re.fullmatch(r"[0-9]{1,20}", values.get(field, "0")):
             values.pop(field)
-    reports = []
-    for name, seq in raw.items():
-        match = SEQUENCE.fullmatch(name)
-        if match and seq == match[1]:
-            report = {k: raw[key(k, seq)] for k in PENDING if isinstance(raw.get(key(k, seq)), str)}
-            if not re.fullmatch(r"[0-9]{1,20}", report.get("replaces", "0")):
-                continue
-            if report.get("stop") and not re.fullmatch(r"[0-9]{1,20}", report.get("stop_seq", "")):
-                continue
-            if match[2] == "stop_seq" and "kind" in report:
-                continue  # an attached stop is already indexed by the declaration
-            if report.get("stop") or (report.get("seq") and report.get("kind") in ("result", "question")):
-                reports.append(report)
+    return values
+
+
+def report_at(raw, name, seq):
+    """Accept a complete report indexed by its own sequence, counting an attached stop once."""
+    match = SEQUENCE.fullmatch(name)
+    if not match or seq != match[1]:
+        return None
+    report = {k: raw[key(k, seq)] for k in PENDING if isinstance(raw.get(key(k, seq)), str)}
+    if not re.fullmatch(r"[0-9]{1,20}", report.get("replaces", "0")):
+        return None
+    if report.get("stop") and not re.fullmatch(r"[0-9]{1,20}", report.get("stop_seq", "")):
+        return None
+    if match[2] == "stop_seq" and "kind" in report:
+        return None
+    if report.get("stop") or (report.get("seq") and report.get("kind") in ("result", "question")):
+        return report
+    return None
+
+
+def decode(raw):
+    """Ignore foreign tokens and incomplete reports, even if they look like a question."""
+    values = facts(raw)
+    reports = [report for name, seq in raw.items() if (report := report_at(raw, name, seq))]
     if reports:
         reports.sort(key=lambda r: int(sequence(r)))
         values.update(reports[0])
