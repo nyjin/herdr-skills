@@ -70,7 +70,7 @@ class PlaceLaunchFailureTests(unittest.TestCase):
     @mock.patch("place.current", return_value="ws")
     @mock.patch("place.decide", return_value=("workspace", "ws", "repo"))
     @mock.patch("place.prune_if_stale")
-    @mock.patch("place.herdr_or_die", side_effect=SystemExit(1))
+    @mock.patch("place.herdr_cli.result", side_effect=SystemExit(1))
     @mock.patch("place.git_cli.run")
     def test_branch_query_failure_stops_before_creation(self, run, create, prune, decide, current):
         run.side_effect = [(0, "/repo\n", ""), (None, "", "cannot launch git")]

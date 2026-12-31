@@ -768,16 +768,15 @@ class StartTest(StartFixture):
                 clock.monotonic.side_effect = lambda clock=clock: clock.sleep.call_count * 0.5
                 replies = [({"agent": {"agent_status": status}}, None) for status in ["working"] * polls + [final]]
                 with patch.object(start, "recorded_tab", return_value=entry) as location, \
-                     patch.object(start, "herdr", return_value=replies[0]) as get, \
-                     patch.object(start.herdr_cli, "call", side_effect=replies[1:]) as poll:
+                     patch.object(start.herdr_cli, "call", side_effect=replies) as get:
                     if final == "idle":
                         start.check_replaceable(args, clock)
                     else:
                         with self.assertRaisesRegex(start.Failed, "busy is not replaced: its agent is working"):
                             start.check_replaceable(args, clock)
                     self.assertEqual(location.call_args_list, [call("busy")] * (2 if final == "idle" else 1))
-                    get.assert_called_once_with("agent", "get", "busy")
-                    self.assertEqual(poll.call_args_list, [call("agent", "get", "busy", timeout=5 - i * 0.5)
+                    self.assertEqual(get.call_args_list[:1], [call("agent", "get", "busy", timeout=120)])
+                    self.assertEqual(get.call_args_list[1:], [call("agent", "get", "busy", timeout=5 - i * 0.5)
                                                           for i in range(1, polls + 1)])
                     self.assertEqual(clock.sleep.call_args_list, [call(0.5)] * (10 if final == "working" and polls else polls))
 
@@ -803,8 +802,10 @@ class StartTest(StartFixture):
         clock = Mock()
         clock.monotonic.side_effect = [0, 0, 0.5, 5, 5]
         with patch.object(start, "recorded_tab", return_value=entry) as location, \
-             patch.object(start, "herdr", return_value=({"agent": {"agent_status": "working"}}, None)), \
-             patch.object(start.herdr_cli, "call", return_value=(None, start.herdr_cli.UNAVAILABLE)):
+             patch.object(start.herdr_cli, "call", side_effect=[
+                 ({"agent": {"agent_status": "working"}}, None),
+                 (None, start.herdr_cli.UNAVAILABLE),
+             ]):
             with self.assertRaisesRegex(start.Failed, "its agent is working"):
                 start.check_replaceable(args, clock)
             location.assert_called_once_with("busy")
@@ -817,15 +818,17 @@ class StartTest(StartFixture):
                 clock = Mock()
                 clock.monotonic.side_effect = [0, 0, 0.5, arrival]
                 with patch.object(start, "recorded_tab", return_value=entry) as location, \
-                     patch.object(start, "herdr", return_value=({"agent": {"agent_status": "working"}}, None)), \
-                     patch.object(start.herdr_cli, "call", return_value=({"agent": {"agent_status": "idle"}}, None)) as poll:
+                     patch.object(start.herdr_cli, "call", side_effect=[
+                         ({"agent": {"agent_status": "working"}}, None),
+                         ({"agent": {"agent_status": "idle"}}, None),
+                     ]) as poll:
                     if arrival <= 5:
                         start.check_replaceable(args, clock)
                     else:
                         with self.assertRaisesRegex(start.Failed, "its agent is working"):
                             start.check_replaceable(args, clock)
                     self.assertEqual(location.call_args_list, [call("busy")] * (2 if arrival <= 5 else 1))
-                    poll.assert_called_once_with("agent", "get", "busy", timeout=4.5)
+                    self.assertEqual(poll.call_args_list[1:], [call("agent", "get", "busy", timeout=4.5)])
 
     def test_close_replaced_only_closes_a_tab_with_the_worker_label(self):
         for label in ("busy", "another", None):
@@ -833,11 +836,11 @@ class StartTest(StartFixture):
                 args = SimpleNamespace(name="busy", replace=True, old_tab={"tab": "old"})
                 state = SimpleNamespace(pane={"tab": "new"}, replaced_closed=False)
                 tab = {"label": label, "agent_status": "working", "focused": True}
-                with patch("start_location.herdr", return_value=({"tab": tab}, None)) as query:
+                with patch("start_location.herdr_cli.call", return_value=({"tab": tab}, None)) as query:
                     start.close_replaced(args, state)
-                    expected = [call("tab", "get", "old")]
+                    expected = [call("tab", "get", "old", timeout=120)]
                     if label == args.name:
-                        expected.append(call("tab", "close", "old"))
+                        expected.append(call("tab", "close", "old", timeout=120))
                     self.assertEqual(query.call_args_list, expected)
                     self.assertEqual(state.replaced_closed, label == args.name)
 
