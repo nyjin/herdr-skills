@@ -102,7 +102,7 @@ class ReopenTest(StartFixture):
         new_brief = os.path.join(self.briefs, "reopen-2.md")
         with open(new_brief, "w") as f:
             f.write(BRIEF.format(name="reopen") + f"See {old_brief}.\n")
-        env = dict(self.env, FAKE_HERDR_SESSION_START="new", FAKE_HERDR_TURN_END="ok")
+        env = self.start_env({"FAKE_HERDR_SESSION_START": "new", "FAKE_HERDR_TURN_END": "ok"})
         result = subprocess.run([sys.executable, START, "--name", "reopen", "--summary", "Fresh task",
                                  "--brief", new_brief, "--root", self.repo, "--branch", "b-reopen",
                                  "--existing", "--path", first["home"]], env=env, capture_output=True, text=True, check=False)
