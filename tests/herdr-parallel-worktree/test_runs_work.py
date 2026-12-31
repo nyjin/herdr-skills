@@ -8,6 +8,9 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import runs_fixture  # noqa: E402
+from pure_support import PureCase, load  # noqa: E402
+
+runs = load("runs.py")
 
 
 class WorkStateTest(runs_fixture.RunsCase):
@@ -135,6 +138,80 @@ class WorkStateTest(runs_fixture.RunsCase):
         self.commit(self.repo, "z", "z\n")                             # so the pick is a new commit, not w~1
         self.git("cherry-pick", "w~1")
         self.assertEqual(self.work()["text"], "not merged (2 commits)")
+
+
+class WorkDecisionTest(PureCase):
+    def landing(self, ancestor=False, cherry=None, changed=None, differ=None, targets=("main",)):
+        """Record each probe so the tests also check where the search stops."""
+        calls = []
+
+        def record(name, answer):
+            """Return a probe that records its target before answering."""
+            def probe(target=None):
+                """Record one request for a landing fact."""
+                calls.append((name, target))
+                return answer
+            return probe
+
+        result = runs.landing(targets, record("ancestor", ancestor), record("cherry", cherry),
+                              record("changed", changed), record("differ", differ))
+        return result, calls
+
+    def test_landing_merged_asks_nothing_more(self):
+        got, calls = self.landing(ancestor=True, targets=["main", "origin/main"])
+        self.assertEqual(got, ("merged", "main", "merged into main"))
+        self.assertEqual(calls, [("ancestor", "main")])
+
+    def test_landing_patches_before_content(self):
+        got, calls = self.landing(cherry=["- abc"], targets=["main", "origin/main"])
+        self.assertEqual(got, ("same_patches", "main", "in main by patch (cherry-pick or rebase)"))
+        self.assertEqual(calls, [("ancestor", "main"), ("ancestor", "origin/main"), ("cherry", "main")])
+
+    def test_landing_one_plus_line_is_not_patches(self):
+        got, calls = self.landing(cherry=["- a", "+ b"], changed={"a"}, differ=[])
+        self.assertEqual(got[0], "same_content")
+        self.assertEqual(calls, [("ancestor", "main"), ("cherry", "main"), ("changed", None), ("differ", "main")])
+
+    def test_landing_content_needs_changed_files(self):
+        got, calls = self.landing(cherry=[], changed=set())
+        self.assertIsNone(got)
+        self.assertEqual(calls, [("ancestor", "main"), ("cherry", "main"), ("changed", None)])
+
+    def test_landing_content_disjoint(self):
+        got, _ = self.landing(changed={"a"}, differ=["b"])
+        self.assertEqual(got, ("same_content", "main", "in main by content (squash merge)"))
+
+    def test_landing_content_overlap(self):
+        for differ in (["a"], None):
+            got, calls = self.landing(changed={"a"}, differ=differ, targets=["main", "origin/main"])
+            self.assertIsNone(got)
+            self.assertEqual(calls[-3:], [("changed", None), ("differ", "main"), ("differ", "origin/main")])
+            self.assertEqual(calls.count(("changed", None)), 1)
+
+    def test_work_verdict_skips_landing_without_commits(self):
+        got = runs.work_verdict(0, 2, True, lambda: self.fail("landing checked"))
+        self.assertEqual(got, {"state": "no_commits", "into": None, "commits": 0, "pushed": True, "text": "no commits"})
+
+    def test_work_verdict_merged(self):
+        got = runs.work_verdict(1, 0, True, lambda: ("merged", "main", "merged into main"))
+        self.assertEqual(got, {"state": "merged", "into": "main", "commits": 0, "pushed": True,
+                               "text": "merged into main"})
+
+    def test_work_verdict_pushed(self):
+        got = runs.work_verdict(1, None, True, lambda: None)
+        self.assertEqual(got, {"state": "pushed", "into": None, "commits": None, "pushed": True,
+                               "text": "pushed, not merged"})
+
+    def test_work_verdict_not_merged(self):
+        for commits, text in [(1, "not merged (1 commit)"), (2, "not merged (2 commits)")]:
+            got = runs.work_verdict(commits, commits, False, lambda: None)
+            self.assertEqual(got, {"state": "not_merged", "into": None, "commits": commits, "pushed": False,
+                                   "text": text})
+
+    def test_work_verdict_unknown(self):
+        got = runs.work_verdict(None, None, False, lambda: None)
+        self.assertEqual(got, {"state": "unknown", "into": None, "commits": None, "pushed": False,
+                               "text": "unknown: commits could not be counted"})
 
 
 if __name__ == "__main__":

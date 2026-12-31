@@ -283,19 +283,40 @@ def lines(root, *args):
 def landed(r, has_base, targets):
     """(state, target, text) when one of the targets already holds the branch's work, else None."""
     root, branch = r["root"], r["branch"]
+    def is_ancestor(target):
+        """Check whether the target contains the branch tip."""
+        return git_cli.run(["merge-base", "--is-ancestor", branch, target], cwd=root, timeout=60)[0] == 0
+
+    def cherry(target):
+        """Compare the branch's patches with the target."""
+        return lines(root, "cherry", target, branch)
+
+    def differ(ref):
+        """List paths differing from the branch without pairing renames."""
+        return lines(root, "diff", "--no-renames", "--name-only", ref, branch)
+
+    def changed():
+        """Measure changes from the recorded base only when it resolves."""
+        return set(differ(r["base"]) or []) if has_base else set()
+
+    return landing(targets, is_ancestor, cherry, changed, differ)
+
+
+def landing(targets, is_ancestor, cherry, changed, differ):
+    """Prefer ancestry across all targets, then equivalent patches, then matching content."""
     for t in targets:
-        if git_cli.run(["merge-base", "--is-ancestor", branch, t], cwd=root, timeout=60)[0] == 0:
+        if is_ancestor(t):
             return "merged", t, f"merged into {t}"
     for t in targets:
         # "-" marks a commit whose patch t has; no line at all compares nothing
-        out = lines(root, "cherry", t, branch)
+        out = cherry(t)
         if out and all(line.startswith("-") for line in out):
             return "same_patches", t, f"in {t} by patch (cherry-pick or rebase)"
     # A squash merge: the files changed since the recorded base (not the merge-base, which t may have moved) match t.
-    changed = set(lines(root, "diff", "--no-renames", "--name-only", r["base"], branch) or []) if has_base else set()
-    for t in targets if changed else ():
-        differ = lines(root, "diff", "--no-renames", "--name-only", t, branch)
-        if differ is not None and not changed & set(differ):
+    paths = changed()
+    for t in targets if paths else ():
+        differences = differ(t)
+        if differences is not None and paths.isdisjoint(differences):
             return "same_content", t, f"in {t} by content (squash merge)"
     return None
 
@@ -313,18 +334,24 @@ def work_state(r):
     own = count(root, f"{base}..{branch}") if resolves(root, base) else None
     fb = r.get("from_branch")
     targets = [t for t in (fb, f"origin/{fb}") if fb and resolves(root, t)]
-    w["commits"] = count(root, f"{targets[0]}..{branch}") if targets else own
+    commits = count(root, f"{targets[0]}..{branch}") if targets else own
+    return work_verdict(own, commits, w["pushed"], lambda: landed(r, own is not None, targets))
+
+
+def work_verdict(own, commits, pushed, landed):
+    """Check for own commits before landing, then report push or remaining commits."""
+    w = {"state": "unknown", "into": None, "commits": commits, "pushed": pushed}
     if own == 0:
         return {**w, "state": "no_commits", "commits": 0, "text": "no commits"}
-    found = landed(r, own is not None, targets)
+    found = landed()
     if found:
         state, into, text = found
         return {**w, "state": state, "into": into, "text": text}
-    if w["pushed"]:
+    if pushed:
         return {**w, "state": "pushed", "text": "pushed, not merged"}
-    if w["commits"] is None:
+    if commits is None:
         return {**w, "text": "unknown: commits could not be counted"}
-    return {**w, "state": "not_merged", "text": f"not merged ({plural(w['commits'], 'commit')})"}
+    return {**w, "state": "not_merged", "text": f"not merged ({plural(commits, 'commit')})"}
 
 
 WORK_STATES = ("no_commits", "merged", "same_patches", "same_content", "pushed", "not_merged", "unknown")
@@ -355,6 +382,23 @@ def size_text(n):
         n /= 1024
 
 
+IGNORED_KINDS = ("cache", "file", "dir")
+
+
+def ignored_entries(porcelain):
+    """Tag ignored paths in git order, giving cache parts priority over directory markers."""
+    entries = []
+    for item in porcelain.split("\0"):
+        if not item.startswith("!! "):
+            continue
+        rel = item[3:]
+        if any(is_cache(part) for part in rel.rstrip("/").split("/")):
+            entries.append(("cache", rel))
+        else:
+            entries.append(("dir" if rel.endswith("/") else "file", rel))
+    return entries
+
+
 def ignored_listing(wt):
     """(git's ignored entries, those under a CACHES name (not walked), every other ignored file), relative paths;
     None when git cannot tell. A symlink is a file and is never followed."""
@@ -364,15 +408,12 @@ def ignored_listing(wt):
     if rc != 0:
         return None
     paths, caches, files = [], [], []
-    for item in out.split("\0"):
-        if not item.startswith("!! "):
-            continue
-        rel = item[3:]
-        if any(is_cache(part) for part in rel.rstrip("/").split("/")):
+    for kind, rel in ignored_entries(out):
+        if kind == "cache":
             caches.append(rel)
             continue
         paths.append(rel)
-        if not rel.endswith("/"):
+        if kind == "file":
             files.append(rel)
             continue
         for top, dirs, names in os.walk(os.path.join(wt, rel)):
@@ -477,7 +518,13 @@ def herdr_agent(w):
 LIVE = herdr_cli.LIVE
 
 
-def agents_in(wt, judged, agents):
+def tab_label(tab_id):
+    """Read the tab label when an agent has no name."""
+    t, _ = herdr_cli.call("tab", "get", tab_id)
+    return ((t or {}).get("tab") or {}).get("label")
+
+
+def agents_in(wt, judged, agents, label_of=tab_label):
     """Blockers for agents working in the worktree that the worker's own checks did not judge."""
     top = os.path.realpath(wt)
     blockers = []
@@ -489,8 +536,7 @@ def agents_in(wt, judged, agents):
             continue
         name = a.get("name")
         if not name and a.get("tab_id"):
-            t, _ = herdr_cli.call("tab", "get", a["tab_id"])
-            name = ((t or {}).get("tab") or {}).get("label")
+            name = label_of(a["tab_id"])
         blockers.append(f"{name or 'pane ' + a.get('pane_id', '?')} is {a['agent_status']} in its worktree")
     return blockers
 
@@ -646,6 +692,11 @@ def scan_tabs(workers, name, briefs):
     return tab_workers.entries(states, by_pane, tokens, summaries, name, workers), None
 
 
+def selected(workers, name):
+    """List workers oldest first, matching any of their names."""
+    return [w for w in sorted(workers, key=lambda w: w["created_at"]) if name is None or name in w["names"]]
+
+
 def cmd_scan(a):
     records = owners.worktree_briefs(include_tabs=bool(os.environ.get("HERDR_PANE_ID")))
     briefs = [b for b in records if b["worktree"]]
@@ -657,8 +708,7 @@ def cmd_scan(a):
         if a.fetch:
             git_cli.run(["fetch", "--quiet", "--all", "--prune"], cwd=root, timeout=60)
         workers, untracked = open_workers(root, briefs)
-        out["workers"] += [scan_entry(w) for w in sorted(workers, key=lambda w: w["created_at"])
-                           if a.name is None or a.name in w["names"]]
+        out["workers"] += [scan_entry(w) for w in selected(workers, a.name)]
         untracked_paths.extend(untracked)
     if a.name is None:
         elsewhere = sum(len(open_workers(r, briefs)[0]) for r in known if r not in roots)

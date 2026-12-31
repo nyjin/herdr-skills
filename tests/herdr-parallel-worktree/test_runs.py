@@ -14,6 +14,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import brief_files  # noqa: E402
 import runs_fixture  # noqa: E402
+from pure_support import PureCase, load  # noqa: E402
+
+runs = load("runs.py")
 
 SCRIPTS, RUNS_PY = runs_fixture.SCRIPTS, runs_fixture.RUNS_PY
 
@@ -553,6 +556,33 @@ class RunsTest(runs_fixture.RunsCase):
         c = self.entry("p-impl", tabs=self.plan_tabs(wt))
         self.assertEqual(c["remove_command"],
                          f"git -C {self.repo} worktree remove {wt} && herdr tab close w1:t5 && herdr tab close w1:t7")
+
+
+class ScanDecisionTest(PureCase):
+    def test_pure_case_trips_on_a_git_call(self):
+        with self.assertRaisesRegex(AssertionError, "run called from a decision"):
+            runs.lines(".", "status")
+
+    def test_ignored_entries_tags_kinds(self):
+        porcelain = "!! a.log\0!! build/\0!! node_modules/\0?? new\0"
+        self.assertEqual(runs.ignored_entries(porcelain),
+                         [("file", "a.log"), ("dir", "build/"), ("cache", "node_modules/")])
+        self.assertEqual(runs.ignored_entries("!! a/.venv/lib\0"), [("cache", "a/.venv/lib")])
+
+    def test_agents_in_asks_labels_only_for_unnamed(self):
+        calls = []
+        live = {"cwd": "/wt", "agent_status": "working"}
+        agents = [dict(live, name="named", tab_id="a"), dict(live, tab_id="b"),
+                  dict(live, pane_id="judged", tab_id="c"), dict(live, agent_status="done", tab_id="d")]
+        blockers = runs.agents_in("/wt", {"judged"}, agents, lambda tab: calls.append(tab) or "label")
+        self.assertEqual(blockers, ["named is working in its worktree", "label is working in its worktree"])
+        self.assertEqual(calls, ["b"])
+
+    def test_selected_sorts_and_filters(self):
+        workers = [{"created_at": n, "name": str(n), "names": [str(n)]} for n in (3, 1, 2)]
+        workers[2]["names"].append("alias")
+        self.assertEqual(runs.selected(workers, None), [workers[1], workers[2], workers[0]])
+        self.assertEqual(runs.selected(workers, "alias"), [workers[2]])
 
 
 if __name__ == "__main__":
