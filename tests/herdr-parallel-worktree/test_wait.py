@@ -6,8 +6,10 @@ import socket
 import sys
 import tempfile
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
+from pure_support import PureCase
 from skill_paths import SKILL_DIR
 
 sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
@@ -26,6 +28,159 @@ def marked(seq=10, **fields):
 
 def raw(values):
     return {metadata.key(k, metadata.sequence(values)): v for k, v in values.items()}
+
+
+class WaitDecisionTest(PureCase):
+    extra = ((tabs, "update"), (tabs, "get"), (metadata, "consume"), (metadata, "pane"), (wait.replies, "lookup"))
+
+    def observe(self, cursor, status="idle", seq=4, **tokens):
+        agent = {"agent_status": status, "state_change_seq": seq}
+        return wait.observe_step(cursor, {"agent_status": status, "tokens": tokens}, agent, {})
+
+    def test_observe_step_seq_boundary(self):
+        cursor = {"seen": True, "seq": 3}
+        for seq, expected in [(3, (cursor, None, None)), (4, (cursor, "unmarked", {"seq": 4}))]:
+            with self.subTest(seq=seq):
+                self.assertEqual(self.observe(cursor, seq=seq), expected)
+
+    def test_observe_step_mark_boundary(self):
+        cursor = {"seen": True, "seq": 4, "mark": 5}
+        for mark, expected in [(5, (cursor, None, None)), (6, (dict(cursor, mark=6), "advance", None))]:
+            with self.subTest(mark=mark):
+                self.assertEqual(self.observe(cursor, mark=str(mark)), expected)
+
+    def test_observe_step_settled(self):
+        cursor = {"seen": True, "seq": 3}
+        for fields, expected in [
+            ({"settled": 4}, (dict(cursor, settled=4), None, None)),
+            ({"settled": 0}, (dict(cursor, settled=4), "advance", None)),
+            ({}, (cursor, "unmarked", {"seq": 4})),
+        ]:
+            with self.subTest(fields=fields):
+                self.assertEqual(self.observe(dict(cursor, **fields)), expected)
+
+    def test_observe_step_blocked_is_approval(self):
+        self.assertEqual(self.observe({}, "blocked"), ({"seen": True, "seq": 4, "settled": 0}, "approval", None))
+
+    def test_observe_step_working_clears_settled(self):
+        self.assertEqual(self.observe({"settled": 3}, "working"), ({"seen": True, "seq": 4}, "advance", None))
+
+    def test_observe_step_closed_pane(self):
+        for pane, pending, expected in [
+            ({"exited": False}, {}, ({}, None, None)),
+            ({"exited": True}, declaration(), ({}, "deliver", declaration(ref=""))),
+            ({}, {}, ({"gone": True}, "report", {"kind": "gone"})),
+        ]:
+            with self.subTest(pane=pane):
+                self.assertEqual(wait.observe_step({}, pane, {}, pending), expected)
+
+    def test_marked_step_rules(self):
+        agent = {"agent_status": "idle", "state_change_seq": 4}
+        cursor = {"mark": 11, "seq": 4}
+        retry = declaration(reply_ref="uuid")
+        stop = {"stop_seq": "11", "stop": "error"}
+        for tokens, pending, focused, seq, expected in [
+            ({"following": stop}, declaration(), False, 3, ({"seq": 3}, "deliver", declaration())),
+            ({"declaration": "10"}, declaration(), False, 3, (cursor, "deliver", declaration())),
+            ({}, retry, False, 3, (cursor, "deliver", retry)),
+            ({}, retry, False, 4, (cursor, "advance", None)),
+            ({}, stop, False, 3, (cursor, "deliver", stop)),
+            ({}, {}, True, 3, (cursor, "advance", None)),
+            ({"background": "1"}, {}, False, 3, (cursor, "advance", None)),
+            ({}, {}, False, 3, (cursor, "report", {"kind": "stopped", "reason": "no report"})),
+        ]:
+            with self.subTest(tokens=tokens, pending=pending, focused=focused, seq=seq):
+                step = wait.marked_step({"seq": seq}, dict(tokens, mark="11"), pending, agent, focused)
+                self.assertEqual(step, expected)
+
+    def test_grace_step_live_and_not_live(self):
+        for live, reason in [(True, "no report"), (False, "report hooks are not live")]:
+            with self.subTest(live=live):
+                self.assertEqual(
+                    wait.grace_step({}, {}, 4, live), ({"seq": 4}, "report", {"kind": "stopped", "reason": reason})
+                )
+                pending = declaration(ref="id", stop="error", stop_seq="11")
+                self.assertEqual(wait.grace_step({}, pending, 4, live), ({"seq": 4}, "deliver", declaration()))
+
+    def test_delivered_cursor(self):
+        for mark in (9, 11, 12):
+            with self.subTest(mark=mark):
+                self.assertEqual(
+                    wait.delivered({"mark": mark}, declaration(stop_seq="11")), {"mark": max(mark, 11), "declared": 10}
+                )
+
+    def test_wake_at(self):
+        for deadline, refresh, expected in [(5, 7, 5), (7, 5, 5), (8, 7, 6)]:
+            with self.subTest(deadline=deadline, refresh=refresh):
+                self.assertEqual(wait.wake_at(deadline, refresh, {"past": 3, "now": 4, "future": 6}, 4), expected)
+
+    def test_steps_do_not_change_arguments(self):
+        agent = {"agent_status": "idle", "state_change_seq": 4}
+        for fn, args in [
+            (wait.observe_step, ({}, {"exited": True}, {}, declaration())),
+            (wait.observe_step, ({"settled": 2}, dict(agent, tokens={}), agent, {})),
+            (wait.marked_step, ({"settled": 0}, marked(), declaration(), agent, False)),
+            (wait.grace_step, ({}, declaration(ref="id"), 4, True)),
+            (wait.delivered, ({}, declaration(stop_seq="11"))),
+            (wait.wake_at, (8, 7, {"timer": 6}, 4)),
+        ]:
+            with self.subTest(fn=fn.__name__):
+                before = deepcopy(args)
+                fn(*args)
+                self.assertEqual(args, before)
+
+
+class WaitShellTest(unittest.TestCase):
+    def test_observe_reads_the_screen_only_when_blocked_or_quiet(self):
+        for status, focused, reads in [
+            ("working", False, 0),
+            ("blocked", False, 1),
+            ("idle", False, 1),
+            ("idle", True, 0),
+        ]:
+            with (
+                self.subTest(status=status, focused=focused),
+                patch.object(tabs, "update"),
+                patch.object(wait.herdr_cli, "pane_text", return_value="Ready") as screen,
+            ):
+                wait.observe(
+                    {"name": "a", "pane": "p"},
+                    {"agent_status": status, "focused": focused, "tokens": {}},
+                    {"agent_status": status, "state_change_seq": 4},
+                    1000,
+                    {},
+                )
+                self.assertEqual(screen.call_count, reads)
+
+    def test_observe_saves_before_it_clears(self):
+        calls = []
+        with (
+            patch.object(tabs, "update", side_effect=lambda *a, **kw: calls.append("save") or True),
+            patch.object(metadata, "consume", side_effect=lambda *a: calls.append("clear")),
+            patch.object(wait.replies, "lookup", return_value={}),
+        ):
+            wait.observe(
+                {"name": "a", "pane": "p", "agent": "codex"}, {"tokens": marked()}, {"agent_status": "done"}, 0, {}
+            )
+        self.assertEqual(calls, ["save", "clear"])
+
+
+class DecodeTest(PureCase):
+    def test_report_at_rejects_non_numeric_replaces(self):
+        self.assertIsNone(metadata.report_at(raw(declaration(replaces="x")), "hpw_10_seq", "10"))
+
+    def test_report_at_rejects_invalid_stop_seq(self):
+        for seq in ("", "x"):
+            with self.subTest(seq=seq):
+                values = raw(declaration(stop="error", stop_seq=seq))
+                self.assertIsNone(metadata.report_at(values, "hpw_10_seq", "10"))
+
+    def test_report_at_rejects_attached_stop(self):
+        values = raw(declaration(stop="error", stop_seq="10"))
+        self.assertIsNone(metadata.report_at(values, "hpw_10_stop_seq", "10"))
+
+    def test_facts_drops_non_numeric_marks(self):
+        self.assertEqual(metadata.facts({"hpw_mark": "x", "hpw_ack": "1", "hpw_dropped": "-1"}), {"hpw_ack": "1"})
 
 
 class WaitTest(unittest.TestCase):
