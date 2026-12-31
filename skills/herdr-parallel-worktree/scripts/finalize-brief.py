@@ -77,44 +77,55 @@ WORKDIR_LINE = "- Working directory: "
 FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 
 
+def fence_update(line, in_fence, fence_mark):
+    """Close a fence only with a run of the same character at least as long."""
+    match = FENCE.match(line)
+    if not match:
+        return None
+    mark = match.group(1)
+    if not in_fence:
+        return True, mark
+    closes = mark[0] == fence_mark[0] and len(mark) >= len(fence_mark)
+    return not closes, fence_mark
+
+
+def strip_line(line, in_comment):
+    """Keep text outside comments and carry an open comment to the next line."""
+    buf, rest = "", line
+    while rest:
+        if in_comment:
+            _, end, rest = rest.partition("-->")
+            in_comment = not end
+        else:
+            text, start, rest = rest.partition("<!--")
+            buf += text
+            in_comment = bool(start)
+    return buf, in_comment
+
+
+def kept_line(line, buf):
+    """Drop comment-only lines and trim space left by removed comments."""
+    if buf == line:
+        return line.rstrip()
+    buf = buf.strip() if line.lstrip().startswith("<!--") else buf.rstrip()
+    return buf or None
+
+
 def strip_comments(text):
     """Remove <!-- ... --> outside code blocks, including multi-line comments."""
     out, in_fence, fence_mark, in_comment = [], False, "", False
     for line in text.splitlines():
         if not in_comment:
-            m = FENCE.match(line)
-            if m:
-                mark = m.group(1)
-                if not in_fence:
-                    in_fence, fence_mark = True, mark
-                elif mark[0] == fence_mark[0] and len(mark) >= len(fence_mark):
-                    in_fence = False
+            update = fence_update(line, in_fence, fence_mark)
+            if update is not None:
+                in_fence, fence_mark = update
+            if update is not None or in_fence:
                 out.append(line)
                 continue
-            if in_fence:
-                out.append(line)
-                continue
-        buf, rest = "", line
-        while rest:
-            if in_comment:
-                end = rest.find("-->")
-                if end < 0:
-                    rest = ""
-                else:
-                    rest, in_comment = rest[end + 3:], False
-            else:
-                start = rest.find("<!--")
-                if start < 0:
-                    buf, rest = buf + rest, ""
-                else:
-                    buf, rest, in_comment = buf + rest[:start], rest[start + 4:], True
-        if buf != line:
-            # drop comment-only lines; trim whitespace left where a comment was
-            buf = buf.strip() if line.lstrip().startswith("<!--") else buf.rstrip()
-            if buf:
-                out.append(buf)
-        else:
-            out.append(line.rstrip())
+        buf, in_comment = strip_line(line, in_comment)
+        kept = kept_line(line, buf)
+        if kept is not None:
+            out.append(kept)
     if in_comment:
         raise ValueError("unclosed HTML comment")
     return "\n".join(out)

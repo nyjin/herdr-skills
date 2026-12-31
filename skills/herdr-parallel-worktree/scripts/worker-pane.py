@@ -119,6 +119,17 @@ def same_dir(a, b):
     return bool(a) and bool(b) and os.path.realpath(a) == os.path.realpath(b)
 
 
+def place_unfit(tab, pane, workspace, root_tab, worktree):
+    """Reject a changed tab or pane before checking for a running agent."""
+    if tab.get("workspace_id") != workspace or tab.get("pane_count") != 1:
+        return "tab-changed"
+    if pane.get("tab_id") != root_tab or pane.get("workspace_id") != workspace or not same_dir(pane.get("cwd"), worktree):
+        return "pane-changed"
+    if pane.get("agent"):
+        return "agent-running"
+    return None
+
+
 def root_tab_unfit(a, settled, seen, log_error, logged):
     """Why the root tab may not be reused, or None when it may."""
     if not (a.root_tab and a.root_pane):
@@ -136,12 +147,9 @@ def root_tab_unfit(a, settled, seen, log_error, logged):
         pane = herdr_cli.result("pane", "get", a.root_pane, timeout=30).get("pane") or {}
     except RuntimeError:
         return "tab-changed"
-    if tab.get("workspace_id") != a.workspace or tab.get("pane_count") != 1:
-        return "tab-changed"
-    if pane.get("tab_id") != a.root_tab or pane.get("workspace_id") != a.workspace or not same_dir(pane.get("cwd"), a.worktree):
-        return "pane-changed"
-    if pane.get("agent"):
-        return "agent-running"
+    reason = place_unfit(tab, pane, a.workspace, a.root_tab, a.worktree)
+    if reason:
+        return reason
     if not shell_ready(a.root_pane, a.timeout_ms, a.poll_ms):
         return "shell-busy"
     return None
@@ -152,6 +160,59 @@ def worker_env(name, home=None):
     if os.environ.get("HERDR_SKILLS_DATA_HOME"):
         env += ["--env", f"HERDR_SKILLS_DATA_HOME={os.environ['HERDR_SKILLS_DATA_HOME']}"]
     return env
+
+
+def pane_exists(pane):
+    """A failed lookup counts as a lost pane."""
+    try:
+        herdr_cli.result("pane", "get", pane, timeout=30)
+        return True
+    except RuntimeError:
+        return False
+
+
+def root_remains(a):
+    """The root must still exist alongside another pane in the tab."""
+    try:
+        herdr_cli.result("pane", "get", a.root_pane, timeout=30)
+        return (herdr_cli.result("tab", "get", a.root_tab, timeout=30).get("tab") or {}).get("pane_count", 0) >= 2
+    except RuntimeError:
+        return False
+
+
+def rename_tab(a, pane, ready):
+    """Retry the rename once and keep the worker pane even if both attempts fail."""
+    for _ in range(2):
+        try:
+            herdr_cli.result("tab", "rename", a.root_tab, a.name, timeout=30)
+            return pane, None, ready
+        except RuntimeError:
+            pass
+    return pane, "rename-failed", ready
+
+
+UNDO_CHOICES = ("lost", "keep", "close")
+
+
+def undo_choice(new_exists, root_remains):
+    """Keep the new pane if closing it would leave the tab empty."""
+    if not new_exists:
+        return "lost"
+    return "close" if root_remains else "keep"
+
+
+def undo_split(a, pane, reason, ready):
+    """Close only a surviving new pane with a root to fall back to."""
+    new_exists = pane_exists(pane)
+    choice = undo_choice(new_exists, new_exists and root_remains(a))
+    if choice == "keep":
+        return rename_tab(a, pane, ready)
+    if choice == "close":
+        try:
+            herdr_cli.result("pane", "close", pane, timeout=30)
+        except RuntimeError:
+            pass
+    return None, reason, False
 
 
 def reuse_root_tab(a):
@@ -166,57 +227,21 @@ def reuse_root_tab(a):
     pane = (made.get("pane") or {}).get("pane_id")
     if not pane:
         return None, "split-failed", False
-    ready = False
-
-    def exists(p):
-        try:
-            herdr_cli.result("pane", "get", p, timeout=30)
-            return True
-        except RuntimeError:
-            return False
-
-    def root_still_there():
-        try:
-            herdr_cli.result("pane", "get", a.root_pane, timeout=30)
-            return (herdr_cli.result("tab", "get", a.root_tab, timeout=30).get("tab") or {}).get("pane_count", 0) >= 2
-        except RuntimeError:
-            return False
-
-    def rename():
-        for _ in range(2):
-            try:
-                herdr_cli.result("tab", "rename", a.root_tab, a.name, timeout=30)
-                return pane, None, ready
-            except RuntimeError:
-                pass
-        return pane, "rename-failed", ready
-
-    def undo(reason):
-        """Close the new pane, unless it became the tab's last one: then it stays as the worker's."""
-        if not exists(pane):
-            return None, reason, False
-        if not root_still_there():
-            return rename()
-        try:
-            herdr_cli.result("pane", "close", pane, timeout=30)
-        except RuntimeError:
-            pass
-        return None, reason, False
     ready = shell_ready(pane, a.timeout_ms, a.poll_ms)
     if not ready:
-        return undo("new-shell-not-ready")
+        return undo_split(a, pane, "new-shell-not-ready", ready)
     # look again: closing the root pane is the one step that cannot be undone
     try:
         tab = herdr_cli.result("tab", "get", a.root_tab, timeout=30).get("tab") or {}
     except RuntimeError:
         tab = {}
     if tab.get("pane_count") != 2 or not idle_now(a.root_pane) or other_reaction(a.since, split_ms):
-        return undo("root-changed")
+        return undo_split(a, pane, "root-changed", ready)
     try:
         herdr_cli.result("pane", "close", a.root_pane, timeout=30)
     except RuntimeError:
-        return undo("close-failed")
-    return rename()
+        return undo_split(a, pane, "close-failed", ready)
+    return rename_tab(a, pane, ready)
 
 
 def main():
