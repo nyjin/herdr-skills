@@ -514,6 +514,28 @@ exec "$0.original" "$@"
                            capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1, r.stderr)
 
+    def test_unexpected_plugin_reply_rolls_back_agy_trust(self):
+        self.config({"agents": {"agy": {}}})
+        herdr = os.path.join(self.tmp, "bin", "herdr")
+        os.rename(herdr, herdr + ".original")
+        with open(herdr, "w") as shim:
+            shim.write("""#!/bin/sh
+if [ "$1 $2 $3" = "plugin log list" ]; then
+    echo '{"result":null}'
+    exit 0
+fi
+exec "$0.original" "$@"
+""")
+        os.chmod(herdr, 0o755)
+        result = subprocess.run([sys.executable, START, "--name", "bad", "--summary", "s", "--brief", self.brief("bad"),
+                                 "--agent", "agy", "--root", self.repo, "--branch", "b-bad", "--base", "HEAD"],
+                                env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("AttributeError: 'NoneType' object has no attribute 'get'", result.stderr)
+        self.assertIn("Left in place: worktree", result.stderr)
+        with open(self.agy) as settings:
+            self.assertEqual(json.load(settings)["trustedWorkspaces"], [], result.stderr)
+
     def test_agy_trust_is_taken_back_when_the_start_fails(self):
         self.config({"agents": {"agy": {}}})
         self.start("v", "--agent", "agy", expect=1,

@@ -75,6 +75,7 @@ import shlex
 import signal
 import sys
 import time
+import traceback
 from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -799,8 +800,13 @@ def main(argv=None):
         if s.recorded:   # the worker runs and is recorded: what stopped start.py is reported, nothing undone
             return report_stop(a, s, e)
         roll_back(a, s, e)
-        return 1
-    return report(a, s)
+    except Exception:
+        if s.recorded:
+            raise
+        roll_back(a, s, traceback.format_exc().rstrip())
+    else:
+        return report(a, s)
+    return 1
 
 
 def line_of(text):
