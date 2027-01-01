@@ -2,7 +2,7 @@
 The explicit exceptions live in Deciding and stopping. Wording that asks for confirmation ("get the user's confirmation once", a step-0
 confirmation question) makes the main session stop with "shall I start the workers?". These checks pin the skill
 text so the pause does not creep back in.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import os
 import re

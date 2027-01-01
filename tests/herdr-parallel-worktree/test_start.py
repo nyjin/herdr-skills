@@ -1,6 +1,6 @@
 """Tests for scripts/start.py against fake_herdr.py, with a throwaway git repository and a temporary DATA_DIR
 and agy settings file. No agent runs and nothing touches the user's herdr or agy settings.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import io
 import json

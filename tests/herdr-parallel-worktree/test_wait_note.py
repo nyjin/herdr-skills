@@ -78,7 +78,8 @@ class WaitNoteTest(unittest.TestCase):
         self.assertEqual(fake_herdr.calls(self.env["FAKE_HERDR_DIR"]), [])
         task["status"] = "completed"
         self.assertIn("Workers: a.", self.stop(event))
-        for command in ('uv run --quiet --script "/x/other.py" wait.py', "echo wait.py"):
+        for command in ('uv run --quiet --script "/x/other.py" wait.py', "echo wait.py",
+                        "uv run ruff check scripts/wait.py", "python3 -m mypy scripts/wait.py"):
             with self.subTest(command=command):
                 task.update(status="running", command=command)
                 self.assertIn("No wait.py", self.stop(event))

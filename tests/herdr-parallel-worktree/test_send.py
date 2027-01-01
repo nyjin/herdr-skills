@@ -1,5 +1,5 @@
 """Tests for scripts/send.py against fake_herdr.py, with a temporary DATA_DIR. Nothing reaches a real herdr.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import json
 import os

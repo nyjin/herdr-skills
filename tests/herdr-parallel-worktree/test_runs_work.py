@@ -1,5 +1,5 @@
 """Tests for where a worker's work stands in workers.py scan (`work`), against the branch it came from.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import io
 import json

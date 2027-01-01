@@ -49,6 +49,8 @@ Append with `>>` and never edit or delete a line, so each line's number stays fi
 
 The scripts you run, in `<skill directory>/scripts/`. Each one's `--help` is the contract for every option, output field and exit code; a row names only what you act on. Where a cell says to stop, report and stop. A command only one reference uses has its row there.
 
+If stdout is empty and stderr shows a uv error, the script never ran: report it and stop regardless of the exit code.
+
 | Command | Does | Used in | Result (exit 0) | Errors |
 |---|---|---|---|---|
 | `workers.py root` | names the repository a path is in | step 0; `references/cleanup.md` section 1 | `root` gives `ROOT`, `checkout` gives `CHECKOUT` (step 0) | 3, the path is in no git repository: `target_folder` gives the target folder, and the run goes on (step 0). 1 (a repository with no main checkout, such as a bare one): report what stderr says and stop. In cleanup, either means scanning every repository |

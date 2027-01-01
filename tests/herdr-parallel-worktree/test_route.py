@@ -1,5 +1,5 @@
 """Unit tests for hpw.hooks.route. Run from the repo root:
-python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import json as _json
 import os

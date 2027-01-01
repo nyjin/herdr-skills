@@ -1,5 +1,5 @@
 """Tests for scripts/config.py: the three layers (built-in, user, repository) and how they merge, one test per rule.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import json
 import os

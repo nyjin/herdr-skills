@@ -1,6 +1,6 @@
 """Tests for scripts/workers.py, the workers derived from the briefs, git and herdr, with a temporary DATA_DIR,
 throwaway git repositories and a fake `herdr` on PATH. Nothing here touches the real data folder or a real worktree.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import json
 import os

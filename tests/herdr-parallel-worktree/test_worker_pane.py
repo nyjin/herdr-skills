@@ -1,5 +1,5 @@
 """Tests for worker tab creation, with a scripted fake `herdr` on PATH.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import json
 import os
@@ -8,8 +8,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from hpw.start import worker_pane as worker
 from pure_support import PureCase
+
+# isort: split
+from hpw.start import worker_pane as worker
 
 # Answers come from $FAKE/plan.json: {"logs": [[...], [...]], "ready": [false, true]}. Each `plugin log list`
 # pops the next logs snapshot (the last one repeats), each `pane process-info` the next readiness ("ready_by"

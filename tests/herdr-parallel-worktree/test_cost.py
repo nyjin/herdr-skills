@@ -1,7 +1,7 @@
 """Tests for scripts/cost.py with a temporary home holding the agents' session stores and fake_npx.py as npx, which
 answers with a version and canned JSON in the shape `ccusage session --json` prints. The tests use only fake
 stores and ccusage output.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import datetime
 import json

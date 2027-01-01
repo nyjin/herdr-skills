@@ -1,6 +1,6 @@
 """The dispatch guide maps another skill's agents to owners and read-only workers, with the same session and
 worker-folder rules as SKILL.md. It routes follow-ups through deliver.md and documents the start.py options.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import os
 import re
