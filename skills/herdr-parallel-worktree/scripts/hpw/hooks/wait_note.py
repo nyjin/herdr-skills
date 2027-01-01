@@ -3,7 +3,7 @@ import os
 
 from hpw.adapters import herdr_cli
 from hpw.hooks.route import CONTROL, enabled, program_at, shell_tokens
-from hpw.state import metadata, tabs
+from hpw.state import metadata
 
 
 def is_wait(segment):
@@ -29,13 +29,13 @@ def runs_wait(command):
     return False
 
 
-def needs_wait(tab, info):
-    return info.get("agent_status") in herdr_cli.LIVE or metadata.pending(tab, info["tokens"])
+def needs_wait(tab):
+    return tab["agent_status"] in herdr_cli.LIVE or metadata.pending(tab, tab["tokens"])
 
 
-def note(workers, panes):
+def note(workers, pane):
     names = [name for name, tab in sorted(workers.items())
-             if tab["pane"] in panes and needs_wait(tab, panes[tab["pane"]])]
+             if tab["orchestrator_pane"] == pane and needs_wait(tab)]
     if not names:
         return None
     text = (f"Workers: {', '.join(names)}. No wait.py is running. "
@@ -51,7 +51,7 @@ def output(event, pane):
     if not isinstance(tasks, list) or any(task.get("status") == "running" and runs_wait(task.get("command", ""))
                                           for task in tasks):
         return None
-    workers = {name: tab for name, tab in tabs.read_all().items()
-               if isinstance(tab, dict) and tab.get("orchestrator_pane") == pane and tab.get("pane")}
-    panes = metadata.open_panes({tab["pane"] for tab in workers.values()})
-    return note(workers, panes)
+    try:
+        return note(metadata.live(timeout=2), pane)
+    except RuntimeError:
+        return None

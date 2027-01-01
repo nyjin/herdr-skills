@@ -5,11 +5,12 @@ import re
 import time
 
 from hpw.adapters import herdr_cli
+from hpw.state import locks
 
 SOURCE = "herdr-pw"
 PENDING = ("kind", "seq", "file", "replaces", "stop", "stop_seq", "reply_ref", "path")
 FACTS = ("background", "transcript", "hpw_ack", "hpw_live", "mark", "declaration", "ref", "dropped")
-WORKER_TOKENS = ("hpw_name", "hpw_launch", "hpw_orchestrator")
+WORKER_TOKENS = ("hpw_name", "hpw_launch", "hpw_orchestrator", "hpw_cursor")
 SEQUENCE = re.compile(r"hpw_([0-9]{1,20})_(seq|stop_seq)")
 
 
@@ -69,8 +70,6 @@ def decode(raw):
 def pending(tab, values):
     """A declaration and its same-turn stop form one report. Keep its original reference on later turns."""
     cursor = tab.get("cursor", {})
-    if cursor.get("pane") != tab.get("pane"):
-        cursor = {}
     if values.get("kind") and int(values["seq"]) <= int(cursor.get("declared", 0)):
         values = {**{k: values[k] for k in FACTS if k in values}, **values.get("following", {})}
     if not values.get("kind") and int(values.get("stop_seq", 0)) <= int(cursor.get("mark", 0)):
@@ -106,8 +105,8 @@ def open_panes(pane_ids):
             for info in result["panes"] if info["pane_id"] in pane_ids}
 
 
-def update(pane_id, values, remove=(), labels=False, show=None, generation=None):
-    args = ["pane", "report-metadata", pane_id, "--source", SOURCE]
+def update(pane_id, values, remove=(), labels=False, show=None, generation=None, source=SOURCE):
+    args = ["pane", "report-metadata", pane_id, "--source", source]
     for field, value in values.items():
         args.extend(["--token", f"{key(field, generation or sequence(values))}={value}"])
     for field in remove:
@@ -127,7 +126,7 @@ def mark_worker(pane: str, *, name: str, mode: str, agent: str, model: str | Non
                 effort: str | None, orchestrator: str | None) -> None:
     """Put the model last so clipping a long value preserves the other fields."""
     launch = f"{mode} {agent} {effort or '-'} {model or '-'}"
-    update(pane, dict(zip(WORKER_TOKENS, (name, launch, orchestrator or "-"))))
+    update(pane, dict(zip(WORKER_TOKENS[:3], (name, launch, orchestrator or "-"))))
 
 
 def release(pane: str) -> None:
@@ -157,12 +156,99 @@ def publish(pane_id, values, current):
     update(pane_id, dict(values, replaces=str(replaced)), report_keys(current), labels="stop" in values)
 
 
-def matches(tab, pane_id, session, *, guard=False):
+def matches(pane_id: str | None, session: str | None, *, guard: bool = False) -> bool:
     """A nested agent can inherit the worker environment. Check the marker when available."""
-    if not pane_id or tab.get("pane") != pane_id:
+    if not pane_id:
         return False
     try:
         marker = tokens(pane_id).get("hpw_live")
     except RuntimeError:
-        return guard  # keep the recorded pane's write limits when herdr is unavailable
+        return guard  # keep the worker's write limits when herdr is unavailable
     return not marker or marker == session
+
+
+CURSOR_FIELDS = {"m": "mark", "d": "declared", "s": "seq", "t": "settled", "n": "seen", "g": "gone"}
+CURSOR_SOURCE = "herdr-pw-cursor"
+
+
+def encode_cursor(cursor: dict) -> str:
+    return ";".join(prefix + str(int(cursor[field])) for prefix, field in CURSOR_FIELDS.items() if field in cursor)
+
+
+def decode_cursor(text: str) -> dict:
+    cursor = {}
+    if not isinstance(text, str):
+        return cursor
+    for part in text.split(";"):
+        field = CURSOR_FIELDS.get(part[:1])
+        if field in ("seen", "gone"):
+            if part[1:] == "1":
+                cursor[field] = True
+        elif field and re.fullmatch("[0-9]{1,20}", part[1:]):
+            cursor[field] = int(part[1:])
+    return cursor
+
+
+def worker(record: dict) -> dict | None:
+    raw = record.get("tokens")
+    if not isinstance(raw, dict):
+        return None
+    name = raw.get("hpw_name")
+    launch = raw.get("hpw_launch")
+    if not isinstance(name, str) or not name or not isinstance(launch, str):
+        return None
+    if len(launch.split(maxsplit=3)) != 4:
+        return None
+    mode, agent, effort, model = launch.split(maxsplit=3)
+    caller = raw.get("hpw_orchestrator")
+    return {"name": name, "mode": mode, "agent": agent, "model": None if model == "-" else model,
+            "effort": None if effort == "-" else effort, "pane": record["pane_id"], "tab": record.get("tab_id"),
+            "workspace": record.get("workspace_id"), "home": record.get("cwd"),
+            "orchestrator_pane": None if caller == "-" else caller,
+            "cursor": decode_cursor(raw.get("hpw_cursor", "")), "tokens": decode(raw),
+            "agent_status": record.get("agent_status"), "focused": bool(record.get("focused")),
+            "running": bool(record.get("agent") or record.get("agent_status"))}
+
+
+def workers(timeout: float = 5) -> list[dict]:
+    result, error = herdr_cli.call("pane", "list", timeout=timeout)
+    if error:
+        raise RuntimeError(error)
+    return [tab for info in result["panes"] if (tab := worker(info))]
+
+
+def live(timeout: float = 5) -> dict[str, dict]:
+    """Prefer the running worker over a shell left behind by a failed launch."""
+    found = {}
+    for tab in workers(timeout):
+        if tab["running"] or tab["name"] not in found:
+            found[tab["name"]] = tab
+    return found
+
+
+def running(name: str) -> dict | None:
+    result, error = herdr_cli.call("agent", "get", name)
+    if error == "agent_not_found":
+        return None
+    if error:
+        raise RuntimeError(error)
+    tab = worker(result["agent"])
+    return tab if tab and tab["name"] == name else None
+
+
+def save_cursor(tab: dict, cursor: dict) -> bool:
+    pane = tab["pane"]
+    with locks.cursor(pane):
+        raw = herdr_cli.result("pane", "get", pane)["pane"].get("tokens") or {}
+        if raw.get("hpw_cursor", "") != encode_cursor(tab["cursor"]) or raw.get("hpw_name") != tab["name"]:
+            return False
+        update(pane, {"hpw_cursor": encode_cursor(cursor)}, source=CURSOR_SOURCE)
+        return True
+
+
+def restore(entry):
+    """Put back the launch and delivery position of an open tab after a refused replacement."""
+    mark_worker(entry["pane"], name=entry["name"], mode=entry["mode"], agent=entry["agent"],
+                model=entry["model"], effort=entry["effort"], orchestrator=entry["orchestrator_pane"])
+    if entry["cursor"]:
+        update(entry["pane"], {"hpw_cursor": encode_cursor(entry["cursor"])}, source=CURSOR_SOURCE)

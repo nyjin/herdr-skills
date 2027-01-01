@@ -1,9 +1,8 @@
 """Evidence used by the read-only worker acceptance checks."""
 import importlib
-import json
-import os
 
 import skill_paths  # noqa: F401
+from hpw.state import metadata
 from hpw.state.finalize_brief import READ_ONLY_TAIL
 
 
@@ -20,13 +19,8 @@ def entry_mode(entries, name):
     return worker_entry(entries, name).get("mode")
 
 
-def read_registry(env):
-    path = os.path.join(env["HERDR_SKILLS_DATA_HOME"], "herdr-parallel-worktree", "agents.json")
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+def read_workers():
+    return metadata.live()
 
 
 def session_records(worker, event):

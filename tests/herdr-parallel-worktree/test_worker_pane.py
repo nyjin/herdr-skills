@@ -222,7 +222,7 @@ class WorkerPaneTest(unittest.TestCase):
                 self.assertEqual(env, [want] if want else [])
 
     def test_a_data_home_reaches_the_workers_hooks(self):
-        # the worker's hooks read the registry start.py wrote: a HERDR_SKILLS_DATA_HOME set for start.py goes along
+        # the worker's hooks read the same config as start.py: a HERDR_SKILLS_DATA_HOME set for start.py goes along
         self.env["HERDR_SKILLS_DATA_HOME"] = "/d"
         for root in (False, True):
             with self.subTest(root=root):

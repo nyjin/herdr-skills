@@ -1,7 +1,6 @@
 """Unit tests for scripts/hpw/state/owners.py. Run from the repo root:
 python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
-import json
 import os
 import subprocess
 import tempfile
@@ -146,10 +145,17 @@ class BriefTest(unittest.TestCase):
             brief_files.write_brief(self.data, n, "/w/a", "p", mtime=t)
         found = owners.worktree_briefs(self.env)
         self.assertEqual(owners.main_name(found, self.env), "p-rev")           # nothing says p-rev is a tab
-        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
-            json.dump({"p-rev": {"name": "p-rev", "mode": "tab-of"}}, f)
+        found[-1]["mode"] = "tab-of"
         self.assertEqual(owners.main_name(found, self.env), "p-impl")
+        self.assertEqual(owners.main_name(found[-1:]), "p-rev")
         self.assertIsNone(owners.main_name([], self.env))
+
+    def test_newest_mode_of_each_name(self):
+        briefs = [{"name": "a", "mode": "worktree"}, {"name": "b", "mode": "worktree"},
+                  {"name": "a", "mode": "tab-of"}]
+        self.assertEqual(owners.main_name(briefs), "b")
+        briefs[1]["mode"] = "tab-of"
+        self.assertEqual(owners.main_name(briefs), "a")
 
 
 class WorktreeListTest(unittest.TestCase):

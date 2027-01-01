@@ -109,8 +109,8 @@ class SkillTextTest(unittest.TestCase):
                     self.assertNotIn(bad, text)
 
     def test_no_doc_records_a_worker(self):
-        # workers are derived from their briefs, git and herdr: no registry file, no marking step
-        gone = re.compile(r"runs\.json|mark-cleaned|mark-open|relocate|runs\.py\"? add|--from-branch")
+        # workers are derived from their briefs, git and herdr: no worker index, no marking step
+        gone = re.compile(r"(?:runs|agents)\.json|mark-cleaned|mark-open|relocate|runs\.py\"? add|--from-branch")
         for path in list(doc_paths()) + glob.glob(os.path.join(SKILL_DIR, "scripts", "**", "*.py"), recursive=True):
             with self.subTest(doc=os.path.relpath(path, SKILL_DIR)):
                 self.assertEqual(gone.findall(read(path)), [])
@@ -275,9 +275,12 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("When unsure, continue in the same session.", choice)
         self.assertRegex(choice, r'start\.py" --replace --name <name> ')
         self.assertIn("git -C <worktree> status --porcelain", choice)
-        self.assertIn("Replace it only when the entry is `state: open` with `pane` set", choice)
-        self.assertIn("otherwise go to step 3", choice)
-        self.assertIn("Reopen the worker with `references/reopen.md`", section(read(DELIVER), "3. Make sure"))
+        self.assertIn("check the launch tokens before replacing it", choice)
+        lookup = section(read(DELIVER), "1. Find the worker")
+        self.assertLess(lookup.index("herdr agent get <name>"), lookup.index("runs.py"))
+        self.assertIn("Only when herdr reports no such agent", lookup)
+        self.assertIn("reopen the worker with `references/reopen.md`", lookup.lower())
+        self.assertIn("If it has exited, return to step 1", section(read(DELIVER), "3. Make sure"))
         self.assertLess(read(DELIVER).index("## Same session or a fresh one"), read(DELIVER).index("## 1. "))
         self.assertIn("a separate task into a fresh one (`start.py --replace`)", read(SKILL_MD))
 

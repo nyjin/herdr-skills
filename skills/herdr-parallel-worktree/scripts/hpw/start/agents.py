@@ -4,9 +4,8 @@
 Usage:
   agents.py argv [--agent A] [--model M] [--effort E] [--arg=X]... [--root CHECKOUT] [--worker N --pane P]
                              the arguments after `--` in `herdr agent start ... --kind A`, as a JSON list, from the
-                             config of CHECKOUT's repository. --worker (a worker reopened in pane P) also arms its
-                             reports: claude's --settings, and a fresh pane for its session marker.
-                             Reopening preserves placement and caller identity and resets the wait cursor.
+                             config of CHECKOUT's repository. --worker with --pane includes the report hooks
+                             for a claude session through --settings.
                              --arg replaces the configured args.
 Exit 0 on success, 1 on invalid config, 2 for invalid arguments.
 
@@ -19,10 +18,9 @@ import argparse
 import json
 import os
 import sys
-import time
 
 from hpw import commands, paths
-from hpw.state import config, tabs
+from hpw.state import config
 
 AGENTS = config.AGENTS
 
@@ -57,18 +55,6 @@ def claude_settings():
     return json.dumps(settings)
 
 
-def arm_worker(name, agent, pane):
-    """Reset report state for a new session, keeping placement and caller identity."""
-    now = int(time.time() * 1000)
-    entry = tabs.get(name) or {"name": name, "mode": "worktree"}
-    for obsolete in ("result_path", "result_seen", "starting", "marker_until", "hooks_told",
-                     "session", "hooks_live", "background", "gone_told", "gone_pending", "approval_told",
-                     "start_dialog", "reported", "quiet"):
-        entry.pop(obsolete, None)
-    entry.update(agent=agent, pane=pane, started_at=now, cursor={})
-    tabs.record(entry)
-
-
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -78,7 +64,7 @@ def main(argv=None):
     s.add_argument("--effort")
     s.add_argument("--arg", action="append", help="replaces the configured args; write --arg=VALUE")
     s.add_argument("--root", metavar="CHECKOUT", help="a checkout of the repository whose config layer applies")
-    s.add_argument("--worker", metavar="N", help="a reopened worker: arm its turn-end reports (needs --pane)")
+    s.add_argument("--worker", metavar="N", help="include a worker's report hooks (needs --pane)")
     s.add_argument("--pane", metavar="P", help="with --worker: the pane it starts in")
     a = p.parse_args(argv)
     if a.cmd == "argv" and bool(a.worker) != bool(a.pane):
@@ -88,7 +74,6 @@ def main(argv=None):
         agent = a.agent or cfg["defaultAgent"]
         settings = None
         if a.worker:
-            arm_worker(a.worker, agent, a.pane)
             settings = claude_settings() if agent == "claude" else None
         print(json.dumps(agent_argv(agent, cfg, None, model=a.model, effort=a.effort, args=a.arg,
                                     settings=settings)))

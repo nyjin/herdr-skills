@@ -26,19 +26,9 @@ Both --dir and --replace say "started by another session" when another orchestra
 agent is working or blocked, its own background task runs, the user is looking at its tab, or its pane
 holds a declaration or hook-reported stop newer than the wait cursor. For an agy worker still shown as
 working after its report, --replace checks again every 0.5 s for up to 5 s.
---force-replace replaces it anyway, once the user agreed. An absent agents.json entry fails with
-"no tab named <name> is recorded in <registry path>".
-
-DATA_DIR/agents.json (DATA_DIR = ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree)
-is a JSON object keyed by worker name. Each entry records name, agent, model, effort, mode (worktree, dir, tab-of),
-pane, tab, placement, root (source checkout), home (worktree or directory) and started_at (milliseconds).
-The current workspace, start marker (hpw_live), session and background state come from herdr. Reopened entries may
-omit placement and other start-only fields. orchestrator_pane and orchestrator_session identify the caller (when known).
---replace refreshes those from the caller, or keeps the recorded identity when no caller pane is available.
-Optional cursor records the pane, last handled turn mark, herdr state_change_seq and declaration id,
-and whether wait.py returned gone. A handled turn awaiting idle or done sets settled to 0. A silent
-settlement stores its state_change_seq in settled, leaving seq for handled turns so a declaration
-or first mark can still arrive. Otherwise settled is absent. A replacement starts with a fresh cursor.
+--force-replace replaces it anyway, once the user agreed. Without a matching worker pane or finalized brief,
+or for a running agent without launch tokens, --replace fails with "no tab named <name> is recorded".
+If a start failed after finalizing its brief, --replace --name <name> reuses the worktree or directory it left.
 
 The brief's Environment lists - Worker:, - Mode: (owner, read-only or dir) and - Agent: (claude, codex or agy).
 The pane carries hpw_name, hpw_launch (mode agent effort model, - for missing values) and hpw_orchestrator
@@ -49,7 +39,7 @@ HERDR_PW_HOME is the owner's worktree, empty for every read-only tab and unset f
 Exit codes:
   0  started. JSON on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab, pane, home,
      branch, base, brief, reused_root_tab, reuse_skipped, handlers, still_running, settled, status, agy_trusted,
-     recorded (["agents.json"]), hooks_live (true if the start marker arrived, false if the 20-second wait
+     hooks_live (true if the start marker arrived, false if the 20-second wait
      after launch ended without it, null if a dialog ended the wait before a marker appeared). A later marker still counts.
      integration (when missing or outdated): status ("missing" or "outdated"), install (the command, e.g.
      herdr integration install codex). For codex, trust the new entry in /hooks once.
@@ -64,24 +54,24 @@ Exit codes:
      error), task_sent and, when false, task_line; notice_config on the repository's first worker.
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
      wait.py skips the opening dialog even when herdr shows the worker as idle.
-  4  started and recorded, but the task was not sent (failed_step: a post-start step, or start.py stopped).
+  4  started, but the task was not sent (failed_step: a post-start step, or start.py stopped).
   1  missing SessionStart or Stop for codex or agy (run manage.py on). Only the selected agent is checked.
      If its hook file cannot be read, stderr names the file and the error. If a report event is not a list,
      correct the named key in that file and run manage.py on.
   1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr (including herdr's
-     reason if it refuses an untrusted repository). Nothing is recorded; the message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
+     reason if it refuses an untrusted repository). The message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
      whether the tab it was to replace was already closed.
 """
 import argparse
 import contextlib
 import json
+import logging
 import os
 import re
 import shlex
 import signal
 import sys
 import time
-import traceback
 from types import SimpleNamespace
 
 from hpw import paths
@@ -92,6 +82,7 @@ from hpw.start.start_location import (
     Failed,
     checked_out_base,
     close_if_labelled,
+    current_workers,
     home_branch,
     now_ms,
     place,
@@ -107,7 +98,6 @@ from hpw.state import (
     metadata,
     owners,
     registration,
-    tabs,
 )
 
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -169,12 +159,12 @@ def marker_present(pane, timeout):
         return False  # herdr may be temporarily unavailable during launch
 
 
-def wait_for_marker(entry, dialog=False):
+def wait_for_marker(pane, since, dialog=False):
     """Whether SessionStart marked the pane within HERDR_PW_MARKER_MS (default 20 s)."""
-    deadline = entry["started_at"] + int(os.environ.get("HERDR_PW_MARKER_MS") or MARKER_MS)
+    deadline = since + int(os.environ.get("HERDR_PW_MARKER_MS") or MARKER_MS)
     while True:
         remaining = 0.2 if dialog else max(0.1, (deadline - now_ms()) / 1000)
-        if marker_present(entry["pane"], min(remaining, 5)):
+        if marker_present(pane, min(remaining, 5)):
             return True
         if dialog:
             return None
@@ -201,7 +191,7 @@ def parse(argv):
     mode.add_argument("--root", help="worktree mode: the checkout the worker starts from")
     mode.add_argument("--dir", help="work in DIR without a worktree; outside git, refuse overlap with a running owner")
     mode.add_argument("--tab-of", metavar="WORKER", help="a read-only tab in the owner's worktree or target folder outside git")
-    mode.add_argument("--replace", action="store_true", help="a fresh tab in place of the recorded tab --name")
+    mode.add_argument("--replace", action="store_true", help="a fresh session for --name, using its pane or latest brief")
     p.add_argument("--branch")
     base = p.add_mutually_exclusive_group()
     base.add_argument("--base", help="the commit the new branch starts from (HEAD: ROOT's HEAD)")
@@ -227,13 +217,16 @@ def parse(argv):
         a.dir = os.path.abspath(a.dir)
     a.brief = os.path.abspath(a.brief)
     a.repository = None   # the main checkout of the worktree, known once it is placed (prepare_home)
-    a.old_tab = None   # the recorded tab --replace replaces, once placed (place_beside)
+    a.old_tab = None   # --replace or --tab-of target
     return a
 
 
 def config_root(a):
     """A path in the repository whose config layer applies: the checkout, the directory or the recorded worktree."""
-    return a.root or a.dir or (tabs.get(a.tab_of or a.name) or {}).get("home")
+    if a.root or a.dir:
+        return a.root or a.dir
+    a.old_tab = recorded_tab(a.tab_of or a.name)
+    return a.old_tab["home"]
 
 
 def set_up_agent(a, s):
@@ -252,7 +245,7 @@ def set_up_agent(a, s):
 
 
 def check_name_free(name):
-    """Failed when a herdr agent has the name: agents.json and the briefs go by it."""
+    """Failed when a herdr agent has the name: panes and briefs go by it."""
     info, err = herdr_cli.call("agent", "get", name, timeout=120)
     if err == "agent_not_found":
         return
@@ -371,30 +364,28 @@ def check_target_folder(directory, exclude=None):
     target = os.path.realpath(directory)
     if not outside_git(target):
         return
-    for name, entry in tabs.read_all().items():
-        if name == exclude or entry.get("mode") != "dir" or not entry.get("home"):
+    for name, entry in current_workers().items():
+        if name == exclude or not entry["running"] or entry.get("mode") != "dir" or not entry.get("home"):
             continue
         home = os.path.realpath(entry["home"])
         if (owners.inside(target, home) or owners.inside(home, target)) and outside_git(home):
-            _, error = herdr_cli.call("agent", "get", name, timeout=120)
-            if error is None:
-                message = f"{directory} overlaps worker {name}'s target folder {home}"
-                if entry.get("orchestrator_pane") != os.environ.get("HERDR_PANE_ID"):
-                    message += ", started by another session"
-                raise Failed(message)
+            message = f"{directory} overlaps worker {name}'s target folder {home}"
+            if entry.get("orchestrator_pane") != os.environ.get("HERDR_PANE_ID"):
+                message += ", started by another session"
+            raise Failed(message)
 
 
 def precheck(a, cfg):
     """Everything that can fail before anything is made."""
     check_name_and_brief(a)
     if a.replace:   # the one mode that takes a live name: its own
-        entry = check_replaceable(a)
+        entry = a.old_tab = check_replaceable(a)
         if entry.get("mode") == "dir":
             check_target_folder(entry["home"], exclude=a.name)
         return
     check_name_free(a.name)
     if a.tab_of:
-        owner = tabs.get(a.tab_of)
+        owner = a.old_tab
         if owner and owner.get("mode") == "dir" and not outside_git(owner["home"]):
             raise Failed(f"{a.tab_of} works inside a repository without a worktree and cannot have read-only workers")
         return
@@ -461,6 +452,7 @@ def close_replaced(a, s):
         s.replaced_closed = close_if_labelled(old, a.name)
         if not s.replaced_closed and not a.old_tab.get("pane_missing"):
             try:
+                s.released = a.old_tab
                 metadata.release(a.old_tab["pane"])
             except RuntimeError as e:
                 raise Failed(str(e)) from e
@@ -501,26 +493,23 @@ def agent_command(a, s):
     return agents.agent_argv(s.agent, s.cfg, line, model=s.model, effort=s.effort, args=a.arg, settings=settings)
 
 
-def record_tab(a, s):
-    s.old_entry = tabs.get(a.name)
-    caller = tabs.orchestrator(s.old_entry if a.replace else None)
-    s.unstarted_pane = s.pane["pane"]
+def mark_launch(a, s):
+    """Release matching shells left by interrupted starts before naming this pane."""
+    caller = os.environ.get("HERDR_PANE_ID") or (a.old_tab.get("orchestrator_pane") if a.replace else None)
     try:
+        for entry in metadata.workers():
+            if entry["name"] == a.name and not entry["running"] and entry["pane"] != s.pane["pane"]:
+                metadata.release(entry["pane"])
+        s.unstarted_pane = s.pane["pane"]
         metadata.mark_worker(s.unstarted_pane, name=a.name, mode=s.mode, agent=s.agent, model=s.model,
-                             effort=s.effort, orchestrator=caller["orchestrator_pane"])
+                             effort=s.effort, orchestrator=caller)
     except RuntimeError as e:
-        raise Failed(f"herdr refused launch tokens on {s.unstarted_pane}: {e}") from e
-    tabs.record({"name": a.name, "agent": s.agent, "model": s.model, "effort": s.effort, "mode": s.mode,
-                 "pane": s.pane["pane"], "tab": s.pane["tab"],
-                 "placement": s.placed.get("placement"), "root": a.root or s.placed.get("root"), "home": s.home,
-                 "started_at": now_ms(), **caller})
-    s.tab_recorded = True
+        raise Failed(f"herdr refused launch tokens on {s.pane['pane']}: {e}") from e
 
 
 def herdr_agent_start(name, agent, pane, argv):
     """(herdr's result, error) of `herdr agent start`, asked again while herdr finds the pane busy."""
     for attempt in range(4):
-        tabs.update(name, started_at=now_ms())
         result, err = herdr_cli.call("agent", "start", name, "--kind", agent, "--pane", pane, "--timeout", "20000",
                                      "--", *argv, timeout=120)
         if err != "agent_pane_busy":
@@ -627,14 +616,13 @@ def post_start(a, s):
 
 
 def launch(a, s, argv):
-    record_tab(a, s)
+    mark_launch(a, s)
     s.sent_at = steps.now_ms()
     s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
-    s.unstarted_pane = None
+    s.started = True
     if s.dialog is None:
         s.dialog = visible_dialog(s.pane["pane"])
-    s.hooks_live = wait_for_marker(tabs.get(a.name), dialog=s.dialog is not None)
-    s.recorded = ["agents.json"]
+    s.hooks_live = wait_for_marker(s.pane["pane"], s.sent_at, dialog=s.dialog is not None)
 
 
 def start(a, s):
@@ -674,28 +662,38 @@ def take_back_trust(s):
     s.made = [m for m in s.made if not m.startswith("agy trust")]
 
 
-def roll_back(a, s, error):
-    print(str(error), file=sys.stderr)
+def roll_back(a, s):
     if s.unstarted_pane:
         try:
             metadata.release(s.unstarted_pane)
         except RuntimeError as e:
             print(f"Could not clear launch tokens on {s.unstarted_pane}: {e}", file=sys.stderr)
-    if s.tab_recorded:   # nothing is recorded on failure; --replace puts back the entry of the tab it replaced
-        if s.old_entry:
-            tabs.record(s.old_entry)
-        else:
-            tabs.drop(a.name)
+    if s.released:
+        try:
+            metadata.restore(s.released)
+        except RuntimeError as e:
+            print(f"Could not restore launch tokens on {s.released['pane']}: {e}", file=sys.stderr)
     if s.trusted:
         take_back_trust(s)
     if s.made:
         print("Left in place: " + "; ".join(s.made) + ". Remove them before starting this worker again; cleanup "
               "lists the worktree.", file=sys.stderr)
-    if a.replace:   # a failure before place_beside has not looked the tab up: it is still the recorded one
-        was_closed = s.replaced_closed or (a.old_tab or {}).get("tab_missing")
-        print(f"The worker it was to replace: its tab {(a.old_tab or tabs.get(a.name) or {}).get('tab')} "
-              + ("was already closed, so its session no longer runs." if was_closed else "was not closed."),
-              file=sys.stderr)
+    if a.replace:
+        replacement_notice(a, s)
+
+
+def replacement_notice(a, s):
+    old = a.old_tab
+    if not old:
+        try:
+            old = recorded_tab(a.name)
+        except Failed:
+            return
+    if old.get("tab_missing"):
+        print("The worker it was to replace: its tab was already closed.", file=sys.stderr)
+    elif old.get("tab"):
+        closed = "was already closed, so its session no longer runs." if s.replaced_closed else "was not closed."
+        print(f"The worker it was to replace: its tab {old['tab']} {closed}", file=sys.stderr)
 
 
 def brief_facts(lines):
@@ -779,7 +777,7 @@ def report(a, s):
            "why": s.placed.get("why"), "tab": s.pane["tab"], "pane": s.pane["pane"], "home": s.home,
            "branch": a.branch, "base": s.base, "brief": a.brief,
            **{k: s.pane.get(k) for k in ("reused_root_tab", "reuse_skipped", "handlers", "still_running", "settled")},
-           "status": s.status, "agy_trusted": s.trusted, "recorded": s.recorded,
+           "status": s.status, "agy_trusted": s.trusted,
            "hooks_live": s.hooks_live,
            **s.facts, "steps": s.steps, "task_sent": s.task_sent}
     code = report_extras(out, s)
@@ -788,7 +786,7 @@ def report(a, s):
 
 
 def report_stop(a, s, error):
-    """The report of a recorded worker whose start stopped; a failed step unless its task already went out."""
+    """The report of a running worker whose start stopped; a failed step unless its task already went out."""
     s.failed_step = None if s.task_sent else {"name": "start.py", "result": "failed", "error": str(error)}
     return report(a, s)
 
@@ -807,20 +805,20 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     # made: what exists once a later step fails
-    s = SimpleNamespace(made=[], trusted=False, tab_recorded=False, home=None, old_entry=None, replaced_closed=False,
-                        unstarted_pane=None,
+    s = SimpleNamespace(made=[], trusted=False, started=False, home=None, released=None,
+                        replaced_closed=False, unstarted_pane=None,
                         steps={"pre-start": [], "post-start": []}, task_sent=True, failed_step=None, notice=None,
-                        recorded=None, sent_at=None, first_in_argv=False)
+                        hooks_live=None, sent_at=None, first_in_argv=False)
     try:
         start(a, s)
-    except Failed as e:
-        if s.recorded:   # the worker runs and is recorded: what stopped start.py is reported, nothing undone
+    except Exception as e:
+        if isinstance(e, Failed):
+            print(str(e), file=sys.stderr)
+        else:
+            logging.getLogger(__name__).exception("start.py failed")
+        if s.started:
             return report_stop(a, s, e)
-        roll_back(a, s, e)
-    except Exception:
-        if s.sent_at is not None:   # the agent may already be running while we wait for its start marker
-            raise
-        roll_back(a, s, traceback.format_exc().rstrip())
+        roll_back(a, s)
     else:
         return report(a, s)
     return 1

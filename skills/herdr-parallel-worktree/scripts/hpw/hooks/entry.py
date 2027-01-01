@@ -22,7 +22,7 @@ import os
 import sys
 
 
-def pre_tool(agent, worker, event):
+def pre_tool(agent, event):
     if agent == "claude" and event.get("tool_name") == "AskUserQuestion":
         from hpw.hooks import report
         return report.handle(agent, "ask", event)
@@ -32,7 +32,7 @@ def pre_tool(agent, worker, event):
     if agent == "claude":
         event.setdefault("hook_event_name", "PreToolUse")
         return route.decide(event, os.environ)
-    return route.decide_agent(event, agent, os.environ, route.tabs.get(worker))
+    return route.decide_agent(event, agent, os.environ)
 
 
 def dispatch(agent, arg, event):
@@ -40,7 +40,7 @@ def dispatch(agent, arg, event):
     if agent != "claude" and not worker:
         return None
     if arg == "pre-tool-use":
-        return pre_tool(agent, worker, event)
+        return pre_tool(agent, event)
     if event.get("agent_id"):
         return None
     if (agent, arg) == ("claude", "stop") and not worker:
@@ -65,6 +65,8 @@ def main(args):
     try:
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
+            return
+        if os.environ.get("HERDR_PW_WORKER") and os.environ.get("HERDR_PW_AGENT") != agent:
             return
         result = dispatch(agent, arg, event)
         if result is not None or (agent, arg) == ("codex", "stop"):

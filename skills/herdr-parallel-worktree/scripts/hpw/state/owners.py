@@ -12,12 +12,11 @@ The repository_root command helper raises RootError for an unknown checkout.
 from __future__ import annotations
 
 import collections
-import json
 import os
 import re
 
 from hpw.adapters import git_cli
-from hpw.state import tabs
+from hpw.paths import data_dir
 
 Checkout = collections.namedtuple("Checkout", "git_dir common_dir top")   # absolute, as git prints them
 
@@ -33,7 +32,7 @@ TITLE = re.compile(r"^# \[([^\]]+)\]\s*(.*?)\s*$")
 
 
 def briefs_dir(env=None):
-    return os.path.join(tabs.data_dir(env), "briefs")
+    return os.path.join(data_dir(env), "briefs")
 
 
 def environment(lines):
@@ -118,22 +117,13 @@ def naming(briefs, worktree, branch, realpath=os.path.realpath):
     return [b for b in briefs if branch and b["branch"] == branch and realpath(b["worktree"]) == worktree]
 
 
-def tab_modes(env=None):
-    """{name: mode} from DATA_DIR/agents.json; {} when it cannot be read."""
-    try:
-        with open(tabs.registry_path(env), encoding="utf-8") as f:
-            entries = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return {n: e.get("mode") for n, e in entries.items() if isinstance(e, dict)} if isinstance(entries, dict) else {}
-
-
 def main_name(briefs, env=None):
-    """The name a worktree goes by among the briefs naming it (oldest first): the newest that is not a tab beside
-    another worker (agents.json mode `tab-of`), else the newest; None when none has a name."""
-    named = list(dict.fromkeys(b["name"] for b in reversed(briefs) if b["name"]))
-    modes = tab_modes(env) if named else {}
-    return next((n for n in named if modes.get(n) != "tab-of"), named[0] if named else None)
+    """Use each name's latest mode, preferring an owner over a newer companion."""
+    newest = {}
+    for brief in reversed(briefs):
+        if brief["name"]:
+            newest.setdefault(brief["name"], brief["mode"])
+    return next((name for name, mode in newest.items() if mode != "tab-of"), next(iter(newest), None))
 
 
 def herdr_worktrees(repo_name):

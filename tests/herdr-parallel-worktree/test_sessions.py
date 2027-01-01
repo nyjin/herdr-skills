@@ -41,10 +41,6 @@ class SessionsTest(unittest.TestCase):
     def herdr_agents(self, *agents):
         self.env["FAKE_HERDR_AGENTS"] = json.dumps(list(agents))
 
-    def record(self, filename, data):
-        with open(os.path.join(self.data, "herdr-parallel-worktree", filename), "w") as f:
-            json.dump(data, f)
-
     def run_sessions(self, *args):
         p = subprocess.run([sys.executable, SESSIONS_PY, *args], capture_output=True, text=True, env=self.env, check=False)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -105,11 +101,21 @@ class SessionsTest(unittest.TestCase):
         self.assertEqual((e["name"], e["agent"], e["status"], e["dir"], e["session"]["id"]),
                          ("w1", "claude", None, self.dir, "s"))
         self.assertEqual(set(e["session"]), {"id", "source", "updated_at"})
-        # agents.json, which every start writes, comes before the briefs
-        self.record("agents.json", {"w1": {"name": "w1", "home": self.dir + "-tab", "agent": "claude"}})
+        # The new owner's store and directory come from the newest brief, even after its tab closes.
+        brief_files.write_brief(self.data, "w1", workdir=self.dir + "-tab", mode="dir", agent="claude", mtime=3)
         self.claude_session("t", 1000, cwd=self.dir + "-tab")
         [e] = self.run_sessions("--name", "w1")
         self.assertEqual((e["dir"], e["session"]["id"]), (self.dir + "-tab", "t"))
+
+    def test_unavailable_herdr_is_not_an_ended_worker(self):
+        brief_files.write_brief(self.data, "w1", self.dir, "w1")
+        self.env.pop("FAKE_HERDR_AGENTS")
+        self.env["FAKE_HERDR_AGENT_GET"] = "unavailable"
+        result = subprocess.run([sys.executable, SESSIONS_PY, "--name", "w1"], capture_output=True,
+                                text=True, env=self.env, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unavailable", result.stderr)
+        self.assertEqual(result.stdout, "")
 
     def test_settings_come_from_the_newest_session(self):
         from hpw.state import sessions

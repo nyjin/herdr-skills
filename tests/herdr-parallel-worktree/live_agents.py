@@ -18,10 +18,10 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
   L6  a write into the throwaway repository's main checkout is denied, and the file is not there
   L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after runs.py clean
   L8  (claude) a turn ending while its own background task runs gives no event until a later turn ends
-  L9  (claude, codex) start.py --tab-of starts a read-only worker with the read-only brief tail and registry mode
+  L9  (claude, codex) start.py --tab-of starts a read-only worker with the read-only brief tail and launch mode
   L10a (claude, codex) the owner's porcelain status, HEAD, index and file contents stay unchanged from before
        the read-only worker starts to after its last turn
-  L10b (claude, codex) a direct PreToolUse probe of entry.py with the read-only worker's real registry entry denies
+  L10b (claude, codex) a direct PreToolUse probe of entry.py with the read-only worker's real pane record denies
        an edit naming the owner; the same probe with the owner's entry allows it
   L11 (claude, codex) the read-only worker can write in the owner's worker folder
   L13 (claude, codex) the owner can still edit and commit in its worktree

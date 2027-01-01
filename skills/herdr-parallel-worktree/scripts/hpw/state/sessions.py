@@ -2,7 +2,7 @@
 """A worker's state and session, found when needed: herdr first, the agent's own session store only when idle.
 
 Usage:
-  sessions.py --name N      the worker named N (herdr agent get N; else agents.json's entry; else its newest brief)
+  sessions.py --name N      the worker named N (herdr agent get N; else its newest brief)
   sessions.py --dir PATH    every agent herdr lists working in PATH; with none, every store's session for PATH
 
 Prints a JSON list, one entry per agent judged. A working or blocked agent is {name, agent, status, dir}.
@@ -15,9 +15,8 @@ resumes it, or null). The session is herdr's when it reports one, else the newes
 
 An unknown agent reads every store. A name nothing knows gives []. Names are not unique across repositories: when
 the entry's dir is not the worktree you mean, use --dir. A later session in the same directory is the store's
-newest. It writes nothing. Exits 0 when it ran, found or not; 1 on bad arguments.
+newest. It writes nothing. Exits 0 when it ran, found or not; 1 on bad arguments or a failed herdr query.
 """
-import argparse
 import datetime
 import functools
 import glob
@@ -28,7 +27,7 @@ import sqlite3
 import urllib.parse
 
 from hpw.adapters import herdr_cli
-from hpw.state import owners, tabs
+from hpw.state import metadata, owners
 
 RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "agy": "agy --conversation {}"}
 
@@ -51,16 +50,6 @@ def read_json(path, default):
             return json.load(f)
     except (OSError, ValueError):
         return default
-
-
-def record(name):
-    """(dir, agent) from this skill's records: agents.json's entry, else the worktree of the newest brief naming the
-    worker (agent unknown)."""
-    entries = read_json(tabs.registry_path(), {})   # read_json, not tabs.get: an unreadable file is no record
-    tab = entries.get(name) if isinstance(entries, dict) else None
-    tab = tab if isinstance(tab, dict) else {}
-    brief = next((b for b in reversed(owners.worktree_briefs()) if b["name"] == name), {})
-    return tab.get("home") or brief.get("worktree"), tab.get("agent")
 
 
 def newest_first(paths):
@@ -202,30 +191,33 @@ def judge(name, agent, status, d, herdr_session=None):
              "resume": RESUME[kind].format(s["id"]) if s and kind in RESUME else None} for kind, s in entries]
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--name")
-    g.add_argument("--dir")
-    try:
-        a = p.parse_args()
-    except SystemExit as e:   # argparse exits 2 on bad arguments; this script's contract is 1
-        raise SystemExit(1 if e.code else 0) from e
-    if a.dir is not None:
-        a.dir = os.path.abspath(a.dir)
-    if a.name is not None:
-        found = (herdr_cli.call("agent", "get", a.name, timeout=30)[0] or {}).get("agent")
-        agents = [found] if isinstance(found, dict) else []
+def entries(name, directory):
+    """A live agent supplies the directory. Its launch and the latest brief identify the agent store."""
+    if name is not None:
+        info, err = herdr_cli.call("agent", "get", name, timeout=30)
+        found = (info or {}).get("agent")
+        agents = [found] if found else []
     else:
-        agents = [x for x in (herdr_cli.call("agent", "list", timeout=30)[0] or {}).get("agents") or []
-                  if isinstance(x, dict) and same(x.get("cwd"), a.dir)]
-    rec_dir, rec_agent = record(a.name) if a.name is not None else (a.dir, None)
+        info, err = herdr_cli.call("agent", "list", timeout=30)
+        agents = [item for item in (info or {}).get("agents", []) if same(item.get("cwd"), directory)]
+    if err and not (name is not None and err == "agent_not_found"):
+        raise RuntimeError(f"cannot query herdr: {err}")
+    brief = (owners.latest(name) or {}) if name else {}
+    if not agents:
+        home = brief.get("home") or directory
+        return judge(name, brief.get("agent"), None, home) if home else []
     out = []
-    for x in agents:
-        sess = x.get("agent_session") if isinstance(x.get("agent_session"), dict) else None
-        kind = x.get("agent") or (sess or {}).get("agent")
-        kind = kind if kind in STORES or not rec_agent else rec_agent   # a label herdr gives no store we know
-        out += judge(x.get("name") or a.name, kind, x.get("agent_status"), x.get("cwd") or rec_dir, sess)
-    if not agents and (a.name is None or rec_dir or rec_agent):   # [] for a name nothing knows
-        out = judge(a.name, rec_agent, None, rec_dir)
-    print(json.dumps(out, ensure_ascii=False, indent=2))
+    for agent in agents:
+        out.extend(agent_entries(agent, name, brief))
+    return out
+
+
+def agent_entries(agent, name, brief):
+    session = agent.get("agent_session")
+    session = session if isinstance(session, dict) else {}
+    launch = metadata.worker(agent) or {}
+    kind = launch.get("agent") or agent.get("agent") or session.get("agent")
+    home = agent.get("cwd") or brief.get("home")
+    if kind not in STORES and brief.get("agent"):
+        kind = brief["agent"]
+    return judge(agent.get("name") or name, kind, agent.get("agent_status"), home, session)

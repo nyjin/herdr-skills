@@ -5,12 +5,25 @@ import os
 from fake_herdr_locations import close_tab, tab_closed
 
 
+def worker_state(records):
+    """Seed pane list, pane get and agent get from the same launch records."""
+    panes = {r["pane_id"]: r for r in records}
+    running = {r["name"]: r["pane_id"] for r in records if r.get("name") and r.get("agent")}
+    return {"panes": panes, "started_panes": running, "started": list(running)}
+
+
 def state_change(args, state):
     """`tab close` forgets the tab; `agent start` records its name for FAKE_HERDR_STARTED_ONLY. Whether it was one."""
     if args[:2] == ["tab", "close"] and len(args) > 2:
         close_tab(state, args[2])
         return True
     if args[:2] == ["agent", "start"]:
+        result = os.environ.get("FAKE_HERDR_AGENT_START")
+        if result in ("refused", "agent_pane_busy"):
+            return False
+        if result in ("timeout", "agent_name_not_found") and (os.environ.get("FAKE_HERDR_RENAME")
+                                                            or os.environ.get("FAKE_HERDR_PANE_STATUS") == ""):
+            return False
         state.setdefault("started", []).append(args[2])
         return True
     return False
@@ -26,6 +39,10 @@ def tab_listing(args, state):
         for pane, info in state.get("panes", {}).items():
             if not tab_closed(state, pane.replace(":p", ":t")):
                 panes.setdefault(pane, {}).update(info)
+        for name, pane in state.get("started_panes", {}).items():
+            if pane in panes and agent_get_error(["agent", "get", name], state) != "agent_not_found":
+                panes[pane].update(agent_status=os.environ.get("FAKE_HERDR_AGENT_STATUS", "idle"),
+                                   focused=os.environ.get("FAKE_HERDR_FOCUSED") == "1")
         return {"panes": [{"pane_id": pane, "tab_id": pane.replace(":p", ":t"),
                            "workspace_id": pane.split(":")[0], **info} for pane, info in panes.items()]}
     if args[:2] == ["pane", "process-info"]:
@@ -56,6 +73,8 @@ def made_worktrees(state):
 def agent_get_error(args, state):
     """The error `agent get` answers with: agent_not_found for a name never started under FAKE_HERDR_STARTED_ONLY,
     else FAKE_HERDR_AGENT_GET (None: it answers)."""
+    if os.environ.get("FAKE_HERDR_AGENTS") == "[]":
+        return "agent_not_found"
     if os.environ.get("FAKE_HERDR_STARTED_ONLY") and args[2] not in state.get("started", []):
         return "agent_not_found"
     return os.environ.get("FAKE_HERDR_AGENT_GET")

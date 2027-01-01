@@ -3,12 +3,13 @@ import os
 
 from hpw.adapters import herdr_cli, proc
 from hpw.deliver import steps
-from hpw.state import agy_trust, config, metadata, sessions
+from hpw.state import agy_trust, config, metadata, owners, sessions
 
 
-def recorded_entry(w):
-    entry = (sessions.tabs.get(w["name"]) or {}) if w["name"] else {}
-    return entry if sessions.same(entry.get("home"), w["worktree"]) else {}
+def brief_agent(w):
+    """The selected owner's agent, even when the pane has disappeared."""
+    brief = owners.read_brief(w["brief"]) or {}
+    return brief.get("agent") if brief.get("name") == w["name"] else None
 
 
 def lookup_agent(w):
@@ -44,24 +45,23 @@ def own_agent(w):
     return agent if os.path.commonpath([cwd, w["worktree"]]) == w["worktree"] else None
 
 
-def owner_session(w, running):
+def owner_session(running):
     session = running.get("agent_session") or {}
-    recorded = recorded_entry(w).get("session")   # legacy worker
     if session.get("value"):
         return session
     if running.get("pane_id"):
         try:
-            recorded = metadata.tokens(running["pane_id"]).get("hpw_live")
+            return {"value": metadata.tokens(running["pane_id"]).get("hpw_live")}
         except RuntimeError:
             pass
-    return {"value": recorded}
+    return {}
 
 
 def reopen_clues(w):
     """Find the owner's session before its pane and worktree disappear."""
     running = own_agent(w) or {}
-    agent = running.get("agent") or recorded_entry(w).get("agent")
-    session = owner_session(w, running)
+    agent = running.get("agent") or brief_agent(w)
+    session = owner_session(running)
     found = sessions.judge(w["name"], agent, None, w["worktree"], session)
     latest = max(found, key=lambda f: (f.get("session") or {}).get("updated_at") or "", default={})
     return {"agent": latest.get("agent") or agent, "session": (latest.get("session") or {}).get("id"),
@@ -126,6 +126,6 @@ def clean(w, wait_ms, classify):
     try:
         out.update(reopen_clues(w))
     except (OSError, ValueError, steps.StepFailed):
-        out["agent"] = recorded_entry(w).get("agent")   # a disappearing or unreadable session store is no blocker
+        out["agent"] = brief_agent(w)   # a disappearing or unreadable session store is no blocker
     checked_cleanup(w, out, wait_ms, classify)
     return out

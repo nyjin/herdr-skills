@@ -4,9 +4,7 @@ import time
 
 from hpw.adapters import git_cli, herdr_cli
 from hpw.start import place as placement
-from hpw.state import metadata, owners, tabs
-
-MISSING_LOCATION = ("pane_not_found", "tab_not_found", "workspace_not_found")
+from hpw.state import metadata, owners
 
 
 class Failed(Exception):
@@ -17,30 +15,24 @@ def now_ms():
     return int(time.time() * 1000)
 
 
-def location_of(kind, identifier):
-    """Read a pane or tab, allowing only an explicit missing-location error."""
-    if not identifier:
-        return {}
-    info, err = herdr_cli.call(kind, "get", identifier, timeout=120)
-    if err and err not in MISSING_LOCATION:
-        raise Failed(f"cannot tell the worker's {kind} {identifier}: herdr: {err}")
-    return (info or {}).get(kind) or {}
+def current_workers():
+    """Fail before changing placement when herdr cannot show the open panes."""
+    try:
+        return metadata.live()
+    except RuntimeError as e:
+        raise Failed(f"cannot list worker panes: herdr: {e}") from e
 
 
 def recorded_tab(name):
-    """The registry entry at its current pane's location, or its last recorded location if closed."""
-    entry = tabs.get(name)
-    if not entry:
-        raise Failed(f"no tab named {name} is recorded in {tabs.registry_path()}")
-    pane = location_of("pane", entry.get("pane"))
-    entry = dict(entry, tab=pane.get("tab_id") or entry.get("tab"),
-                 workspace=pane.get("workspace_id"), tokens=metadata.decode(pane.get("tokens") or {}),
-                 agent_status=pane.get("agent_status"), focused=bool(pane.get("focused")), pane_missing=not pane)
-    if not pane:
-        tab = location_of("tab", entry["tab"])
-        entry["tab_missing"] = tab.get("label") != name
-        entry["focused"] = bool(tab.get("focused")) and not entry["tab_missing"]
-    return entry
+    """An open launch takes precedence over the newest brief, even after its agent exits."""
+    if entry := current_workers().get(name):
+        return dict(entry, pane_missing=False)
+    _, error = herdr_cli.call("agent", "get", name, timeout=120)
+    if error and error != "agent_not_found":
+        raise Failed(f"cannot tell whether a herdr agent is named {name} (herdr: {error})")
+    if error and (brief := owners.latest(name)):
+        return dict(brief, tab=None, pane_missing=True, tab_missing=True, focused=False)
+    raise Failed(f"no tab named {name} is recorded")
 
 
 def close_if_labelled(tab, name):
@@ -92,9 +84,13 @@ def checked_out_base(home):
 
 
 def in_a_worktree(entry):
-    """Whether the recorded tab works in a worker's worktree: only a --root worker and the tabs beside it carry the
-    repository root; a --dir worker and a tab beside one do not."""
-    return entry.get("mode") == "worktree" or (entry.get("mode") != "dir" and bool(entry.get("root")))
+    """A read-only launch beside a directory has a Working directory line even when that path later enters Git."""
+    if entry["mode"] != "tab-of":
+        return entry["mode"] == "worktree"
+    brief = owners.latest(entry["name"])
+    if brief and os.path.realpath(brief["home"]) == os.path.realpath(entry["home"]):
+        return bool(brief["worktree"])
+    return bool(owners.main_checkout_of(entry["home"]))
 
 
 def reopen_place(a, entry):
@@ -102,23 +98,23 @@ def reopen_place(a, entry):
     if a.dir:
         placed = directory_place(a.dir)
     else:
-        root = entry.get("root") or entry["home"]
+        root = entry.get("repository") or entry["home"]
         if not os.path.isdir(root):
             root = entry["home"]
         placed = placement.reopen(root, a.name, entry["home"])
-    return dict(placed, worktree=entry["home"], root=entry.get("root"), mode=entry.get("mode"))
+    return dict(placed, worktree=entry["home"], root=entry.get("repository"), mode=entry.get("mode"))
 
 
 def recorded_repository(entry, briefs):
     """The original launch directory may have been a short-lived linked checkout.
 
     Prefer the main repository named in the owner's latest brief for this home.
-    Older briefs without a Repository line can still use the recorded root.
+    For older briefs without a Repository line, ask Git at the current path.
     """
     home = os.path.realpath(entry["home"])
     for brief in reversed(briefs):
         if brief["name"] == entry["name"] and os.path.realpath(brief["worktree"]) == home:
-            return brief.get("repository") or entry.get("root") or home
+            return brief.get("repository") or owners.main_checkout_of(home)
     return None
 
 
@@ -154,18 +150,27 @@ def select_home(a, entry):
         a.branch = home_branch(entry["home"])
 
 
+def open_workspaces(home):
+    """The worktree can be open as a workspace or only as a tab."""
+    result, error = herdr_cli.call("worktree", "list", "--cwd", owners.main_checkout_of(home) or home)
+    if error:
+        raise Failed(f"cannot locate the worktree {home}: herdr: {error}")
+    return {w.get("open_workspace_id") for w in result["worktrees"]
+            if os.path.realpath(w.get("path") or "/") == os.path.realpath(home)}
+
+
 def place_beside(a):
     """The place of the recorded tab a new tab joins (--tab-of) or replaces (--replace)."""
-    entry = recorded_tab(a.tab_of or a.name)
-    a.old_tab = entry if a.replace else None
+    entry = a.old_tab
     select_home(a, entry)
-    if a.replace and entry["pane_missing"]:
+    if a.replace and entry.get("pane_missing"):
         return reopen_place(a, entry)
     if not entry.get("workspace"):
         raise Failed(f"cannot tell the workspace of {entry['name']}: its pane {entry.get('pane')} is gone")
-    return {"placement": "tab-of" if a.tab_of else entry.get("placement"), "space": entry["workspace"],
+    kind = "workspace" if entry["mode"] == "worktree" and entry["workspace"] in open_workspaces(entry["home"]) else "tab"
+    return {"placement": "tab-of" if a.tab_of else kind, "space": entry["workspace"],
             "workspace": entry["workspace"], "why": "beside " + (a.tab_of or a.name), "since": now_ms(),
-            "worktree": entry["home"], "root": entry.get("root"), "mode": entry.get("mode")}
+            "worktree": entry["home"], "root": entry.get("repository"), "mode": entry.get("mode")}
 
 
 def directory_place(directory):

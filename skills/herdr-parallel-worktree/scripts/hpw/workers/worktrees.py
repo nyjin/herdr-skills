@@ -14,8 +14,7 @@ Usage:
 
 A worktree worker is a linked worktree named by a brief directly in DATA_DIR/briefs on its `- Worktree:` line, while the
 branch on that line is checked out there; once its directory is gone and the branch is still in ROOT, it is cleaned,
-when the brief's `- Repository:` line names ROOT (a brief from before that line: when the worktree was inside ROOT or
-in herdr's default folder for ROOT's worktrees).
+when the brief's `- Repository:` line names ROOT.
 --root may be any checkout of the repository, named by its main checkout; a bare repository exits 1. `placement`:
 "workspace" (herdr has the worktree open as a workspace), "tab" (tabs labelled with the worker's names, with a pane
 in the worktree) or null.
@@ -32,7 +31,7 @@ scan:
     summary (brief title, or null), worktree, created_at, last_activity (last commit's date, or created_at when
     work.state is no_commits or unknown), workspace, pane, placement, tab, companions (other named tabs),
     agent_status (herdr status, e.g. idle, done, working, blocked, or null), focused (bool),
-    agent (kind from herdr, else the agents.json entry for this worktree, or null),
+    agent (kind from herdr or the owner's brief, or null),
     work: {state, into, text, commits, pushed}; cleanable (bool), blockers (list of strings),
     ignored: {files, bytes, paths, caches, text}, or null if git cannot tell;
     remove_command (shell command, or null when herdr cannot be queried).
@@ -62,19 +61,17 @@ scan:
   the worktree). open_elsewhere counts open workers in known repositories outside the scan.
   untracked_worktrees entries are {root, path, branch} for linked worktrees no brief names.
 
-  tab_workers lists agents.json entries in mode dir or tab-of for this HERDR_PANE_ID (orchestrator_pane),
-  across repositories, while herdr lists an agent on the recorded pane under the worker's exact name.
-  The tab, focus check and close commands use that agent's current tab_id.
-  Outside herdr: []; when herdr cannot
-  tell which agents run: null with tab_workers_error (herdr error code), so these workers are unknown.
+  tab_workers lists running dir and tab-of workers launched by this HERDR_PANE_ID across repositories.
+  A worker's name must match its launch tokens. The tab, focus check and close commands use its current tab_id.
+  Outside herdr: []. If herdr cannot list agents: null with tab_workers_error (herdr error code).
   A brief names its `- Worker:` first, else the name in its `# [<name>]` title. Use the newest matching title.
   Each entry has name, summary (newest task title, or null), beside (owner name for a
   read-only tab sharing its home, else null), home, tab, agent, agent_status, focused, cleanable, blockers
   and close_command (herdr tab close; files stay). Working, blocked, the user viewing its tab, its own background
   task running and a declaration or hook stop wait.py has yet to return block closing.
   A cleanable read-only tab goes with a cleanable owner in either list and is omitted unless sought by name.
-  A directory owner's close_command also closes those omitted tabs, even with --name. A named scan reads
-  only the named tab and its read-only companions and lists only the named entry.
+  A directory owner's close_command also closes those omitted tabs, even with --name. A named scan lists
+  only the named entry.
 
 clean:
   Clean the picked worker identified by root, worktree, name and branch from scan.
@@ -113,7 +110,7 @@ import shlex
 import sys
 
 from hpw.adapters import git_cli, herdr_cli
-from hpw.state import metadata, owners, sessions, tabs
+from hpw.state import owners, sessions
 from hpw.workers import cleanup, tab_workers
 from hpw.workers.tab_workers import herdr_blockers
 
@@ -213,21 +210,10 @@ def open_workers(root, briefs):
     return workers, untracked
 
 
-def of_repository(root, brief):
-    """Whether the brief's worktree belongs to root's repository (its main checkout): the brief's Repository line
-    names root; a brief from before that line, when its worktree lies where root's worktrees go: inside root, or in
-    herdr's default folder for them. A branch name alone never says it: two repositories may share one."""
-    if brief["repository"]:
-        return os.path.realpath(brief["repository"]) == root
-    wt = os.path.realpath(brief["worktree"])
-    places = (root, os.path.realpath(owners.herdr_worktrees(os.path.basename(root))))
-    return any(owners.inside(wt, top) for top in places)
-
-
 def cleaned(root, brief):
     """Whether the brief's worktree directory is gone while its branch is still in root, its repository."""
-    return bool(brief["branch"]) and not os.path.lexists(brief["worktree"]) and of_repository(root, brief) \
-        and resolves(root, f"refs/heads/{brief['branch']}")
+    return bool(brief["branch"]) and not os.path.lexists(brief["worktree"]) and bool(brief["repository"]) \
+        and os.path.realpath(brief["repository"]) == root and resolves(root, f"refs/heads/{brief['branch']}")
 
 
 def cleaned_workers(root, briefs, name=None):
@@ -623,16 +609,6 @@ def last_activity(w, work):
     return w["created_at"]
 
 
-def recorded_kind(w):
-    """The agent the worker's agents.json entry names, when that entry worked in this worktree; else None."""
-    return cleanup.recorded_entry(w).get("agent")
-
-
-def recorded_agent(w):
-    """The agent kind herdr reports for the worker, else recorded_kind."""
-    return (herdr_agent(w) or {}).get("agent") or recorded_kind(w)
-
-
 def scan_entry(w):
     """The scan's entry for one open worker."""
     facts, blockers = classify(w)
@@ -640,7 +616,7 @@ def scan_entry(w):
     return {"name": w["name"], "names": w["names"], "branch": w["branch"], "root": w["root"],
             "summary": w["summary"], "worktree": w["worktree"], **facts, "created_at": w["created_at"],
             "last_activity": last_activity(w, work), "work": work, "cleanable": not blockers,
-            "blockers": blockers, "agent": recorded_agent(w)}
+            "blockers": blockers, "agent": (herdr_agent(w) or {}).get("agent") or cleanup.brief_agent(w)}
 
 
 def repositories(briefs):
@@ -650,26 +626,16 @@ def repositories(briefs):
 
 
 def scan_tabs(workers, name, briefs):
-    """Read tab and pane state only for running workers in the selection."""
+    """Reuse the scan's agent listing for launch facts, focus and pane tokens."""
     caller = os.environ.get("HERDR_PANE_ID")
     if not caller:
-        return [], None
-    selected = tab_workers.select(tabs.read_all(), caller, name, workers)
-    if not selected:
         return [], None
     agents, err = all_agents()
     if err:
         return None, err
-    by_pane = {a.get("pane_id"): a for a in agents}
-    states, err = tab_states(tab_workers.running(selected, by_pane))
-    if err:
-        return None, err
-    try:
-        tokens = {r["pane"]: metadata.tokens(r["pane"]) for r in states}
-    except RuntimeError as e:
-        return None, str(e)
+    selected = tab_workers.select(tab_workers.running(agents), caller, name, workers)
     summaries = tab_workers.tab_summaries(briefs)
-    return tab_workers.entries(states, by_pane, tokens, summaries, name, workers), None
+    return tab_workers.entries(selected, summaries, name, workers), None
 
 
 def cmd_scan(a):
@@ -752,7 +718,7 @@ def show_entry(w, settings):
     if err:
         die(f"herdr could not be queried ({err}): where {w['name'] or w['worktree']} is stays unknown")
     running = own_agent(w) if w["state"] == "open" else None
-    agent = (running or {}).get("agent") or recorded_kind(w)
+    agent = (running or {}).get("agent") or cleanup.brief_agent(w)
     model = effort = None
     if settings and not running:
         agent, model, effort = sessions.settings(w["worktree"], agent)

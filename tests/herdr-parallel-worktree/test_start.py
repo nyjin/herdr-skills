@@ -1,5 +1,5 @@
 """Tests for scripts/start.py against fake_herdr.py, with a throwaway git repository and a temporary DATA_DIR
-and agy settings file. No agent runs and nothing touches the user's herdr, registry or agy settings.
+and agy settings file. No agent runs and nothing touches the user's herdr or agy settings.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json
@@ -93,7 +93,7 @@ exec "$0.fake" "$@"
         _, brief = self.start("busy", expect=1, error="already exists")
         self.assertNotIn("## Environment", Path(brief).read_text())
 
-    def test_worktree_worker_starts_and_is_recorded(self):
+    def test_worktree_worker_starts_and_is_identified_by_its_pane(self):
         self.config({"agents": {"claude": {"model": "opus", "effort": "medium"}}})
         out, brief = self.start("a")
         wt = os.path.join(self.repo, ".worktrees", "a")
@@ -117,8 +117,8 @@ exec "$0.fake" "$@"
         self.assertEqual(run["from_branch"], "main")   # --base HEAD went to herdr as the branch's name
         self.assertEqual(self.calls("worktree", "create")[0][self.calls("worktree", "create")[0].index("--base") + 1],
                          "main")
-        self.assertEqual(out["recorded"], ["agents.json"])
-        tab = self.registry()["a"]
+        self.assertNotIn("recorded", out)
+        tab = self.workers()["a"]
         self.assertEqual((tab["agent"], tab["model"], tab["effort"], tab["mode"], tab["home"], tab["pane"]),
                          ("claude", "opus", "medium", "worktree", wt, out["pane"]))
         with open(brief) as f:
@@ -241,24 +241,23 @@ exec "$0.fake" "$@"
                           "PreToolUse": [("AskUserQuestion", [cmd("pre-tool-use")])]})
         # the marker arrived while start.py waited: the reports are live, nothing more is sent
         self.assertTrue(out["hooks_live"])
-        self.assertFalse(self.registry()["s"].get("start_dialog"))
-        self.assertFalse({"session", "workspace", "hooks_live", "background"} & self.registry()["s"].keys())
+        self.assertFalse(self.workers()["s"].get("start_dialog"))
+        self.assertFalse({"session", "hooks_live", "background"} & self.workers()["s"].keys())
         self.assertEqual(self.calls("agent", "prompt"), [])
 
     def test_missing_marker_never_requests_a_file(self):
         """The launcher can time out before SessionStart reaches the pane."""
         out, _ = self.start("m")
         self.assertFalse(out["hooks_live"])
-        self.assertNotIn("hooks_live", self.registry()["m"])
+        self.assertNotIn("hooks_live", self.workers()["m"])
         self.assertEqual(self.calls("agent", "prompt"), [])
 
     def test_start_checks_for_twenty_seconds_after_launch(self):
         with patch.dict(os.environ, self.env):
             os.environ.pop("HERDR_PW_MARKER_MS", None)
-            entry = {"started_at": 5000, "pane": "w1:p2"}
             with patch.object(start, "now_ms", side_effect=[24900, 24900, 25000, 25000]), patch.object(start.time, "sleep") as sleep, \
                  patch.object(start.metadata, "tokens", side_effect=[RuntimeError("unavailable"), {}]) as read:
-                self.assertFalse(start.wait_for_marker(entry))
+                self.assertFalse(start.wait_for_marker("w1:p2", 5000))
             sleep.assert_called_once()
             self.assertEqual(read.call_args_list, [call("w1:p2", timeout=0.1)] * 2)
 
@@ -267,7 +266,7 @@ exec "$0.fake" "$@"
         screen = os.path.join(HERE, "fixtures", "screens", "codex-folder-trust.txt")
         out, _ = self.start("k", "--agent", "codex", expect=2, env={"FAKE_HERDR_SCREEN": screen})
         self.assertIsNone(out["hooks_live"])
-        self.assertNotIn("hooks_live", self.registry()["k"])
+        self.assertNotIn("hooks_live", self.workers()["k"])
         self.assertEqual(self.calls("agent", "prompt"), [])
 
     def test_only_the_selected_agents_hook_file_is_read(self):
@@ -276,7 +275,7 @@ exec "$0.fake" "$@"
                 f.write("invalid JSON")
         self.start("valid", "--agent", "codex", env={"FAKE_HERDR_SESSION_START": "ok"})
         self.start("bad", "--agent", "agy", expect=1, error=f"cannot read {self.agy_hooks}: Expecting value")
-        self.assertNotIn("bad", self.registry())
+        self.assertNotIn("bad", self.workers())
 
     def test_malformed_report_event_names_the_file_key_and_repair(self):
         for agent, path, group in (("codex", self.codex_hooks, "hooks"), ("agy", self.agy_hooks, "herdr-parallel-worktree")):
@@ -286,7 +285,7 @@ exec "$0.fake" "$@"
                         json.dump({group: {event: bad}}, f)
                     error = f"{path}: {group}.{event} must be a list. Correct the value and run manage.py on."
                     self.start("broken", "--agent", agent, expect=1, error=error)
-        self.assertEqual(self.registry(), {})
+        self.assertEqual(self.workers(), {})
         self.assertEqual(self.calls("agent", "start"), [])
 
     def test_missing_registration_refused_before_start(self):
@@ -302,7 +301,7 @@ exec "$0.fake" "$@"
             # Missing files must give the same repair as a partial registration, before any worktree exists.
             self.start("absent", "--agent", agent, expect=1, error="manage.py on")
             self.assertFalse(os.path.exists(os.path.join(self.repo, ".worktrees", "absent")))
-        self.assertEqual(self.registry(), {})
+        self.assertEqual(self.workers(), {})
         self.assertEqual(self.calls("agent", "start"), [])
 
 
@@ -331,7 +330,7 @@ exec "$0.fake" "$@"
         out, brief = self.start("d", "--dir", work, worktree=False)
         self.assertEqual((out["mode"], out["home"], out["placement"]), ("dir", work, "tab"))
         self.assertEqual(self.runs("d"), [])
-        self.assertEqual(self.registry()["d"]["mode"], "dir")
+        self.assertEqual(self.workers()["d"]["mode"], "dir")
         self.assert_closing(brief, NO_BRANCH_TAIL)
 
     def test_target_overlap_across_orchestrators(self):
@@ -365,7 +364,7 @@ exec "$0.fake" "$@"
         os.mkdir(own)
         self.start("d", "--dir", own, worktree=False)
         out, brief = self.start("drev", "--tab-of", "d", worktree=False)
-        self.assertEqual(self.registry()["drev"]["mode"], "tab-of")
+        self.assertEqual(self.workers()["drev"]["mode"], "tab-of")
         self.assert_closing(brief, READ_ONLY_TAIL)
         self.assertEqual((out["mode"], out["home"]), ("tab-of", own))
         with open(brief) as f:
@@ -385,16 +384,16 @@ exec "$0.fake" "$@"
         out, _ = self.start("q", expect=2, env={"FAKE_HERDR_AGENT_START": "agent_not_ready"})
         self.assertIn("Do not push or open a pull request.", out["dialog"])   # the screen, as herdr prints it
         self.assertEqual(self.calls("pane", "send-keys") + self.calls("pane", "send-text"), [])
-        # the worker exists, so it is recorded: cleanup and the report find it like any other
+        # The worker exists, so the pane identifies it: cleanup and the report find it like any other
         self.assertEqual(self.runs("q")[0]["state"], "open")
-        self.assertIn("q", self.registry())
+        self.assertIn("q", self.workers())
 
     def test_start_reports_a_dialog_on_an_idle_pane(self):
         # herdr may report claude's --add-dir trust question as `idle`: the screen decides
         screen = os.path.join(HERE, "fixtures", "screens", "claude-add-dir-trust.txt")
         out, _ = self.start("y", expect=2, env={"FAKE_HERDR_AGENT_START": "idle", "FAKE_HERDR_SCREEN": screen})
         self.assertEqual(out["status"], "idle")
-        self.assertNotIn("start_dialog", self.registry()["y"])
+        self.assertNotIn("start_dialog", self.workers()["y"])
         self.assertIn("Is this a directory you created or one you trust?", out["dialog"])
         self.assertEqual(self.runs("y")[0]["state"], "open")
 
@@ -403,8 +402,8 @@ exec "$0.fake" "$@"
         self.assertIn("hpw_name=" + name, mark)
         self.assertEqual(clear[2], mark[2])
         self.assertEqual(clear[5:], ["--clear-token", "hpw_name", "--clear-token", "hpw_launch",
-                                     "--clear-token", "hpw_orchestrator"])
-        self.assertNotIn(name, self.registry())
+                                     "--clear-token", "hpw_orchestrator", "--clear-token", "hpw_cursor"])
+        self.assertNotIn(name, self.workers())
 
     def test_a_failed_rename_is_a_failure(self):
         # an agent herdr could not name is out of reach of send.py and the hooks: say so, do not record it
@@ -500,7 +499,6 @@ exec "$0.original" "$@"
         self.interrupt_placement("tab-int", signal.SIGINT, False)
 
     def test_interrupted_start_takes_back_agy_trust(self):
-        import signal
         import time
         self.config({"agents": {"agy": {}}})
         p = subprocess.Popen([sys.executable, START, "--name", "i", "--summary", "s", "--brief", self.brief("i"),
@@ -549,7 +547,7 @@ exec "$0.original" "$@"
         self.assertEqual(fake_herdr.calls(self.fake), [])   # nothing asked of herdr, so nothing made
 
     def test_usage_error_is_not_the_dialog_code(self):
-        # exit 2 means "a dialog is open, the worker is recorded"; a mistyped call must not read that way
+        # Exit 2 means "a dialog is open, the worker is running"; a mistyped call must not read that way
         r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
                             "--root", self.repo, "--branch", "b"], env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1, r.stderr)
@@ -579,6 +577,36 @@ exec "$0.original" "$@"
         with open(self.agy) as settings:
             self.assertEqual(json.load(settings)["trustedWorkspaces"], [], result.stderr)
 
+    def test_interrupt_waiting_for_marker_reports_started_worker(self):
+        import time
+
+        self.config({"agents": {"agy": {}}})
+        args = [sys.executable, START, "--name", "late", "--summary", "s", "--brief", self.brief("late"),
+                "--agent", "agy", "--root", self.repo, "--branch", "late", "--base", "HEAD"]
+        with subprocess.Popen(args, env=dict(self.env, HERDR_PW_MARKER_MS="60000"), text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            deadline = time.monotonic() + 20
+            while not self.calls("pane", "get") and time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    self.fail(proc.communicate())
+                time.sleep(0.05)
+            self.assertTrue(self.calls("pane", "get"))
+            proc.send_signal(signal.SIGTERM)
+            out, err = proc.communicate(timeout=5)
+        self.assertEqual(proc.returncode, 0, err)
+        worker = json.loads(out)
+        self.assertEqual(self.workers()["late"]["pane"], worker["pane"])
+        with open(self.agy) as settings:
+            self.assertIn(worker["home"], json.load(settings)["trustedWorkspaces"])
+
+    def test_nul_before_launch_takes_back_agy_trust(self):
+        self.config({"agents": {"agy": {"args": ["bad\x00argument"]}}})
+        self.start("badarg", "--agent", "agy", expect=1, error="embedded null")
+        self.assertEqual(self.calls("agent", "start"), [])
+        self.assert_released("badarg")
+        with open(self.agy) as settings:
+            self.assertEqual(json.load(settings)["trustedWorkspaces"], [])
+
     def test_unexpected_marker_error_keeps_started_agy_worker(self):
         self.config({"agents": {"agy": {}}})
         name = "marker"
@@ -587,11 +615,12 @@ exec "$0.original" "$@"
                                  "--agent", "agy", "--root", self.repo, "--branch", "b-marker", "--base", "HEAD",
                                  "--path", ".worktrees/marker"], env=dict(self.env, HERDR_PW_MARKER_MS="bad"),
                                 capture_output=True, text=True, check=False)
-        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["home"], home)
         self.assertIn("ValueError", result.stderr)
         self.assertEqual(len(self.calls("agent", "start")), 1)
-        self.assertIn(name, self.registry(), result.stderr)
-        self.assertEqual(self.registry()[name]["home"], home)
+        self.assertIn(name, self.workers(), result.stderr)
+        self.assertEqual(self.workers()[name]["home"], home)
         with open(self.agy) as settings:
             self.assertIn(home, json.load(settings)["trustedWorkspaces"])
         self.assertNotIn("Remove them", result.stderr)
@@ -799,7 +828,7 @@ exec "$0.original" "$@"
         self.assertEqual([(x["name"], x["names"], x["worktree"]) for x in after],
                          [("p-impl", ["p-impl", "p-rev"], before[0]["worktree"])])
         self.assertEqual(self.runs("p-rev"), after)                     # the same worktree, found by either name
-        self.assertEqual(self.registry()["p-rev"]["mode"], "tab-of")
+        self.assertEqual(self.workers()["p-rev"]["mode"], "tab-of")
         with open(brief) as f:
             self.assertIn(f"- Worktree: `{impl['home']}` (branch `b-p-impl`)", f.read())
         self.assertIn("HERDR_PW_HOME=", self.calls("tab", "create")[-1])   # empty: not its worktree
@@ -816,18 +845,18 @@ exec "$0.original" "$@"
             self.assertIn(f"- Worktree: `{impl['home']}`", f.read())
 
     def test_tab_modes_follow_where_herdr_has_the_pane(self):
-        # a reopen moves the worker (agents.py argv --worker --pane): the new tab goes where its pane now is, and a
-        # tab id that no longer carries the worker's label is never closed
-        self.start("p-impl")
-        from hpw.state import tabs
-        os.environ["HERDR_SKILLS_DATA_HOME"] = self.data
-        self.addCleanup(os.environ.pop, "HERDR_SKILLS_DATA_HOME")
-        tabs.update("p-impl", pane="wNEW:p9", workspace="wOLD")
+        # Move the launch tokens to a pane whose tab has another label.
+        old, _ = self.start("p-impl")
+        state = self.read_state()
+        state["panes"]["wNEW:p9"] = state["panes"].pop(old["pane"])
+        state["cwds"]["wNEW:t9"] = state["cwds"].pop(old["tab"])
+        state["started_panes"]["p-impl"] = "wNEW:p9"
+        self.write_state(state)
         new, _ = self.start("p-impl", "--replace", worktree=False)
         clear, mark = self.calls("pane", "report-metadata")[-2:]
         self.assertEqual(clear, ["pane", "report-metadata", "wNEW:p9", "--source", "herdr-pw",
                                  "--clear-token", "hpw_name", "--clear-token", "hpw_launch",
-                                 "--clear-token", "hpw_orchestrator"])
+                                 "--clear-token", "hpw_orchestrator", "--clear-token", "hpw_cursor"])
         self.assertIn("hpw_name=p-impl", mark)
         self.assertEqual(new["workspace"], "wNEW")
         self.assertEqual(self.calls("tab", "close"), [])
@@ -879,13 +908,14 @@ exec "$0.original" "$@"
     def test_start_and_replace_record_the_orchestrator(self):
         first = {"HERDR_PANE_ID": "w0:p1"}
         self.start("owned", "--dir", self.repo, worktree=False, env=first)
-        entry = self.registry()["owned"]
-        self.assertEqual((entry["orchestrator_pane"], entry["orchestrator_session"]), ("w0:p1", "fake-session"))
+        entry = self.workers()["owned"]
+        self.assertEqual(entry["orchestrator_pane"], "w0:p1")
+        self.assertNotIn("orchestrator_session", entry)
         self.start("owned", "--replace", worktree=False)
-        self.assertEqual(self.registry()["owned"]["orchestrator_pane"], "w0:p1")
+        self.assertEqual(self.workers()["owned"]["orchestrator_pane"], "w0:p1")
         self.assertIn("hpw_orchestrator=w0:p1", self.calls("pane", "report-metadata")[-1])
         self.start("owned", "--replace", worktree=False, env={"HERDR_PANE_ID": "w0:p2"})
-        self.assertEqual(self.registry()["owned"]["orchestrator_pane"], "w0:p2")
+        self.assertEqual(self.workers()["owned"]["orchestrator_pane"], "w0:p2")
         self.assertIn("hpw_orchestrator=w0:p2", self.calls("pane", "report-metadata")[-1])
 
     def test_replace_opens_new_then_closes_old(self):
@@ -903,8 +933,8 @@ exec "$0.original" "$@"
         self.assertLess(closed, max(i for i, c in enumerate(calls) if c[:2] == ["agent", "start"]))
         run = self.runs("p-impl")
         self.assertEqual((len(run), run[0]["pane"]), (1, new["pane"]))
-        self.assertEqual(self.registry()["p-impl"]["pane"], new["pane"])
-        self.assertEqual(self.registry()["p-impl"]["model"], "fable")
+        self.assertEqual(self.workers()["p-impl"]["pane"], new["pane"])
+        self.assertEqual(self.workers()["p-impl"]["model"], "fable")
 
     def test_replace_checks_background_after_the_agent_settles(self):
         args = SimpleNamespace(name="busy", force_replace=False)
@@ -928,15 +958,15 @@ exec "$0.original" "$@"
         first = {"agent_status": "done", "focused": True}
         for status in ("working", "blocked", "done", "idle"):
             latest = {"agent_status": status, "focused": False}
-            with (self.subTest(status=status), patch.object(start.tabs, "get", return_value=entry),
-                  patch("hpw.start.start_location.location_of", side_effect=[first, latest]) as read,
+            with (self.subTest(status=status),
+                  patch.object(start, "recorded_tab", side_effect=[dict(entry, **first), dict(entry, **latest)]) as read,
                   patch.object(start, "replacement_status", return_value="done")):
                 if status in ("working", "blocked"):
                     with self.assertRaisesRegex(start.Failed, f"its agent is {status}"):
                         start.check_replaceable(args)
                 else:
                     start.check_replaceable(args)
-                self.assertEqual(read.call_args_list, [call("pane", "p")] * 2)
+                self.assertEqual(read.call_args_list, [call("busy")] * 2)
 
     def test_replace_waits_only_for_working_agy(self):
         for agent, polls, final in (("agy", 2, "idle"), ("agy", 9, "idle"), ("agy", 9, "working"),
@@ -1046,7 +1076,7 @@ exec "$0.original" "$@"
             entry = {"pane": "p", "focused": False, "tokens": tokens}
             for position in (11, 12, 13):
                 with self.subTest(tokens=tokens, position=position):
-                    entry["cursor"] = {"pane": "p", "declared": position, "mark": position}
+                    entry["cursor"] = {"declared": position, "mark": position}
                     self.assertEqual(bool(start.replace_blockers("done", entry)), position < 12)
 
     def replace_again(self, name, *extra, expect=0, env=None):
@@ -1072,7 +1102,7 @@ exec "$0.original" "$@"
                 self.assertIn(why, r.stderr)
                 self.assertIn(f"its tab {old['tab']} was not closed", r.stderr)
                 self.assertIn("--force-replace", r.stderr)
-                self.assertEqual(self.registry()[name]["pane"], old["pane"])
+                self.assertEqual(self.workers()[name]["pane"], old["pane"])
                 _, calls = self.replace_again(name, "--force-replace", env=env)
                 self.assertIn(["tab", "close", old["tab"]], calls)
 
@@ -1111,13 +1141,14 @@ exec "$0.original" "$@"
                                                    FAKE_HERDR_RENAME="name_taken"), capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"its tab {old['tab']} was already closed", r.stderr)
+        # The brief outlives the closed tab and its id.
         bad = self.brief("gone")   # a brief that fails before anything is placed
         with open(bad, "a") as f:
             f.write("{{left}}\n")
         r = subprocess.run([sys.executable, START, "--name", "gone", "--summary", "s", "--brief", bad, "--replace"],
                            env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
-        self.assertIn(f"its tab {self.registry()['gone']['tab']} was not closed", r.stderr)
+        self.assertIn("its tab was already closed", r.stderr)
 
     def test_every_start_command_result_key_is_in_the_output(self):
         # The start.py command row and its error list name the output fields step 3 acts on and their values.

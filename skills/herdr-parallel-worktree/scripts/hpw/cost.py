@@ -2,7 +2,7 @@
 """What the workers in one directory cost: every agent session that ran there, per session and model, when asked.
 
 Usage:
-  cost.py --name N      worker N's directory: agents.json's home, else its brief's Worktree, else Working directory
+  cost.py --name N      worker N's directory: the Worktree or Working directory in its newest brief
   cost.py --dir PATH    the directory PATH
   --table               with either choice, print aligned tables instead of JSON
 Every worker of the directory counts (tabs beside it share it): add up the sessions by name for one of them.
@@ -52,7 +52,6 @@ FIELDS = dict(zip(TOKENS, ("inputTokens", "cacheCreationTokens", "cacheReadToken
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 STORE_KEYS = {"claude": UUID, "antigravity": UUID, "codex": rf"rollout-\d{{4}}-\d\d-\d\dT\d\d-\d\d-\d\d-{UUID}"}
 BREAKDOWN_TYPES = {"modelName": (str,), **dict.fromkeys(FIELDS.values(), (int,)), "cost": (int, float)}
-WORKDIR_LINE = re.compile(r"^- Working directory: `(.+?)`")
 TASK_NAME = re.compile(r"^\[([^\]\s]+)\] ")
 BRIEF_PATH = re.compile(r"\b[Rr]ead (?:the brief at )?(/\S+?\.md)\b")
 AGY_USER_INPUT = 14   # the step_type of a user's input in an agy conversation
@@ -70,23 +69,8 @@ def brief_lines(path):
         return []
 
 
-def workdir_dir(name):
-    """The `- Working directory:` of the newest brief naming worker `name` (a --dir worker), or None."""
-    folder = owners.briefs_dir()
-    try:
-        paths = [os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(".md")]
-    except OSError:
-        return None
-    for path in sorted(paths, key=os.path.getmtime, reverse=True):
-        lines = brief_lines(path)
-        found = next((m.group(1) for m in map(WORKDIR_LINE.match, owners.environment(lines)) if m), None)
-        if found and owners.brief_worker(lines) == name:
-            return found
-    return None
-
-
 def worker_dir(name):
-    return sessions.record(name)[0] or workdir_dir(name)
+    return (owners.latest(name) or {}).get("home")
 
 
 def name_of(line):
@@ -467,7 +451,7 @@ def main():
     try:
         d = os.path.abspath(a.dir) if a.dir is not None else worker_dir(a.name)
         if not d:
-            raise Failed(f"nothing names worker {a.name}: no agents.json entry and no brief with its directory")
+            raise Failed(f"nothing names worker {a.name}: no brief with its directory")
         result = count(os.path.abspath(d))
     except Failed as e:
         print(e, file=sys.stderr)

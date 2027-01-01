@@ -32,7 +32,8 @@ import sys
 import tempfile
 import time
 
-from hpw.state import registration, tabs
+from hpw.paths import data_dir
+from hpw.state import registration
 from hpw.state.registration import (
     AGENT_FILES,
     GROUP,
@@ -58,7 +59,7 @@ def die(msg):
 
 
 def data_config():
-    return os.path.join(tabs.data_dir(), "config.json")
+    return os.path.join(data_dir(), "config.json")
 
 
 def write_json(path, data):

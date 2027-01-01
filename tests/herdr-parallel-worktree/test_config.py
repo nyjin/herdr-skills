@@ -28,7 +28,7 @@ class ConfigTest(unittest.TestCase):
         os.makedirs(self.repo)
         subprocess.run(["git", "-C", self.repo, "init", "-q"], check=True)
         self.env = dict(os.environ, HERDR_SKILLS_DATA_HOME=self.tmp)
-        self.data = config.tabs.data_dir(self.env)
+        self.data = config.data_dir(self.env)
         self.old = os.environ.get("HERDR_SKILLS_DATA_HOME")
         os.environ["HERDR_SKILLS_DATA_HOME"] = self.tmp
         self.addCleanup(self.restore_env)

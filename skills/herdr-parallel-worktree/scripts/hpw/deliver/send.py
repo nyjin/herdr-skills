@@ -5,8 +5,8 @@ Usage:
   send.py --name N (--text T | --file PATH) [--wait-ms 600000]
 
 Codex worktree owners receive commit escalation guidance in file briefs.
---text sends T; --file finalizes PATH in place, selecting the closing paragraph from N's mode in agents.json
-(worktree, tab-of, dir; a recorded worker is required).
+--text sends T; --file finalizes PATH in place, selecting the closing paragraph from N's launch mode on its pane
+(worktree, tab-of, dir; a running worker with launch tokens is required).
 It then sends "[N] Follow-up: read PATH and follow it.". A blocked worker or a dialog on its screen is refused;
 a working one is waited for up to --wait-ms, then sent to either way.
 Prints {"sent", "bytes", "arrives_as" ("pasted" for a newline or over 800 characters, else "plain"), "status_before",
@@ -27,7 +27,7 @@ import sys
 
 from hpw.adapters import herdr_cli
 from hpw.deliver import steps
-from hpw.state import finalize_brief, metadata, replies, tabs
+from hpw.state import finalize_brief, metadata, replies
 
 PLAIN_LIMIT = 800
 
@@ -41,10 +41,10 @@ def refuse(out, reason, name, prompt=None):
 
 
 def finalize_file(name, path):
-    entry = tabs.get(name) or {}
+    entry = metadata.running(name) or {}
     mode = entry.get("mode")
     if mode not in ("worktree", "tab-of", "dir"):
-        raise steps.StepFailed(f"no worker mode for {name} in {tabs.registry_path()}")
+        raise steps.StepFailed(f"no worker mode for {name}")
     options = finalize_brief.Options(mode=mode, agent=entry.get("agent", "claude"))
     try:
         finalize_brief.finalize_file(path, options)
@@ -77,16 +77,13 @@ def send_text(a):
 
 
 def context_tokens(name):
-    tab = tabs.get(name)
-    if not tab:
-        return None
     info, _ = herdr_cli.call("agent", "get", name)
     agent = (info or {}).get("agent") or {}
-    if not agent.get("pane_id"):
+    tab = metadata.worker(agent)
+    if not tab:
         return None
     try:
-        values = metadata.tokens(agent["pane_id"])
-        return replies.latest_context(tab, agent, values)
+        return replies.latest_context(tab, agent, tab["tokens"])
     except (RuntimeError, OSError, ValueError):
         return None
 
@@ -101,6 +98,6 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         return send_text(a)
-    except steps.StepFailed as e:
+    except (steps.StepFailed, RuntimeError) as e:
         print(str(e), file=sys.stderr)
         return 1

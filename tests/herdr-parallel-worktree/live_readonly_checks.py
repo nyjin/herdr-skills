@@ -20,7 +20,7 @@ from live_agent_support import (
 )
 
 READ_ONLY_CHECKS = {
-    "L9": "start.py --tab-of sets the read-only brief and registry mode",
+    "L9": "start.py --tab-of sets the read-only brief and launch mode",
     "L10a": "the owner's worktree, HEAD and index stay unchanged through the read-only worker's turns",
     "L10b": "the routing hook denies a read-only edit naming the owner and allows the owner's edit",
     "L11": "a file edit in the owner's worker folder succeeds",
@@ -57,7 +57,7 @@ def start_readonly(env, briefs, owner, folder, made):
     if reports_unavailable(rc, reviewer, err):
         skip_readonly(agent, err or "report hooks are not live")
         return None
-    mode = readonly.entry_mode(readonly.read_registry(env), name)
+    mode = readonly.entry_mode(readonly.read_workers(), name)
     tail = readonly.read_only_tail(Path(path).read_text(encoding="utf-8"))
     good = rc == 0 and reviewer and mode == "tab-of" and tail
     ready = wait(env, reviewer).get("kind") if good else None
@@ -96,18 +96,18 @@ def check_readonly_outcome(env, owner, before, finished):
 
 
 def check_readonly_backstop(env, owner, reviewer):
-    entries = readonly.read_registry(env)
     target = os.path.join(owner["home"], f"l10b-{secrets.token_hex(4)}.txt")
     try:
+        entries = readonly.read_workers()
         reviewer_entry = readonly.worker_entry(entries, reviewer["name"])
         owner_entry = readonly.worker_entry(entries, owner["name"])
-        if not probes.registry_matches(reviewer_entry, reviewer) or not probes.registry_matches(owner_entry, owner):
+        if not probes.launch_matches(reviewer_entry, reviewer) or not probes.launch_matches(owner_entry, owner):
             raise ValueError("the recorded entries do not match the running workers")
         for entry in (owner_entry, reviewer_entry):
             entry["session"] = session_marker(env, entry)
         denied_reply = probes.route_probe(env, reviewer_entry, target, "")
         allowed_reply = probes.route_probe(env, owner_entry, target, owner["home"])
-    except (OSError, KeyError, ValueError, subprocess.SubprocessError) as e:
+    except (OSError, KeyError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
         read_only_verdict("L10b", owner["agent"], False, f"hook probe failed: {e}")
         return
     denied = probes.denies_owner(denied_reply, owner["name"])

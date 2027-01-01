@@ -129,10 +129,10 @@ class CostTest(unittest.TestCase):
                 self.assertEqual(cost.cutoff(now), expected)
 
     def test_version_call_fails(self):
-        self.env["FAKE_CCUSAGE_FAIL_VERSION"] = "registry unavailable"
+        self.env["FAKE_CCUSAGE_FAIL_VERSION"] = "price listing unavailable"
         err = self.run_cost("--dir", self.dir, rc=1)
         self.assertIn("exited 3", err)
-        self.assertIn("registry unavailable", err)
+        self.assertIn("price listing unavailable", err)
         self.assert_calls()
 
     def test_version_call_prints_no_version(self):
@@ -492,7 +492,7 @@ class CostTest(unittest.TestCase):
         self.assert_calls()
 
     def test_cleaned_worker_by_name(self):
-        # no agents.json entry and no worktree left: the newest brief naming the worker gives the directory
+        # no worktree left: the newest brief naming the worker gives the directory
         brief_files.write_brief(self.data, "w1", "/elsewhere", "w1", mtime=1, file="w1-old.md")
         brief_files.write_brief(self.data, "w1", self.dir, "w1", mtime=2)
         self.stores.claude_session(self.dir, S1, 1000)

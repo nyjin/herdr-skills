@@ -4,10 +4,10 @@
 Usage:
   wait.py [--plain] [--name N [--name M]...] [--timeout-ms 1800000] [--grace-ms 120000] [--poll-ms 2000]
 
-Watch registered workers owned by HERDR_PANE_ID, or just the names specified. Subscribe on
+Watch worker panes owned by HERDR_PANE_ID, or just the names specified. Subscribe on
 HERDR_SOCKET_PATH and refresh workers every --poll-ms. Exit 0 with one report including
-timeout, 2 for invalid arguments. Unknown names are skipped. Each pane has one agents.json
-cursor (pane, mark, declared, seq, settled, seen, gone). Reopening starts a fresh cursor.
+timeout, 1 if a lock cannot be opened, 2 for invalid arguments. Unknown names are skipped.
+Each pane has one hpw_cursor token. Reopening starts a fresh cursor.
 
 Print one JSON object by default. --plain prints one field: value per line for kind, then
 name, reason and file when present, then replaces when positive. After a blank line print
@@ -33,9 +33,10 @@ gone and timeout print the fields alone.
   marker, "report hooks are not live". Viewing and dialogs withhold only this stop.
   Grace applies again when the dialog closes.
   A late mark can still deliver its declaration. A start dialog alone never starts grace.
-  --grace-ms defaults to 120000. --poll-ms refreshes agents.json and catches up after disconnects.
+  --grace-ms defaults to 120000. --poll-ms refreshes the pane list and catches up after disconnects.
 - {"name", "kind": "approval", "screen"} when blocked, once per state_change_seq. Never answer it.
-- {"name", "kind": "gone"} once per pane after any pending report on exit.
+- {"name", "kind": "gone"} once when the agent exits and its pane stays open, after any pending report.
+  Closing a pane can return its last pending report without gone.
   An open pane without a detected agent is still starting until its first detection.
 - {"kind": "timeout"} after --timeout-ms.
 """
@@ -47,7 +48,7 @@ import sys
 import time
 
 from hpw.adapters import herdr_cli
-from hpw.state import dialogs, locks, metadata, replies, tabs
+from hpw.state import dialogs, locks, metadata, replies
 
 
 def report_for(tab, agent, tokens):
@@ -61,7 +62,7 @@ def report_for(tab, agent, tokens):
 
 def advance(tab, cursor, event=None, clear=None):
     """Compare and save before clearing. An uncertain clear cannot retract delivery."""
-    if not tabs.update(tab["name"], expected=tab, cursor=cursor):
+    if not metadata.save_cursor(tab, cursor):
         return None
     tab["cursor"] = cursor
     if clear:
@@ -89,8 +90,7 @@ def deliver(tab, pane, cursor, values):
 
 
 def cursor_for(tab):
-    cursor = tab.get("cursor", {})
-    return cursor.copy() if cursor.get("pane") == tab["pane"] else {"pane": tab["pane"]}
+    return tab.get("cursor", {}).copy()
 
 
 def marked_step(cursor, tokens, pending, agent, focused):
@@ -130,8 +130,8 @@ def observe_step(cursor, pane, agent, pending):
     status = pane.get("agent_status")
     seq = agent.get("state_change_seq", 0)
     if not agent:
-        if pane and not cursor.get("seen") and not pane.get("exited"):
-            return cursor, None, None  # registration can precede herdr detecting the agent
+        if not pane or (not cursor.get("seen") and not pane.get("exited")):
+            return cursor, None, None  # launch tokens can precede herdr detecting the agent
         if pending:
             # A surviving pane without a mark has no record identity on exit.
             return cursor, "deliver", {"ref": "", **pending}
@@ -200,7 +200,7 @@ def grace_step(cursor, pending, seq, live):
 def unmarked(tab, pane, cursor, pending, seq, grace, timers):
     target = tab["pane"]
     tokens = pane["tokens"]
-    key = (target, tab.get("started_at"), seq)
+    key = (target, seq)
     if not pending.get("kind") and (pane.get("focused") or dialogs.open_dialog(herdr_cli.pane_text(target))):
         timers.pop(key, None)
         return None
@@ -226,10 +226,14 @@ def identity(tab):
 def snapshot(tab, data):
     """An event supplies a whole pane. Status-only notifications trigger a fresh read."""
     target = tab["pane"]
+    if data.get("type") == "pane_closed":
+        if info := data.get("pane"):
+            return {}, dict(info, tokens=metadata.decode(info.get("tokens") or {}))
+        return {}, tab
     agent = identity(tab)
     if agent and (agent.get("pane_id") != target or agent.get("name", tab["name"]) != tab["name"]):
         return {}, {}
-    if data.get("type") in ("pane_closed", "pane_exited"):
+    if data.get("type") == "pane_exited":
         agent = {}
     if data.get("pane"):
         pane = data["pane"]
@@ -242,23 +246,27 @@ def snapshot(tab, data):
         raise
 
 
+def observe_worker(tab, timers, grace_ms, data):
+    agent, pane = snapshot(tab, data)
+    if data.get("type") == "pane_closed":
+        pending = metadata.pending(tab, pane.get("tokens") or {})
+        return report_for(tab, pane, pending) if pending else None
+    if data.get("type") == "pane_exited":
+        pane = dict(pane, exited=True)
+    report = observe(tab, pane, agent, grace_ms, timers)
+    if not report and agent and not tab["cursor"].get("seen"):
+        advance(tab, dict(tab["cursor"], seen=True))
+    return report
+
+
 def poll(workers, timers, grace_ms, data=None):
     for name, tab in workers.items():
         if data and tab["pane"] != data.get("pane_id"):
             continue
         try:
             with locks.turn(name) as available:
-                if available and tabs.get(name) == tab:
-                    agent, pane = snapshot(tab, data or {})
-                    if data and data.get("type") in ("pane_closed", "pane_exited"):
-                        pane = dict(pane, exited=True)
-                    event = observe(tab, pane, agent, grace_ms, timers)
-                    if event:
-                        return event
-                    if agent and not cursor_for(tab).get("seen"):
-                        cursor = dict(cursor_for(tab), seen=True)
-                        if tabs.update(name, expected=tab, cursor=cursor):
-                            tab["cursor"] = cursor
+                if available and (event := observe_worker(tab, timers, grace_ms, data or {})):
+                    return event
         except (RuntimeError, OSError):
             continue
     return None
@@ -266,7 +274,7 @@ def poll(workers, timers, grace_ms, data=None):
 
 def watched(names):
     owner = os.environ.get("HERDR_PANE_ID")
-    return {name: tab for name, tab in tabs.read_all().items()
+    return {name: tab for name, tab in metadata.live().items()
             if tab.get("pane") and not cursor_for(tab).get("gone")
             and (name in names if names else owner and tab.get("orchestrator_pane") == owner)}
 
@@ -276,7 +284,7 @@ def connect(workers):
         try:
             return herdr_cli.subscribe([tab["pane"] for tab in workers.values()])
         except (OSError, ValueError):
-            return None  # retry at the next registry refresh
+            return None  # retry at the next pane refresh
     return None
 
 
@@ -292,12 +300,15 @@ def receive(stream, delay):
 
 def refreshed(args, workers, stream):
     """Reconnect only when the watch list changes or the stream is missing."""
-    latest = watched(args.name)
-    if latest != workers or not stream:
+    try:
+        latest = watched(args.name)
+    except RuntimeError:
+        return workers, stream
+    if not stream or {w["pane"] for w in latest.values()} != {w["pane"] for w in workers.values()}:
         if stream:
             stream.close()
-        return latest, connect(latest)
-    return workers, stream
+        stream = connect(latest)
+    return latest, stream
 
 
 def wake_at(deadline, refresh, timers, now):
@@ -357,6 +368,10 @@ def main(argv=None):
     parser.add_argument("--poll-ms", type=int, default=2000)
     parser.add_argument("--plain", action="store_true")
     args = parser.parse_args(argv)
-    report = next_event(args)
+    try:
+        report = next_event(args)
+    except locks.LockError as exc:
+        print(f"wait.py: {exc}", file=sys.stderr)
+        return 1
     print(plain(report) if args.plain else json.dumps(report, ensure_ascii=False))
     return 0

@@ -76,26 +76,24 @@ class RunsTest(runs_fixture.RunsCase):
         [s] = self.runs("show", "--root", other, "--name", "w")
         self.assertEqual((s["state"], s["root"]), ("cleaned", other))
 
-    def test_a_brief_from_before_the_repository_line_counts_where_the_repositorys_worktrees_go(self):
+    def test_cleaned_workers_need_a_repository_line_in_every_location(self):
         herdr_dir = os.path.join(self.tmp, ".herdr", "worktrees")   # HOME is self.tmp
-        for name, wt, counts in (
-                ("in-repo", os.path.join(self.repo, ".worktrees", "in-repo"), True),
-                ("herdr-default", os.path.join(herdr_dir, "repo", "herdr-default"), True),
-                ("beside", os.path.join(self.tmp, "repo-beside"), False),
-                ("other-herdr-dir", os.path.join(herdr_dir, "repo-b", "other-herdr-dir"), False)):
+        for name, wt in (
+                ("in-repo", os.path.join(self.repo, ".worktrees", "in-repo")),
+                ("herdr-default", os.path.join(herdr_dir, "repo", "herdr-default")),
+                ("beside", os.path.join(self.tmp, "repo-beside")),
+                ("other-herdr-dir", os.path.join(herdr_dir, "repo-b", "other-herdr-dir"))):
             with self.subTest(worktree=wt):
                 self.git("worktree", "add", "-q", "-b", name, wt, "main")
                 self.brief(name, wt, name, repository=None)
                 self.remove(wt)
-                self.assertEqual([s["state"] for s in self.show(name)], ["cleaned"] if counts else [])
+                self.assertEqual([s["state"] for s in self.show(name)], [])
 
     def test_two_briefs_naming_one_worktree(self):
         wt = self.worker("p-impl", placement="tab", mtime=1)
-        self.brief("p-rev", wt, "p-impl", mtime=2)                     # a --tab-of tab beside it
+        self.brief("p-rev", wt, "p-impl", mtime=2, mode="tab-of")
         self.tabs.append({"tab_id": "w1:t7", "label": "p-rev", "cwd": os.path.join(wt, "sub")})
         os.makedirs(os.path.join(wt, "sub"))
-        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
-            json.dump({"p-rev": {"name": "p-rev", "mode": "tab-of", "home": wt}}, f)
         [e] = self.scan()["workers"]
         self.assertEqual((e["name"], e["names"]), ("p-impl", ["p-impl", "p-rev"]))
         self.assertEqual(e["remove_command"],
@@ -216,8 +214,7 @@ class RunsTest(runs_fixture.RunsCase):
             f.write(json.dumps({"type": "session_meta", "payload": {"id": "c1", "cwd": wt}}) + "\n")
         [s] = self.show("w")
         self.assertEqual((s["agent"], s["model"]), ("codex", None))     # nothing says whose: the newest
-        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
-            json.dump({"w": {"name": "w", "agent": "claude", "home": wt}}, f)
+        self.brief("w", wt, "w", agent="claude")
         [s] = self.show("w")
         self.assertEqual((s["agent"], s["model"], s["effort"]), ("claude", "opus", "high"))
 
@@ -535,10 +532,8 @@ class RunsTest(runs_fixture.RunsCase):
 
     def plan(self):
         wt = self.worker("p-impl", placement="tab", mtime=1)
-        self.brief("p-rev", wt, "p-impl", mtime=2)
+        self.brief("p-rev", wt, "p-impl", mtime=2, mode="tab-of")
         os.makedirs(os.path.join(wt, "sub"))
-        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
-            json.dump({"p-rev": {"name": "p-rev", "mode": "tab-of", "home": wt}}, f)
         return wt
 
     def test_scan_tab_plan_keeps_a_working_reviewer_tab(self):

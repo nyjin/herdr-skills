@@ -22,7 +22,8 @@ import re
 import sys
 
 from hpw import paths
-from hpw.state import owners, tabs
+from hpw.paths import data_dir
+from hpw.state import owners
 
 BUILT_IN = os.path.join(paths.SKILL_DIR, "assets", "config.json")
 AGENTS = ("claude", "codex", "agy")
@@ -45,7 +46,7 @@ def main_checkout(path):
 
 
 def repo_config_path(main):
-    return os.path.join(tabs.data_dir(), "repos", re.sub(r"[^A-Za-z0-9]", "-", main), "config.json")
+    return os.path.join(data_dir(), "repos", re.sub(r"[^A-Za-z0-9]", "-", main), "config.json")
 
 
 def read_json(path):
@@ -200,7 +201,7 @@ def merge(cfg, layer):
 
 
 def layers(main):
-    return [("built-in", BUILT_IN), ("user", os.path.join(tabs.data_dir(), "config.json")),
+    return [("built-in", BUILT_IN), ("user", os.path.join(data_dir(), "config.json")),
             ("repository", repo_config_path(main) if main else None)]
 
 

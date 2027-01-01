@@ -6,6 +6,7 @@ import sys
 import unittest
 
 from start_fixture import BRIEF, START, StartFixture
+from test_finalize import READ_ONLY_TAIL, TAIL
 
 
 class ReopenTest(StartFixture):
@@ -30,6 +31,74 @@ class ReopenTest(StartFixture):
             self.assertEqual(f.read(), "keep this work")
         return old, new
 
+    def test_replace_after_close_reads_the_brief(self):
+        owner, _ = self.start("writer")
+        reader, _ = self.start("reader", "--tab-of", "writer", worktree=False)
+        for worker in (owner, reader):
+            subprocess.run(["herdr", "tab", "close", worker["tab"]], env=self.env, check=True, capture_output=True)
+        for name, writable, tail in (("writer", owner["home"], TAIL), ("reader", "", READ_ONLY_TAIL)):
+            with self.subTest(name=name):
+                new, brief = self.start(name, "--replace", worktree=False)
+                self.assertEqual((new["home"], new["branch"]), (owner["home"], owner["branch"]))
+                self.assertIn(f"HERDR_PW_HOME={writable}", self.calls("tab", "create")[-1])
+                self.assert_closing(brief, tail)
+
+    def test_replace_after_refused_first_start_uses_its_finalized_brief(self):
+        _, path = self.start("retry", expect=1, env={"FAKE_HERDR_AGENT_START": "refused"})
+        self.assert_closing(path, TAIL)
+        new, _ = self.start("retry", "--replace", worktree=False)
+        home = os.path.join(self.repo, ".worktrees", "retry")
+        self.assertEqual((new["mode"], new["home"], new["branch"]), ("worktree", home, "b-retry"))
+        self.assertIn(f"HERDR_PW_HOME={home}", self.calls("tab", "create")[-1])
+        self.assertEqual(len(self.calls("worktree", "create")), 1)
+
+    def test_no_tokens_refuses_replace_even_with_a_brief(self):
+        old, _ = self.start("legacy")
+        state = self.read_state()
+        state["panes"][old["pane"]]["tokens"] = {}
+        self.write_state(state)
+        before = self.calls("tab", "create")
+        self.start("legacy", "--replace", worktree=False, expect=1, error="no tab named legacy is recorded")
+        self.assertEqual(self.calls("tab", "create"), before)
+        self.assertFalse(self.calls("tab", "close"))
+
+    def renamed_worker(self):
+        old, _ = self.start("renamed", env={"HERDR_PANE_ID": "w0:p1"})
+        state = self.read_state()
+        state["labels"][old["tab"]] = "other"
+        tokens = state["panes"][old["pane"]]["tokens"]
+        tokens["hpw_cursor"] = "s4;n1"
+        self.write_state(state)
+        return old, tokens
+
+    def test_renamed_old_pane_loses_its_cursor(self):
+        old, _ = self.renamed_worker()
+        new, _ = self.start("renamed", "--replace", worktree=False)
+        self.assertEqual(self.read_state()["panes"][old["pane"]]["tokens"], {})
+        self.assertEqual(self.workers()["renamed"]["pane"], new["pane"])
+        launches = [pane["tokens"] for pane in self.read_state()["panes"].values()]
+        self.assertEqual(sum(tokens.get("hpw_name") == "renamed" for tokens in launches), 1)
+
+    def test_renamed_old_pane_recovers_its_cursor_on_refusal(self):
+        old, tokens = self.renamed_worker()
+        self.start("renamed", "--replace", worktree=False, expect=1, env={"FAKE_HERDR_AGENT_START": "refused"})
+        panes = self.read_state()["panes"]
+        self.assertEqual(panes[old["pane"]]["tokens"], tokens)
+        failed = self.calls("agent", "start")[-1]
+        self.assertEqual(panes[failed[failed.index("--pane") + 1]]["tokens"], {})
+        self.assertEqual(self.workers()["renamed"]["pane"], old["pane"])
+
+    def test_retry_releases_all_provisional_launches(self):
+        state = {"workspaces": [], "panes": {}}
+        for pane in ("wf0:p9", "wf0:p10"):
+            state["panes"][pane] = {"tokens": {"hpw_name": "retry", "hpw_launch": "dir claude - -"}}
+        self.write_state(state)
+        out, _ = self.start("retry")
+        saved = self.read_state()["panes"]
+        for pane in state["panes"]:
+            self.assertEqual(saved[pane]["tokens"], {})
+        self.assertEqual(self.workers()["retry"]["pane"], out["pane"])
+
     def test_replace_directory_owner_checks_other_owners(self):
         target = os.path.join(self.tmp, "target")
         child = os.path.join(target, "child")
@@ -42,7 +111,7 @@ class ReopenTest(StartFixture):
                    error=f"{target} overlaps worker beta's target folder {child}, started by another session\n")
 
     def test_replace_refuses_recycled_worktree(self):
-        """Removal keeps the old branch, registry entry and brief.
+        """Removal keeps the old branch and finalized brief.
 
         Recreate the directory as a real linked checkout on a different branch.
         A directory check, a branch-exists check, and even checking the Git common
@@ -73,7 +142,7 @@ class ReopenTest(StartFixture):
         subprocess.run(cmd + ["add", "-qb", "source", linked], env=self.env, check=True, capture_output=True)
         first, _ = self.start("kept", "--root", linked, "--branch", "keep", "--base", "HEAD",
                               "--path", ".worktrees/kept", worktree=False)
-        self.assertEqual(self.registry()["kept"]["root"], linked)
+        self.assertEqual(first["base"], self.tip(linked))
         subprocess.run(cmd + ["remove", linked], env=self.env, check=True)
         new, _ = self.start("kept", "--replace", worktree=False)
         self.assertEqual((new["home"], new["branch"]), (first["home"], "keep"))
@@ -86,7 +155,7 @@ class ReopenTest(StartFixture):
     def test_replace_after_workspace_closed(self):
         old, new = self.reopen_after_close("workspace")
         self.assertNotEqual(new["workspace"], old["workspace"])
-        self.assertNotIn("workspace", self.registry()["retained"])
+        self.assertEqual(new["workspace"], self.workers()["retained"]["workspace"])
 
     def test_existing_branch_reopens_cleaned_worker_with_fresh_session_and_steps(self):
         first, old_brief = self.start("reopen", env={"FAKE_HERDR_SESSION_START": "old"})
@@ -95,7 +164,7 @@ class ReopenTest(StartFixture):
         tip = self.tip(first["home"])
         self.assertNotEqual(tip, first["base"])
         subprocess.run(["git", "-C", self.repo, "worktree", "remove", first["home"]], env=self.env, check=True)
-        # The old name disappears from herdr, while its brief and registry entry remain.
+        # The old name disappears from herdr, while its brief remains.
         os.remove(os.path.join(self.fake, "state.json"))
         self.config({"events": {"pre-start": [{"run": "test \"$HERDR_PW_BRANCH\" = b-reopen"}],
                                 "post-start": [{"prompt": "Prepare the worktree."}]}})

@@ -128,7 +128,7 @@ def marker_after_dialog(env, name, timeout_s=MARKER_S):
     """hooks_live from pane metadata once the agent started behind the dialog: start.py's output had none."""
     deadline = time.time() + timeout_s
     while True:
-        entry = readonly.worker_entry(readonly.read_registry(env), name)
+        entry = readonly.worker_entry(readonly.read_workers(), name)
         live = entry.get("pane") and session_marker(env, entry)
         if live or time.time() >= deadline:
             return bool(live)

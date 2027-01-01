@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import fake_herdr
 from skill_paths import SKILL_DIR
@@ -92,12 +93,19 @@ class StartFixture(unittest.TestCase):
                            capture_output=True, text=True, check=True)
         return json.loads(r.stdout)
 
-    def registry(self):
-        path = os.path.join(self.data, "herdr-parallel-worktree", "agents.json")
-        if not os.path.exists(path):
-            return {}
-        with open(path) as f:
+    def read_state(self):
+        with open(os.path.join(self.fake, "state.json")) as f:
             return json.load(f)
+
+    def write_state(self, state):
+        with open(os.path.join(self.fake, "state.json"), "w") as f:
+            json.dump(state, f)
+
+    def workers(self):
+        from hpw.state import metadata
+
+        with patch.dict(os.environ, self.env, clear=True):
+            return metadata.live()
 
     def assert_closing(self, brief, tail):
         with open(brief) as f:

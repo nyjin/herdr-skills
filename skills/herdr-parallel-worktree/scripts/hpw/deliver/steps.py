@@ -12,7 +12,7 @@ import time
 
 from hpw.adapters import herdr_cli, proc
 from hpw.deliver import wait
-from hpw.state import dialogs, locks, metadata, tabs
+from hpw.state import dialogs, locks, metadata
 
 RUNNING = ("working", "idle", "done", "blocked")
 POLL_S = 0.5
@@ -134,7 +134,7 @@ def turn_outcome(name, turn):
 
 def settled_outcome(name, agent, turn, ended):
     """An explicit report wins. A background task can keep a quiet worker busy."""
-    tab = tabs.get(name) or {"name": name, "agent": agent.get("agent") or "claude"}
+    tab = metadata.worker(agent) or {"name": name, "agent": agent.get("agent") or "claude"}
     pane = metadata.pane(agent["pane_id"])
     if pane.get("agent_status") not in ("idle", "done"):
         return None
@@ -144,7 +144,6 @@ def settled_outcome(name, agent, turn, ended):
         return None
     reserved = turn.take and tab.get("pane") == agent["pane_id"]
     cursor = wait.cursor_for(tab) if reserved else {}
-    cursor.pop("settling", None)
     cursor.pop("settled", None)
     cursor.update(mark=int(tokens.get("mark", 0)), seq=agent.get("state_change_seq", 0))
     if pending and int(metadata.sequence(pending)) >= turn.since * 1000:
@@ -222,7 +221,7 @@ def step_result(worker, index, prepared, opts):
             return {"result": "skipped", "error": "the worker's agent is not running"}
     except Refused as e:
         return {"result": "failed", "error": str(e), "reason": e.reason, **({"dialog": e.prompt} if e.prompt else {})}
-    except StepFailed as e:
+    except (StepFailed, locks.LockError) as e:
         error = str(e)
     return {"result": "failed", "error": error} if error else {"result": "ok"}
 

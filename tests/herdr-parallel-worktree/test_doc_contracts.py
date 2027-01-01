@@ -47,6 +47,20 @@ class DocContractsTest(unittest.TestCase):
                      "HERDR_PW_HOME", "HERDR_PW_WORKER", "- Mode:", "- Agent:", "metadata_token_limit"):
             self.assertIn(fact, help_text(START_PY))
 
+    def test_worker_records_and_recovery(self):
+        skill = read(SKILL_MD)
+        for key in ("herdr agent get", "hpw_launch", "hpw_cursor", "finalized brief"):
+            self.assertIn(key, skill)
+        for doc in (help_text(START_PY), skill):
+            self.assertIn("failed after", doc)
+            self.assertNotIn("agents.json", doc)
+        for doc in (help_text(WAIT_PY), skill):
+            self.assertIn("lock cannot be opened", doc)
+        delivery = read(os.path.join(REFS, "deliver.md")).split("## 1. ")[1]
+        self.assertLess(delivery.index("herdr agent get"), delivery.index("runs.py"))
+        self.assertIn("hpw_launch", delivery)
+        self.assertIn("HERDR_PW_DIR", read(os.path.join(REFS, "hooks.md")))
+
     def test_config_keys_match_the_schema(self):
         # config.py show is the configuration contract; its layers accept exactly the keys in the schema.
         from hpw.state import config

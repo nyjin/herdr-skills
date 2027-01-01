@@ -1,4 +1,4 @@
-"""Worker CLI and hook commands against a temporary registry and simulated herdr."""
+"""Worker CLI and hook commands against a temporary launch environment and simulated herdr."""
 import json
 import os
 import re
@@ -34,8 +34,15 @@ class ReportTest(unittest.TestCase):
     def worker(self, agent="claude"):
         data = self.root / "herdr-parallel-worktree"
         data.mkdir(exist_ok=True)
-        record = {"name": "w", "agent": agent, "pane": PANE}
-        (data / "agents.json").write_text(json.dumps({"w": record}))
+        self.env["HERDR_PW_AGENT"] = agent
+
+    def test_nested_agent_of_another_kind_is_silent(self):
+        self.worker("claude")
+        for event in ("stop", "session-start", "pre-tool-use"):
+            payload = {"tool_name": "Bash", "hook_event_name": "PreToolUse", "session_id": "nested",
+                       "tool_input": {"command": "git worktree add ../x -b x"}}
+            self.assertEqual(self.hook("codex", event, payload), "")
+        self.assertFalse(fake_herdr.calls(self.root))
 
     def run_script(self, script, *args, payload=None, code=0, **env):
         result = subprocess.run([sys.executable, "-S", SCRIPTS / script, *args], input=json.dumps(payload),
@@ -78,14 +85,14 @@ class ReportTest(unittest.TestCase):
         self.assertFalse(fake_herdr.calls(self.root))
         self.assertFalse(self.queue.exists())
 
-    def test_retry_only_own_pane_and_only_delete_on_success(self):
+    def test_retry_only_with_a_pane_and_only_delete_on_success(self):
         self.worker("codex")
         stop = fixture("codex-stop-result.json")
         self.assertIn("queued", self.declare("result", PATH=""))
         self.declare("question", "--file", "/work/a", PATH="")
         queued = json.loads(self.queue.read_text())
         self.assertEqual([item["kind"] for item in queued], ["result", "question"])
-        self.hook("codex", "stop", stop, HERDR_PANE_ID="wf1:p2")
+        self.hook("codex", "stop", stop, HERDR_PANE_ID="")
         self.hook("codex", "stop", stop, PATH="")
         self.assertEqual(json.loads(self.queue.read_text())[:2], queued)
         self.assertEqual(json.loads(self.hook("codex", "stop", stop)), {})
@@ -238,7 +245,8 @@ class ReportTest(unittest.TestCase):
         event = fixture("claude-stop-background.json")
         for env in ({"HERDR_ENV": ""}, {"HERDR_PW_WORKER": ""}):
             self.hook("claude", "stop", event, **env)
-        self.assertFalse(fake_herdr.calls(self.root))
+        # With no worker name, this is the orchestrator's stop hook.
+        self.assertEqual(fake_herdr.calls(self.root), [["pane", "list"]])
         data = self.root / "herdr-parallel-worktree"
         (data / "config.json").write_text('{"hooks":"off"}')
         self.hook("claude", "stop", event)

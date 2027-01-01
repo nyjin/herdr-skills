@@ -5,7 +5,7 @@ Rule A: the main session hands task work to a worker (deny_task_work). Rule B: a
 own worktree and hands the rest back as a HERDR-HANDOFF block (deny_not_yours); a subagent of the main session may
 write only in the main checkout and linked worktrees no brief names, wherever they run. HERDR_PW_WORKER
 marks a worker, `agent_id` in the hook input a subagent; HERDR_PW_HOME is a worker's own worktree (empty: none).
-Without the variable, the worker record and pane session marker identify its worktree or directory.
+A directory worker starts with HERDR_PW_DIR and no HERDR_PW_HOME.
 Owners come from git and the briefs (owners.py). Rule C stops the first headless agent command in the main session.
 
 """
@@ -16,7 +16,8 @@ import shlex
 import sys
 import time
 
-from hpw.state import metadata, owners, tabs
+from hpw.paths import data_dir
+from hpw.state import metadata, owners
 
 SKILL = "herdr-parallel-worktree"
 WORKER_VAR = "HERDR_PW_WORKER"
@@ -366,7 +367,7 @@ def stop_first_headless(sid, command):
 def save_draft(env, session_id, tool_input, now=time.time):
     """Write a dispatch (description, model, prompt) to DATA_DIR/briefs and return the path; None on any failure."""
     try:
-        briefs = os.path.join(tabs.data_dir(env), "briefs")
+        briefs = os.path.join(data_dir(env), "briefs")
         os.makedirs(briefs, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now()))
         short = re.sub(r"[^0-9A-Za-z_-]", "_", session_id)[:8] or "-"
@@ -402,27 +403,19 @@ def directory_home(directory, env, probe, named):
     return checkout.top
 
 
-def claude_home(env, event, probe, named):
-    """Resolve a missing home from the current Claude worker record, independent of cwd."""
-    name = env[WORKER_VAR]
-    tab = tabs.get(name)
-    if not tab or tab.get("agent") != "claude" or tab.get("name") != name:
-        return None
-    if not metadata.matches(tab, env.get("HERDR_PANE_ID"), event.get("session_id")):
-        return None
-    if tab.get("mode") == "worktree":
-        return tab.get("home")
-    if tab.get("mode") == "dir" and tab.get("home"):
-        return directory_home(tab["home"], env, probe, named)
-    return None
-
-
 def own_home(env, event, probe, named):
-    """An explicit empty home keeps a read-only worker out of the registry fallback."""
+    """An empty home denies ownership. Only a directory worker launches without the variable."""
     if not env.get(WORKER_VAR):
         return None
-    home = env[HOME_VAR] if HOME_VAR in env else claude_home(env, event, probe, named)
-    return os.path.realpath(home) if home else None
+    if HOME_VAR in env:
+        home = env[HOME_VAR]
+        return os.path.realpath(home) if home else None
+    directory = env.get("HERDR_PW_DIR")
+    if not directory:
+        return None
+    if env.get("HERDR_PW_AGENT") == "claude" and not metadata.matches(env.get("HERDR_PANE_ID"), event.get("session_id")):
+        return None
+    return directory_home(os.path.realpath(directory), env, probe, named)
 
 
 def write_target(event, env, probe, main_of, name_of, named=owners.named):
@@ -542,38 +535,29 @@ def normalize(event, agent):
     return []
 
 
-def worker_environment(env, tab):
-    """Use the registry for older launches missing the home variable.
-    An explicit empty home denies ownership even when the registry gives a directory for relative paths.
-    """
-    if tab.get("mode") == "tab-of":
-        return dict(env, HERDR_PW_HOME="")
-    return dict(env, HERDR_PW_HOME=env.get(HOME_VAR, tab.get("home")))
-
-
-def decide_agent(event, agent, env, tab, probe=owners.probe, main_of=owners.main_checkout_of, refs=None,
+def decide_agent(event, agent, env, probe=owners.probe, main_of=owners.main_checkout_of, refs=None,
                  name_of=owners.owner_name):
-    """The worker rules for a codex or agy worker (`tab`: its agents.json entry), in that agent's format, or None."""
+    """Apply worker rules to the worker agent's own tool inputs."""
     name = env.get(WORKER_VAR)
-    if not name or not isinstance(event, dict) or not tab or tab.get("agent") != agent:
+    if not name or not isinstance(event, dict) or env.get("HERDR_PW_AGENT") != agent:
         return None
     session = event.get("session_id") or event.get("conversationId")
-    if not metadata.matches(tab, env.get("HERDR_PANE_ID"), session, guard=True):
+    if not metadata.matches(env.get("HERDR_PANE_ID"), session, guard=True):
         return None                              # another run that inherited the worker's environment
     hook = event.get("hook_event_name") or event.get("hookEventName")
     if hook != "PreToolUse":
         return None
-    env = worker_environment(env, tab)
+    directory = env.get("HERDR_PW_DIR")
     if agent == "agy":
         # Agy's first workspace can be the briefs folder outside git.
-        home = env.get(HOME_VAR) or tab.get("home")
+        home = env.get(HOME_VAR) or directory
         if not home:
             return None
         event = dict(event, cwd=home)
     for e in normalize(event, agent):
         # Codex paths are absolute after normalization. The owner directory now only identifies the repository.
-        if tab.get("mode") == "tab-of" and tab.get("home") and e["tool_name"] == "Write":
-            e["cwd"] = tab["home"]
+        if env.get(HOME_VAR) == "" and directory and e["tool_name"] == "Write":
+            e["cwd"] = directory
         out = decide(e, env, probe, main_of=main_of, refs=refs, name_of=name_of)
         if out and out.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
             text = out["hookSpecificOutput"]["permissionDecisionReason"]
@@ -584,7 +568,7 @@ def decide_agent(event, agent, env, tab, probe=owners.probe, main_of=owners.main
 def read_config(env):
     """DATA_DIR/config.json as a dict; {} when it is missing, unreadable or not an object."""
     try:
-        with open(os.path.join(tabs.data_dir(env), "config.json"), encoding="utf-8") as f:
+        with open(os.path.join(data_dir(env), "config.json"), encoding="utf-8") as f:
             cfg = json.load(f)
     except (OSError, ValueError):
         return {}

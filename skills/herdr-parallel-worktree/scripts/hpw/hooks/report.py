@@ -4,7 +4,7 @@ import os
 import sys
 
 from hpw import commands, paths
-from hpw.state import declare, metadata, replies, tabs
+from hpw.state import declare, metadata, replies
 
 ASK_DENY = (f'Run {commands.declare(os.path.join(paths.SCRIPTS, "declare.py"), "question")} as your last command, '
             'then end your turn with the question for the orchestrator.')
@@ -45,16 +45,14 @@ def finish(agent, arg, event, pane):
 
 
 def handle(agent, arg, event):
-    name = os.environ.get("HERDR_PW_WORKER")
     pane = os.environ.get("HERDR_PANE_ID")
-    tab = tabs.get(name) if name else None
-    if not tab or tab.get("agent") != agent:
+    if not os.environ.get("HERDR_PW_WORKER") or os.environ.get("HERDR_PW_AGENT") != agent:
         return None
     session = event.get("session_id") or event.get("conversationId")
-    if pane and session and arg in ("stop", "stop-failure") and pane == tab.get("pane"):
+    if pane and session and arg in ("stop", "stop-failure"):
         finish(agent, arg, event, pane)
         return None
-    if not metadata.matches(tab, pane, session):
+    if not metadata.matches(pane, session):
         return None
     if arg == "ask":
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",

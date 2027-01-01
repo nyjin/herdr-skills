@@ -26,7 +26,7 @@ def tab_summaries(briefs):
 
 
 def beside(name, record, records, workers):
-    """The registry records a shared home; a worktree's briefs also identify its companions by name."""
+    """The panes identify a shared home; a worktree's briefs also identify its companions by name."""
     if record["mode"] != "tab-of":
         return None
     for worker in workers:
@@ -36,16 +36,16 @@ def beside(name, record, records, workers):
                  and other.get("home") == record["home"]), None)
 
 
-def tab_entry(name, record, agent, focused, values, summary, owner):
+def tab_entry(record, summary):
     """Only the worker's own turn, tab and reports block closing it."""
-    status = agent.get("agent_status")
+    status, focused, values = record["agent_status"], record["focused"], record["tokens"]
     blockers = herdr_blockers({"agent_status": status, "focused": focused, "placement": "tab", "companions": []})
     if values.get("background"):
         blockers.append("its own background task runs")
     if metadata.pending(record, values):
         blockers.append("its pane has an unreturned report")
-    return {"name": name, "summary": summary, "beside": owner, "home": record["home"], "tab": record["tab"],
-            "agent": agent.get("agent") or record.get("agent"), "agent_status": status, "focused": focused,
+    return {"name": record["name"], "summary": summary, "beside": record["beside"], "home": record["home"],
+            "tab": record["tab"], "agent": record["agent"], "agent_status": status, "focused": focused,
             "cleanable": not blockers, "blockers": blockers,
             "close_command": "herdr tab close " + shlex.quote(record["tab"])}
 
@@ -75,15 +75,18 @@ def select(records, caller, name, workers):
     return selected
 
 
-def running(selected, agents):
-    """Follow the named worker on its recorded pane to its current tab."""
-    return [dict(r, tab=agent["tab_id"]) for r in selected.values()
-            if (agent := agents.get(r["pane"])) and agent.get("name") == r["name"]]
+def running(agents):
+    """Ignore inherited launch tokens when a pane has a different or unnamed agent."""
+    records = {}
+    for agent in agents:
+        record = metadata.worker(agent)
+        if record and record["name"] == agent.get("name"):
+            records[record["name"]] = record
+    return records
 
 
-def entries(states, agents, tokens, summaries, name, workers):
+def entries(states, summaries, name, workers):
     """Filter after grouping so a picked owner's command matches the full scan."""
-    rows = [tab_entry(r["name"], r, agents[r["pane"]], r["focused"], tokens.get(r["pane"], {}),
-                      summaries.get(r["name"]), r["beside"]) for r in states]
+    rows = [tab_entry(r, summaries.get(r["name"])) for r in states.values()]
     shown = group_tabs(rows, workers)
     return shown if name is None else [row for row in rows if row["name"] == name]
