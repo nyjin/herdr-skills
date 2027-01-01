@@ -28,7 +28,8 @@ import os
 import re
 import sys
 
-import commands
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import commands  # noqa: E402
 
 # Recognize old generated paragraphs only to remove them when refreshing an existing brief.
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
