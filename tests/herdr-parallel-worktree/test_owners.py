@@ -1,4 +1,4 @@
-"""Unit tests for scripts/hooks/owners.py. Run from the repo root:
+"""Unit tests for scripts/hpw/state/owners.py. Run from the repo root:
 python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json

@@ -6,7 +6,7 @@ Usage:
   place.py worktree --root ROOT --name N --branch B (--base SHA | --existing) [--path P]
   place.py reopen --root ROOT --name N --worktree WT
 
-The space comes from scripts/hooks/spaces.py; with none, the worker is a tab in $HERDR_WORKSPACE_ID. herdr never
+The space comes from scripts/hpw/start/spaces.py; with none, the worker is a tab in $HERDR_WORKSPACE_ID. herdr never
 makes a new top-level space.
 - where: only decide, for a worker without a worktree in DIR.
 - worktree: decide and create the worktree: `herdr worktree create` for placement "workspace", else `git worktree

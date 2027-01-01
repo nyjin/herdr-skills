@@ -1,4 +1,4 @@
-"""Tests for scripts/hooks/spaces.py: which herdr space a worktree of a repository belongs under.
+"""Tests for scripts/hpw/start/spaces.py: which herdr space a worktree of a repository belongs under.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import unittest

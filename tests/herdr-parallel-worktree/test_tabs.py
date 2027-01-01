@@ -1,4 +1,4 @@
-"""Tests for scripts/tabs.py, the registry of every tab the skill starts, in a temporary DATA_DIR.
+"""Tests for scripts/hpw/state/tabs.py, the registry of every tab the skill starts, in a temporary DATA_DIR.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import os

@@ -195,7 +195,7 @@ def section(lines, title):
 
 def worktree_lines(args):
     """The worktree line, with --repository the repository line and with --name the worker line: the skill's record
-    of whose worktree it is, in which repository (scripts/hooks/owners.py reads them back)."""
+    of whose worktree it is, in which repository (scripts/hpw/state/owners.py reads them back)."""
     line = f"- Worktree: `{args.worktree}`" + (f" (branch `{args.branch}`)" if args.branch else "")
     return ([line] + ([f"- Repository: `{args.repository}`"] if args.repository else [])
             + ([f"- Worker: `{args.name}`"] if args.name else []))

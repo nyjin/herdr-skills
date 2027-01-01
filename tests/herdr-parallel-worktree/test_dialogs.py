@@ -1,4 +1,4 @@
-"""Tests for scripts/dialogs.py: the dialogs an agent opens on its screen and ordinary idle screens, recorded
+"""Tests for scripts/hpw/state/dialogs.py: the dialogs an agent opens on its screen and ordinary idle screens, recorded
 in fixtures/screens/. Run from the repo root:
 python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """

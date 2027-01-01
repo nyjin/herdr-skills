@@ -5,9 +5,10 @@ from pathlib import Path
 
 from skill_paths import SKILL_DIR
 
-PACKAGE = Path(SKILL_DIR) / "scripts" / "hpw"
+SCRIPTS = Path(SKILL_DIR) / "scripts"
+PACKAGE = SCRIPTS / "hpw"
+SHARED = {"paths", "commands"}
 ALLOWED = {
-    "paths": set(), "commands": set(),
     "adapters": {"adapters"}, "state": {"state", "adapters"},
     "deliver": {"deliver", "state", "adapters"}, "hooks": {"hooks", "state", "adapters"},
     "cost": {"state", "adapters"},
@@ -32,12 +33,16 @@ def imports(tree, module):
 class LayerTest(unittest.TestCase):
     def test_import_direction(self):
         self.assertTrue(PACKAGE.is_dir())
+        scripts = {path.stem for path in SCRIPTS.glob("*.py")} | {"hooks"}
         for path in PACKAGE.rglob("*.py"):
             module = path.relative_to(PACKAGE.parent).with_suffix("").parts
             source = path.read_text()
             with self.subTest(path=path):
                 self.assertNotIn("sys.path", source)
+                layer = module[1]
+                allowed = set() if layer in SHARED else ALLOWED.get(layer, set()) | SHARED
                 for name in imports(ast.parse(source), module):
+                    self.assertNotIn(name.split(".")[0], scripts, name)
                     if name.startswith("hpw."):
                         target = name.split(".")[1]
-                        self.assertIn(target, ALLOWED[module[1]] | {"paths", "commands"}, name)
+                        self.assertIn(target, allowed, name)

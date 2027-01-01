@@ -33,7 +33,7 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
 A dialog on a worker's screen (a folder trust question, an approval) is never answered by this script: when
 start.py, wait.py or send.py meets one (start.py exit 2, a wait.py `approval`, a send.py refusal), it prints the tab
 to answer it in and waits up to 10 minutes for the user, until neither herdr shows the worker `blocked` nor
-scripts/dialogs.py finds a dialog on its screen, then goes on (after a dialog at the start, it gives the start
+scripts/hpw/state/dialogs.py finds a dialog on its screen, then goes on (after a dialog at the start, it gives the start
 marker up to 20 s). An agent whose report hooks or guards are not registered, or not live, gets SKIP for the checks
 that need them, not FAIL. At the end it closes its tabs and the workspaces made for the worktrees, removes the
 worktrees and their agy trust entries, and deletes the data folder and the repository; --keep keeps those two

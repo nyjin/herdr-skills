@@ -44,7 +44,7 @@ def visible(env, pane):
 
 
 def dialog_open(env, worker):
-    """Whether herdr shows the worker `blocked` or scripts/dialogs.py finds a dialog on its screen."""
+    """Whether herdr shows the worker `blocked` or scripts/hpw/state/dialogs.py finds a dialog on its screen."""
     _, out, _ = run(["herdr", "agent", "get", worker["name"]], env)
     try:
         status = ((json.loads(out).get("result") or {}).get("agent") or {}).get("agent_status")
