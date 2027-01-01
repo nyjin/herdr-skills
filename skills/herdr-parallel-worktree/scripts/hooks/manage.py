@@ -3,12 +3,12 @@
 
 Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installed> [--agent codex|agy]
 
-- on: replaces old groups with one entry.py command per event. Claude gets PreToolUse and UserPromptSubmit.
+- on: replaces old groups with one entry.py command per event. Claude gets PreToolUse and Stop.
   Codex and agy workers get SessionStart, Stop and PreToolUse for agents on PATH. Sets "hooks": "on"
   in DATA_DIR/config.json. Claude worker settings come from start.py on each launch.
-- off: sets "hooks": "off"; the guards and prompt reminders stay silent, while worker report hooks keep reporting.
+- off: sets "hooks": "off"; the guards and turn-end reminders stay silent, while worker report hooks keep reporting.
 - remove: sets "off" and unregisters every skill hook, including those of agents no longer installed.
-- status: reports the switch, both SessionStart and Stop for each worker agent, and prompt reminder registration.
+- status: reports the switch, both SessionStart and Stop for each worker agent, and turn-end reminder registration.
   The registered command must use an absolute path to entry.py. A symlink to the same file is accepted.
   If SessionStart or Stop is not a list, status names the file and key on stderr and exits 1.
   status --agent reads only that agent's hook file and prints just its registration, e.g. {"codex": true}.
@@ -18,7 +18,7 @@ Every settings change keeps what it does not own and backs the file up first.
 
 JSON on stdout:
   {config (user config path), mode ("on" or "off"), registered_in_settings (Claude registration bool),
-   codex (registration bool), agy (registration bool), prompt_hooks ({claude: registration bool}),
+   codex (registration bool), agy (registration bool), prompt_hooks (legacy key for the Claude Stop note),
    codex_trust (instructions for trusting the hooks)};
   on and remove also include settings (Claude settings path), plus settings_backup (path or null) if rewritten.
 Exit 0 on success, 1 with a message on stderr on failure, 2 for invalid CLI arguments.
@@ -87,12 +87,12 @@ def set_mode(mode):
 GUARD = '[ "$HERDR_ENV" = 1 ] || exit 0; '   # outside herdr, never start python
 
 
-PROMPT_GUARD = GUARD + '[ -z "$HERDR_PW_WORKER" ] || exit 0; '
+NOTE_GUARD = GUARD + '[ -z "$HERDR_PW_WORKER" ] || exit 0; '
 
 
 def command(skill_dir, agent, event):
     path = os.path.join(skill_dir, "scripts", "hooks", "entry.py")
-    guard = PROMPT_GUARD if event == "user-prompt-submit" else GUARD
+    guard = NOTE_GUARD if (agent, event) == ("claude", "stop") else GUARD
     if agent != "claude":
         guard += '[ -n "$HERDR_PW_WORKER" ] || exit 0; '
     return {"type": "command", "command": f'{guard}python3 -S "{path}" --agent {agent} {event}'}
@@ -101,9 +101,9 @@ def command(skill_dir, agent, event):
 def hook_entries(skill_dir):
     tools = "Bash|EnterWorktree|Agent|Task|Write|Edit|MultiEdit|NotebookEdit"
     pre = command(skill_dir, "claude", "pre-tool-use")
-    note = command(skill_dir, "claude", "user-prompt-submit")
+    note = command(skill_dir, "claude", "stop")
     return {"PreToolUse": [{"matcher": tools, "hooks": [pre]}],
-            "UserPromptSubmit": [{"hooks": [dict(note, timeout=1)]}]}
+            "Stop": [{"hooks": [dict(note, timeout=5)]}]}
 
 
 def strip_ours(settings):
@@ -233,11 +233,11 @@ def agent_registered(agent, skill_dir):
                for event, action in events)
 
 
-def prompt_registered():
-    """Whether Claude has the orchestrator's prompt reminder installed."""
+def note_registered():
+    """Whether Claude has the orchestrator's turn-end reminder installed."""
     settings = read_json(SETTINGS, {})
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
-    return isinstance(hooks, dict) and any(_ours(g) for g in hooks.get("UserPromptSubmit", []))
+    return isinstance(hooks, dict) and any(_ours(g) for g in hooks.get("Stop", []))
 
 
 def agent_hooks(action, agent, skill_dir):
@@ -288,7 +288,7 @@ def status(skill_dir):
     mode = cfg.get("hooks", "on") if isinstance(cfg, dict) else "on"
     out = {"mode": mode, "registered_in_settings": registered()}
     out.update({agent: agent_registered(agent, skill_dir) for agent in AGENT_FILES})
-    out["prompt_hooks"] = {"claude": prompt_registered()}
+    out["prompt_hooks"] = {"claude": note_registered()}
     out["codex_trust"] = CODEX_TRUST
     return out
 

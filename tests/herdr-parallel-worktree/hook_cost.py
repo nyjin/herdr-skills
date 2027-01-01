@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure the routing hooks' cost per call. Usage (repo root):
+"""Measure the PreToolUse routing cost per call. Usage (repo root):
 python3 tests/herdr-parallel-worktree/hook_cost.py
 
 Runs the commands manage.py registers through `sh -c`, as Claude Code does, against a scratch
@@ -60,7 +60,7 @@ def main():
             e.update(agent_id="a1", agent_type="general-purpose")
         return e
 
-    edit = command("PreToolUse", HOOKS["PreToolUse"][0]["matcher"])
+    edit = command("PreToolUse", next(g["matcher"] for g in HOOKS["PreToolUse"] if "Write" in g["matcher"]))
     rows = [
         ("main Write", ms(edit, write(os.path.join(home, "f.txt"), False), base), 40),
         ("subagent Write into its own worktree", ms(edit, write(os.path.join(home, "f.txt"), True), base), 150),

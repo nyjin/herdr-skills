@@ -60,7 +60,7 @@ class AgentHooksTest(unittest.TestCase):
         for groups in ([ours], [ours, other], [mixed]):
             with self.subTest(groups=groups):
                 with open(self.claude, "w") as f:
-                    old = {"PostToolUse": groups, "SessionStart": [ours], "PreToolUse": [ours] * 3}
+                    old = {"PostToolUse": groups, "SessionStart": [ours], "UserPromptSubmit": [ours], "PreToolUse": [ours] * 3}
                     json.dump({"hooks": old}, f)
                 self.manage("on")
                 expected = manage.hook_entries(self.SKILL)

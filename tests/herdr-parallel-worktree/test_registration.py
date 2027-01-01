@@ -18,15 +18,17 @@ class RegistrationTest(unittest.TestCase):
         self.hooks = manage.hook_entries("/SKILL")
 
     def test_one_command_per_event(self):
-        self.assertEqual(set(self.hooks), {"PreToolUse", "UserPromptSubmit"})
-        for event, arg in (("PreToolUse", "pre-tool-use"), ("UserPromptSubmit", "user-prompt-submit")):
+        self.assertEqual(set(self.hooks), {"PreToolUse", "Stop"})
+        for event, arg in (("PreToolUse", "pre-tool-use"), ("Stop", "stop")):
             group, = self.hooks[event]
             hook, = group["hooks"]
             self.assertTrue(hook["command"].startswith(GUARD))
             self.assertTrue(hook["command"].endswith(f'/hooks/entry.py" --agent claude {arg}'))
+        self.assertNotIn("if", self.hooks["PreToolUse"][0]["hooks"][0])
         self.assertEqual(self.hooks["PreToolUse"][0]["matcher"],
                          "Bash|EnterWorktree|Agent|Task|Write|Edit|MultiEdit|NotebookEdit")
-        self.assertEqual(self.hooks["UserPromptSubmit"][0]["hooks"][0]["timeout"], 1)
+        self.assertIn('[ -z "$HERDR_PW_WORKER" ]', self.hooks["Stop"][0]["hooks"][0]["command"])
+        self.assertEqual(self.hooks["Stop"][0]["hooks"][0]["timeout"], 5)
 
     def test_manage_marker_still_finds_every_group(self):
         # strip_ours() finds our groups by their scripts/hooks directory, so use a

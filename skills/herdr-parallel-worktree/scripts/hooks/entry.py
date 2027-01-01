@@ -3,9 +3,8 @@
 
 Usage: entry.py --agent claude|codex|agy EVENT
   pre-tool-use       worktree and write rules, Claude task dispatch and headless agent runs, worker AskUserQuestion denial
-  user-prompt-submit Claude orchestrator's unread reports
   session-start      publish the worker session id on its own pane
-  stop               retry queued reports, publish facts, then mark turn end (codex receives JSON)
+  stop               Claude wait reminder or worker reports and turn mark (codex receives JSON)
   stop-failure       Claude worker failure report
 
 HERDR_ENV=1 is required. Worker facts go to HERDR_PANE_ID.
@@ -44,10 +43,10 @@ def dispatch(agent, arg, event):
         return pre_tool(agent, worker, event)
     if event.get("agent_id"):
         return None
-    if arg == "user-prompt-submit" and not worker:
-        import prompt
+    if (agent, arg) == ("claude", "stop") and not worker:
+        import wait_note
         pane = os.environ.get("HERDR_PANE_ID")
-        return prompt.output(event, pane)
+        return wait_note.output(event, pane)
     if worker and (arg in ("session-start", "stop") or (agent, arg) == ("claude", "stop-failure")):
         import report
         return report.handle(agent, arg, event)
