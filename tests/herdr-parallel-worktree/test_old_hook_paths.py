@@ -25,19 +25,34 @@ class OldPathsTest(unittest.TestCase):
                         args = ["python3", "-S", str(SCRIPTS / "hooks" / script)]
                         if agent:
                             args.extend(["--agent", agent])
+                        env = {"PATH": os.environ["PATH"], "HERDR_ENV": "1"}
+                        if agent is None and event == "session-start":
+                            env["PYTHONSAFEPATH"] = "1"
                         result = subprocess.run(["sh", "-c", shlex.join([*args, event])], text=True,
                                                 input='{"tool_name":"AskUserQuestion"}', capture_output=True, check=False,
-                                                env={"PATH": os.environ["PATH"], "HERDR_ENV": "1"})
+                                                env=env)
                         self.assertEqual(result.returncode, 0, result.stderr)
                         if agent in (None, "claude") and event in ("session-start", "stop"):
                             message = json.loads(result.stdout)
                             self.assertEqual(set(message), {"systemMessage"})
-                            self.assertIn('hooks.py" on', message["systemMessage"])
+                            for action in ("on", "remove"):
+                                command = f'python3 "{SCRIPTS}/hooks.py" {action} --skill-dir "{SKILL_DIR}"'
+                                self.assertIn(command, message["systemMessage"])
                         else:
                             self.assertEqual(result.stdout, "")
 
 
 class MigrationTest(agents.AgentSettings):
+    def manage(self, action):
+        result = subprocess.run([sys.executable, SCRIPTS / "hooks.py", action, "--skill-dir", SKILL_DIR],
+                                env=self.env, capture_output=True, check=True)
+        return json.loads(result.stdout)
+
+    def old_entry(self, agent, event):
+        cmd = registration.command(SKILL_DIR, agent, event)
+        cmd["command"] = cmd["command"].replace("/scripts/hook.py", "/scripts/hooks/entry.py").removesuffix(" || exit 1")
+        return cmd
+
     def seed(self, agent, path):
         def old(script, event):
             args = "" if agent == "claude" and script == "route" else f"--agent {agent} "
@@ -67,13 +82,30 @@ class MigrationTest(agents.AgentSettings):
 
     foreign = {"type": "command", "command": "other"}
 
+    def test_on_keeps_skill_with_a_longer_directory_name(self):
+        for script in ("hook.py", "hooks/entry.py"):
+            with self.subTest(script=script):
+                other = f'python3 "/opt/other-herdr-parallel-worktree/scripts/{script}" stop'
+                group = {"hooks": [{"type": "command", "command": other}]}
+                Path(self.claude).write_text(json.dumps({"hooks": {"Stop": [group]}}))
+                self.manage("on")
+                self.assertIn(group, json.loads(Path(self.claude).read_text())["hooks"]["Stop"])
+
+    def test_status_counts_only_the_current_claude_hooks(self):
+        entries = registration.hook_entries(SKILL_DIR)
+        for key, event in (("PreToolUse", "pre-tool-use"), ("Stop", "stop")):
+            entries[key][0]["hooks"][0].update(self.old_entry("claude", event))
+        Path(self.claude).write_text(json.dumps({"hooks": entries}))
+        for action, expected in (("status", False), ("on", True)):
+            status = self.manage(action)
+            self.assertEqual((status["registered_in_settings"], status["prompt_hooks"]["claude"]), (expected, expected))
+
     def test_on_replaces_every_older_registration(self):
         self.install("codex", "agy")
         files = {"claude": self.claude, "codex": self.codex, "agy": self.agy}
         for agent, path in files.items():
             self.seed(agent, path)
-        subprocess.run([sys.executable, SCRIPTS / "hooks.py", "on", "--skill-dir", SKILL_DIR],
-                       env=self.env, capture_output=True, check=True)
+        self.manage("on")
         for agent, path in files.items():
             raw = Path(path).read_text()
             self.assertNotIn("/scripts/hooks/", raw)
@@ -90,9 +122,7 @@ class MigrationTest(agents.AgentSettings):
     def test_old_command_is_not_registered(self):
         events = {}
         for key, action in (("SessionStart", "session-start"), ("Stop", "stop")):
-            cmd = registration.command(SKILL_DIR, "codex", action)
-            cmd["command"] = cmd["command"].replace("/scripts/hook.py", "/scripts/hooks/entry.py").removesuffix(" || exit 1")
-            events[key] = [{"hooks": [cmd]}]
+            events[key] = [{"hooks": [self.old_entry("codex", action)]}]
         Path(self.codex).parent.mkdir()
         Path(self.codex).write_text(json.dumps({"hooks": events}))
         with patch.dict(os.environ, self.env):

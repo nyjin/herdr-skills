@@ -11,7 +11,8 @@ class RegistrationError(ValueError):
 
 SKILL = "herdr-parallel-worktree"
 SETTINGS = os.environ.get("HERDR_PW_CLAUDE_SETTINGS") or os.path.expanduser("~/.claude/settings.json")
-OURS: tuple[str, ...] = (f"{SKILL}/scripts/hooks/", f"{SKILL}/scripts/hook.py")
+CURRENT = f"/{SKILL}/scripts/hook.py"
+OURS = (CURRENT, f"/{SKILL}/scripts/hooks/")
 GROUP = SKILL                      # agy's named group
 AGENT_FILES = {"codex": ("HERDR_PW_CODEX_HOOKS", "~/.codex/hooks.json"),
                "agy": ("HERDR_PW_AGY_HOOKS", "~/.gemini/config/hooks.json")}
@@ -68,7 +69,7 @@ def strip_ours(settings):
 
 def registered():
     s = read_json(SETTINGS, {})
-    return any(_ours(g) for g in (s.get("hooks") or {}).get("PreToolUse", []))
+    return any(_ours(g, (CURRENT,)) for g in (s.get("hooks") or {}).get("PreToolUse", []))
 
 
 def agent_file(agent):
@@ -88,10 +89,10 @@ def agent_hook_entries(agent, skill_dir):
     return {"SessionStart": [start], "Stop": [stop], "PreToolUse": [{"matcher": "*", "hooks": [pre]}]}
 
 
-def _ours(entry):
+def _ours(entry, markers=OURS):
     hooks = entry.get("hooks", [entry]) if isinstance(entry, dict) else []
     return any(mark in (h.get("command") or "")
-               for h in hooks if isinstance(h, dict) for mark in OURS)
+               for h in hooks if isinstance(h, dict) for mark in markers)
 
 
 def load_agent_file(agent):
@@ -164,4 +165,4 @@ def note_registered():
     """Whether Claude has the orchestrator's turn-end reminder installed."""
     settings = read_json(SETTINGS, {})
     hooks = settings.get("hooks") if isinstance(settings, dict) else None
-    return isinstance(hooks, dict) and any(_ours(g) for g in hooks.get("Stop", []))
+    return isinstance(hooks, dict) and any(_ours(g, (CURRENT,)) for g in hooks.get("Stop", []))

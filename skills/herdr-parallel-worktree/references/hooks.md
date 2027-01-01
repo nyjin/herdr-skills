@@ -39,7 +39,7 @@ A codex owner's brief also tells it, in a linked worktree, to request escalated 
 
 Their entries live in each agent's user-level file, and `hooks.py on` registers them for codex and agy where they are installed (Managing the hooks). Register them when that agent is first used as a worker or `start.py` refuses one without them: tell the user, and run `on` once they agree.
 
-- codex: `~/.codex/hooks.json` (created when missing): `SessionStart` (the start marker), `Stop` (turn-end facts), `PreToolUse` on `Bash|apply_patch` (the guards). codex runs them only once trusted: open `/hooks` in a codex session once and trust them. Trust follows each entry's hash, so the commands name the installed skill directory with fixed arguments and stay the same across skill updates; a session already running does not pick up trust given later.
+- codex: `~/.codex/hooks.json` (created when missing): `SessionStart` (the start marker), `Stop` (turn-end facts), `PreToolUse` on `Bash|apply_patch` (the guards). codex tracks trust by the hash of each entry. Open `/hooks` in a codex session to trust the entries. When an entry changes, codex skips it until you trust it again. Start a fresh session to pick up newly granted trust.
 - agy: the group `herdr-parallel-worktree` in `~/.gemini/config/hooks.json`: `SessionStart` (the start marker), `Stop` (turn-end facts), `PreToolUse` on every tool (the guards).
 - agy's folder trust is separate: agy asks "Do you trust the contents of this project?" for every new path. `start.py` adds a worktree it has just made for an agy worker to `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`, and cleanup takes the worktree's path out again.
 
@@ -54,4 +54,4 @@ python3 "<skill directory>/scripts/hooks.py" <on|off|remove|status> --skill-dir 
 ```
 
 - Before `on` or `remove`, tell the user it edits `~/.claude/settings.json` and the hook files of codex and agy (for `on`, of those installed); a backup is written first.
-- `on` and `off`: the `hooks.py` row (SKILL.md, "Commands"). If the hooks were already registered and enabled, run `on` again after updating the skill to refresh the registered events. Otherwise leave the settings as they are.
+- `on` and `off`: the `hooks.py` row (SKILL.md, "Commands"). After updating the skill, run `hooks.py on` again if the hooks were registered and enabled. It may write new commands. Open `/hooks` in codex and trust each changed entry again before starting a codex worker. If the hooks were off or unregistered, leave the settings as they are.

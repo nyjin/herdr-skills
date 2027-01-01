@@ -1,5 +1,8 @@
 """Check package boundaries, including imports inside functions."""
 import ast
+import os
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -31,6 +34,14 @@ def imports(tree, module):
 
 
 class LayerTest(unittest.TestCase):
+    def test_commands_start_with_safe_path(self):
+        env = dict(os.environ, PYTHONSAFEPATH="1", PYTHONPATH="")
+        for script in sorted(SCRIPTS.glob("*.py")):
+            with self.subTest(script=script.name):
+                result = subprocess.run([sys.executable, script, "--help"], cwd=SCRIPTS.parent.parent,
+                                        env=env, text=True, capture_output=True, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_import_direction(self):
         self.assertTrue(PACKAGE.is_dir())
         scripts = {path.stem for folder in (SCRIPTS, SCRIPTS / "hooks") for path in folder.glob("*.py")}
