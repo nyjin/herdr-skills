@@ -45,6 +45,42 @@ class GitLaunchFailureTests(unittest.TestCase):
 
 
 class StartTest(StartFixture):
+    def test_launch_facts(self):
+        from hpw.state import owners
+
+        for name, args, mode in (("a", [], "worktree"), ("b", ["--dir", self.tmp], "dir"),
+                                 ("c", ["--tab-of", "a"], "tab-of"), ("a", ["--replace"], "worktree")):
+            with self.subTest(name=name, mode=mode):
+                out, brief = self.start(name, *args, worktree=not args, env={"HERDR_PANE_ID": "w0:p1"})
+                fields = owners.read_brief(brief, include_tabs=True)
+                self.assertEqual((fields["name"], fields["agent"], fields["mode"]), (name, "claude", mode))
+                calls = self.calls()
+                mark = ["pane", "report-metadata", out["pane"], "--source", "herdr-pw", "--token", f"hpw_name={name}",
+                        "--token", f"hpw_launch={mode} claude - -", "--token", "hpw_orchestrator=w0:p1"]
+                self.assertLess(calls.index(mark), calls.index(self.calls("agent", "start")[-1]))
+                tab = self.calls("tab", "create")[-1]
+                env = [value for value in tab if value.startswith("HERDR_PW_")]
+                expected = [f"HERDR_PW_WORKER={name}", "HERDR_PW_AGENT=claude", f"HERDR_PW_DIR={out['home']}"]
+                if mode != "dir":
+                    expected.append("HERDR_PW_HOME=" + (out["home"] if mode == "worktree" else ""))
+                self.assertCountEqual(env, expected)
+
+    def test_token_limit_stops_launch(self):
+        # Refuse the initial write while letting the fake process any cleanup.
+        binary = os.path.join(self.tmp, "bin", "herdr")
+        os.rename(binary, binary + ".fake")
+        with open(binary, "w") as f:
+            f.write("""#!/bin/sh
+if [ "$2" = report-metadata ] && [ "$6" = --token ]; then
+    echo '{"error":{"code":"metadata_token_limit"}}' >&2
+    exit 1
+fi
+exec "$0.fake" "$@"
+""")
+        os.chmod(binary, 0o755)
+        self.start("full", expect=1, error="metadata_token_limit")
+        self.assertEqual(self.calls("agent", "start"), [])
+
     def test_root_outside_git_names_the_directory(self):
         directory = os.path.join(self.tmp, "outside git")
         os.mkdir(directory)
@@ -68,9 +104,11 @@ class StartTest(StartFixture):
         start = self.calls("agent", "start")
         self.assertEqual(len(start), 1)
         self.assertEqual(start[0][:7], ["agent", "start", "a", "--kind", "claude", "--pane", out["pane"]])
-        settings = os.path.join(self.data, "herdr-parallel-worktree", "settings", "a.json")
+        settings = agents.claude_settings()
         self.assertEqual(start[0][start[0].index("--") + 1:], agents.agent_argv("claude", cfg, line,
                                                                                  settings=settings))
+        self.assertIn("hpw_orchestrator=-", self.calls("pane", "report-metadata")[0])
+        self.assertIn("hpw_launch=worktree claude medium opus", self.calls("pane", "report-metadata")[0])
         run = self.runs("a")[0]
         self.assertEqual((run["state"], run["summary"], run["worktree"], run["placement"], run["pane"]),
                          ("open", "Task", wt, "workspace", out["pane"]))
@@ -191,9 +229,8 @@ class StartTest(StartFixture):
         out, _ = self.start("s", env={"FAKE_HERDR_SESSION_START": "sess-1"})
         argv = self.calls("agent", "start")[0]
         settings = argv[argv.index("--settings") + 1]
-        self.assertEqual(settings, os.path.join(self.data, "herdr-parallel-worktree", "settings", "s.json"))
-        with open(settings) as f:
-            hooks = json.load(f)["hooks"]
+        self.assertFalse(os.path.exists(os.path.join(self.data, "herdr-parallel-worktree", "settings")))
+        hooks = json.loads(settings)["hooks"]
         # These four commands come from --settings even on a fresh install with no user hooks.
         entry = os.path.join(SCRIPTS, "hooks", "entry.py")
         cmd = lambda arg: f'python3 -S "{entry}" --agent claude {arg}'
@@ -335,13 +372,13 @@ class StartTest(StartFixture):
             text = f.read()
         self.assertIn(f"- Working directory: `{own}`", text)
         self.assertNotIn("- Worktree:", text)
-        self.assertFalse(any(v.startswith("HERDR_PW_HOME") for v in self.calls("tab", "create")[-1]))
+        self.assertIn("HERDR_PW_HOME=", self.calls("tab", "create")[-1])
         self.assertEqual(self.runs("drev") + self.runs("d"), [])
         out, brief = self.start("drev", "--replace", worktree=False)    # its own entry says tab-of, with no root
         self.assert_closing(brief, READ_ONLY_TAIL)
         with open(brief) as f:
             self.assertNotIn("- Worktree:", f.read())
-        self.assertFalse(any(v.startswith("HERDR_PW_HOME") for v in self.calls("tab", "create")[-1]))
+        self.assertIn("HERDR_PW_HOME=", self.calls("tab", "create")[-1])
         self.assertEqual(self.runs("drev"), [])
 
     def test_dialog_exits_2_without_answering(self):
@@ -361,6 +398,14 @@ class StartTest(StartFixture):
         self.assertIn("Is this a directory you created or one you trust?", out["dialog"])
         self.assertEqual(self.runs("y")[0]["state"], "open")
 
+    def assert_released(self, name):
+        mark, clear = self.calls("pane", "report-metadata")[-2:]
+        self.assertIn("hpw_name=" + name, mark)
+        self.assertEqual(clear[2], mark[2])
+        self.assertEqual(clear[5:], ["--clear-token", "hpw_name", "--clear-token", "hpw_launch",
+                                     "--clear-token", "hpw_orchestrator"])
+        self.assertNotIn(name, self.registry())
+
     def test_a_failed_rename_is_a_failure(self):
         # an agent herdr could not name is out of reach of send.py and the hooks: say so, do not record it
         r = subprocess.run([sys.executable, START, "--name", "n", "--summary", "s", "--brief", self.brief("n"),
@@ -370,7 +415,7 @@ class StartTest(StartFixture):
         self.assertEqual(r.returncode, 1)
         self.assertIn("name_taken", r.stderr)
         self.assertIn("Left in place: worktree", r.stderr)
-        self.assertNotIn("n", self.registry())
+        self.assert_released("n")
 
     def interrupt_placement(self, name, signum, git):
         import time
@@ -472,6 +517,7 @@ exec "$0.original" "$@"
         self.assertNotEqual(p.returncode, 0)
         with open(self.agy) as f:
             self.assertEqual(json.load(f)["trustedWorkspaces"], [], err)
+        self.assert_released("i")
 
     def test_timeout_names_the_agent(self):
         out, _ = self.start("t", env={"FAKE_HERDR_AGENT_START": "timeout", "FAKE_HERDR_PANE_STATUS": "working"})
@@ -778,6 +824,11 @@ exec "$0.original" "$@"
         self.addCleanup(os.environ.pop, "HERDR_SKILLS_DATA_HOME")
         tabs.update("p-impl", pane="wNEW:p9", workspace="wOLD")
         new, _ = self.start("p-impl", "--replace", worktree=False)
+        clear, mark = self.calls("pane", "report-metadata")[-2:]
+        self.assertEqual(clear, ["pane", "report-metadata", "wNEW:p9", "--source", "herdr-pw",
+                                 "--clear-token", "hpw_name", "--clear-token", "hpw_launch",
+                                 "--clear-token", "hpw_orchestrator"])
+        self.assertIn("hpw_name=p-impl", mark)
         self.assertEqual(new["workspace"], "wNEW")
         self.assertEqual(self.calls("tab", "close"), [])
         rev, _ = self.start("p-rev", "--tab-of", "p-impl", worktree=False)
@@ -832,8 +883,10 @@ exec "$0.original" "$@"
         self.assertEqual((entry["orchestrator_pane"], entry["orchestrator_session"]), ("w0:p1", "fake-session"))
         self.start("owned", "--replace", worktree=False)
         self.assertEqual(self.registry()["owned"]["orchestrator_pane"], "w0:p1")
+        self.assertIn("hpw_orchestrator=w0:p1", self.calls("pane", "report-metadata")[-1])
         self.start("owned", "--replace", worktree=False, env={"HERDR_PANE_ID": "w0:p2"})
         self.assertEqual(self.registry()["owned"]["orchestrator_pane"], "w0:p2")
+        self.assertIn("hpw_orchestrator=w0:p2", self.calls("pane", "report-metadata")[-1])
 
     def test_replace_opens_new_then_closes_old(self):
         old, _ = self.start("p-impl")
@@ -960,11 +1013,16 @@ exec "$0.original" "$@"
     def test_close_replaced_only_closes_a_tab_with_the_worker_label(self):
         for label in ("busy", "another", None):
             with self.subTest(label=label):
-                args = SimpleNamespace(name="busy", replace=True, old_tab={"tab": "old"})
+                args = SimpleNamespace(name="busy", replace=True, old_tab={"tab": "old", "pane": "old:p1"})
                 state = SimpleNamespace(pane={"tab": "new"}, replaced_closed=False)
                 tab = {"label": label, "agent_status": "working", "focused": True}
                 with patch("hpw.start.start_location.herdr_cli.call", return_value=({"tab": tab}, None)) as query:
-                    start.close_replaced(args, state)
+                    with patch.object(start.metadata, "release") as release:
+                        start.close_replaced(args, state)
+                        if label == args.name:
+                            release.assert_not_called()
+                        else:
+                            release.assert_called_once_with("old:p1")
                     expected = [call("tab", "get", "old", timeout=120)]
                     if label == args.name:
                         expected.append(call("tab", "close", "old", timeout=120))

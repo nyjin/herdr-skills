@@ -57,23 +57,6 @@ def save(entries):
             os.unlink(tmp)
 
 
-@contextlib.contextmanager
-def report_turn(name, *, step=False):
-    """Reserve a step's replies before sending. A regular poll skips a reserved worker.
-
-    The lock carries no data. A crash releases it, including for agents started outside the registry.
-    """
-    os.makedirs(data_dir(), exist_ok=True)
-    path = os.path.join(data_dir(), f".prompt-{os.path.basename(name)}.lock")
-    with open(path, "a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX if step else fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-        else:
-            yield True
-
-
 def record(entry):
     """Add the entry; it replaces the one recorded under the same name."""
     with _locked() as entries:

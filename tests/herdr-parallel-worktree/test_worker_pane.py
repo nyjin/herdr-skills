@@ -205,6 +205,7 @@ class WorkerPaneTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         tab = self.tab_create()[0]
         self.assertIn("HERDR_PW_WORKER=proj-1", tab)
+        self.assertIn("HERDR_PW_DIR=/wt", tab)
         self.assertEqual(tab[tab.index("--workspace") + 1], "w1")
         self.assertEqual(tab[tab.index("--cwd") + 1], "/wt")
         self.assertEqual(tab[tab.index("--label") + 1], "proj-1")
@@ -287,6 +288,7 @@ class WorkerPaneTest(unittest.TestCase):
                          ("w1:t1", "w1:p2", True, None, True))
         split = self.called("pane", "split")[0]
         self.assertEqual(split[2], "w1:p1")
+        self.assertIn("HERDR_PW_DIR=/wt", split)
         self.assertIn("HERDR_PW_WORKER=proj-1", split)
         self.assertEqual(split[split.index("--cwd") + 1], "/wt")
         self.assertEqual(self.tab_create(), [])

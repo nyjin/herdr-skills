@@ -14,8 +14,6 @@ Claude worker settings attach entry.py for SessionStart, Stop, StopFailure and P
 No agent gets --add-dir, although the brief lives outside the worktree. claude asks whether to trust an added
 folder (bypassing does not skip it) and herdr reports that dialog as `idle`; in auto mode claude reads the brief
 anyway. codex --approve-for-me reads it too. For agy the added folder becomes its first workspace, not the worktree.
-
-DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-parallel-worktree.
 """
 import argparse
 import json
@@ -49,19 +47,14 @@ def agent_argv(agent, cfg, first_line, model=None, effort=None, args=None, setti
     return out + (["--", first_line] if first_line is not None else [])
 
 
-def claude_settings(name):
-    """Write DATA_DIR/settings/<name>.json, a claude worker's report hooks for --settings, and return its path."""
+def claude_settings():
+    """Inline JSON for a claude worker's --settings."""
     entry = os.path.join(paths.SCRIPTS, "hooks", "entry.py")
     hook = lambda arg: {"hooks": [{"type": "command", "command": commands.hook(entry, "claude", arg)}]}
     settings = {"hooks": {"SessionStart": [hook("session-start")], "Stop": [hook("stop")],
                           "StopFailure": [hook("stop-failure")],
                           "PreToolUse": [dict(matcher="AskUserQuestion", **hook("pre-tool-use"))]}}
-    path = os.path.join(tabs.data_dir(), "settings", f"{name}.json")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=2)
-        f.write("\n")
-    return path
+    return json.dumps(settings)
 
 
 def arm_worker(name, agent, pane):
@@ -96,7 +89,7 @@ def main(argv=None):
         settings = None
         if a.worker:
             arm_worker(a.worker, agent, a.pane)
-            settings = claude_settings(a.worker) if agent == "claude" else None
+            settings = claude_settings() if agent == "claude" else None
         print(json.dumps(agent_argv(agent, cfg, None, model=a.model, effort=a.effort, args=a.arg,
                                     settings=settings)))
     except config.ConfigError as e:

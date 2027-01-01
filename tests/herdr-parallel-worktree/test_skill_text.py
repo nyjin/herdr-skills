@@ -5,9 +5,7 @@ import glob
 import json
 import os
 import re
-import tempfile
 import unittest
-from unittest.mock import patch
 
 from doc_test_support import (
     BRIEF_TEMPLATE,
@@ -141,9 +139,7 @@ class SkillTextTest(unittest.TestCase):
                 self.assertIsNotNone(registration)
                 events = set(re.findall(r"`([A-Z][A-Za-z]+)`", registration[1]))
                 self.assertEqual(events, set(manage.agent_hook_entries(agent, SKILL_DIR)))
-        with (tempfile.TemporaryDirectory() as d, patch.dict(os.environ, HERDR_SKILLS_DATA_HOME=d),
-              open(agents.claude_settings("x")) as f):
-            events = set(json.load(f)["hooks"])
+        events = set(json.loads(agents.claude_settings())["hooks"])
         for event in sorted(events):
             with self.subTest(event=event):
                 self.assertIn(f"`{event}`", hooks_md)

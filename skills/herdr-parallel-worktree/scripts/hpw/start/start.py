@@ -8,7 +8,7 @@ Usage:
            | --dir DIR | --tab-of WORKER | --replace [--force-replace] )
 
 In the brief title, --name fills {{name}} and --summary fills {{summary}}. Fill all other placeholders before starting.
-Claude workers receive SessionStart, Stop, StopFailure and AskUserQuestion hooks through --settings.
+Claude workers receive SessionStart, Stop, StopFailure and AskUserQuestion hooks through --settings as inline JSON.
 Modes: --root, a new worker in a new worktree, named in its brief (--base resolves in ROOT, the checkout it starts
 from; --existing starts a fresh session on an existing branch, including a cleaned worker under its old name;
 base in the JSON output is the existing branch tip at the start;
@@ -39,6 +39,12 @@ Optional cursor records the pane, last handled turn mark, herdr state_change_seq
 and whether wait.py returned gone. A handled turn awaiting idle or done sets settled to 0. A silent
 settlement stores its state_change_seq in settled, leaving seq for handled turns so a declaration
 or first mark can still arrive. Otherwise settled is absent. A replacement starts with a fresh cursor.
+
+The brief's Environment lists - Worker:, - Mode: (owner, read-only or dir) and - Agent: (claude, codex or agy).
+The pane carries hpw_name, hpw_launch (mode agent effort model, - for missing values) and hpw_orchestrator
+(the caller pane, or - if unknown). A metadata_token_limit refusal exits 1 before agent start.
+HERDR_PW_WORKER and HERDR_PW_AGENT identify the worker. HERDR_PW_DIR is its starting directory.
+HERDR_PW_HOME is the owner's worktree, empty for every read-only tab and unset for --dir.
 
 Exit codes:
   0  started. JSON on stdout: name, agent, model, effort, mode, placement, space, workspace, why, tab, pane, home,
@@ -97,6 +103,7 @@ from hpw.state import (
     config,
     dialogs,
     finalize_brief,
+    locks,
     metadata,
     owners,
     registration,
@@ -426,19 +433,12 @@ def prepare_home(a, s):
         trust_home(s)
 
 
-def own_worktree(a, s):
-    """HERDR_PW_HOME for the worker's tab: its worktree, "" for a tab in another worker's worktree, None (not set)
-    for a worker without a worktree or a tab beside one."""
-    if a.dir:
-        return None
-    return "" if "tab-of" in (s.mode, s.placed.get("mode")) else s.home
-
-
 def open_tab(a, s, reuse_root):
     placed = s.placed
     try:
         spec = worker_pane.Spec(
-            workspace=placed["workspace"], worktree=s.home, name=a.name, since=placed["since"], home=own_worktree(a, s),
+            workspace=placed["workspace"], worktree=s.home, name=a.name, since=placed["since"],
+            agent=s.agent, home={"worktree": s.home, "tab-of": "", "dir": None}[s.mode],
             root_tab=placed.get("root_tab") if reuse_root else None,
             root_pane=placed.get("root_pane") if reuse_root else None,
             quiet_ms=worker_pane.quiet_ms(os.environ.get("HERDR_PW_QUIET_MS")),
@@ -459,6 +459,11 @@ def close_replaced(a, s):
         s.replaced_closed = True
     elif old and old != s.pane["tab"]:
         s.replaced_closed = close_if_labelled(old, a.name)
+        if not s.replaced_closed and not a.old_tab.get("pane_missing"):
+            try:
+                metadata.release(a.old_tab["pane"])
+            except RuntimeError as e:
+                raise Failed(str(e)) from e
 
 
 def show_brief(pane, brief):
@@ -492,16 +497,23 @@ def first_line(a, s):
 def agent_command(a, s):
     """The agent's argv, its first prompt from first_line."""
     line = first_line(a, s)
-    settings = agents.claude_settings(a.name) if s.agent == "claude" else None
+    settings = agents.claude_settings() if s.agent == "claude" else None
     return agents.agent_argv(s.agent, s.cfg, line, model=s.model, effort=s.effort, args=a.arg, settings=settings)
 
 
 def record_tab(a, s):
     s.old_entry = tabs.get(a.name)
+    caller = tabs.orchestrator(s.old_entry if a.replace else None)
+    s.unstarted_pane = s.pane["pane"]
+    try:
+        metadata.mark_worker(s.unstarted_pane, name=a.name, mode=s.mode, agent=s.agent, model=s.model,
+                             effort=s.effort, orchestrator=caller["orchestrator_pane"])
+    except RuntimeError as e:
+        raise Failed(f"herdr refused launch tokens on {s.unstarted_pane}: {e}") from e
     tabs.record({"name": a.name, "agent": s.agent, "model": s.model, "effort": s.effort, "mode": s.mode,
                  "pane": s.pane["pane"], "tab": s.pane["tab"],
                  "placement": s.placed.get("placement"), "root": a.root or s.placed.get("root"), "home": s.home,
-                 "started_at": now_ms(), **tabs.orchestrator(s.old_entry if a.replace else None)})
+                 "started_at": now_ms(), **caller})
     s.tab_recorded = True
 
 
@@ -618,6 +630,7 @@ def launch(a, s, argv):
     record_tab(a, s)
     s.sent_at = steps.now_ms()
     s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
+    s.unstarted_pane = None
     if s.dialog is None:
         s.dialog = visible_dialog(s.pane["pane"])
     s.hooks_live = wait_for_marker(tabs.get(a.name), dialog=s.dialog is not None)
@@ -644,7 +657,7 @@ def start(a, s):
     argv = agent_command(a, s)
     # The first post-start prompt can run in agent start, before run_event is called.
     reserve = events_of(a, s, "post-start")
-    with tabs.report_turn(a.name, step=True) if reserve else contextlib.nullcontext():
+    with locks.turn(a.name, step=True) if reserve else contextlib.nullcontext():
         launch(a, s, argv)
         post_start(a, s)
     try:
@@ -663,6 +676,11 @@ def take_back_trust(s):
 
 def roll_back(a, s, error):
     print(str(error), file=sys.stderr)
+    if s.unstarted_pane:
+        try:
+            metadata.release(s.unstarted_pane)
+        except RuntimeError as e:
+            print(f"Could not clear launch tokens on {s.unstarted_pane}: {e}", file=sys.stderr)
     if s.tab_recorded:   # nothing is recorded on failure; --replace puts back the entry of the tab it replaced
         if s.old_entry:
             tabs.record(s.old_entry)
@@ -790,6 +808,7 @@ def main(argv=None):
     signal.signal(signal.SIGINT, interrupted)
     # made: what exists once a later step fails
     s = SimpleNamespace(made=[], trusted=False, tab_recorded=False, home=None, old_entry=None, replaced_closed=False,
+                        unstarted_pane=None,
                         steps={"pre-start": [], "post-start": []}, task_sent=True, failed_step=None, notice=None,
                         recorded=None, sent_at=None, first_in_argv=False)
     try:

@@ -81,10 +81,9 @@ class AgentsTest(unittest.TestCase):
                             "--worker", "w", "--pane", "w9:p1"], env=env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         argv = json.loads(r.stdout)
-        settings = os.path.join(data, "settings", "w.json")
-        self.assertEqual(argv[argv.index("--settings") + 1], settings)
-        with open(settings) as f:
-            self.assertEqual(set(json.load(f)["hooks"]), {"SessionStart", "Stop", "StopFailure", "PreToolUse"})
+        self.assertFalse(os.path.exists(os.path.join(data, "settings")))
+        settings = json.loads(argv[argv.index("--settings") + 1])
+        self.assertEqual(set(settings["hooks"]), {"SessionStart", "Stop", "StopFailure", "PreToolUse"})
         with open(os.path.join(data, "agents.json")) as f:
             entry = json.load(f)["w"]
         self.assertEqual(entry["pane"], "w9:p1")

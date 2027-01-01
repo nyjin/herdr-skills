@@ -41,6 +41,12 @@ def schema_keys():
 
 
 class DocContractsTest(unittest.TestCase):
+    def test_launch_facts_and_settings(self):
+        self.assertIn("`--settings` with inline JSON", read(os.path.join(REFS, "hooks.md")))
+        for fact in ("hpw_name", "hpw_launch", "hpw_orchestrator", "HERDR_PW_DIR", "HERDR_PW_AGENT",
+                     "HERDR_PW_HOME", "HERDR_PW_WORKER", "- Mode:", "- Agent:", "metadata_token_limit"):
+            self.assertIn(fact, help_text(START_PY))
+
     def test_config_keys_match_the_schema(self):
         # config.py show is the configuration contract; its layers accept exactly the keys in the schema.
         from hpw.state import config

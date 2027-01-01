@@ -31,6 +31,7 @@ import sys
 from dataclasses import dataclass
 
 from hpw import commands, paths
+from hpw.state.owners import BRIEF_MODES
 
 
 @dataclass(frozen=True)
@@ -194,11 +195,19 @@ def section(lines, title):
 
 
 def worktree_lines(args):
-    """The worktree line, with --repository the repository line and with --name the worker line: the skill's record
-    of whose worktree it is, in which repository (scripts/hpw/state/owners.py reads them back)."""
+    """The checkout and its repository, when known."""
     line = f"- Worktree: `{args.worktree}`" + (f" (branch `{args.branch}`)" if args.branch else "")
-    return ([line] + ([f"- Repository: `{args.repository}`"] if args.repository else [])
-            + ([f"- Worker: `{args.name}`"] if args.name else []))
+    return [line] + ([f"- Repository: `{args.repository}`"] if args.repository else [])
+
+
+def worker_lines(args):
+    if not args.name:
+        return []
+    lines = [f"- Worker: `{args.name}`"]
+    if args.agent:
+        mode = "tab-of" if args.read_only else "dir" if args.workdir else "worktree"
+        lines.extend([f"- Mode: `{BRIEF_MODES[mode]}`", f"- Agent: `{args.agent}`"])
+    return lines
 
 
 def environment_block(args, kept_workdir=None):
@@ -213,6 +222,8 @@ def environment_block(args, kept_workdir=None):
         out += worktree_lines(args)
     elif args.branch:
         out.append(f"- Branch: `{args.branch}`")
+    if args.workdir or args.worktree:
+        out += worker_lines(args)
     for p, reason in args.outside or []:
         out.append(f"- Outside path: `{p}` \u2014 {reason}")
     return out if len(out) > 2 else []

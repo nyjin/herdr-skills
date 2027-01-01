@@ -1,4 +1,6 @@
 """Read and update the worker's herdr pane. Keep a declaration and a later stop in separate generations."""
+from __future__ import annotations
+
 import re
 import time
 
@@ -7,6 +9,7 @@ from hpw.adapters import herdr_cli
 SOURCE = "herdr-pw"
 PENDING = ("kind", "seq", "file", "replaces", "stop", "stop_seq", "reply_ref", "path")
 FACTS = ("background", "transcript", "hpw_ack", "hpw_live", "mark", "declaration", "ref", "dropped")
+WORKER_TOKENS = ("hpw_name", "hpw_launch", "hpw_orchestrator")
 SEQUENCE = re.compile(r"hpw_([0-9]{1,20})_(seq|stop_seq)")
 
 
@@ -118,6 +121,17 @@ def update(pane_id, values, remove=(), labels=False, show=None, generation=None)
     _, error = herdr_cli.call(*args, timeout=5)
     if error:
         raise RuntimeError(error)
+
+
+def mark_worker(pane: str, *, name: str, mode: str, agent: str, model: str | None,
+                effort: str | None, orchestrator: str | None) -> None:
+    """Put the model last so clipping a long value preserves the other fields."""
+    launch = f"{mode} {agent} {effort or '-'} {model or '-'}"
+    update(pane, dict(zip(WORKER_TOKENS, (name, launch, orchestrator or "-"))))
+
+
+def release(pane: str) -> None:
+    update(pane, {}, remove=WORKER_TOKENS)
 
 
 def report_keys(values):

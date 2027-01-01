@@ -12,7 +12,7 @@ import time
 
 from hpw.adapters import herdr_cli, proc
 from hpw.deliver import wait
-from hpw.state import dialogs, metadata, tabs
+from hpw.state import dialogs, locks, metadata, tabs
 
 RUNNING = ("working", "idle", "done", "blocked")
 POLL_S = 0.5
@@ -199,7 +199,7 @@ def send_prompt(worker, text, wait_ms):
 def prompt_step(worker, i, prepared, opts):
     since = opts.first_sent_at if i == 0 else None
     reserve = opts.take_reports and not opts.reserved
-    with tabs.report_turn(worker.name, step=True) if reserve else contextlib.nullcontext():
+    with locks.turn(worker.name, step=True) if reserve else contextlib.nullcontext():
         since = since or send_prompt(worker, prepared[i][2], opts.wait_ms)
         waits = opts.wait_last or i < len(prepared) - 1
         return wait_turn(worker.name, since, opts.wait_ms, opts.take_reports) if waits else None

@@ -47,7 +47,7 @@ import sys
 import time
 
 from hpw.adapters import herdr_cli
-from hpw.state import dialogs, metadata, replies, tabs
+from hpw.state import dialogs, locks, metadata, replies, tabs
 
 
 def report_for(tab, agent, tokens):
@@ -247,7 +247,7 @@ def poll(workers, timers, grace_ms, data=None):
         if data and tab["pane"] != data.get("pane_id"):
             continue
         try:
-            with tabs.report_turn(name) as available:
+            with locks.turn(name) as available:
                 if available and tabs.get(name) == tab:
                     agent, pane = snapshot(tab, data or {})
                     if data and data.get("type") in ("pane_closed", "pane_exited"):

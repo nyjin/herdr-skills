@@ -63,6 +63,33 @@ class BriefTest(unittest.TestCase):
     def tearDown(self):
         subprocess.run(["rm", "-rf", self.data], check=False)
 
+    def test_legacy_modes_and_latest_home(self):
+        for line, tail, mode in (("- Worktree: `/w`", "", "worktree"),
+                                 ("- Working directory: `/d`", "", "dir"),
+                                 ("- Working directory: `/d`", "You are a read-only worker", "tab-of"),
+                                 ("- Worktree: `/w`", "You are a read-only worker", "tab-of")):
+            with self.subTest(mode=mode):
+                path = os.path.join(self.data, "w.md")
+                with open(path, "w") as f:
+                    f.write(f"# [w] Task\n## Environment\n{line}\n\n{tail}")
+                brief = owners.read_brief(path, include_tabs=True)
+                self.assertEqual((brief["mode"], brief["agent"]), (mode, None))
+        with open(path, "w") as f:
+            f.write("# [w] Task\n## Environment\n- Working directory: `/d` (no branch)\n"
+                    "- Mode: `read-only`\n- Agent: `agy`")
+        brief = owners.read_brief(path, include_tabs=True)
+        self.assertEqual((brief["mode"], brief["agent"], brief["workdir"]), ("tab-of", "agy", "/d"))
+
+    def test_latest_by_worker(self):
+        from unittest.mock import patch
+        brief_files.write_brief(self.data, "w", "/old", "a", mtime=1)
+        brief_files.write_brief(self.data, "w", workdir="/new", file="later.md", mtime=2)
+        brief_files.write_brief(self.data, "ww", "/other", "b", mtime=3)
+        with patch.dict(os.environ, self.env):
+            self.assertEqual(owners.latest("w")["home"], "/new")
+            self.assertEqual(owners.latest("ww")["home"], "/other")
+            self.assertIsNone(owners.latest("missing"))
+
     def test_worker_overrides_title(self):
         lines = ["# [old] Task", "## Environment", "- Worker: `new`"]
         self.assertEqual(owners.brief_worker(lines), "new")

@@ -140,6 +140,16 @@ class FinalizeTest(unittest.TestCase):
                 self.assertIn("unfilled placeholder", r.stderr)
                 self.assertIn(remaining, r.stderr)
 
+    def test_launch_lines(self):
+        for args, mode in ((["--worktree", "/wt"], "owner"), (["--workdir", "/d"], "dir"),
+                           (["--worktree", "/wt", "--read-only"], "read-only"),
+                           (["--workdir", "/d", "--read-only"], "read-only")):
+            with self.subTest(args=args):
+                self.write("brief.md", BRIEF)
+                result = self.run_script(*args, "--agent", "codex", "--name", "w")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"- Worker: `w`\n- Mode: `{mode}`\n- Agent: `codex`", self.read())
+
     def test_environment_follows_the_title(self):
         self.write("brief.md", BRIEF)
         r = self.run_script(*ENV_ARGS)
@@ -160,10 +170,10 @@ class FinalizeTest(unittest.TestCase):
         self.write("brief.md", BRIEF)
         self.run_script("--worktree", "/w/a", "--branch", "b")
         self.assertIsNone(owners.read_brief(self.brief)["repository"])
-        # a --workdir worker has no worktree, so no Worker line either
+        # A directory worker has a name even without a worktree.
         self.write("brief.md", BRIEF)
         self.run_script("--workdir", "/d", "--name", "t")
-        self.assertNotIn("- Worker:", self.read())
+        self.assertIn("- Worker: `t`", self.read())
         self.assertIsNone(owners.read_brief(self.brief))
 
     def test_tail_declares_one_kind_and_keeps_its_last_sentence(self):

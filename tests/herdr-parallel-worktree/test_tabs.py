@@ -30,6 +30,13 @@ class TabsTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_pane_token_budget(self):
+        from hpw.state import metadata
+        keys = ({metadata.key(field) for field in metadata.FACTS} | set(metadata.WORKER_TOKENS)
+                | {metadata.key(field, seq) for field in metadata.PENDING for seq in ("1", "2")})
+        self.assertEqual(len(keys), 27)
+        self.assertLessEqual(len(keys), 32)
+
     def test_record_get_update_drop(self):
         self.assertIsNone(tabs.get("a"))
         tabs.record(entry("a"))

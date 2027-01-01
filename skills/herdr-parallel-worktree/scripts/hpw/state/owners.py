@@ -25,6 +25,10 @@ Checkout = collections.namedtuple("Checkout", "git_dir common_dir top")   # abso
 WORKTREE_LINE = re.compile(r"^- Worktree: `(.+?)`(?: \(branch `(.+?)`\))?\s*$")
 REPOSITORY_LINE = re.compile(r"^- Repository: `(.+?)`\s*$")
 WORKER_LINE = re.compile(r"^- Worker: `(.+?)`\s*$")
+BRIEF_MODES = {"worktree": "owner", "tab-of": "read-only", "dir": "dir"}
+WORKDIR_LINE = re.compile(r"^- Working directory: `(.+?)`")
+MODE_LINE = re.compile(r"^- Mode: `(.+?)`\s*$")
+AGENT_LINE = re.compile(r"^- Agent: `(.+?)`\s*$")
 TITLE = re.compile(r"^# \[([^\]]+)\]\s*(.*?)\s*$")
 
 
@@ -57,8 +61,20 @@ def brief_worker(lines):
     return worker or next((m[1] for m in map(TITLE.match, lines) if m), None)
 
 
+def launch_fields(env, text):
+    workdir = next((m[1] for m in map(WORKDIR_LINE.match, env) if m), None)
+    agent = next((m[1] for m in map(AGENT_LINE.match, env) if m), None)
+    label = next((m[1] for m in map(MODE_LINE.match, env) if m), None)
+    mode = next((key for key, value in BRIEF_MODES.items() if label == value), None)
+    if not mode:
+        mode = "dir" if workdir else "worktree"
+        if "You are a read-only worker" in text:
+            mode = "tab-of"
+    return {"mode": mode, "agent": agent, "workdir": workdir}
+
+
 def read_brief(path, mention="", *, include_tabs=False):
-    """{path, name, summary, worktree, branch, repository, mtime}, or None when the brief lacks `mention` or
+    """{path, name, summary, worktree, branch, repository, mtime, mode, agent, workdir}, or None when the brief lacks `mention` or
     names no worktree. With include_tabs, also return briefs without a worktree, with worktree and branch None."""
     text, mtime = read_text(path, mention)
     if mtime is None:
@@ -72,7 +88,7 @@ def read_brief(path, mention="", *, include_tabs=False):
     title = next((m for m in map(TITLE.match, lines) if m), None)
     return {"path": path, "name": brief_worker(lines), "summary": (title[2] or None) if title else None,
             "worktree": found[1] if found else None, "branch": found[2] if found else None,
-            "repository": repository, "mtime": mtime}
+            "repository": repository, "mtime": mtime, **launch_fields(env, text)}
 
 
 def worktree_briefs(env=None, mention="", *, include_tabs=False):
@@ -86,6 +102,14 @@ def worktree_briefs(env=None, mention="", *, include_tabs=False):
     found = [read_brief(os.path.join(folder, n), mention, include_tabs=include_tabs)
              for n in names if n.endswith(".md")]
     return sorted((b for b in found if b), key=lambda b: (b["mtime"], b["path"]))
+
+
+def latest(name: str) -> dict | None:
+    """Newest brief naming this worker, including workers outside git."""
+    for brief in reversed(worktree_briefs(mention=name, include_tabs=True)):
+        if brief["name"] == name:
+            return dict(brief, home=brief["worktree"] or brief["workdir"])
+    return None
 
 
 def naming(briefs, worktree, branch, realpath=os.path.realpath):

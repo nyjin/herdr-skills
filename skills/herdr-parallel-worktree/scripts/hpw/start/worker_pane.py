@@ -9,7 +9,7 @@ A plugin may fill a new workspace with tabs and start programs in them, the root
    --quiet-ms.
 2. Reuse the root tab (--root-tab/--root-pane, from place.py) only when the plugin log shows no handler at all and
    the tab holds that one idle shell in WT: split it, check again, close the root pane, rename the tab N.
-3. Otherwise create a tab labelled N in W, cwd WT, with HERDR_PW_WORKER=N, HERDR_PW_HOME=H when --home is given
+3. Otherwise create a tab labelled N in W, cwd WT, with HERDR_PW_WORKER=N, HERDR_PW_DIR=WT, HERDR_PW_HOME=H when --home is given
    (empty: no worktree of its own) and HERDR_SKILLS_DATA_HOME when set.
 4. Wait until the worker's shell is idle at its prompt.
 
@@ -42,6 +42,7 @@ class Spec:
     worktree: str
     name: str
     since: int
+    agent: str | None = None
     home: str | None = None
     root_tab: str | None = None
     root_pane: str | None = None
@@ -202,8 +203,12 @@ def root_tab_unfit(a, settled, seen, log_error, logged):
     return None
 
 
-def worker_env(name, home=None):
-    env = ["--env", f"HERDR_PW_WORKER={name}"] + (["--env", f"HERDR_PW_HOME={home}"] if home is not None else [])
+def worker_env(spec):
+    env = ["--env", f"HERDR_PW_WORKER={spec.name}", "--env", f"HERDR_PW_DIR={spec.worktree}"]
+    if spec.agent:
+        env += ["--env", f"HERDR_PW_AGENT={spec.agent}"]
+    if spec.home is not None:
+        env += ["--env", f"HERDR_PW_HOME={spec.home}"]
     if os.environ.get("HERDR_SKILLS_DATA_HOME"):
         env += ["--env", f"HERDR_SKILLS_DATA_HOME={os.environ['HERDR_SKILLS_DATA_HOME']}"]
     return env
@@ -265,7 +270,7 @@ def reuse_root_tab(a):
     split_ms = int(time.time() * 1000)
     try:
         made = herdr_cli.result("pane", "split", a.root_pane, "--direction", "right", "--cwd", a.worktree,
-                                *worker_env(a.name, a.home), "--no-focus", timeout=30)
+                                *worker_env(a), "--no-focus", timeout=30)
     except RuntimeError:
         return None, "split-failed", False
     pane = (made.get("pane") or {}).get("pane_id")
@@ -300,7 +305,7 @@ def open_tab(spec: Spec) -> dict:
     else:
         try:
             tab = herdr_cli.result("tab", "create", "--workspace", spec.workspace, "--cwd", spec.worktree,
-                                   "--label", spec.name, *worker_env(spec.name, spec.home), "--no-focus", timeout=30)
+                                   "--label", spec.name, *worker_env(spec), "--no-focus", timeout=30)
         except RuntimeError as e:
             raise PaneError(str(e)) from e
         tab_id, pane = (tab.get("tab") or {}).get("tab_id"), (tab.get("root_pane") or {}).get("pane_id")
