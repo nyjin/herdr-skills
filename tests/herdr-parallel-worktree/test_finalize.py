@@ -245,6 +245,18 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(text.count("## Environment"), 1)
         self.assertEqual(text.count(TAIL), 1)
 
+    def test_unencodable_outside_path_preserves_brief(self):
+        from pathlib import Path
+
+        path = Path(self.brief)
+        original = BRIEF.encode("utf-8")
+        path.write_bytes(original)
+        options = brief.Options(outside=[("/tmp/\udcff", "data")])
+        with self.assertRaises(brief.BriefError) as error:
+            brief.finalize_file(self.brief, options)
+        self.assertIn(self.brief, str(error.exception))
+        self.assertEqual(path.read_bytes(), original)
+
     def test_relative_outside_path_fails(self):
         self.write("brief.md", BRIEF)
         r = self.run_script("--outside", "rel", "x")

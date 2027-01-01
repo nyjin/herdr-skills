@@ -286,7 +286,13 @@ def finalized(text: str, options: Options, path: str) -> str:
     if problems:
         raise BriefError(f"{path}: not finalized\n" + "\n".join(f"  - {p}" for p in problems))
     tail = closing_paragraph(options, lines)
-    return "\n\n".join([body, *closing_lines(options, tail)]) + "\n"
+    result = "\n\n".join([body, *closing_lines(options, tail)]) + "\n"
+    # Preflight must catch encoding errors before the writer truncates the brief.
+    try:
+        result.encode("utf-8")
+    except UnicodeEncodeError as e:
+        raise BriefError(f"{path}: cannot encode brief as UTF-8: {e.reason}") from e
+    return result
 
 
 def write_brief(path, body):
