@@ -72,10 +72,8 @@ import json
 import os
 import re
 import shlex
-import shutil
 import signal
 import sys
-import tempfile
 import time
 from types import SimpleNamespace
 
@@ -86,10 +84,12 @@ import agents
 import agy_trust
 import config
 import dialogs
+import finalize_brief
 import git_cli
 import herdr_cli
 import metadata
 import owners
+import registration
 import steps
 import tabs
 from start_location import (
@@ -115,41 +115,30 @@ AGY_REPLACE_TIMEOUT_S = 5
 ROOT_ONLY = ("branch", "base", "existing", "path", "label")
 
 
-def finalize(brief, a, home, read_only=False):
-    """Finalize a copy during preflight or the actual brief after placement.
-
-    A new beside-worker tab is read-only at preflight. After placement, the mode determines whether to pass
-    --read-only, since a replacement may also belong to a beside-worker tab even in a directory without a branch.
-    """
-    args = [sys.executable, script("finalize-brief.py"), brief] + (["--read-only"] if read_only else [])
-    if a.dir:
-        args += ["--workdir", home]
-    else:
-        args += ["--worktree", home] + (["--branch", a.branch] if a.branch else [])
-        args += ["--repository", a.repository] if a.repository else []
-    args += ["--role", a.role] if a.role else []
-    for path, reason in a.outside or []:
-        args += ["--outside", path, reason]
-    args += ["--name", a.name, f"--summary={a.summary}", "--agent", a.kind]
-    return run(args)
+def brief_options(a, home, read_only):
+    return finalize_brief.Options(
+        workdir=home if a.dir else None,
+        worktree=None if a.dir else home,
+        branch=None if a.dir else a.branch,
+        repository=None if a.dir else a.repository,
+        role=a.role, outside=a.outside, name=a.name, summary=a.summary, agent=a.kind, read_only=read_only,
+    )
 
 
 def finalize_home(a, s):
-    return finalize(a.brief, a, s.home, read_only=s.mode == "tab-of")
+    options = brief_options(a, s.home, s.mode == "tab-of")
+    try:
+        finalize_brief.finalize_file(a.brief, options)
+    except finalize_brief.BriefError as e:
+        raise Failed(str(e)) from e
 
 
 def hooks_registered(agent):
-    """claude gets its report hooks through --settings; codex and agy only once `manage.py on` ran."""
-    if agent == "claude":
-        return True
-    rc, out, err = run([sys.executable, os.path.join(HERE, "hooks", "manage.py"), "status",
-                        "--agent", agent, "--skill-dir", os.path.dirname(HERE)])
-    if rc:
-        raise Failed(err)
+    """Claude gets its report hooks through --settings."""
     try:
-        return json.loads(out)[agent]
-    except (ValueError, KeyError, TypeError) as e:
-        raise Failed(f"invalid hook status for {agent}: {e}") from e
+        return agent == "claude" or registration.agent_registered(agent, os.path.dirname(HERE))
+    except registration.RegistrationError as e:
+        raise Failed(str(e)) from e
 
 
 def integration(agent):
@@ -286,12 +275,12 @@ def check_name_and_brief(a):
         raise Failed(f"invalid name {a.name!r}: it must match [a-z][a-z0-9_-]{{0,31}}")
     if not os.path.isfile(a.brief):
         raise Failed(f"brief not found: {a.brief}")
-    with tempfile.TemporaryDirectory() as d:
-        copy = os.path.join(d, "brief.md")
-        shutil.copyfile(a.brief, copy)
-        rc, _, err = finalize(copy, a, a.dir or "/pending-worktree", read_only=bool(a.tab_of))
-        if rc != 0:
-            raise Failed(err.replace(copy, a.brief))
+    options = brief_options(a, a.dir or "/pending-worktree", bool(a.tab_of))
+    try:
+        text = finalize_brief.read_text(a.brief, "brief")
+        finalize_brief.finalized(text, options, a.brief)
+    except finalize_brief.BriefError as e:
+        raise Failed(str(e)) from e
 
 
 def check_worktree_mode(a, cfg):
@@ -300,11 +289,15 @@ def check_worktree_mode(a, cfg):
             agy_trust.readable()
         except agy_trust.AgyTrustError as e:
             raise Failed(f"cannot trust an agy worktree: {e}") from e
-    rc, out, err = run([sys.executable, script("runs.py"), "root", "--path", a.root])
-    if rc != 0:
-        raise Failed(err)
-    a.repository = json.loads(out).get("root")
-    if a.repository and a.path and not os.path.isabs(os.path.expanduser(a.path)):
+    try:
+        a.repository = owners.repository_root(a.root, allow_target=True)
+    except owners.RootError as e:
+        raise Failed(str(e)) from e
+    if a.repository is None:
+        raise Failed("")
+    if git_cli.run(["rev-parse", "--show-toplevel"], cwd=a.root, timeout=60)[0] != 0:
+        raise Failed(f"not inside a checkout: {a.root}")
+    if a.path and not os.path.isabs(os.path.expanduser(a.path)):
         a.path = os.path.normpath(os.path.join(a.repository, a.path))
     check_name_kept(a.name)
 
@@ -430,9 +423,7 @@ def prepare_home(a, s):
         s.made.append(f"worktree {s.home} (branch {a.branch}{'' if a.existing else ', new'})")
         if s.placed.get("placement") == "workspace":
             s.made.append(f"workspace {s.placed['workspace']}")
-    rc, _, err = finalize_home(a, s)
-    if rc != 0:
-        raise Failed(err)
+    finalize_home(a, s)
     if a.draft and os.path.exists(a.draft):
         os.remove(a.draft)
     if s.agent == "agy" and a.root:   # a worktree this call has just made (place.py never reuses one)

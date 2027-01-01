@@ -23,11 +23,11 @@ DATA_DIR is ${HERDR_SKILLS_DATA_HOME:-~/.local/share/herdr-skills}/herdr-paralle
 import argparse
 import json
 import os
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import finalize_brief
 import herdr_cli
 import metadata
 import replies
@@ -50,11 +50,11 @@ def finalize_file(name, path):
     mode = entry.get("mode")
     if mode not in ("worktree", "tab-of", "dir"):
         raise steps.StepFailed(f"no worker mode for {name} in {tabs.registry_path()}")
-    args = [sys.executable, os.path.join(HERE, "finalize-brief.py"), path, "--mode", mode]
-    args.extend(["--agent", entry.get("agent", "claude")])
-    result = subprocess.run(args, capture_output=True, text=True, check=False)
-    if result.returncode:
-        raise steps.StepFailed(result.stderr.strip())
+    options = finalize_brief.Options(mode=mode, agent=entry.get("agent", "claude"))
+    try:
+        finalize_brief.finalize_file(path, options)
+    except finalize_brief.BriefError as e:
+        raise steps.StepFailed(str(e)) from e
 
 
 def text_of(a):

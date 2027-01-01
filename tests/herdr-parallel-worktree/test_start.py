@@ -47,6 +47,13 @@ class GitLaunchFailureTests(unittest.TestCase):
 
 
 class StartTest(StartFixture):
+    def test_preflight_writes_nothing(self):
+        from pathlib import Path
+
+        os.makedirs(os.path.join(self.repo, ".worktrees", "busy", "x"))
+        _, brief = self.start("busy", expect=1, error="already exists")
+        self.assertNotIn("## Environment", Path(brief).read_text())
+
     def test_worktree_worker_starts_and_is_recorded(self):
         self.config({"agents": {"claude": {"model": "opus", "effort": "medium"}}})
         out, brief = self.start("a")
@@ -432,12 +439,8 @@ class StartTest(StartFixture):
         self.assertEqual(len(self.calls("worktree", "create")), 1)
 
     def test_closing_paragraph_ends_with_the_line_start_waits_for(self):
-        import importlib.util
+        import finalize_brief as finalize
 
-        import start
-        spec = importlib.util.spec_from_file_location("finalize", os.path.join(SCRIPTS, "finalize-brief.py"))
-        finalize = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(finalize)
         for tail in (finalize.TAIL, finalize.NO_BRANCH_TAIL, finalize.READ_ONLY_TAIL):
             self.assertTrue(tail.endswith(start.LAST_LINE), tail)
 
@@ -543,9 +546,9 @@ class StartTest(StartFixture):
                                tab_of=None, replace=False, dir=None, branch="b-job", existing=False, draft=None,
                                brief=self.brief("job"))
         state = SimpleNamespace(start=None, made=[], agent="claude")
-        with patch.object(start, "run", return_value=(0, json.dumps({"root": self.repo}), "")), \
+        with patch.object(start.owners, "repository_root", return_value=self.repo), \
              patch.object(start, "check_name_kept"), patch.object(start, "place", return_value={"worktree": "job"}), \
-             patch.object(start, "finalize_home", return_value=(0, "", "")), \
+             patch.object(start, "finalize_home"), \
              patch.object(start.owners, "main_checkout_of", return_value=None) as lookup:
             start.check_worktree_mode(args, {})
             start.prepare_home(args, state)

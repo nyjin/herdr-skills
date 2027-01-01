@@ -28,6 +28,18 @@ class AgentHooksTest(unittest.TestCase):
                         PATH=os.path.join(self.tmp, "bin"))
         os.makedirs(self.env["PATH"])
 
+    def test_invalid_report_event_raises_registration_error(self):
+        from unittest.mock import patch
+
+        registration = manage.registration
+        with patch.dict(os.environ, self.env):
+            self.assertFalse(registration.agent_registered("codex", self.SKILL))
+            os.makedirs(os.path.dirname(self.codex))
+            with open(self.codex, "w") as f:
+                json.dump({"hooks": {"Stop": {}}}, f)
+            with self.assertRaisesRegex(registration.RegistrationError, "hooks.Stop must be a list"):
+                registration.agent_registered("codex", self.SKILL)
+
     def install(self, *agents):
         for agent in agents:
             path = os.path.join(self.env["PATH"], agent)

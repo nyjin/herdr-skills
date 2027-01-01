@@ -169,6 +169,12 @@ class RealGitTest(unittest.TestCase):
     def real(self, p):
         return os.path.realpath(p)
 
+    def test_repository_root_boundary(self):
+        self.assertIsNone(owners.repository_root(self.tmp, allow_target=True))
+        with self.assertRaises(owners.RootError):
+            owners.repository_root(self.tmp)
+        self.assertEqual(owners.repository_root(self.wt), self.real(self.repo))
+
     def test_main_checkout_of_plain_repo_from_either_checkout(self):
         self.assertEqual(owners.main_checkout_of(self.repo, owners.git), self.real(self.repo))
         self.assertEqual(owners.main_checkout_of(os.path.join(self.wt, "x.py"), owners.git), self.real(self.repo))

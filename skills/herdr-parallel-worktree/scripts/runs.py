@@ -140,20 +140,10 @@ def main_checkout(path):
 
 def norm_root(root, *, allow_target=False):
     """The repository `root` belongs to, named by its main checkout. Outside git, return None only for root --path."""
-    main = main_checkout(root)
-    if main:
-        return main
-    if not os.path.isdir(root):
-        die(f"not a git repository: {root}")
-    if git_cli.run(["rev-parse", "--git-dir"], cwd=root, timeout=60)[0] != 0:
-        if allow_target:
-            return None
-        die(f"not a git repository: {root}")
-    entries = owners.worktree_list(root, git_out)
-    if entries and entries[0]["bare"]:
-        die(f"{root} belongs to a bare repository: it has no main checkout")
-    die(f"cannot tell the main checkout of {root}: git names no checkout as the repository's main worktree "
-        "(a --separate-git-dir repository seen from a linked worktree, for example)")
+    try:
+        return owners.repository_root(root, allow_target=allow_target)
+    except owners.RootError as e:
+        die(str(e))
 
 
 def iso(seconds):

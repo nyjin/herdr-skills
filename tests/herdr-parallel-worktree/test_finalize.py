@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from pure_support import PureCase, load
+from pure_support import PureCase
 from skill_paths import SKILL_DIR
 
 SCRIPT = os.path.join(SKILL_DIR, "scripts", "finalize-brief.py")
@@ -64,10 +64,14 @@ ENV_BLOCK = (
 )
 
 
-brief = load("finalize-brief.py")
+import finalize_brief as brief  # noqa: E402
 
 
 class StripDecisionTest(PureCase):
+    def test_finalized_names_the_given_path(self):
+        with self.assertRaisesRegex(brief.BriefError, r"^/b/x\.md: not finalized"):
+            brief.finalized("# [x] {{goal}}\n\n## Goal\nx\n", brief.Options(), "/b/x.md")
+
     def test_fence_update_opens_and_closes(self):
         self.assertEqual(brief.fence_update("```", False, ""), (True, "```"))
         self.assertEqual(brief.fence_update("````", True, "```"), (False, "```"))

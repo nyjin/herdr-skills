@@ -6,9 +6,11 @@
 A brief names a worktree by its `- Worktree:` line in `## Environment`, and gives it its worker while the branch on
 that line is the one checked out there (when those give no name, owner_name falls back to every brief naming it);
 its `- Repository:` line names the main checkout the worktree belongs to (a brief written
-before that line has none). Nothing here raises: an unreadable brief is skipped, a failed git call is unknown, and the
-hooks fail open on it.
+before that line has none). Hooks skip unreadable briefs and fail open on unknown git results.
+The repository_root command helper raises RootError for an unknown checkout.
 """
+from __future__ import annotations
+
 import collections
 import json
 import os
@@ -217,6 +219,29 @@ def main_checkout_of(path, git=git, realpath=os.path.realpath):
     if check and check.git_dir == check.common_dir and realpath(check.top) == cand:
         return cand
     return None
+
+
+class RootError(ValueError):
+    """The requested directory has no identifiable main checkout."""
+
+
+def repository_root(root: str, *, allow_target: bool = False) -> str | None:
+    """Return the main checkout, allowing a directory outside git only for root --path."""
+    git_out = git_reader(timeout=60)
+    if not os.path.isdir(root):
+        raise RootError(f"not a git repository: {root}")
+    main = main_checkout_of(root, git_out)
+    if main:
+        return main
+    if git_cli.run(["rev-parse", "--git-dir"], cwd=root, timeout=60)[0] != 0:
+        if allow_target:
+            return None
+        raise RootError(f"not a git repository: {root}")
+    entries = worktree_list(root, git_out)
+    if entries and entries[0]["bare"]:
+        raise RootError(f"{root} belongs to a bare repository: it has no main checkout")
+    raise RootError(f"cannot tell the main checkout of {root}: git names no checkout as the repository's main worktree "
+        "(a --separate-git-dir repository seen from a linked worktree, for example)")
 
 
 def owner_of(path, probe, writer_common, writer_main, realpath=os.path.realpath):
