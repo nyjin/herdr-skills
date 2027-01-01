@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 import fake_herdr
+from doc_test_support import SKILL_MD, read
 from pure_support import worker_record
 from skill_paths import HOOK, SKILL_DIR
 
@@ -66,14 +67,21 @@ class WaitNoteTest(unittest.TestCase):
         with open(os.path.join(os.path.dirname(__file__), "fixtures", "hook-inputs", "claude-stop-background.json")) as f:
             event = json.load(f)
         self.pending(1, kind="result")
-        task = {"command": "cd repo && python3 -S ./wait.py --plain", "status": "running"}
+        documented, = (line for line in read(SKILL_MD).splitlines() if '/scripts/wait.py"' in line)
+        task = {"status": "running"}
         event["background_tasks"].append(task)
-        self.assertEqual(self.stop(event), "")
+        for command in (documented.replace("<skill directory>", "/a b"), 'python3 "/a b/wait.py" --plain',
+                        "cd repo && python3 -S ./wait.py --plain"):
+            with self.subTest(command=command):
+                task["command"] = command
+                self.assertEqual(self.stop(event), "")
         self.assertEqual(fake_herdr.calls(self.env["FAKE_HERDR_DIR"]), [])
         task["status"] = "completed"
         self.assertIn("Workers: a.", self.stop(event))
-        task.update(status="running", command="echo wait.py")
-        self.assertIn("No wait.py", self.stop(event))
+        for command in ('uv run --quiet --script "/x/other.py" wait.py', "echo wait.py"):
+            with self.subTest(command=command):
+                task.update(status="running", command=command)
+                self.assertIn("No wait.py", self.stop(event))
 
     def test_older_running_worker_without_launch_tokens_is_unknown(self):
         with open(self.path, "w") as stream:

@@ -1,7 +1,7 @@
 """scripts/release.sh picks the next skills release from the commits since the last v<semver> tag that change skills/.
 Each test builds a throwaway git repository and runs the script in it, with a fake gh first on PATH that records how
 it was called, so nothing is ever published.
-Run from the repo root: python3 -m unittest discover -s scripts/tests -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s scripts/tests
 """
 import os
 import shutil
