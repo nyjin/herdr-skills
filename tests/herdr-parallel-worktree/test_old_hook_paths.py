@@ -1,4 +1,5 @@
 """Registrations survive a skill update until the user runs hooks.py on."""
+import ast
 import json
 import os
 import shlex
@@ -16,6 +17,11 @@ SCRIPTS = Path(SKILL_DIR) / "scripts"
 
 
 class OldPathsTest(unittest.TestCase):
+    def test_stubs_use_python_3_0_syntax(self):
+        for script in (SCRIPTS / "hooks").glob("*.py"):
+            with self.subTest(script=script.name):
+                ast.parse(script.read_text(), filename=str(script), feature_version=(3, 0))
+
     def test_old_registration_lets_the_call_through(self):
         events = ("pre-tool-use", "pre-tool-use-write", "post-tool-use", "session-start", "stop", "stop-failure", "ask")
         for script in ("entry.py", "route.py", "report.py"):
@@ -35,9 +41,10 @@ class OldPathsTest(unittest.TestCase):
                         if agent in (None, "claude") and event in ("session-start", "stop"):
                             message = json.loads(result.stdout)
                             self.assertEqual(set(message), {"systemMessage"})
-                            for action in ("on", "remove"):
-                                command = f'python3 "{SCRIPTS}/hooks.py" {action} --skill-dir "{SKILL_DIR}"'
-                                self.assertIn(command, message["systemMessage"])
+                            self.assertEqual(message["systemMessage"], (
+                                f'To keep the hooks, run python3 "{SCRIPTS}/hooks.py" on --skill-dir "{SKILL_DIR}". '
+                                f'To turn them off and unregister all of them, run python3 "{SCRIPTS}/hooks.py" '
+                                f'remove --skill-dir "{SKILL_DIR}".'))
                         else:
                             self.assertEqual(result.stdout, "")
 

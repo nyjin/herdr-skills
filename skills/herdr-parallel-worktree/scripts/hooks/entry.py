@@ -14,8 +14,10 @@ def main():
     if args in (["--agent", "claude", "session-start"], ["--agent", "claude", "stop"]):
         scripts = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         skill = os.path.dirname(scripts)
-        message = (f'Register updated hooks: python3 "{scripts}/hooks.py" on --skill-dir "{skill}" '
-                   f'or remove old entries: python3 "{scripts}/hooks.py" remove --skill-dir "{skill}"')
+        message = (
+            'To keep the hooks, run python3 "{0}/hooks.py" on --skill-dir "{1}". '
+            'To turn them off and unregister all of them, run python3 "{0}/hooks.py" remove --skill-dir "{1}".'
+        ).format(scripts, skill)
         print(json.dumps({"systemMessage": message}))
 
 
