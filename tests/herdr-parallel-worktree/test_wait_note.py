@@ -39,7 +39,7 @@ class WaitNoteTest(unittest.TestCase):
         raw = {"hpw_12_" + k: v for k, v in tokens.items()}
         if "stop" in tokens:
             raw["hpw_mark"] = "12"
-        self.launch(number, tokens=raw)
+        self.launch(number, tokens=raw, agent_status="idle")
 
     def stop(self, event=None, **env):
         # Exercise the same dispatcher that sees worker reports and pre-tool events.
@@ -78,7 +78,7 @@ class WaitNoteTest(unittest.TestCase):
 
     def test_older_running_worker_without_launch_tokens_is_unknown(self):
         with open(self.path, "w") as stream:
-            json.dump({"panes": {"wf1:p1": {"agent_status": "working"}}}, stream)
+            json.dump({"panes": {"wf1:p1": {"agent": "claude", "agent_status": "working"}}}, stream)
         self.assertEqual(self.stop(), "")
 
     def test_live_workers_without_reports(self):

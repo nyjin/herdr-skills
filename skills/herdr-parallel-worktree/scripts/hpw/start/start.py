@@ -31,8 +31,8 @@ or for a running agent without launch tokens, --replace fails with "no tab named
 If a start failed after finalizing its brief, --replace --name <name> reuses the worktree or directory it left.
 
 The brief's Environment lists - Worker:, - Mode: (owner, read-only or dir) and - Agent: (claude, codex or agy).
-The pane carries hpw_name, hpw_launch (mode agent effort model, - for missing values) and hpw_orchestrator
-(the caller pane, or - if unknown). A metadata_token_limit refusal exits 1 before agent start.
+The pane carries hpw_name, hpw_launch (mode agent effort model, - for missing values), hpw_orchestrator
+(the caller pane, or - if unknown) and hpw_cursor (- until the first delivery update). A metadata_token_limit refusal exits 1 before agent start.
 HERDR_PW_WORKER and HERDR_PW_AGENT identify the worker. HERDR_PW_DIR is its starting directory.
 HERDR_PW_HOME is the owner's worktree, empty for every read-only tab and unset for --dir.
 
@@ -60,7 +60,8 @@ Exit codes:
      correct the named key in that file and run manage.py on.
   1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr (including herdr's
      reason if it refuses an untrusted repository). The message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
-     whether the tab it was to replace was already closed.
+     whether the tab it was to replace was already closed. Use --replace --name <name> to reuse the directory.
+     Before repeating --root with the same name and branch, remove the old worktree and branch.
 """
 import argparse
 import contextlib
@@ -179,7 +180,7 @@ def parse(argv):
     p.add_argument("--name", required=True)
     p.add_argument("--summary", required=True, help="one line: what the worker is for")
     p.add_argument("--brief", required=True, help="the brief to finalize in place")
-    p.add_argument("--agent", choices=agents.AGENTS, help="default: the config's defaultAgent")
+    p.add_argument("--agent", choices=config.AGENTS, help="default: the config's defaultAgent")
     p.add_argument("--model")
     p.add_argument("--effort")
     p.add_argument("--arg", action="append", help="replaces the agent's configured args; write --arg=VALUE")
@@ -450,12 +451,6 @@ def close_replaced(a, s):
         s.replaced_closed = True
     elif old and old != s.pane["tab"]:
         s.replaced_closed = close_if_labelled(old, a.name)
-        if not s.replaced_closed and not a.old_tab.get("pane_missing"):
-            try:
-                s.released = a.old_tab
-                metadata.release(a.old_tab["pane"])
-            except RuntimeError as e:
-                raise Failed(str(e)) from e
 
 
 def show_brief(pane, brief):
@@ -494,17 +489,29 @@ def agent_command(a, s):
 
 
 def mark_launch(a, s):
-    """Release matching shells left by interrupted starts before naming this pane."""
+    """Publish this pane's launch before herdr starts its agent."""
     caller = os.environ.get("HERDR_PANE_ID") or (a.old_tab.get("orchestrator_pane") if a.replace else None)
     try:
-        for entry in metadata.workers():
-            if entry["name"] == a.name and not entry["running"] and entry["pane"] != s.pane["pane"]:
-                metadata.release(entry["pane"])
         s.unstarted_pane = s.pane["pane"]
         metadata.mark_worker(s.unstarted_pane, name=a.name, mode=s.mode, agent=s.agent, model=s.model,
                              effort=s.effort, orchestrator=caller)
     except RuntimeError as e:
         raise Failed(f"herdr refused launch tokens on {s.pane['pane']}: {e}") from e
+
+
+def release_others(name, pane):
+    """Only a successful agent start establishes which launch owns the name."""
+    try:
+        workers = metadata.workers()
+    except RuntimeError as e:
+        print(f"Could not list previous panes for {name}: {e}", file=sys.stderr)
+        return
+    for entry in workers:
+        if entry["name"] == name and entry["pane"] != pane:
+            try:
+                metadata.release(entry["pane"])
+            except RuntimeError as e:
+                print(f"Could not clear launch tokens on {entry['pane']}: {e}", file=sys.stderr)
 
 
 def herdr_agent_start(name, agent, pane, argv):
@@ -524,8 +531,9 @@ def name_running_agent(name, pane):
     """(status, dialog screen or None) after `agent start` timed out or lost the name; Failed when no agent runs."""
     # herdr names the agent only when the turn ends: name it here
     info, _ = herdr_cli.call("pane", "get", pane, timeout=120)
-    status = ((info or {}).get("pane") or {}).get("agent_status")
-    if status in RUNNING + ("blocked", "unknown"):   # unknown: an agent is there, its state not yet read
+    record = (info or {}).get("pane") or {}
+    status = record.get("agent_status") if record.get("agent") else None
+    if status in RUNNING + ("blocked", "unknown"):
         _, err = herdr_cli.call("agent", "rename", pane, name, timeout=120)
         if err:   # send.py, wait.py and the hooks find the worker by this name
             raise Failed(f"the agent runs in the worker's tab, but herdr could not name it {name}: {err}")
@@ -601,7 +609,6 @@ def post_start(a, s):
     post = events_of(a, s, "post-start")
     if not post:
         return
-    s.task_sent = False
     if s.dialog is not None:   # the agent waits for the user: the steps and the task are not sent
         s.steps["post-start"] = not_run(post, s.first_in_argv)
         return
@@ -617,12 +624,14 @@ def post_start(a, s):
 
 def launch(a, s, argv):
     mark_launch(a, s)
+    since = now_ms()
     s.sent_at = steps.now_ms()
     s.status, s.dialog = start_agent(a, s.agent, s.pane["pane"], argv)
     s.started = True
+    release_others(a.name, s.pane["pane"])
     if s.dialog is None:
         s.dialog = visible_dialog(s.pane["pane"])
-    s.hooks_live = wait_for_marker(s.pane["pane"], s.sent_at, dialog=s.dialog is not None)
+    s.hooks_live = wait_for_marker(s.pane["pane"], since, dialog=s.dialog is not None)
 
 
 def start(a, s):
@@ -646,6 +655,7 @@ def start(a, s):
     # The first post-start prompt can run in agent start, before run_event is called.
     reserve = events_of(a, s, "post-start")
     with locks.turn(a.name, step=True) if reserve else contextlib.nullcontext():
+        s.task_sent = not reserve
         launch(a, s, argv)
         post_start(a, s)
     try:
@@ -668,16 +678,12 @@ def roll_back(a, s):
             metadata.release(s.unstarted_pane)
         except RuntimeError as e:
             print(f"Could not clear launch tokens on {s.unstarted_pane}: {e}", file=sys.stderr)
-    if s.released:
-        try:
-            metadata.restore(s.released)
-        except RuntimeError as e:
-            print(f"Could not restore launch tokens on {s.released['pane']}: {e}", file=sys.stderr)
     if s.trusted:
         take_back_trust(s)
     if s.made:
-        print("Left in place: " + "; ".join(s.made) + ". Remove them before starting this worker again; cleanup "
-              "lists the worktree.", file=sys.stderr)
+        print("Left in place: " + "; ".join(s.made) + f". To reuse the directory or worktree, pass --replace "
+              f"--name {a.name} with a new brief. To repeat --root with the same name and branch, remove the "
+              "worktree and branch first.", file=sys.stderr)
     if a.replace:
         replacement_notice(a, s)
 
@@ -805,7 +811,7 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     # made: what exists once a later step fails
-    s = SimpleNamespace(made=[], trusted=False, started=False, home=None, released=None,
+    s = SimpleNamespace(made=[], trusted=False, started=False, home=None,
                         replaced_closed=False, unstarted_pane=None,
                         steps={"pre-start": [], "post-start": []}, task_sent=True, failed_step=None, notice=None,
                         hooks_live=None, sent_at=None, first_in_argv=False)

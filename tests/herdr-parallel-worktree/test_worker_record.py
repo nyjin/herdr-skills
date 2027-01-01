@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import fake_herdr
-from fake_herdr_state import worker_state
+from fake_herdr_state import pane_event, worker_state
 from hpw.state import locks, metadata
 from pure_support import worker_record
 from skill_paths import SKILL_DIR
@@ -48,10 +48,57 @@ class WorkerRecordTest(unittest.TestCase):
             self.state.write_text(json.dumps({"panes": panes}))
             self.assertEqual(metadata.live()["w"]["pane"], "a")
 
+    def test_running_worker_wins_over_an_unknown_shell(self):
+        for order in (("a", "b"), ("b", "a")):
+            panes = {p: {"tokens": self.raw, "agent_status": "unknown"} for p in order}
+            panes["a"]["agent"] = "codex"
+            self.state.write_text(json.dumps({"panes": panes}))
+            self.assertEqual(metadata.live()["w"]["pane"], "a")
+
     def test_second_writer_loses_the_cursor(self):
         first, second = metadata.live()["w"], metadata.live()["w"]
         self.assertTrue(metadata.save_cursor(first, {"seq": 5}))
         self.assertFalse(metadata.save_cursor(second, {"seq": 5}))
+
+    def test_cursor_ignores_unknown_fields_on_save(self):
+        for value in ("s4", "s4;zz;q1"):
+            with self.subTest(value=value):
+                self.raw["hpw_cursor"] = value
+                self.state.write_text(json.dumps(worker_state([self.record])))
+                tab = metadata.live()["w"]
+                self.assertEqual(tab["cursor"], {"seq": 4})
+                self.assertTrue(metadata.save_cursor(tab, {"seq": 5}))
+                self.assertFalse(metadata.save_cursor(tab, {"seq": 6}))
+
+    def test_running_requires_an_agent_even_for_unknown_status(self):
+        for running in (True, False):
+            pane = dict(self.record, agent_status="unknown")
+            if not running:
+                del pane["agent"]
+            self.assertEqual(metadata.worker(pane)["running"], running)
+
+    def test_shell_matches_herdr_pane_list_and_get(self):
+        for agent in ("codex", None):
+            self.state.write_text(json.dumps({"panes": {"w:p1": {"agent": agent} if agent else {}}}))
+            listed = metadata.herdr_cli.call("pane", "list")[0]["panes"][0]
+            fetched = metadata.herdr_cli.call("pane", "get", "w:p1")[0]["pane"]
+            for pane in (listed, fetched):
+                with self.subTest(pane=pane):
+                    if agent:
+                        self.assertEqual(pane["agent"], agent)
+                    else:
+                        self.assertNotIn("agent", pane)
+                        self.assertEqual(pane.get("agent_status"), "unknown")
+
+    def test_shell_matches_herdr_pane_updated(self):
+        state = {"panes": {"w:p1": {}}}
+        update = pane_event(state, "pane_updated", "w:p1")
+        pane = update["data"]["pane"]
+        self.assertNotIn("agent", pane)
+        self.assertEqual(pane["agent_status"], "unknown")
+        for kind in ("pane_closed", "pane_exited"):
+            self.assertEqual(pane_event(state, kind, "w:p1")["data"],
+                             {"type": kind, "pane_id": "w:p1", "workspace_id": "w"})
 
     def test_cursor_round_trip(self):
         for cursor, text in (({}, ""), ({"mark": 12, "declared": 9, "seq": 4, "settled": 0, "seen": True}, "m12;d9;s4;t0;n1"),

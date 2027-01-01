@@ -24,8 +24,10 @@ def current_workers():
 
 
 def recorded_tab(name):
-    """An open launch takes precedence over the newest brief, even after its agent exits."""
+    """A surviving shell may have changed directories since the launch."""
     if entry := current_workers().get(name):
+        if not entry["running"] and (brief := owners.latest(name)):
+            entry = dict(entry, home=brief["home"])
         return dict(entry, pane_missing=False)
     _, error = herdr_cli.call("agent", "get", name, timeout=120)
     if error and error != "agent_not_found":

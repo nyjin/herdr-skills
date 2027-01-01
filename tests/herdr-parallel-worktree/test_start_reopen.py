@@ -4,7 +4,11 @@ import os
 import subprocess
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
+import skill_paths  # noqa: F401
+from hpw.start import start
 from start_fixture import BRIEF, START, StartFixture
 from test_finalize import READ_ONLY_TAIL, TAIL
 
@@ -79,7 +83,7 @@ class ReopenTest(StartFixture):
         launches = [pane["tokens"] for pane in self.read_state()["panes"].values()]
         self.assertEqual(sum(tokens.get("hpw_name") == "renamed" for tokens in launches), 1)
 
-    def test_renamed_old_pane_recovers_its_cursor_on_refusal(self):
+    def test_renamed_old_pane_keeps_its_cursor_on_refusal(self):
         old, tokens = self.renamed_worker()
         self.start("renamed", "--replace", worktree=False, expect=1, env={"FAKE_HERDR_AGENT_START": "refused"})
         panes = self.read_state()["panes"]
@@ -87,6 +91,69 @@ class ReopenTest(StartFixture):
         failed = self.calls("agent", "start")[-1]
         self.assertEqual(panes[failed[failed.index("--pane") + 1]]["tokens"], {})
         self.assertEqual(self.workers()["renamed"]["pane"], old["pane"])
+
+    def test_refused_retry_keeps_the_ended_workers_unread_report(self):
+        old, _ = self.start("retry", "--dir", self.tmp, worktree=False)
+        state = self.read_state()
+        pane = state["panes"][old["pane"]]
+        pane["tokens"].update(hpw_cursor="s4;n1", hpw_9_seq="9", hpw_9_kind="result")
+        pane.pop("agent")
+        self.write_state(state)
+        self.start("retry", "--dir", self.tmp, worktree=False, expect=1, env={"FAKE_HERDR_AGENT_START": "refused"})
+        self.assertEqual(self.read_state()["panes"][old["pane"]]["tokens"], pane["tokens"])
+
+    def test_second_start_cannot_erase_the_first_before_detection(self):
+        first, second = "wf1:p1", "wf1:p2"
+        self.write_state({"panes": {first: {}, second: {}}})
+        args = SimpleNamespace(name="overlap", replace=False)
+
+        def launch_state(pane):
+            return SimpleNamespace(mode="dir", pane={"pane": pane}, agent="claude", model=None, effort=None,
+                                   made=[], trusted=False, unstarted_pane=None)
+
+        with patch.dict(os.environ, self.env, clear=True):
+            start.mark_launch(args, launch_state(first))
+            later = launch_state(second)
+            start.mark_launch(args, later)
+            start.start_agent(args, "claude", first, [])
+            with self.assertRaises(start.Failed), patch.dict(os.environ, FAKE_HERDR_AGENT_START="refused"):
+                start.start_agent(args, "claude", second, [])
+            start.roll_back(args, later)
+            self.assertEqual(start.metadata.live().get("overlap", {}).get("pane"), first)
+
+    def test_directory_source_depends_on_the_agent_and_brief(self):
+        previous, brief = self.start("cd", "--dir", self.tmp, worktree=False)
+        state = self.read_state()
+        pane = state["panes"][previous["pane"]]
+        pane["cwd"] = self.repo
+        self.write_state(state)
+        with patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(start.recorded_tab("cd")["home"], self.repo)
+            pane.pop("agent")
+            self.write_state(state)
+            self.assertEqual(start.recorded_tab("cd")["home"], previous["home"])
+            os.unlink(brief)
+            self.assertEqual(start.recorded_tab("cd")["home"], self.repo)
+
+    def test_release_failure_warns_after_success(self):
+        previous, _ = self.renamed_worker()
+        binary = os.path.join(self.tmp, "bin", "herdr")
+        os.rename(binary, binary + ".fake")
+        with open(binary, "w") as f:
+            f.write(f"""#!/bin/sh
+if [ "$2" = report-metadata ] && [ "$3" = {previous['pane']} ] && [ "$6" = --clear-token ]; then
+    echo '{{"error":{{"code":"metadata_refused"}}}}' >&2
+    exit 1
+fi
+exec "$0.fake" "$@"
+""")
+        os.chmod(binary, 0o755)
+        result = subprocess.run([sys.executable, START, "--name", "renamed", "--summary", "again", "--replace",
+                                 "--brief", self.brief("renamed")], env=self.env, text=True, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(previous["pane"], result.stderr)
+        self.assertIn("metadata_refused", result.stderr)
+        self.assertNotEqual(json.loads(result.stdout)["pane"], previous["pane"])
 
     def test_retry_releases_all_provisional_launches(self):
         state = {"workspaces": [], "panes": {}}

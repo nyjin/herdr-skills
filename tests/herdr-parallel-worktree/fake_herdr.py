@@ -14,7 +14,7 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_REPO      the repository `worktree create` uses when called without --cwd (e.g. with --workspace)
   FAKE_HERDR_AGENT_START  how `agent start` answers: unset `working`; `idle`, `done` or `blocked` as its status;
                        `refused`, `timeout`, `agent_name_not_found`, `agent_not_ready` or `agent_pane_busy` as herdr's error code
-  FAKE_HERDR_PANE_STATUS  the agent_status `pane get` reports (default working)
+  FAKE_HERDR_PANE_STATUS  the status of a started agent in `pane get`; empty means only a shell remains
   FAKE_HERDR_AGENT_STATUS the agent_status `agent get` reports (default idle)
   FAKE_HERDR_PROMPT    set to a herdr error code (agent_blocked, ...) for `agent prompt` to answer with
   FAKE_HERDR_SCREEN    a file whose text `pane read` prints (a dialog screen from fixtures/screens/)
@@ -119,7 +119,10 @@ def start_agent(name, opt, state, state_path, save, reply):
     how = os.environ.get("FAKE_HERDR_AGENT_START", "working")
     if how in ("refused", "agent_pane_busy"):
         reply({"error": {"code": how, "message": f"fake herdr: {how}"}}, 1)
-    state.setdefault("started_panes", {})[name] = opt("--pane")
+    pane = opt("--pane")
+    if os.environ.get("FAKE_HERDR_PANE_STATUS") != "":
+        state.setdefault("started_panes", {})[name] = pane
+        state.setdefault("panes", {}).setdefault(pane, {})["agent"] = opt("--kind")
     save()
     if session := os.environ.get("FAKE_HERDR_SESSION_START"):
         report_hook(opt("--kind"), name, opt("--pane"), "session-start", {"session_id": session})

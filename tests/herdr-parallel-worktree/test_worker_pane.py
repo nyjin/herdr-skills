@@ -57,7 +57,10 @@ if args[:2] == ["tab", "get"]:
 if args[:2] == ["pane", "get"]:
     if args[2] in (plan.get("gone"), plan.get("gone_new") and "w1:p2"):
         print(json.dumps({"error": {"code": "pane_not_found"}}), file=sys.stderr); sys.exit(1)
-    ok({"pane": {"pane_id": args[2], "tab_id": "w1:t1", "workspace_id": "w1", "cwd": "/wt", "agent": plan.get("agent")}})
+    pane = {"pane_id": args[2], "tab_id": "w1:t1", "workspace_id": "w1", "cwd": "/wt", "agent_status": "unknown"}
+    if plan.get("agent"):
+        pane["agent"] = plan["agent"]
+    ok({"pane": pane})
 if args[:2] == ["pane", "split"]:
     fail("split_error")
     plan["split"] = True
@@ -69,7 +72,7 @@ if args[:2] == ["pane", "split"]:
 if args[:2] == ["pane", "close"]:
     fail("close_error")
     plan["root_panes"] -= 1
-    ok({"type": "pane_closed", "pane_id": args[2]})
+    ok({"type": "pane_closed", "pane_id": args[2], "workspace_id": "w1"})
 if args[:2] == ["tab", "rename"]:
     fail("rename_error")
     ok({"type": "tab_renamed", "tab_id": args[2], "label": args[3]})

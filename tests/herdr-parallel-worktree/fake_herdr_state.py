@@ -2,7 +2,7 @@
 started and the worktrees `worktree create` made."""
 import os
 
-from fake_herdr_locations import close_tab, tab_closed
+from fake_herdr_locations import close_tab, pane_info, tab_closed
 
 
 def worker_state(records):
@@ -29,22 +29,25 @@ def state_change(args, state):
     return False
 
 
+def pane_event(state, kind, pane):
+    """Build a socket notification. Closing a tab emits no pane notification."""
+    if kind == "pane_updated":
+        data = {"pane": pane_info(state, pane)}
+    else:
+        data = {"type": kind, "pane_id": pane, "workspace_id": pane.split(":")[0]}
+    return {"event": kind, "data": data}
+
+
 def tab_listing(args, state):
     """`tab list` and `pane list` (open tabs and explicitly supplied panes); `pane process-info`, a shell at
     its prompt; None for any other command."""
     if args[:2] == ["tab", "list"]:
         return {"tabs": [{"tab_id": t, "label": label} for t, label in state.get("labels", {}).items()]}
     if args[:2] == ["pane", "list"]:
-        panes = {t.replace(":t", ":p"): {"cwd": cwd} for t, cwd in state.get("cwds", {}).items()}
-        for pane, info in state.get("panes", {}).items():
-            if not tab_closed(state, pane.replace(":p", ":t")):
-                panes.setdefault(pane, {}).update(info)
-        for name, pane in state.get("started_panes", {}).items():
-            if pane in panes and agent_get_error(["agent", "get", name], state) != "agent_not_found":
-                panes[pane].update(agent_status=os.environ.get("FAKE_HERDR_AGENT_STATUS", "idle"),
-                                   focused=os.environ.get("FAKE_HERDR_FOCUSED") == "1")
-        return {"panes": [{"pane_id": pane, "tab_id": pane.replace(":p", ":t"),
-                           "workspace_id": pane.split(":")[0], **info} for pane, info in panes.items()]}
+        ids = dict.fromkeys(t.replace(":t", ":p") for t in state.get("cwds", {}))
+        ids.update(state.get("panes", {}))
+        panes = {p: pane_info(state, p) for p in ids if not tab_closed(state, p.replace(":p", ":t"))}
+        return {"panes": list(panes.values())}
     if args[:2] == ["pane", "process-info"]:
         return {"process_info": {"shell_pid": 1, "foreground_process_group_id": 1}}
     return None

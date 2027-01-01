@@ -371,7 +371,7 @@ def save_draft(env, session_id, tool_input, now=time.time):
         os.makedirs(briefs, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now()))
         short = re.sub(r"[^0-9A-Za-z_-]", "_", session_id)[:8] or "-"
-        path = os.path.join(briefs, f"dispatch-{short}-{stamp}.md")
+        path = os.path.join(briefs, f"{owners.DRAFT_PREFIX}{short}-{stamp}.md")
         text = ("# Dispatch draft\n\n"
                 f"- subagent_type: {tool_input.get('subagent_type') or '-'}\n"
                 f"- model: {tool_input.get('model') or '-'}\n"
@@ -413,9 +413,12 @@ def own_home(env, event, probe, named):
     directory = env.get("HERDR_PW_DIR")
     if not directory:
         return None
-    if env.get("HERDR_PW_AGENT") == "claude" and not metadata.matches(env.get("HERDR_PANE_ID"), event.get("session_id")):
+    directory = os.path.realpath(directory)
+    if env.get("HERDR_PW_AGENT") != "claude":
+        return directory
+    if not metadata.matches(env.get("HERDR_PANE_ID"), event.get("session_id")):
         return None
-    return directory_home(os.path.realpath(directory), env, probe, named)
+    return directory_home(directory, env, probe, named)
 
 
 def write_target(event, env, probe, main_of, name_of, named=owners.named):

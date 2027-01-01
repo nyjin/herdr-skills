@@ -37,9 +37,10 @@ class PromptTurnTest(StartFixture):
 
     def test_pre_cleanup_question_belongs_to_the_step(self):
         name, pane = "w", "wf1:p1"
+        self.write_state({"panes": {pane: {"agent": "claude", "agent_status": "idle"}}})
         metadata.mark_worker(pane, name=name, agent="claude", mode="worktree", model=None, effort=None,
                              orchestrator="caller")
-        metadata.update(pane, {"hpw_cursor": "t0"}, source=metadata.CURSOR_SOURCE)
+        metadata.update(pane, {"hpw_cursor": "t0"})
         worker = {"name": name, "root": self.repo, "worktree": self.repo, "branch": "feature"}
         out = {"agent": "claude", "steps": [], "failures": []}
         self.config({"events": {"pre-cleanup": [{"prompt": "Stop service?"}]}})

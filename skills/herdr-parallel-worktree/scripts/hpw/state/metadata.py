@@ -105,8 +105,8 @@ def open_panes(pane_ids):
             for info in result["panes"] if info["pane_id"] in pane_ids}
 
 
-def update(pane_id, values, remove=(), labels=False, show=None, generation=None, source=SOURCE):
-    args = ["pane", "report-metadata", pane_id, "--source", source]
+def update(pane_id, values, remove=(), labels=False, show=None, generation=None):
+    args = ["pane", "report-metadata", pane_id, "--source", SOURCE]
     for field, value in values.items():
         args.extend(["--token", f"{key(field, generation or sequence(values))}={value}"])
     for field in remove:
@@ -126,7 +126,7 @@ def mark_worker(pane: str, *, name: str, mode: str, agent: str, model: str | Non
                 effort: str | None, orchestrator: str | None) -> None:
     """Put the model last so clipping a long value preserves the other fields."""
     launch = f"{mode} {agent} {effort or '-'} {model or '-'}"
-    update(pane, dict(zip(WORKER_TOKENS[:3], (name, launch, orchestrator or "-"))))
+    update(pane, dict(zip(WORKER_TOKENS, (name, launch, orchestrator or "-", "-"))))
 
 
 def release(pane: str) -> None:
@@ -168,7 +168,6 @@ def matches(pane_id: str | None, session: str | None, *, guard: bool = False) ->
 
 
 CURSOR_FIELDS = {"m": "mark", "d": "declared", "s": "seq", "t": "settled", "n": "seen", "g": "gone"}
-CURSOR_SOURCE = "herdr-pw-cursor"
 
 
 def encode_cursor(cursor: dict) -> str:
@@ -207,7 +206,7 @@ def worker(record: dict) -> dict | None:
             "orchestrator_pane": None if caller == "-" else caller,
             "cursor": decode_cursor(raw.get("hpw_cursor", "")), "tokens": decode(raw),
             "agent_status": record.get("agent_status"), "focused": bool(record.get("focused")),
-            "running": bool(record.get("agent") or record.get("agent_status"))}
+            "running": bool(record.get("agent"))}
 
 
 def workers(timeout: float = 5) -> list[dict]:
@@ -240,15 +239,7 @@ def save_cursor(tab: dict, cursor: dict) -> bool:
     pane = tab["pane"]
     with locks.cursor(pane):
         raw = herdr_cli.result("pane", "get", pane)["pane"].get("tokens") or {}
-        if raw.get("hpw_cursor", "") != encode_cursor(tab["cursor"]) or raw.get("hpw_name") != tab["name"]:
+        if decode_cursor(raw.get("hpw_cursor", "")) != tab["cursor"] or raw.get("hpw_name") != tab["name"]:
             return False
-        update(pane, {"hpw_cursor": encode_cursor(cursor)}, source=CURSOR_SOURCE)
+        update(pane, {"hpw_cursor": encode_cursor(cursor)})
         return True
-
-
-def restore(entry):
-    """Put back the launch and delivery position of an open tab after a refused replacement."""
-    mark_worker(entry["pane"], name=entry["name"], mode=entry["mode"], agent=entry["agent"],
-                model=entry["model"], effort=entry["effort"], orchestrator=entry["orchestrator_pane"])
-    if entry["cursor"]:
-        update(entry["pane"], {"hpw_cursor": encode_cursor(entry["cursor"])}, source=CURSOR_SOURCE)

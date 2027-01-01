@@ -45,6 +45,29 @@ class GitLaunchFailureTests(unittest.TestCase):
 
 
 class StartTest(StartFixture):
+    def test_marker_can_arrive_after_the_first_read(self):
+        args = SimpleNamespace(name="w", replace=False)
+        state = SimpleNamespace(pane={"pane": "p"})
+        with patch.object(start, "mark_launch"), patch.object(start, "start_agent", return_value=("idle", None)), \
+             patch.object(start, "visible_dialog", return_value=None), patch.object(start.metadata, "workers", return_value=[]), \
+             patch.object(start.metadata, "tokens", side_effect=[{}, {"hpw_live": "ok"}]) as read, \
+             patch.object(start.time, "sleep"), patch.dict(os.environ, HERDR_PW_MARKER_MS="20000"):
+            state.agent = "claude"
+            start.launch(args, state, [])
+        self.assertEqual((read.call_count, state.hooks_live), (2, True))
+
+    def test_start_reserves_a_cursor_and_first_save_uses_the_launch_source(self):
+        out, _ = self.start("allocated")
+        worker = self.workers()["allocated"]
+        self.assertEqual(worker["cursor"], {})
+        with patch.dict(os.environ, self.env, clear=True):
+            saved = start.metadata.save_cursor(worker, {"seq": 1})
+        self.assertTrue(saved)
+        updates = self.calls("pane", "report-metadata")
+        self.assertIn("hpw_cursor=-", updates[0])
+        self.assertEqual(updates[0][4], updates[-1][4])
+        self.assertEqual(worker["pane"], out["pane"])
+
     def test_launch_facts(self):
         from hpw.state import owners
 
@@ -56,7 +79,8 @@ class StartTest(StartFixture):
                 self.assertEqual((fields["name"], fields["agent"], fields["mode"]), (name, "claude", mode))
                 calls = self.calls()
                 mark = ["pane", "report-metadata", out["pane"], "--source", "herdr-pw", "--token", f"hpw_name={name}",
-                        "--token", f"hpw_launch={mode} claude - -", "--token", "hpw_orchestrator=w0:p1"]
+                        "--token", f"hpw_launch={mode} claude - -", "--token", "hpw_orchestrator=w0:p1",
+                        "--token", "hpw_cursor=-"]
                 self.assertLess(calls.index(mark), calls.index(self.calls("agent", "start")[-1]))
                 tab = self.calls("tab", "create")[-1]
                 env = [value for value in tab if value.startswith("HERDR_PW_")]
@@ -175,7 +199,8 @@ exec "$0.fake" "$@"
         self.assertTrue(os.path.isdir(wt))
         ws = self.calls("worktree", "create") and "wf1"
         self.assertIn(f"Left in place: worktree {wt} (branch b-f, new); workspace {ws}.", r.stderr)
-        self.assertIn("Remove them before starting this worker again", r.stderr)
+        self.assertIn("--replace --name f", r.stderr)
+        self.assertIn("--root", r.stderr)
         self.assertEqual([x["state"] for x in self.runs("f")], ["open"])   # its brief names it: cleanup lists it
 
     def test_post_start_steps_run_before_the_task(self):
@@ -517,6 +542,12 @@ exec "$0.original" "$@"
             self.assertEqual(json.load(f)["trustedWorkspaces"], [], err)
         self.assert_released("i")
 
+    def test_timeout_does_not_rename_an_empty_shell(self):
+        with patch.object(start.herdr_cli, "call", return_value=({"pane": {"agent_status": "unknown"}}, None)) as call, \
+             patch.object(start.herdr_cli, "pane_text", return_value="$ "), self.assertRaisesRegex(start.Failed, "no agent"):
+            start.name_running_agent("w", "p")
+        self.assertEqual(call.call_count, 1)
+
     def test_timeout_names_the_agent(self):
         out, _ = self.start("t", env={"FAKE_HERDR_AGENT_START": "timeout", "FAKE_HERDR_PANE_STATUS": "working"})
         self.assertEqual(out["status"], "working")
@@ -578,23 +609,31 @@ exec "$0.original" "$@"
             self.assertEqual(json.load(settings)["trustedWorkspaces"], [], result.stderr)
 
     def test_interrupt_waiting_for_marker_reports_started_worker(self):
-        import time
+        self.interrupt_at_marker(0)
 
-        self.config({"agents": {"agy": {}}})
-        args = [sys.executable, START, "--name", "late", "--summary", "s", "--brief", self.brief("late"),
+    def test_interrupt_before_post_start_holds_the_task(self):
+        self.interrupt_at_marker(4)
+
+    def interrupt_at_marker(self, expected):
+        post = [{"run": "touch ran"}] if expected == 4 else []
+        self.config({"agents": {"agy": {}}, "events": {"post-start": post}})
+        # Deliver SIGTERM at the marker wait without depending on the polling interval.
+        script = """import os, signal, sys
+sys.path.insert(0, sys.argv.pop(1))
+from hpw.start import start
+def stop(*args, **kwargs):
+    os.kill(os.getpid(), signal.SIGTERM)
+start.wait_for_marker = stop
+sys.exit(start.main())
+"""
+        args = [sys.executable, "-c", script, SCRIPTS, "--name", "late", "--summary", "s", "--brief", self.brief("late"),
                 "--agent", "agy", "--root", self.repo, "--branch", "late", "--base", "HEAD"]
-        with subprocess.Popen(args, env=dict(self.env, HERDR_PW_MARKER_MS="60000"), text=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-            deadline = time.monotonic() + 20
-            while not self.calls("pane", "get") and time.monotonic() < deadline:
-                if proc.poll() is not None:
-                    self.fail(proc.communicate())
-                time.sleep(0.05)
-            self.assertTrue(self.calls("pane", "get"))
-            proc.send_signal(signal.SIGTERM)
-            out, err = proc.communicate(timeout=5)
-        self.assertEqual(proc.returncode, 0, err)
-        worker = json.loads(out)
+        proc = subprocess.run(args, env=self.env, text=True, capture_output=True, timeout=20, check=False)
+        self.assertEqual(proc.returncode, expected, proc.stderr)
+        worker = json.loads(proc.stdout)
+        self.assertEqual(worker["task_sent"], expected == 0)
+        if expected == 4:
+            self.assertIn("[late]", worker["task_line"])
         self.assertEqual(self.workers()["late"]["pane"], worker["pane"])
         with open(self.agy) as settings:
             self.assertIn(worker["home"], json.load(settings)["trustedWorkspaces"])
@@ -853,7 +892,7 @@ exec "$0.original" "$@"
         state["started_panes"]["p-impl"] = "wNEW:p9"
         self.write_state(state)
         new, _ = self.start("p-impl", "--replace", worktree=False)
-        clear, mark = self.calls("pane", "report-metadata")[-2:]
+        mark, clear = self.calls("pane", "report-metadata")[-2:]
         self.assertEqual(clear, ["pane", "report-metadata", "wNEW:p9", "--source", "herdr-pw",
                                  "--clear-token", "hpw_name", "--clear-token", "hpw_launch",
                                  "--clear-token", "hpw_orchestrator", "--clear-token", "hpw_cursor"])
@@ -1047,12 +1086,7 @@ exec "$0.original" "$@"
                 state = SimpleNamespace(pane={"tab": "new"}, replaced_closed=False)
                 tab = {"label": label, "agent_status": "working", "focused": True}
                 with patch("hpw.start.start_location.herdr_cli.call", return_value=({"tab": tab}, None)) as query:
-                    with patch.object(start.metadata, "release") as release:
-                        start.close_replaced(args, state)
-                        if label == args.name:
-                            release.assert_not_called()
-                        else:
-                            release.assert_called_once_with("old:p1")
+                    start.close_replaced(args, state)
                     expected = [call("tab", "get", "old", timeout=120)]
                     if label == args.name:
                         expected.append(call("tab", "close", "old", timeout=120))

@@ -588,6 +588,24 @@ class AgentGuardTest(unittest.TestCase):
         return route.decide_agent(event, agent, launched, fake_probe, main_of=lambda p: "/r", refs=fake_refs,
                                   name_of=lambda top, env: None)
 
+    def test_directory_writes_stop_at_the_launch_directory(self):
+        env = dict(TAB_ENV, HERDR_PW_AGENT="claude", HERDR_PW_DIR="/r/a")
+        self.assertIsNone(decide_fake(event("Write", file_path="/r/b/file"), env, {}))
+
+        for agent in ("codex", "agy"):
+            for target in ("/r/a/file", "/r/b/file"):
+                with self.subTest(agent=agent, target=target):
+                    if agent == "codex":
+                        command = f"*** Begin Patch\n*** Add File: {target}\n+x\n*** End Patch"
+                        edit = agent_fixture("codex-pretooluse-apply-patch.json", cwd="/r/a", tool_input={"command": command})
+                    else:
+                        edit = agent_fixture("agy-pretooluse-write-file.json")
+                        edit["toolCall"]["args"]["Path"] = target
+                    out = route.decide_agent(edit, agent, dict(env, HERDR_PW_AGENT=agent), fake_probe,
+                                             main_of=lambda _: "/r", name_of=lambda *_: None)
+                    self.assertEqual(bool(out), target.startswith("/r/b/"))
+
+
     def test_normalize(self):
         patch = ("*** Begin Patch\n*** Add File: new.py\n+a\n*** Update File: /w/b/f.py\n*** Move to: g.py\n"
                  "*** Delete File: old.py\n*** End Patch")

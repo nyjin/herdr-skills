@@ -61,6 +61,11 @@ class DocContractsTest(unittest.TestCase):
         self.assertIn("hpw_launch", delivery)
         self.assertIn("HERDR_PW_DIR", read(os.path.join(REFS, "hooks.md")))
 
+    def test_failed_start_recovery_choices(self):
+        line = next(row for row in read(SKILL_MD).splitlines() if row.startswith("- 1: for a codex"))
+        self.assertIn("--replace --name <name>", line)
+        self.assertIn("--root", line)
+
     def test_config_keys_match_the_schema(self):
         # config.py show is the configuration contract; its layers accept exactly the keys in the schema.
         from hpw.state import config

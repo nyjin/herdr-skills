@@ -224,12 +224,8 @@ def identity(tab):
 
 
 def snapshot(tab, data):
-    """An event supplies a whole pane. Status-only notifications trigger a fresh read."""
+    """Only pane_updated carries a full pane."""
     target = tab["pane"]
-    if data.get("type") == "pane_closed":
-        if info := data.get("pane"):
-            return {}, dict(info, tokens=metadata.decode(info.get("tokens") or {}))
-        return {}, tab
     agent = identity(tab)
     if agent and (agent.get("pane_id") != target or agent.get("name", tab["name"]) != tab["name"]):
         return {}, {}
@@ -247,10 +243,10 @@ def snapshot(tab, data):
 
 
 def observe_worker(tab, timers, grace_ms, data):
-    agent, pane = snapshot(tab, data)
     if data.get("type") == "pane_closed":
-        pending = metadata.pending(tab, pane.get("tokens") or {})
-        return report_for(tab, pane, pending) if pending else None
+        pending = metadata.pending(tab, tab["tokens"])
+        return report_for(tab, tab, pending) if pending else None
+    agent, pane = snapshot(tab, data)
     if data.get("type") == "pane_exited":
         pane = dict(pane, exited=True)
     report = observe(tab, pane, agent, grace_ms, timers)

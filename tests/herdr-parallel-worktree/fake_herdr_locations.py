@@ -56,14 +56,35 @@ def tab_get(state, tab, reply):
                               "label": state.get("labels", {}).get(tab)}}})
 
 
-def pane_get(state, pane, reply):
+def pane_info(state, pane):
+    """List and get agree on agent identity. Empty shells have a status but no agent."""
     tab = pane.replace(":p", ":t")
-    if tab_closed(state, tab):
+    info = {"pane_id": pane, "tab_id": tab, "workspace_id": pane.split(":")[0],
+            "focused": os.environ.get("FAKE_HERDR_FOCUSED") == "1", **state.get("panes", {}).get(pane, {})}
+    if cwd := state.get("cwds", {}).get(tab):
+        info.setdefault("cwd", cwd)
+    name = next((name for name, target in state.get("started_panes", {}).items() if target == pane), None)
+    # A failed rename leaves a running agent visible by pane even without a registered name.
+    if name and (os.environ.get("FAKE_HERDR_AGENTS") == "[]" or os.environ.get("FAKE_HERDR_AGENT_GET") == "agent_not_found"):
+        info.pop("agent", None)
+    if info.get("agent"):
+        if name:
+            info["agent_status"] = os.environ.get("FAKE_HERDR_AGENT_STATUS", "idle")
+        info.setdefault("agent_status", "working")
+        info.setdefault("session_id", "fake-session")
+    else:
+        info.pop("agent", None)
+        info["agent_status"] = "unknown"
+    return info
+
+
+def pane_get(state, pane, reply):
+    if tab_closed(state, pane.replace(":p", ":t")):
         reply({"error": {"code": "pane_not_found"}}, 1)
-    reply({"result": {"pane": {"pane_id": pane, "tab_id": tab, "workspace_id": pane.split(":")[0],
-                               "agent_status": os.environ.get("FAKE_HERDR_PANE_STATUS", "working"),
-                               "agent": "claude", "session_id": "fake-session",
-                               "focused": os.environ.get("FAKE_HERDR_FOCUSED") == "1", **state.get("panes", {}).get(pane, {})}}})
+    info = pane_info(state, pane)
+    if info.get("agent"):
+        info["agent_status"] = os.environ.get("FAKE_HERDR_PANE_STATUS", "working")
+    reply({"result": {"pane": info}})
 
 
 def answer_locations(args, state, opt, save, reply):

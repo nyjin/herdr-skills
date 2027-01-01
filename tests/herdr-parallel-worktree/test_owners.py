@@ -93,6 +93,14 @@ class BriefTest(unittest.TestCase):
             latest = owners.latest("w")
             self.assertEqual((latest["home"], latest["mode"]), ("/shared", "tab-of"))
 
+    def test_latest_ignores_dispatch_drafts(self):
+        from unittest.mock import patch
+        brief_files.write_brief(self.data, "w", workdir="/assigned", mtime=1)
+        brief_files.write_brief(self.data, "w", workdir="/other", file="dispatch-worker-123.md", mtime=2)
+        with patch.dict(os.environ, self.env):
+            self.assertEqual(owners.latest("w")["home"], "/assigned")
+
+
     def test_latest_by_worker(self):
         from unittest.mock import patch
         brief_files.write_brief(self.data, "w", "/old", "a", mtime=1)
