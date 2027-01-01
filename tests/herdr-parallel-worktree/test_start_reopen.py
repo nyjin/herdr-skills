@@ -121,6 +121,35 @@ class ReopenTest(StartFixture):
             start.roll_back(args, later)
             self.assertEqual(start.metadata.live().get("overlap", {}).get("pane"), first)
 
+    def test_replacement_uses_the_failed_read_only_launch_over_an_old_directory_shell(self):
+        owner, _ = self.start("w")
+        old, _ = self.start("w-rev", "--dir", self.tmp, worktree=False)
+        state = self.read_state()
+        state["panes"][old["pane"]].pop("agent", None)
+        state["started"].remove("w-rev")
+        self.write_state(state)
+        self.start("w-rev", "--tab-of", "w", worktree=False, expect=1, env={"FAKE_HERDR_AGENT_START": "refused"})
+        with patch.dict(os.environ, self.env, clear=True):
+            record = start.recorded_tab("w-rev")
+        new, brief = self.start("w-rev", "--replace", worktree=False)
+        self.assertEqual((new["mode"], new["home"]), ("tab-of", owner["home"]))
+        self.assertIn("HERDR_PW_HOME=", self.calls("tab", "create")[-1])
+        self.assertEqual(record["repository"], self.repo)
+        self.assert_closing(brief, READ_ONLY_TAIL)
+
+    def test_late_start_preserves_a_newer_launch(self):
+        with patch.object(start.metadata, "workers") as listing, patch.object(start.metadata, "release") as release:
+            listing.return_value = [{"name": "worker", "pane": "B"}]
+            start.release_others("worker", "A")
+            listing.assert_called_once_with()
+            release.assert_not_called()
+            listing.return_value.append({"name": "unrelated", "pane": "A"})
+            start.release_others("worker", "A")
+            release.assert_not_called()
+            listing.return_value[-1]["name"] = "worker"
+            start.release_others("worker", "A")
+            release.assert_called_once_with("B")
+
     def test_directory_source_depends_on_the_agent_and_brief(self):
         previous, brief = self.start("cd", "--dir", self.tmp, worktree=False)
         state = self.read_state()

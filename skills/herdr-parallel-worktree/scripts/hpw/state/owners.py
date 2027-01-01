@@ -18,7 +18,7 @@ import re
 from hpw.adapters import git_cli
 from hpw.paths import data_dir
 
-DRAFT_PREFIX = "dispatch-"
+DRAFT_TITLE = "# Dispatch draft"
 
 Checkout = collections.namedtuple("Checkout", "git_dir common_dir top")   # absolute, as git prints them
 
@@ -81,6 +81,8 @@ def read_brief(path, mention="", *, include_tabs=False):
     if mtime is None:
         return None
     lines = text.splitlines()
+    if lines and lines[0] == DRAFT_TITLE:
+        return None
     env = environment(lines)
     found = next((m for m in map(WORKTREE_LINE.match, env) if m), None)
     if not found and not include_tabs:
@@ -101,7 +103,7 @@ def worktree_briefs(env=None, mention="", *, include_tabs=False):
     except OSError:
         return []
     found = [read_brief(os.path.join(folder, n), mention, include_tabs=include_tabs)
-             for n in names if n.endswith(".md") and not n.startswith(DRAFT_PREFIX)]
+             for n in names if n.endswith(".md")]
     return sorted((b for b in found if b), key=lambda b: (b["mtime"], b["path"]))
 
 

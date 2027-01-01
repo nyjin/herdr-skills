@@ -27,7 +27,7 @@ def recorded_tab(name):
     """A surviving shell may have changed directories since the launch."""
     if entry := current_workers().get(name):
         if not entry["running"] and (brief := owners.latest(name)):
-            entry = dict(entry, home=brief["home"])
+            entry = dict(entry, home=brief["home"], mode=brief["mode"], repository=brief["repository"])
         return dict(entry, pane_missing=False)
     _, error = herdr_cli.call("agent", "get", name, timeout=120)
     if error and error != "agent_not_found":

@@ -28,7 +28,7 @@ holds a declaration or hook-reported stop newer than the wait cursor. For an agy
 working after its report, --replace checks again every 0.5 s for up to 5 s.
 --force-replace replaces it anyway, once the user agreed. Without a matching worker pane or finalized brief,
 or for a running agent without launch tokens, --replace fails with "no tab named <name> is recorded".
-If a start failed after finalizing its brief, --replace --name <name> reuses the worktree or directory it left.
+If a start failed after creating a worktree or tab, follow the message on stderr before retrying.
 
 The brief's Environment lists - Worker:, - Mode: (owner, read-only or dir) and - Agent: (claude, codex or agy).
 The pane carries hpw_name, hpw_launch (mode agent effort model, - for missing values), hpw_orchestrator
@@ -59,9 +59,8 @@ Exit codes:
      If its hook file cannot be read, stderr names the file and the error. If a report event is not a list,
      correct the named key in that file and run manage.py on.
   1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr (including herdr's
-     reason if it refuses an untrusted repository). The message names what was left in place (worktree and branch, workspace, tab) and, for --replace,
-     whether the tab it was to replace was already closed. Use --replace --name <name> to reuse the directory.
-     Before repeating --root with the same name and branch, remove the old worktree and branch.
+     reason if it refuses an untrusted repository). The message names what was left in place and, for --replace,
+     whether the old tab was already closed. Before retrying, follow the message on stderr.
 """
 import argparse
 import contextlib
@@ -419,6 +418,7 @@ def prepare_home(a, s):
         if s.placed.get("placement") == "workspace":
             s.made.append(f"workspace {s.placed['workspace']}")
     finalize_home(a, s)
+    s.finalized = True
     if a.draft and os.path.exists(a.draft):
         os.remove(a.draft)
     if s.agent == "agy" and a.root:   # a worktree this call has just made (place.py never reuses one)
@@ -506,12 +506,15 @@ def release_others(name, pane):
     except RuntimeError as e:
         print(f"Could not list previous panes for {name}: {e}", file=sys.stderr)
         return
-    for entry in workers:
-        if entry["name"] == name and entry["pane"] != pane:
+    panes = [entry["pane"] for entry in workers if entry["name"] == name]
+    if pane not in panes:
+        return  # A newer launch already took this name.
+    for other in panes:
+        if other != pane:
             try:
-                metadata.release(entry["pane"])
+                metadata.release(other)
             except RuntimeError as e:
-                print(f"Could not clear launch tokens on {entry['pane']}: {e}", file=sys.stderr)
+                print(f"Could not clear launch tokens on {other}: {e}", file=sys.stderr)
 
 
 def herdr_agent_start(name, agent, pane, argv):
@@ -672,6 +675,20 @@ def take_back_trust(s):
     s.made = [m for m in s.made if not m.startswith("agy trust")]
 
 
+def retry_advice(a, s):
+    """A replacement reuses the finalized launch but skips both start events."""
+    advice = []
+    if s.finalized:
+        if events_of(a, s, "pre-start") or events_of(a, s, "post-start"):
+            advice.append("Fix the failure and rerun the original command to run all start steps.")
+        else:
+            advice.append(f"To reuse the directory, pass --replace --name {a.name} with a new brief.")
+    if a.root:
+        cleanup = "remove the worktree and keep the branch" if a.existing else "remove the worktree and branch"
+        advice.append(f"Before repeating --root with the same name and branch, {cleanup}.")
+    return " ".join(advice)
+
+
 def roll_back(a, s):
     if s.unstarted_pane:
         try:
@@ -681,9 +698,7 @@ def roll_back(a, s):
     if s.trusted:
         take_back_trust(s)
     if s.made:
-        print("Left in place: " + "; ".join(s.made) + f". To reuse the directory or worktree, pass --replace "
-              f"--name {a.name} with a new brief. To repeat --root with the same name and branch, remove the "
-              "worktree and branch first.", file=sys.stderr)
+        print("Left in place: " + "; ".join(s.made) + ". " + retry_advice(a, s), file=sys.stderr)
     if a.replace:
         replacement_notice(a, s)
 
@@ -811,7 +826,7 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
     # made: what exists once a later step fails
-    s = SimpleNamespace(made=[], trusted=False, started=False, home=None,
+    s = SimpleNamespace(made=[], trusted=False, started=False, finalized=False, home=None,
                         replaced_closed=False, unstarted_pane=None,
                         steps={"pre-start": [], "post-start": []}, task_sent=True, failed_step=None, notice=None,
                         hooks_live=None, sent_at=None, first_in_argv=False)

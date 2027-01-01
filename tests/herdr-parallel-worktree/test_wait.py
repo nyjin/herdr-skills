@@ -258,13 +258,21 @@ class WaitTest(unittest.TestCase):
             stream.close.assert_called_once()
 
     def test_shell_update_does_not_identify_an_agent(self):
-        state = {"panes": {"p": {"tokens": raw(marked())}}}
-        update = pane_event(state, "pane_updated", "p")["data"]
-        self.assertEqual(update["pane"]["agent_status"], "unknown")
-        self.assertNotIn("agent", update["pane"])
-        self.agent = {}
+        record = worker_record("a", pane_id="p", tokens=raw(marked()))
+        del record["agent"]
+        state = {"panes": {"p": record}}
+        event = pane_event(state, "pane_updated", "p")
+        with patch.object(wait.select, "select", return_value=([True], [], [])):
+            update = wait.receive(io.StringIO(json.dumps(event)), 0)
         self.pane = update["pane"]
-        self.assertIsNone(self.poll(data=update))
+        self.assertEqual(self.pane["agent_status"], "unknown")
+        self.assertNotIn("agent", self.pane)
+        self.agent = {}
+        shell = self.workers["a"] = metadata.worker(self.pane)
+        with patch.object(wait, "observe_worker", wraps=wait.observe_worker) as observe:
+            self.assertIsNone(self.poll(data=update))
+        observe.assert_called_once_with(shell, self.timers, 0, update)
+        self.assertFalse(shell["running"])
         self.assertEqual(self.poll(marked(), data=pane_event(state, "pane_exited", "p")["data"])["seq"], 10)
         self.assertEqual(self.poll(data=pane_event(state, "pane_exited", "p")["data"])["kind"], "gone")
 

@@ -63,8 +63,10 @@ class DocContractsTest(unittest.TestCase):
 
     def test_failed_start_recovery_choices(self):
         line = next(row for row in read(SKILL_MD).splitlines() if row.startswith("- 1: for a codex"))
-        self.assertIn("--replace --name <name>", line)
-        self.assertIn("--root", line)
+        for text in (line, help_text(START_PY)):
+            self.assertIn("follow the message", text)
+            self.assertNotIn("--replace --name <name>", text)
+            self.assertNotIn("remove the worktree and branch", text)
 
     def test_config_keys_match_the_schema(self):
         # config.py show is the configuration contract; its layers accept exactly the keys in the schema.

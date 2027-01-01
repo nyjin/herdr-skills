@@ -2,6 +2,7 @@
 and agy settings file. No agent runs and nothing touches the user's herdr or agy settings.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
+import io
 import json
 import os
 import shlex
@@ -187,6 +188,56 @@ exec "$0.fake" "$@"
             self.assertEqual(f.read().strip(), out["home"])
         self.assertEqual(out["steps"]["pre-start"], [{"name": "deps", "kind": "run", "result": "ok"}])
 
+    def refused(self, name, *where):
+        result = subprocess.run([sys.executable, START, "--name", name, "--summary", "retry",
+                                 "--brief", self.brief(name), *where],
+                                env=dict(self.env, FAKE_HERDR_AGENT_START="refused"), capture_output=True,
+                                text=True, check=False)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Left in place:", result.stderr)
+        return result.stderr
+
+    def test_retry_preserves_an_existing_branch(self):
+        for existing in (False, True):
+            name = "kept" if existing else "new"
+            if existing:
+                for cmd in (["switch", "-qc", name], ["commit", "--allow-empty", "-qm", "progress"],
+                            ["switch", "-q", "main"]):
+                    subprocess.run(["git", "-C", self.repo, *cmd], env=self.env, check=True)
+            choice = ["--existing"] if existing else ["--base", "HEAD"]
+            error = self.refused(name, "--root", self.repo, "--branch", name, "--path", f".worktrees/{name}", *choice)
+            self.assertIn(f"--replace --name {name}", error)
+            self.assertIn("remove the worktree", error)
+            if existing:
+                self.assertIn("keep the branch", error)
+                self.assertNotIn("remove the worktree and branch", error)
+            else:
+                self.assertIn("remove the worktree and branch", error)
+
+    def test_unfinished_brief_cannot_be_reused(self):
+        state = SimpleNamespace(made=["worktree /w"], unstarted_pane=None, trusted=False, finalized=False)
+        args = SimpleNamespace(name="unfinished", root=self.repo, existing=False, replace=False)
+        with patch.object(sys, "stderr", new_callable=io.StringIO) as error:
+            start.roll_back(args, state)
+        self.assertNotIn("--replace", error.getvalue())
+        self.assertIn("--root", error.getvalue())
+
+    def test_retry_does_not_skip_post_start(self):
+        self.config({"events": {"post-start": [{"run": "touch prepared"}]}})
+        error = self.refused("setup", "--root", self.repo, "--branch", "setup", "--base", "HEAD")
+        self.assertNotIn("--replace", error)
+        self.assertIn("steps", error)
+
+    def test_failed_tab_launch_only_names_the_tab_for_cleanup(self):
+        self.start("main-worker")
+        for name, args in (("local", ["--dir", self.tmp]), ("reader", ["--tab-of", "main-worker"]),
+                           ("main-worker", ["--replace"])):
+            with self.subTest(name=name):
+                error = self.refused(name, *args)
+                self.assertNotIn("--root", error)
+                self.assertNotIn("branch", error)
+                self.assertNotIn("worktree", error)
+
     def test_failing_pre_start_starts_no_agent_and_names_what_is_left(self):
         self.config({"events": {"pre-start": [{"name": "deps", "run": "exit 4"}]}})
         brief = self.brief("f")
@@ -199,7 +250,8 @@ exec "$0.fake" "$@"
         self.assertTrue(os.path.isdir(wt))
         ws = self.calls("worktree", "create") and "wf1"
         self.assertIn(f"Left in place: worktree {wt} (branch b-f, new); workspace {ws}.", r.stderr)
-        self.assertIn("--replace --name f", r.stderr)
+        self.assertNotIn("--replace", r.stderr)
+        self.assertIn("steps", r.stderr)
         self.assertIn("--root", r.stderr)
         self.assertEqual([x["state"] for x in self.runs("f")], ["open"])   # its brief names it: cleanup lists it
 

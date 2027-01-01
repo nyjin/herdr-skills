@@ -95,11 +95,19 @@ class BriefTest(unittest.TestCase):
 
     def test_latest_ignores_dispatch_drafts(self):
         from unittest.mock import patch
-        brief_files.write_brief(self.data, "w", workdir="/assigned", mtime=1)
-        brief_files.write_brief(self.data, "w", workdir="/other", file="dispatch-worker-123.md", mtime=2)
-        with patch.dict(os.environ, self.env):
-            self.assertEqual(owners.latest("w")["home"], "/assigned")
 
+        from hpw.hooks import route
+
+        for name in ("api", "dispatch", "dispatch-api"):
+            with self.subTest(name=name), patch.dict(os.environ, self.env):
+                home = f"/assigned/{name}"
+                brief_files.write_brief(self.data, name, home, "topic", mtime=1)
+                prompt = f"# [{name}] Task\n## Environment\n- Worktree: `/other`"
+                draft = route.save_draft(self.env, name, {"prompt": prompt})
+                self.assertTrue(draft)
+                self.assertTrue(owners.named(home, self.env))
+                self.assertEqual(owners.latest(name)["home"], home)
+                self.assertIsNone(owners.read_brief(draft, include_tabs=True))
 
     def test_latest_by_worker(self):
         from unittest.mock import patch

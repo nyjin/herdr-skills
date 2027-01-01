@@ -371,8 +371,8 @@ def save_draft(env, session_id, tool_input, now=time.time):
         os.makedirs(briefs, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now()))
         short = re.sub(r"[^0-9A-Za-z_-]", "_", session_id)[:8] or "-"
-        path = os.path.join(briefs, f"{owners.DRAFT_PREFIX}{short}-{stamp}.md")
-        text = ("# Dispatch draft\n\n"
+        path = os.path.join(briefs, f"dispatch-{short}-{stamp}.md")
+        text = (f"{owners.DRAFT_TITLE}\n\n"
                 f"- subagent_type: {tool_input.get('subagent_type') or '-'}\n"
                 f"- model: {tool_input.get('model') or '-'}\n"
                 f"- description: {tool_input.get('description') or '-'}\n\n"
