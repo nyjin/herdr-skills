@@ -92,6 +92,17 @@ def tokens(pane_id, timeout=5):
     return pane(pane_id, timeout)["tokens"]
 
 
+def open_panes(pane_ids):
+    """Decode only the requested open panes from a single listing."""
+    if not pane_ids:
+        return {}
+    result, error = herdr_cli.call("pane", "list", timeout=2)
+    if error:
+        return {}
+    return {info["pane_id"]: dict(info, tokens=decode(info.get("tokens") or {}))
+            for info in result["panes"] if info["pane_id"] in pane_ids}
+
+
 def update(pane_id, values, remove=(), labels=False, show=None, generation=None):
     args = ["pane", "report-metadata", pane_id, "--source", SOURCE]
     for field, value in values.items():

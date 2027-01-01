@@ -92,7 +92,7 @@ class SkillTextTest(unittest.TestCase):
         settings = re.search(r"^- claude's user settings .*?: (.+)$", hooks_md, re.MULTILINE)
         self.assertIsNotNone(settings)
         self.assertEqual(set(re.findall(r"`([A-Z]\w+)`", settings.group(1))), events)
-        self.assertIn("(`UserPromptSubmit` for claude).", hooks_md)
+        self.assertIn("(`Stop` for claude).", hooks_md)
         for name in ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit"):
             with self.subTest(name=name):
                 if name not in events:

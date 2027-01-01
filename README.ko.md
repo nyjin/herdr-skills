@@ -60,6 +60,7 @@ npx skills add nyjin/herdr-skills -s herdr-parallel-worktree -a claude-code -g
 ### 훅 켜고 끄기
 
 훅은 스킬이 제때 쓰이게 하며, herdr 안에서만 동작합니다.
+- 턴이 끝날 때 백그라운드에서 `wait.py`가 실행 중이지 않으면 Claude가 진행 중인 작업자나 읽지 않은 보고를 알려 줍니다. 기존 설치를 업데이트한 뒤에는 `manage.py on`을 한 번 실행하세요.
 
 - 메인 세션이 저장소의 main checkout에서 처음으로 작업을 서브에이전트에게 넘기면, 그 위임을 한 번 막고 스킬로 안내해 작업자로 띄우게 합니다. linked worktree에서 넘기는 위임은 막지 않습니다. worktree로 격리한 서브에이전트와 브랜치를 만드는 `git worktree add`도 막습니다. 이 세션 자체를 worktree로 옮기는 `EnterWorktree`는 막지 않습니다.
 - 메인 세션이 Bash에서 에이전트를 헤드리스로 처음 실행하면(`claude -p`, `codex exec`, `agy -p`) 세션마다 한 번 막고 스킬로 안내해 작업자로 띄우게 합니다. 에이전트 CLI를 다른 이름으로 감싼 도구나 작업자 안에서의 실행은 막지 않습니다.

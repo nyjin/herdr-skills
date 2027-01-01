@@ -2,7 +2,7 @@
 started and the worktrees `worktree create` made."""
 import os
 
-from fake_herdr_locations import close_tab
+from fake_herdr_locations import close_tab, tab_closed
 
 
 def state_change(args, state):
@@ -17,13 +17,17 @@ def state_change(args, state):
 
 
 def tab_listing(args, state):
-    """`tab list` and `pane list` (every tab `tab create` made and nothing closed); `pane process-info`, a shell at
+    """`tab list` and `pane list` (open tabs and explicitly supplied panes); `pane process-info`, a shell at
     its prompt; None for any other command."""
     if args[:2] == ["tab", "list"]:
         return {"tabs": [{"tab_id": t, "label": label} for t, label in state.get("labels", {}).items()]}
     if args[:2] == ["pane", "list"]:
-        return {"panes": [{"pane_id": t.replace(":t", ":p"), "tab_id": t, "workspace_id": t.split(":")[0],
-                           "cwd": cwd} for t, cwd in state.get("cwds", {}).items()]}
+        panes = {t.replace(":t", ":p"): {"cwd": cwd} for t, cwd in state.get("cwds", {}).items()}
+        for pane, info in state.get("panes", {}).items():
+            if not tab_closed(state, pane.replace(":p", ":t")):
+                panes.setdefault(pane, {}).update(info)
+        return {"panes": [{"pane_id": pane, "tab_id": pane.replace(":p", ":t"),
+                           "workspace_id": pane.split(":")[0], **info} for pane, info in panes.items()]}
     if args[:2] == ["pane", "process-info"]:
         return {"process_info": {"shell_pid": 1, "foreground_process_group_id": 1}}
     return None

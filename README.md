@@ -60,6 +60,7 @@ If you installed the old Claude Code plugin (`herdr-skills@herdr-skills`), remov
 ### Turning the hooks on and off
 
 The hooks make sure the skill is used when it should be. They act only inside herdr.
+- At turn end, Claude reminds the orchestrator to resume waiting for active workers or unread reports when no background `wait.py` runs. Run `manage.py on` once after updating an existing installation.
 
 - When the main session, in the repository's main checkout, first hands a task to a subagent, they stop that dispatch once and point it to the skill, so the task runs as a worker. A dispatch from a linked worktree is not stopped. They also stop a worktree-isolated subagent and a `git worktree add` that creates a branch. `EnterWorktree`, which moves this session itself into a worktree, is not stopped.
 - When the main session first runs an agent headless from Bash (`claude -p`, `codex exec`, `agy -p`), they stop it once per session and point it to the skill, so the work runs as a worker. A tool that wraps an agent CLI under another name is not stopped, nor is any run inside a worker.
