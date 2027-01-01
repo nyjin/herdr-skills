@@ -7,5 +7,5 @@ from pure_support import PureCase
 
 class CommandsTest(PureCase):
     def test_exact_text(self):
-        self.assertEqual(commands.hook("/s/entry.py", "codex", "stop"), 'python3 -S "/s/entry.py" --agent codex stop')
+        self.assertEqual(commands.hook("/s/hook.py", "codex", "stop"), 'python3 -S "/s/hook.py" --agent codex stop || exit 1')
         self.assertEqual(commands.declare("/s/declare.py", "result"), 'python3 "/s/declare.py" --kind result')

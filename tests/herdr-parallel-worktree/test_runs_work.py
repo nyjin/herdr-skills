@@ -1,4 +1,4 @@
-"""Tests for where a worker's work stands in runs.py scan (`work`), against the branch it came from.
+"""Tests for where a worker's work stands in workers.py scan (`work`), against the branch it came from.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import io

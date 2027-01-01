@@ -16,17 +16,17 @@ Never at any other time: not with a report in the middle of a task or plan, not 
 
 ## 1. Scan
 
-Scan the current repository: the repository this session works in, named by its main checkout, also when the session works in a linked worktree of it (SKILL.md step 0's `ROOT` when the user named no other repository); the working directory itself will do as `--root`. When `runs.py root` fails for it, there is no current repository, and the scan covers every repository:
+Scan the current repository: the repository this session works in, named by its main checkout, also when the session works in a linked worktree of it (SKILL.md step 0's `ROOT` when the user named no other repository); the working directory itself will do as `--root`. When `workers.py root` fails for it, there is no current repository, and the scan covers every repository:
 
 ```bash
-if python3 "<skill directory>/scripts/runs.py" root --path "<this session's working directory>" >/dev/null 2>&1; then
-  python3 "<skill directory>/scripts/runs.py" scan --root "<this session's working directory>"
+if python3 "<skill directory>/scripts/workers.py" root --path "<this session's working directory>" >/dev/null 2>&1; then
+  python3 "<skill directory>/scripts/workers.py" scan --root "<this session's working directory>"
 else
-  python3 "<skill directory>/scripts/runs.py" scan --all
+  python3 "<skill directory>/scripts/workers.py" scan --all
 fi
 ```
 
-Result and errors: `runs.py scan` (SKILL.md, "Commands"); its fields: `runs.py --help`. `--all` when the user asks for every repository's workers, whatever the current repository; `--fetch` when the user wants merge and push status checked against the remote. `workers` holds only worktrees a brief names: herdr cannot tell which worktrees this skill created, and removing a worktree the user made by hand could destroy their work, so anything else is never removed. A read-only worker is left out of `tab_workers` when both it and its owner are `cleanable`: its tab goes with the owner.
+Result and errors: `workers.py scan` (SKILL.md, "Commands"); its fields: `workers.py --help`. `--all` when the user asks for every repository's workers, whatever the current repository; `--fetch` when the user wants merge and push status checked against the remote. `workers` holds only worktrees a brief names: herdr cannot tell which worktrees this skill created, and removing a worktree the user made by hand could destroy their work, so anything else is never removed. A read-only worker is left out of `tab_workers` when both it and its owner are `cleanable`: its tab goes with the owner.
 
 Where the work stands (`work`) never blocks cleanup: the branch and its commits stay, and a cleaned worker can be reopened. It is there for the user to decide. A worker is `cleanable` unless its `blockers` say why not (worker states `working` and `blocked`, condition "being viewed": SKILL.md, "States"; uncommitted changes; a status that could not be read; for a `tab_workers` entry also condition "own background task" and a report `wait.py` has yet to return, which closing the tab would drop). Ignored files never block: the user decides knowing they go.
 
@@ -64,19 +64,19 @@ Then let the user pick, in the message's own text: one last line asking which nu
 
 ## 3. Clean up each picked worker
 
-Map the numbers to the entries of the table that was shown, and clean up each picked worker, one at a time. A `workers` entry goes by its `root` and `worktree` (a name can be `null`, passed as `--name ""` so `runs.py clean` matches by worktree and branch only, and an old worker's name can repeat across repositories):
+Map the numbers to the entries of the table that was shown, and clean up each picked worker, one at a time. A `workers` entry goes by its `root` and `worktree` (a name can be `null`, passed as `--name ""` so `workers.py clean` matches by worktree and branch only, and an old worker's name can repeat across repositories):
 
 ```bash
-python3 "<skill directory>/scripts/runs.py" clean --root "<root from scan>" --worktree "<worktree from scan>" --name "<name from scan>" --branch "<branch from scan>"
+python3 "<skill directory>/scripts/workers.py" clean --root "<root from scan>" --worktree "<worktree from scan>" --name "<name from scan>" --branch "<branch from scan>"
 ```
 
-Result and errors: `runs.py clean` (Commands, below). Its `pre-cleanup` steps (the ones the user and the repository set for this moment, such as stopping containers the worker started) may run a command such as `docker compose down`, or wait for a prompt's turn: give the Bash call a timeout that covers them.
+Result and errors: `workers.py clean` (Commands, below). Its `pre-cleanup` steps (the ones the user and the repository set for this moment, such as stopping containers the worker started) may run a command such as `docker compose down`, or wait for a prompt's turn: give the Bash call a timeout that covers them.
 
-For a `tab_workers` entry, scan that worker alone again right before closing: `python3 "<skill directory>/scripts/runs.py" scan --all --name "<name from scan>"`. Only when the entry is still `cleanable` there, run that scan's `close_command`: it closes the worker's tab and, for a target folder's owner, the tabs of its read-only workers the list left out.
+For a `tab_workers` entry, scan that worker alone again right before closing: `python3 "<skill directory>/scripts/workers.py" scan --all --name "<name from scan>"`. Only when the entry is still `cleanable` there, run that scan's `close_command`: it closes the worker's tab and, for a target folder's owner, the tabs of its read-only workers the list left out.
 
 ## 4. Report
 
-Report every cleaned worker with a worktree with the clues needed to bring it back, in a table. `Agent`, `Session ID` and the resume command come from `runs.py clean`'s result (the skill keeps none):
+Report every cleaned worker with a worktree with the clues needed to bring it back, in a table. `Agent`, `Session ID` and the resume command come from `workers.py clean`'s result (the skill keeps none):
 
 | Name | For | Branch | Work | Agent | Session ID | To reopen |
 |---|---|---|---|---|---|---|
@@ -97,8 +97,8 @@ Then name any picked worker that was not cleaned up, with the reason from `failu
 
 ## Commands
 
-The command only this procedure uses, in the shape of SKILL.md, "Commands". Its contract is `runs.py --help` (its clean part).
+The command only this procedure uses, in the shape of SKILL.md, "Commands". Its contract is `workers.py --help` (its clean part).
 
 | Command | Does | Used in | Result (exit 0) | Errors |
 |---|---|---|---|---|
-| `runs.py clean` | cleans up one picked worker: runs its `pre-cleanup` steps, then removes its worktree with its workspace or tabs (its read-only workers' included), and takes the worktree out of agy's trusted workspaces; returns its reopen clues | section 3, once per picked `workers` entry | it is removed: `agent`, `session` and `resume` for the report (section 4; each may be `null`); name a step whose `result` is `skipped` (a prompt step whose agent no longer runs there) | 1, the worker at that worktree is no longer the picked one (another name or branch): found before any step, nothing was done: tell the user, and scan again (section 1) before cleaning anything there; found after its steps ran (the owner changed during them), the JSON result on stdout lists the steps that ran and the failure, and the worktree stays: tell the user what ran, and scan again. 1, the worktree is kept: report the stage and error from `failures` and leave the worker as it is; with nothing on stdout (an invalid repository or worktree), report what stderr says. 3, the worktree is removed but a later action failed (`failures`): report it; the worker counts as cleaned and `agent`, `session` and `resume` still go into the report |
+| `workers.py clean` | cleans up one picked worker: runs its `pre-cleanup` steps, then removes its worktree with its workspace or tabs (its read-only workers' included), and takes the worktree out of agy's trusted workspaces; returns its reopen clues | section 3, once per picked `workers` entry | it is removed: `agent`, `session` and `resume` for the report (section 4; each may be `null`); name a step whose `result` is `skipped` (a prompt step whose agent no longer runs there) | 1, the worker at that worktree is no longer the picked one (another name or branch): found before any step, nothing was done: tell the user, and scan again (section 1) before cleaning anything there; found after its steps ran (the owner changed during them), the JSON result on stdout lists the steps that ran and the failure, and the worktree stays: tell the user what ran, and scan again. 1, the worktree is kept: report the stage and error from `failures` and leave the worker as it is; with nothing on stdout (an invalid repository or worktree), report what stderr says. 3, the worktree is removed but a later action failed (`failures`): report it; the worker counts as cleaned and `agent`, `session` and `resume` still go into the report |

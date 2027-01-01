@@ -309,8 +309,8 @@ exec "$0.fake" "$@"
         self.assertFalse(os.path.exists(os.path.join(self.data, "herdr-parallel-worktree", "settings")))
         hooks = json.loads(settings)["hooks"]
         # These four commands come from --settings even on a fresh install with no user hooks.
-        entry = os.path.join(SCRIPTS, "hooks", "entry.py")
-        cmd = lambda arg: f'python3 -S "{entry}" --agent claude {arg}'
+        entry = os.path.join(SCRIPTS, "hook.py")
+        cmd = lambda arg: f'python3 -S "{entry}" --agent claude {arg} || exit 1'
         self.assertEqual({e: [(g.get("matcher"), [h["command"] for h in g["hooks"]]) for g in groups]
                           for e, groups in hooks.items()},
                          {"SessionStart": [(None, [cmd("session-start")])], "Stop": [(None, [cmd("stop")])],
@@ -360,9 +360,17 @@ exec "$0.fake" "$@"
                 with self.subTest(agent=agent, event=event, bad=bad):
                     with open(path, "w") as f:
                         json.dump({group: {event: bad}}, f)
-                    error = f"{path}: {group}.{event} must be a list. Correct the value and run manage.py on."
+                    error = f"{path}: {group}.{event} must be a list. Correct the value and run hooks.py on."
                     self.start("broken", "--agent", agent, expect=1, error=error)
         self.assertEqual(self.workers(), {})
+        self.assertEqual(self.calls("agent", "start"), [])
+
+    def test_old_codex_registration_requires_installation(self):
+        with open(self.codex_hooks) as f:
+            old = f.read().replace("/scripts/hook.py", "/scripts/hooks/entry.py").replace(" || exit 1", "")
+        with open(self.codex_hooks, "w") as f:
+            f.write(old)
+        self.start("stale", "--agent", "codex", expect=1, error="hooks.py on")
         self.assertEqual(self.calls("agent", "start"), [])
 
     def test_missing_registration_refused_before_start(self):
@@ -373,10 +381,10 @@ exec "$0.fake" "$@"
             for event in ("SessionStart", "Stop"):
                 with open(path, "w") as f:
                     json.dump({group: {k: v for k, v in data[group].items() if k != event}}, f)
-                self.start("missing", "--agent", agent, expect=1, error="manage.py on")
+                self.start("missing", "--agent", agent, expect=1, error="hooks.py on")
             os.unlink(path)
             # Missing files must give the same repair as a partial registration, before any worktree exists.
-            self.start("absent", "--agent", agent, expect=1, error="manage.py on")
+            self.start("absent", "--agent", agent, expect=1, error="hooks.py on")
             self.assertFalse(os.path.exists(os.path.join(self.repo, ".worktrees", "absent")))
         self.assertEqual(self.workers(), {})
         self.assertEqual(self.calls("agent", "start"), [])

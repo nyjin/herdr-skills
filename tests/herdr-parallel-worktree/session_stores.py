@@ -1,4 +1,4 @@
-"""The three agents' session stores under a temporary home, in the shapes scripts/sessions.py reads, for tests that
+"""The three agents' session stores under a temporary home, in the shapes hpw.state.sessions reads, for tests that
 must not touch the real ones (the caller sets HOME to the home and unsets CLAUDE_CONFIG_DIR and CODEX_HOME)."""
 import json
 import os

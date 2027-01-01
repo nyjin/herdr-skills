@@ -11,7 +11,7 @@ class RegistrationError(ValueError):
 
 SKILL = "herdr-parallel-worktree"
 SETTINGS = os.environ.get("HERDR_PW_CLAUDE_SETTINGS") or os.path.expanduser("~/.claude/settings.json")
-OURS = f"{SKILL}/scripts/hooks/"   # our scripts in an agent's hook command
+OURS: tuple[str, ...] = (f"{SKILL}/scripts/hooks/", f"{SKILL}/scripts/hook.py")
 GROUP = SKILL                      # agy's named group
 AGENT_FILES = {"codex": ("HERDR_PW_CODEX_HOOKS", "~/.codex/hooks.json"),
                "agy": ("HERDR_PW_AGY_HOOKS", "~/.gemini/config/hooks.json")}
@@ -34,7 +34,7 @@ NOTE_GUARD = GUARD + '[ -z "$HERDR_PW_WORKER" ] || exit 0; '
 
 
 def command(skill_dir, agent, event):
-    path = os.path.join(skill_dir, "scripts", "hooks", "entry.py")
+    path = os.path.join(skill_dir, "scripts", "hook.py")
     guard = NOTE_GUARD if (agent, event) == ("claude", "stop") else GUARD
     if agent != "claude":
         guard += '[ -n "$HERDR_PW_WORKER" ] || exit 0; '
@@ -90,7 +90,8 @@ def agent_hook_entries(agent, skill_dir):
 
 def _ours(entry):
     hooks = entry.get("hooks", [entry]) if isinstance(entry, dict) else []
-    return any(OURS in (h.get("command") or "") for h in hooks if isinstance(h, dict))
+    return any(mark in (h.get("command") or "")
+               for h in hooks if isinstance(h, dict) for mark in OURS)
 
 
 def load_agent_file(agent):
@@ -109,7 +110,7 @@ def strip_agent(agent, data):
 
 
 def same_report_command(entry, expected):
-    """Compare the entire command, allowing a filesystem alias only for entry.py."""
+    """Compare the entire command, allowing a filesystem alias only for hook.py."""
     if not isinstance(entry, dict) or entry.keys() != expected.keys() or entry.get("type") != expected["type"]:
         return False
     command_text = entry.get("command")
@@ -154,7 +155,7 @@ def agent_registered(agent: str, skill_dir: str) -> bool:
     events = (("SessionStart", "session-start"), ("Stop", "stop"))
     for event, _ in events:
         if not isinstance(hooks.get(event, []), list):
-            raise RegistrationError(f"{path}: {group}.{event} must be a list. Correct the value and run manage.py on.")
+            raise RegistrationError(f"{path}: {group}.{event} must be a list. Correct the value and run hooks.py on.")
     return all(report_registered(agent, hooks.get(event, []), command(skill_dir, agent, action))
                for event, action in events)
 

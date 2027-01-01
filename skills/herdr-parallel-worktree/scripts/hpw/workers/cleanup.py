@@ -1,4 +1,4 @@
-"""Clean an owner's selected worktree using runs.py's scan and agent facts."""
+"""Clean an owner's selected worktree using workers.py's scan and agent facts."""
 import os
 
 from hpw.adapters import herdr_cli, proc

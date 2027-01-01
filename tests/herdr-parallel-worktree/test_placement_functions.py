@@ -22,7 +22,7 @@ class PlacementFunctions(unittest.TestCase):
                                                 "root_tab": None, "root_pane": None})
 
     def test_invalid_quiet_override_is_a_pane_error(self):
-        with self.assertRaisesRegex(worker_pane.PaneError, "argument --quiet-ms: invalid int value: 'bad'"):
+        with self.assertRaisesRegex(worker_pane.PaneError, "HERDR_PW_QUIET_MS: invalid int value: 'bad'"):
             worker_pane.quiet_ms("bad")
 
     def test_quiet_override_can_be_zero(self):

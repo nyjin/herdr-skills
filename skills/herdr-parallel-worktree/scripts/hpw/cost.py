@@ -6,7 +6,7 @@ Usage:
   cost.py --dir PATH    the directory PATH
   --table               with either choice, print aligned tables instead of JSON
 Every worker of the directory counts (tabs beside it share it): add up the sessions by name for one of them.
-Sessions are every one sessions.py's store rules find there while the stores keep them (claude prunes logs after 30
+Sessions are every one the session store rules find there while the stores keep them (claude prunes logs after 30
 days by default; compressed codex rollouts, .jsonl.zst, are not read). Each run uses `npx --before` to resolve the
 newest ccusage published at least 7 days before the run (Node, npx on PATH, downloads ccusage as needed). That
 version's built-in table prices sessions with --offline; only missing model prices are taken without --offline.

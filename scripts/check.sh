@@ -4,7 +4,7 @@
 # Usage: scripts/check.sh [check ...]     no argument runs every check, in order
 #        scripts/check.sh --list          print the check names
 #
-# Checks: skill-spec names readme language lint finalize-brief hooks runs release unit
+# Checks: skill-spec names readme language lint finalize-brief hooks workers release unit
 # Errors are printed as GitHub annotations (::error ...), which read fine in a terminal too.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.." || exit 1
 # HERDR_PW_WORKER would make every simulated caller a worker; drop it, its home and the tab's workspace with it.
 unset HERDR_PW_WORKER HERDR_PW_HOME HERDR_WORKSPACE_ID
 
-CHECKS=(skill-spec names readme language lint finalize-brief hooks runs release unit)
+CHECKS=(skill-spec names readme language lint finalize-brief hooks workers release unit)
 TMP="${RUNNER_TEMP:-$(mktemp -d)}"
 SKILL=skills/herdr-parallel-worktree
 
@@ -112,53 +112,62 @@ check_lint() {
 
 # An unfilled template must be rejected; a filled brief gets the closing paragraph appended.
 check_finalize_brief() {
-  local s="$SKILL/scripts/finalize-brief.py" t
+  local t
+  finalize() {
+    PYTHONPATH="$SKILL/scripts" python3 - "$@" <<'PYTHON'
+import sys
+from hpw.state import finalize_brief
+
+options = finalize_brief.Options(outside=[("/o/data", "shared output")] if len(sys.argv) > 2 else None)
+finalize_brief.finalize_file(sys.argv[1], options)
+PYTHON
+  }
   t=$(mktemp); cp "$SKILL/assets/brief-template.md" "$t"
-  if python3 "$s" "$t" >/dev/null 2>&1; then echo "::error::an unfilled template should fail"; return 1; fi
+  if finalize "$t" >/dev/null 2>&1; then echo "::error::an unfilled template should fail"; return 1; fi
   printf '# [t] x\n\n## Goal\ndone\n' > "$t"
-  python3 "$s" "$t" >/dev/null || { echo "::error::a filled brief should pass"; return 1; }
+  finalize "$t" >/dev/null || { echo "::error::a filled brief should pass"; return 1; }
   tail -1 "$t" | grep -q 'Do not push or open a pull request.' || { echo "::error::closing paragraph missing"; return 1; }
   tail -1 "$t" | grep -q 'declare.py" --kind question' || { echo "::error::the closing paragraph should require a question declaration"; return 1; }
   printf '# [t] x\n\n## Goal\ndone\n' > "$t"
-  python3 "$s" "$t" --outside /o/data "shared output" >/dev/null && grep -q '^## Environment$' "$t" \
-    || { echo "::error::--outside should create the Environment section"; return 1; }
+  finalize "$t" outside >/dev/null && grep -q '^## Environment$' "$t" \
+    || { echo "::error::outside paths should create the Environment section"; return 1; }
 }
 
-# The entry.py hook as Claude Code calls it: silent outside herdr, denies a branch `git worktree add` inside it,
+# The hook.py hook as Claude Code calls it: silent outside herdr, denies a branch `git worktree add` inside it,
 # lets a detached checkout and the main session's EnterWorktree through, leaves look-alikes alone, exits
 # silently for the main session's Write and SessionStart.
 check_hooks() {
-  local r="$SKILL/scripts/hooks/entry.py" data ev
+  local r="$SKILL/scripts/hook.py" data ev
   data=$(mktemp -d)
   pre() { printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":%s}}' "$PWD" "$1"; }
   ev=$(pre '"git worktree add ../x -b x"')
   [ -z "$(echo "$ev" | env -u HERDR_ENV python3 "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py printed output outside herdr"; return 1; }
+    || { echo "::error::hook.py printed output outside herdr"; return 1; }
   echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use \
     | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null \
-    || { echo "::error::entry.py did not deny git worktree add inside herdr"; return 1; }
+    || { echo "::error::hook.py did not deny git worktree add inside herdr"; return 1; }
   [ -z "$(pre '"git status"' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py reacted to git status"; return 1; }
+    || { echo "::error::hook.py reacted to git status"; return 1; }
   [ -z "$(pre '"git commit -m \"explain git worktree add\""' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py read a quoted phrase as a command"; return 1; }
+    || { echo "::error::hook.py read a quoted phrase as a command"; return 1; }
   [ -z "$(pre '"git worktree add --detach ../base"' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py denied a detached checkout"; return 1; }
+    || { echo "::error::hook.py denied a detached checkout"; return 1; }
   ev='{"hook_event_name":"PreToolUse","cwd":"'"$PWD"'","tool_name":"EnterWorktree","tool_input":{"name":"beta"}}'
   [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py denied the main session's EnterWorktree"; return 1; }
+    || { echo "::error::hook.py denied the main session's EnterWorktree"; return 1; }
   ev='{"hook_event_name":"PreToolUse","cwd":"'"$PWD"'","tool_name":"Write","tool_input":{"file_path":"/tmp/x","content":""}}'
   [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 -S "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py did not exit early for the main session's Write"; return 1; }
+    || { echo "::error::hook.py did not exit early for the main session's Write"; return 1; }
   [ -z "$(echo '{}' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 -S "$r" --agent claude session-start)" ] \
-    || { echo "::error::entry.py emitted session context"; return 1; }
+    || { echo "::error::hook.py emitted session context"; return 1; }
 }
 
-check_runs() {
-  local r="$SKILL/scripts/runs.py" data
+check_workers() {
+  local r="$SKILL/scripts/workers.py" data
   data=$(mktemp -d)
-  python3 "$r" --help >/dev/null || { echo "::error::runs.py --help failed"; return 1; }
+  python3 "$r" --help >/dev/null || { echo "::error::workers.py --help failed"; return 1; }
   HERDR_SKILLS_DATA_HOME="$data" python3 "$r" show --root . | jq -e 'length == 0' >/dev/null \
-    || { echo "::error::runs.py show with no briefs should print []"; return 1; }
+    || { echo "::error::workers.py show with no briefs should print []"; return 1; }
 }
 
 # scripts/release.sh's version decision, against throwaway git repositories with a fake gh that records its calls.

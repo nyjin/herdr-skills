@@ -1,11 +1,6 @@
-#!/usr/bin/env python3
 """A worker's state and session, found when needed: herdr first, the agent's own session store only when idle.
 
-Usage:
-  sessions.py --name N      the worker named N (herdr agent get N; else its newest brief)
-  sessions.py --dir PATH    every agent herdr lists working in PATH; with none, every store's session for PATH
-
-Prints a JSON list, one entry per agent judged. A working or blocked agent is {name, agent, status, dir}.
+A working or blocked agent is {name, agent, status, dir}.
 Otherwise the entry adds session (null | {id, source: "herdr" | "store", updated_at}) and resume (the command that
 resumes it, or null). The session is herdr's when it reports one, else the newest for the directory in the store:
   claude  $CLAUDE_CONFIG_DIR (else ~/.claude)/projects/<dir, every character outside [A-Za-z0-9] as "-">/<id>.jsonl,
@@ -13,9 +8,7 @@ resumes it, or null). The session is herdr's when it reports one, else the newes
   codex   $CODEX_HOME (else ~/.codex)/sessions/**/rollout-*.jsonl whose session_meta cwd is the dir
   agy     ~/.gemini/antigravity-cli/conversations/<id>.db whose trajectory_metadata_blob holds the dir
 
-An unknown agent reads every store. A name nothing knows gives []. Names are not unique across repositories: when
-the entry's dir is not the worktree you mean, use --dir. A later session in the same directory is the store's
-newest. It writes nothing. Exits 0 when it ran, found or not; 1 on bad arguments or a failed herdr query.
+An unknown agent reads every store.
 """
 import datetime
 import functools
@@ -27,7 +20,6 @@ import sqlite3
 import urllib.parse
 
 from hpw.adapters import herdr_cli
-from hpw.state import metadata, owners
 
 RESUME = {"claude": "claude --resume {}", "codex": "codex resume {}", "agy": "agy --conversation {}"}
 
@@ -185,39 +177,7 @@ def judge(name, agent, status, d, herdr_session=None):
             found = STORES[kind](d)
             if found:
                 entries.append((kind, {"id": found["id"], "source": "store", "updated_at": found["updated_at"]}))
-    if not entries and (agent or name):   # --name always gets its entry; --dir only for an agent it knows
+    if not entries and (agent or name):
         entries.append((agent, None))
     return [{"name": name, "agent": kind, "status": status, "dir": d, "session": s,
              "resume": RESUME[kind].format(s["id"]) if s and kind in RESUME else None} for kind, s in entries]
-
-
-def entries(name, directory):
-    """A live agent supplies the directory. Its launch and the latest brief identify the agent store."""
-    if name is not None:
-        info, err = herdr_cli.call("agent", "get", name, timeout=30)
-        found = (info or {}).get("agent")
-        agents = [found] if found else []
-    else:
-        info, err = herdr_cli.call("agent", "list", timeout=30)
-        agents = [item for item in (info or {}).get("agents", []) if same(item.get("cwd"), directory)]
-    if err and not (name is not None and err == "agent_not_found"):
-        raise RuntimeError(f"cannot query herdr: {err}")
-    brief = (owners.latest(name) or {}) if name else {}
-    if not agents:
-        home = brief.get("home") or directory
-        return judge(name, brief.get("agent"), None, home) if home else []
-    out = []
-    for agent in agents:
-        out.extend(agent_entries(agent, name, brief))
-    return out
-
-
-def agent_entries(agent, name, brief):
-    session = agent.get("agent_session")
-    session = session if isinstance(session, dict) else {}
-    launch = metadata.worker(agent) or {}
-    kind = launch.get("agent") or agent.get("agent") or session.get("agent")
-    home = agent.get("cwd") or brief.get("home")
-    if kind not in STORES and brief.get("agent"):
-        kind = brief["agent"]
-    return judge(agent.get("name") or name, kind, agent.get("agent_status"), home, session)

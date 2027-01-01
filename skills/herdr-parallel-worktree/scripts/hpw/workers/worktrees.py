@@ -2,14 +2,14 @@
 """The workers herdr-parallel-worktree started, derived when asked: cleanup and reopening.
 
 Usage:
-  runs.py root --path P                   {"root": the main checkout of P's repository, "checkout": P's checkout}
+  workers.py root --path P                   {"root": the main checkout of P's repository, "checkout": P's checkout}
                                           outside git: exit 3 with {"target_folder": absolute path}; bare: exit 1
-  runs.py scan (--root ROOT | --all) [--fetch] [--name NAME]
+  workers.py scan (--root ROOT | --all) [--fetch] [--name NAME]
                                           {workers, open_elsewhere, untracked_worktrees, tab_workers}
                                           worktrees by status and the caller's running tabs without a worktree
-  runs.py clean --root ROOT --worktree PATH --name NAME --branch BRANCH [--wait-ms 600000]
+  workers.py clean --root ROOT --worktree PATH --name NAME --branch BRANCH [--wait-ms 600000]
                                           clean one picked worker from scan (owner only)
-  runs.py show --root ROOT [--name N]     the workers of ROOT's repository: open ones first, newest first; exits 1
+  workers.py show --root ROOT [--name N]     the workers of ROOT's repository: open ones first, newest first; exits 1
                                           when herdr cannot say where an open one is
 
 A worktree worker is a linked worktree named by a brief directly in DATA_DIR/briefs on its `- Worktree:` line, while the

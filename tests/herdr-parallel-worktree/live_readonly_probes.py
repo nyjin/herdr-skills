@@ -8,7 +8,7 @@ from pathlib import Path
 
 from skill_paths import SKILL_DIR
 
-ROUTE = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
+ROUTE = os.path.join(SKILL_DIR, "scripts", "hook.py")
 
 
 def git_output(env, home, *args):
@@ -69,7 +69,7 @@ def hook_request(env, entry, target, own_home):
 
 
 def route_probe(env, entry, target, own_home):
-    """Invoke entry.py just as the registered hook does, with the worker's launch environment."""
+    """Invoke hook.py just as the registered hook does, with the worker's launch environment."""
     args, event, hook_env = hook_request(env, entry, target, own_home)
     return subprocess.run([sys.executable, "-S", ROUTE, *args], env=hook_env, cwd=entry["home"],
                           input=json.dumps(event), capture_output=True, text=True, check=False, timeout=30)
@@ -91,5 +91,5 @@ def denies_owner(reply, name):
 
 
 def allows(reply):
-    """entry.py's allow is a successful exit with empty output."""
+    """hook.py's allow is a successful exit with empty output."""
     return reply.returncode == 0 and not reply.stdout.strip() and not reply.stderr.strip()

@@ -1,18 +1,16 @@
-"""Tests for scripts/agents.py: the command each agent is started with, from the merged config.
+"""Tests for worker arguments: the command each agent is started with, from the merged config.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json
 import os
 import shutil
-import subprocess
-import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from skill_paths import SKILL_DIR
-
-SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-from hpw.start import agents
+import skill_paths  # noqa: F401
+from hpw.start import agents, start
 from hpw.state import config
 
 
@@ -68,21 +66,17 @@ class AgentsTest(unittest.TestCase):
                          ["--dangerously-skip-permissions", "--model", "fable", "--effort", "xhigh", "--", "L"])
 
     def test_worker_gets_report_hooks(self):
-        env = dict(os.environ, HERDR_SKILLS_DATA_HOME=self.tmp)
-        data = os.path.join(self.tmp, "herdr-parallel-worktree")
-        os.makedirs(data)
-        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "claude",
-                            "--worker", "w", "--pane", "w9:p1"], env=env, capture_output=True, text=True, check=False)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        argv = json.loads(r.stdout)
-        self.assertFalse(os.path.exists(os.path.join(data, "settings")))
+        cfg = self.cfg({})
+        args = start.parse(["--name", "w", "--brief", "brief.md", "--summary", "Task", "--dir", self.tmp])
+        state = SimpleNamespace(cfg=cfg, agent="claude", model=None, effort=None)
+        with patch.dict(os.environ, HERDR_SKILLS_DATA_HOME=self.tmp):
+            argv = start.agent_command(args, state)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "herdr-parallel-worktree", "settings")))
         settings = json.loads(argv[argv.index("--settings") + 1])
         self.assertEqual(set(settings["hooks"]), {"SessionStart", "Stop", "StopFailure", "PreToolUse"})
         # codex and agy also start with a fresh session, without --settings
-        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "codex",
-                            "--worker", "x", "--pane", "w9:p2"], env=env, capture_output=True, text=True, check=False)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("--settings", json.loads(r.stdout))
+        for state.agent in ("codex", "agy"):
+            self.assertNotIn("--settings", start.agent_command(args, state))
 
 
 if __name__ == "__main__":

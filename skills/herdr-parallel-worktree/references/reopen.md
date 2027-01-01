@@ -7,10 +7,10 @@ Reopening starts a fresh session on the worker's branch; it does not resume the 
 ## 1. Find the worker
 
 ```bash
-python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
+python3 "<skill directory>/scripts/workers.py" show --root "$ROOT" --name <name>
 ```
 
-Result and errors: `runs.py show` (SKILL.md, "Commands"). Act on the entry:
+Result and errors: `workers.py show` (SKILL.md, "Commands"). Act on the entry:
 
 - `<name>` is in an entry's `names` but is not its `name`: it is a tab started beside that worker (`start.py --tab-of`, such as its read-only worker `<that name>-rev`). Do not reopen it with this procedure, which would give it the worker's place and its worktree to write in. While the worker runs, give the tab a fresh session with `start.py --replace --name <name> --summary '<its summary>' --brief "<a new brief>"` while a brief names it. If no brief names it and the tab is closed, start it with `--tab-of <that name>` in place of `--replace`.
 - `[]`: no worktree of that name is open, and none was cleaned with its branch kept in this repository. List the workers (`show` without `--name`) and ask which one. A worker without a worktree (`start.py --dir`), and a tab beside one, have none.

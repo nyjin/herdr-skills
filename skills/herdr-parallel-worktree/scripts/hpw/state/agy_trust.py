@@ -1,23 +1,14 @@
-#!/usr/bin/env python3
 """agy's folder trust for the worktrees the skill makes: `trustedWorkspaces` in $HERDR_PW_AGY_SETTINGS (default
 ~/.gemini/antigravity-cli/settings.json). agy asks to trust every new path, also under a trusted repository.
 
-Usage: agy_trust.py remove PATH
-       agy_trust.py --help | -h
-Take PATH out of trustedWorkspaces at cleanup (matching the resolved path). start.py adds a worktree it has
-just made. Changes are locked and atomic, keep every other key, and back up the file once.
-
-Exit 0: --help or -h prints this contract to stdout. remove prints JSON on stdout, {"removed": true} if the
-entry was removed, {"removed": false} if absent (including when the settings file does not exist).
-Exit 1: invalid usage, or a failure reading, validating or writing settings; stderr describes the
-error. A file that is not a JSON object, or whose trustedWorkspaces is not a list, is left untouched.
+Start adds new worktrees. Cleanup removes them by resolved path.
+Changes are locked and atomic, preserve other keys and back up the file once.
 """
 import contextlib
 import fcntl
 import json
 import os
 import shutil
-import sys
 import tempfile
 
 
@@ -86,7 +77,7 @@ def add(path):
 
 
 def remove(path):
-    """Take `path` out of agy's trusted workspaces, as given or resolved (start.py adds the path place.py gave).
+    """Take `path` out of agy's trusted workspaces, as given or resolved.
     Returns whether it was there."""
     settings = settings_path()
     if not os.path.exists(settings):   # nothing trusted: no folder or lock file is made for it
@@ -100,18 +91,3 @@ def remove(path):
         data["trustedWorkspaces"] = kept
         _save(settings, data)
         return True
-
-
-def main(argv):
-    if argv in (["--help"], ["-h"]):
-        print(__doc__.strip())
-        return 0
-    if len(argv) != 2 or argv[0] != "remove":
-        print(__doc__.strip(), file=sys.stderr)
-        return 1
-    try:
-        print(json.dumps({"removed": remove(argv[1])}))
-    except (AgyTrustError, OSError) as e:
-        print(f"{argv[1]} stays in agy's trusted workspaces: {e}", file=sys.stderr)
-        return 1
-    return 0

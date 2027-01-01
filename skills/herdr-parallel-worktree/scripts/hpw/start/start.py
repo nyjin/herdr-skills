@@ -55,9 +55,9 @@ Exit codes:
   2  a dialog is open on the worker's screen: the same plus "dialog". Nothing was answered; do not start it again.
      wait.py skips the opening dialog even when herdr shows the worker as idle.
   4  started, but the task was not sent (failed_step: a post-start step, or start.py stopped).
-  1  missing SessionStart or Stop for codex or agy (run manage.py on). Only the selected agent is checked.
+  1  missing SessionStart or Stop for codex or agy (run hooks.py on). Only the selected agent is checked.
      If its hook file cannot be read, stderr names the file and the error. If a report event is not a list,
-     correct the named key in that file and run manage.py on.
+     correct the named key in that file and run hooks.py on.
   1  failure (a usage error, a pre-start step, or a call inside a worker), the reason on stderr (including herdr's
      reason if it refuses an untrusted repository). The message names what was left in place and, for --replace,
      whether the old tab was already closed. Before retrying, follow the message on stderr.
@@ -101,7 +101,7 @@ from hpw.state import (
 )
 
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
-LAST_LINE = "Do not push or open a pull request."   # the closing paragraph's last sentence (finalize-brief.py)
+LAST_LINE = "Do not push or open a pull request."   # the closing paragraph's last sentence (finalize_brief)
 RUNNING = ("working", "idle", "done")
 MARKER_MS = 20000          # how long start.py waits for the start marker
 STEP_WAIT_MS = 600000   # how long a post-start prompt step's turn may take
@@ -241,7 +241,7 @@ def set_up_agent(a, s):
     s.model = a.model or s.cfg["agents"][s.agent]["model"]
     s.effort = a.effort or s.cfg["agents"][s.agent]["effort"]
     if not hooks_registered(s.agent):
-        raise Failed(f"{s.agent} report hooks are not registered. Run manage.py on.")
+        raise Failed(f"{s.agent} report hooks are not registered. Run hooks.py on.")
 
 
 def check_name_free(name):
@@ -421,7 +421,7 @@ def prepare_home(a, s):
     s.finalized = True
     if a.draft and os.path.exists(a.draft):
         os.remove(a.draft)
-    if s.agent == "agy" and a.root:   # a worktree this call has just made (place.py never reuses one)
+    if s.agent == "agy" and a.root:   # a worktree this call has just made (place.add never reuses one)
         trust_home(s)
 
 

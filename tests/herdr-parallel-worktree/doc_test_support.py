@@ -10,7 +10,7 @@ SKILL_MD = os.path.join(SKILL_DIR, "SKILL.md")
 REFS = os.path.join(SKILL_DIR, "references")
 BRIEF_TEMPLATE = os.path.join(SKILL_DIR, "assets", "brief-template.md")
 OPTION = re.compile(r"(?<![\w-])--[a-z][a-z-]*")
-RUNS_CALL = re.compile(r'runs\.py"?\s+([a-z][a-z-]*)\b([^\n`)|;&]*)')
+WORKERS_CALL = re.compile(r'workers\.py"?\s+([a-z][a-z-]*)\b([^\n`)|;&]*)')
 START_CALL = re.compile(r'start\.py"?([^\n`)|;&]*)')
 
 

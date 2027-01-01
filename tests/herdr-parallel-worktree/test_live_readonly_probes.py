@@ -117,7 +117,7 @@ class HookProbeTest(unittest.TestCase):
             route_probe(env, reviewer, target, "")
             argv, = run.call_args.args
             kwargs = run.call_args.kwargs
-            self.assertTrue(argv[2].endswith("/scripts/hooks/entry.py"))
+            self.assertTrue(argv[2].endswith("/scripts/hook.py"))
             self.assertEqual(argv[3:], ["--agent", "codex", "pre-tool-use"])
             self.assertEqual(kwargs["cwd"], reviewer["home"])
             self.assertEqual(kwargs["env"]["HERDR_PW_HOME"], "")

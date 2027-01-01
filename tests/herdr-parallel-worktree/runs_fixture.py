@@ -1,4 +1,4 @@
-"""The shared setup of the runs.py tests: a temporary DATA_DIR, throwaway git repositories and a fake `herdr` on
+"""The shared setup of the workers.py tests: a temporary DATA_DIR, throwaway git repositories and a fake `herdr` on
 PATH, with helpers that make worker worktrees, their briefs and their place in herdr."""
 import json
 import os
@@ -12,7 +12,7 @@ from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-RUNS_PY = os.path.join(SCRIPTS, "runs.py")
+RUNS_PY = os.path.join(SCRIPTS, "workers.py")
 import brief_files
 
 # A fake herdr: logs every call to $CALLS. `worktree list --cwd R` lists R's real linked worktrees, open as the
@@ -115,7 +115,7 @@ err("unsupported")
 
 
 class RunsCase(unittest.TestCase):
-    """No tests of its own: test_runs.py and test_runs_work.py build on it."""
+    """No tests of its own: test_workers.py and test_runs_work.py build on it."""
 
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())

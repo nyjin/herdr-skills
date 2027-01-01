@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Forward older worker hook commands to entry.py. Pass --help for events and exit codes."""
+"""Handle worker hook events."""
 import os
-import sys
 
 from hpw import commands, paths
 from hpw.state import declare, metadata, replies
@@ -60,12 +59,3 @@ def handle(agent, arg, event):
     if pane and session and arg == "session-start":
         metadata.update(pane, {"hpw_live": session})
     return None
-
-
-# Existing tabs retain commands registered before entry.py was installed.
-def main():
-    from hpw.hooks.entry import main as dispatch
-    args = sys.argv[1:]
-    if args == ["--agent", "claude", "ask"]:
-        args[-1] = "pre-tool-use"
-    dispatch(args)

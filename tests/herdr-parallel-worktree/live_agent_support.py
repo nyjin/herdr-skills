@@ -112,7 +112,7 @@ def reports_unavailable(rc, out, err):
     if its hook never ran. The caller records it before consulting this function.
     """
     if rc == 1:
-        return "manage.py on" in err
+        return "hooks.py on" in err
     return rc == 0 and not (out or {}).get("hooks_live")
 
 

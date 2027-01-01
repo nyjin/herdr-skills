@@ -1,4 +1,4 @@
-"""Which herdr space a worktree of a repository belongs under; place.py asks here for every worker.
+"""Which herdr space a worktree of a repository belongs under; placement asks here for every worker.
 
 A space counts only when `herdr worktree create --workspace <it>` would make the worktree in this repository:
 herdr takes the repository from the space's binding and refuses a space bound to a linked worktree; an unbound

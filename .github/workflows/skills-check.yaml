@@ -30,14 +30,14 @@ jobs:
       - name: English outside .ko.md files and tests
         run: scripts/check.sh language
 
-      - name: finalize-brief.py smoke test
+      - name: Brief finalization smoke test
         run: scripts/check.sh finalize-brief
 
       - name: Hooks smoke test
         run: scripts/check.sh hooks
 
-      - name: runs.py smoke test
-        run: scripts/check.sh runs
+      - name: workers.py smoke test
+        run: scripts/check.sh workers
 
       - name: release.sh version decision
         run: scripts/check.sh release

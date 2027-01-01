@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Turn herdr-parallel-worktree's hooks on or off, or remove them.
 
-Usage: manage.py <on|off|remove|status> --skill-dir <skill directory as installed> [--agent codex|agy]
+Usage: hooks.py <on|off|remove|status> --skill-dir <skill directory as installed> [--agent codex|agy]
 
-- on: replaces old groups with one entry.py command per event. Claude gets PreToolUse and Stop.
+- on: replaces old groups with one hook.py command per event. Claude gets PreToolUse and Stop.
   Codex and agy workers get SessionStart, Stop and PreToolUse for agents on PATH. Sets "hooks": "on"
   in DATA_DIR/config.json. Claude worker settings come from start.py on each launch.
 - off: sets "hooks": "off"; the guards and turn-end reminders stay silent, while worker report hooks keep reporting.
 - remove: sets "off" and unregisters every skill hook, including those of agents no longer installed.
 - status: reports the switch, both SessionStart and Stop for each worker agent, and turn-end reminder registration.
-  The registered command must use an absolute path to entry.py. A symlink to the same file is accepted.
+  The registered command must use an absolute path to hook.py. A symlink to the same file is accepted.
   If SessionStart or Stop is not a list, status names the file and key on stderr and exits 1.
   status --agent reads only that agent's hook file and prints just its registration, e.g. {"codex": true}.
 Claude's hooks are in ~/.claude/settings.json ($HERDR_PW_CLAUDE_SETTINGS), codex's in ~/.codex/hooks.json

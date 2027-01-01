@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dispatch one herdr hook. Read JSON on stdin, emit a decision or reminder only when needed.
 
-Usage: entry.py --agent claude|codex|agy EVENT
+Usage: hook.py --agent claude|codex|agy EVENT
   pre-tool-use       worktree and write rules, Claude task dispatch and headless agent runs, worker AskUserQuestion denial
   session-start      publish the worker session id on its own pane
   stop               Claude wait reminder or worker reports and turn mark (codex receives JSON)

@@ -1,4 +1,4 @@
-"""Tests for scripts/runs.py, the workers derived from the briefs, git and herdr, with a temporary DATA_DIR,
+"""Tests for scripts/workers.py, the workers derived from the briefs, git and herdr, with a temporary DATA_DIR,
 throwaway git repositories and a fake `herdr` on PATH. Nothing here touches the real data folder or a real worktree.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
@@ -9,15 +9,17 @@ import shutil
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import brief_files
 import runs_fixture
 import skill_paths  # noqa: F401
+from hpw.state import agy_trust
 from hpw.workers import worktrees as runs
 from pure_support import PureCase
 
-SCRIPTS, RUNS_PY = runs_fixture.SCRIPTS, runs_fixture.RUNS_PY
+RUNS_PY = runs_fixture.RUNS_PY
 
 
 class RunsTest(runs_fixture.RunsCase):
@@ -272,21 +274,18 @@ class RunsTest(runs_fixture.RunsCase):
         agy = os.path.join(self.tmp, "agy-settings.json")
         with open(agy, "w") as f:
             json.dump({"model": "m", "trustedWorkspaces": ["/x", "/w/a"]}, f)
-        trust = [sys.executable, os.path.join(SCRIPTS, "agy_trust.py"), "remove"]
-        env = dict(self.env, HERDR_PW_AGY_SETTINGS=agy)
-        for path, removed in (("/w/a", True), ("/w/a", False), ("/w/b", False)):
-            r = subprocess.run(trust + [path], capture_output=True, text=True, env=env, check=False)
-            self.assertEqual((r.returncode, json.loads(r.stdout)), (0, {"removed": removed}), r.stderr)
+        with patch.dict(os.environ, HERDR_PW_AGY_SETTINGS=agy):
+            for path, removed in (("/w/a", True), ("/w/a", False), ("/w/b", False)):
+                self.assertEqual(agy_trust.remove(path), removed)
         with open(agy) as f:
             self.assertEqual(json.load(f), {"model": "m", "trustedWorkspaces": ["/x"]})
         os.symlink(self.tmp, os.path.join(self.tmp, "lnk"))
-        with open(agy, "w") as f:                                       # start.py trusted the path as place.py gave it
+        with open(agy, "w") as f:                                       # start.py trusted the path as given
             json.dump({"trustedWorkspaces": [os.path.join(self.tmp, "lnk", "wt")]}, f)
-        r = subprocess.run(trust + [os.path.join(self.tmp, "wt")], capture_output=True, text=True, env=env, check=False)
-        self.assertEqual(json.loads(r.stdout), {"removed": True})       # cleanup passes the resolved path
-        gone = dict(env, HERDR_PW_AGY_SETTINGS=os.path.join(self.tmp, "none", "settings.json"))
-        r = subprocess.run(trust + ["/w/a"], capture_output=True, text=True, env=gone, check=False)
-        self.assertEqual(json.loads(r.stdout), {"removed": False})
+        with patch.dict(os.environ, HERDR_PW_AGY_SETTINGS=agy):
+            self.assertTrue(agy_trust.remove(os.path.join(self.tmp, "wt")))  # cleanup passes the resolved path
+        with patch.dict(os.environ, HERDR_PW_AGY_SETTINGS=os.path.join(self.tmp, "none", "settings.json")):
+            self.assertFalse(agy_trust.remove("/w/a"))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "none")))   # no folder made for nothing
 
     # --- which repositories --------------------------------------------------------------------------------------

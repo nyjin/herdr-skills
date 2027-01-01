@@ -1,4 +1,4 @@
-"""Briefs as finalize-brief.py leaves them, for tests that need the skill's record of a worker: the brief's
+"""Briefs as finalize_brief leaves them, for tests that need the skill's record of a worker: the brief's
 `- Worktree:`, `- Repository:` and `- Worker:` lines in `## Environment` (scripts/hpw/state/owners.py reads them)."""
 import os
 

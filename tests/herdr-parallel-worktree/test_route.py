@@ -1,4 +1,4 @@
-"""Unit tests for scripts/hooks/route.py. Run from the repo root:
+"""Unit tests for hpw.hooks.route. Run from the repo root:
 python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import json as _json
@@ -14,8 +14,7 @@ from pure_support import PureCase
 from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENTRY = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
-ROUTE_PATH = os.path.join(SKILL_DIR, "scripts", "hooks", "route.py")
+ENTRY = os.path.join(SKILL_DIR, "scripts", "hook.py")
 
 from hpw.hooks import route
 
@@ -759,10 +758,7 @@ class PostToolUseTest(unittest.TestCase):
 class EntryPointTest(unittest.TestCase):
     """Run the installed guard commands with JSON on stdin and decisions on stdout.
 
-    Reloading a script takes effect immediately. User settings and worker settings
-    can be older than that script, so exercise the old command lines as well as
-    registrations generated for a fresh install. Only the old start notification
-    is intentionally silent. No invocation may read the user's real settings.
+    Exercise the current registrations in isolated settings.
     """
 
     def run_route(self, arg, payload, env_extra, data_home):
@@ -799,16 +795,6 @@ class EntryPointTest(unittest.TestCase):
         self.assertIn("deny", run("agy --prompt", sid="two"))
         self.assertFalse(os.path.exists(os.path.join(self.data, "herdr-parallel-worktree", "briefs")))
         self.assertFalse(os.path.exists(os.path.join(self.data, "herdr-pw-dispatch")))
-
-    def test_pre_upgrade_guards(self):
-        env = dict(os.environ, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=self.data, HERDR_PW_WORKER="")
-        cmd = [_sys.executable, "-S", ROUTE_PATH]
-        for arg in ("pre-tool-use", "pre-tool-use-write"):
-            r = subprocess.run(cmd + [arg], input=self.payload, text=True, capture_output=True, env=env, check=True)
-            self.assertIn("deny", r.stdout)
-        # A second code path must never add a role or claim the report hook's marker.
-        old = subprocess.run(cmd + ["session-start"], input="{}", text=True, capture_output=True, env=env, check=True)
-        self.assertEqual(old.stdout, "")
 
     def test_denies_inside_herdr(self):
         out = self.run_route("pre-tool-use", self.payload, {"HERDR_ENV": "1"}, self.data)
@@ -848,7 +834,7 @@ class EntryPointTest(unittest.TestCase):
         self.assertEqual(self.run_route("post-tool-use", _json.dumps(e), {"HERDR_ENV": "1"}, self.data), "")
 
     def test_agent_argument_uses_the_launch_environment(self):
-        # entry.py --agent agy pre-tool-use, as agy's registered hook runs it: the worker's environment gives its home
+        # hook.py --agent agy pre-tool-use, as agy's registered hook runs it: the worker's environment gives its home
         home, other = os.path.join(self.data, "home"), os.path.join(self.data, "other")
         g = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "-C", home]
         subprocess.run(["git", "init", "-q", home], check=True)
@@ -1128,7 +1114,7 @@ class EntryInputTest(unittest.TestCase):
 
 
 class RemovedArgsTest(unittest.TestCase):
-    """A registration naming an argument entry.py does not have exits silently."""
+    """A registration naming an argument hook.py does not have exits silently."""
     def test_removed_arguments_exit_silently(self):
         cases = {"post-tool-use": _json.dumps(event("Skill", hook="PostToolUse", skill="other:dispatch")),
                  "post-tool-use-bash": _json.dumps(event("Bash", sub=True, hook="PostToolUse", command="ls")),

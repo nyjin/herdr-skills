@@ -10,9 +10,9 @@ import unittest
 from doc_test_support import (
     BRIEF_TEMPLATE,
     REFS,
-    RUNS_CALL,
     SKILL_MD,
     START_CALL,
+    WORKERS_CALL,
     doc_paths,
     markdown_parts,
     read,
@@ -101,7 +101,7 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("do not open it from herdr's worktree view while the worker runs there", step)
 
     def test_no_doc_lets_herdr_make_a_space(self):
-        # `--cwd` lets herdr make a new top-level space for the repository; place.py decides the space instead
+        # `--cwd` lets herdr make a new top-level space for the repository; start.py decides the space instead
         for path in doc_paths():
             text = read(path)
             for bad in ("worktree create --cwd", "worktree open --cwd", "LOC=("):
@@ -110,7 +110,7 @@ class SkillTextTest(unittest.TestCase):
 
     def test_no_doc_records_a_worker(self):
         # workers are derived from their briefs, git and herdr: no worker index, no marking step
-        gone = re.compile(r"(?:runs|agents)\.json|mark-cleaned|mark-open|relocate|runs\.py\"? add|--from-branch")
+        gone = re.compile(r"(?:runs|agents)\.json|mark-cleaned|mark-open|relocate|workers\.py\"? add|--from-branch")
         for path in list(doc_paths()) + glob.glob(os.path.join(SKILL_DIR, "scripts", "**", "*.py"), recursive=True):
             with self.subTest(doc=os.path.relpath(path, SKILL_DIR)):
                 self.assertEqual(gone.findall(read(path)), [])
@@ -162,7 +162,7 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("`start.py --replace` places it again", section(read(REOPEN), "1. Find the worker"))
 
     def test_cleanup_scans_the_current_repository_or_all(self):
-        scans = [rest for sub, rest in RUNS_CALL.findall(read(CLEANUP)) if sub == "scan"]
+        scans = [rest for sub, rest in WORKERS_CALL.findall(read(CLEANUP)) if sub == "scan"]
         self.assertTrue(any("--root" in r for r in scans), scans)
         self.assertTrue(any("--all" in r for r in scans), scans)
 
@@ -171,7 +171,7 @@ class SkillTextTest(unittest.TestCase):
         # relative conventions); BASE, FROM_BRANCH and the uncommitted-changes check come from CHECKOUT
         text = read(SKILL_MD)
         pre = section(text, "0. Preconditions")
-        self.assertIn('runs.py" root --path "<target path>"', pre)
+        self.assertIn('workers.py" root --path "<target path>"', pre)
         self.assertIn("the repository's main checkout, also when this session works in a linked worktree", pre)
         self.assertIn("remember `ROOT`, `CHECKOUT` and", pre)
         self.assertNotIn("--show-toplevel)", text)
@@ -205,7 +205,7 @@ class SkillTextTest(unittest.TestCase):
 
     def test_list_shows_status_first_in_the_scans_order(self):
         # user decision: status is the leftmost column, then the number to pick by; rows keep the scan's order,
-        # which runs.py sorts by status (done, working, idle, then any other)
+        # which workers.py sorts by status (done, working, idle, then any other)
         show = section(read(CLEANUP), "2. Show and ask")
         header = next((l for l in show.splitlines() if l.startswith("| ") and "Name" in l), "")
         self.assertTrue(header.startswith("| Status | # | Name |"), header)
@@ -244,7 +244,7 @@ class SkillTextTest(unittest.TestCase):
     def test_wait_is_the_only_way_to_wait_for_a_worker(self):
         step = section(read(SKILL_MD), "4. Wait and watch")
         self.assertIn("no `sleep` before reading its state or its screen, no loop or script over herdr", step)
-        self.assertIn('runs.py" scan --all --name <name>', step)
+        self.assertIn('workers.py" scan --all --name <name>', step)
 
     def test_merge_message_needs_no_file(self):
         # `git merge -F -` fails: git merge reads no message from standard input
@@ -277,7 +277,7 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("git -C <worktree> status --porcelain", choice)
         self.assertIn("check the launch tokens before replacing it", choice)
         lookup = section(read(DELIVER), "1. Find the worker")
-        self.assertLess(lookup.index("herdr agent get <name>"), lookup.index("runs.py"))
+        self.assertLess(lookup.index("herdr agent get <name>"), lookup.index("workers.py"))
         self.assertIn("Only when herdr reports no such agent", lookup)
         self.assertIn("reopen the worker with `references/reopen.md`", lookup.lower())
         self.assertIn("If it has exited, return to step 1", section(read(DELIVER), "3. Make sure"))

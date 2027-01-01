@@ -40,10 +40,10 @@ Run `herdr agent get <name>` first. If it returns the worker, check its `cwd` an
 Only when herdr reports no such agent, look for the worker's worktree:
 
 ```bash
-python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
+python3 "<skill directory>/scripts/workers.py" show --root "$ROOT" --name <name>
 ```
 
-`ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`); any checkout of it will do. A target folder's owner has no repository: skip this command and take it as `[]` below. Result and errors: `runs.py show` (SKILL.md, "Commands"). For a matching worktree, reopen the worker with `references/reopen.md` and put the work in its new brief. For `[]`, try `start.py --replace --name <name>` with the new brief to reopen a directory worker. If it says `no tab named <name> is recorded`, ask which worker should receive the work.
+`ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`); any checkout of it will do. A target folder's owner has no repository: skip this command and take it as `[]` below. Result and errors: `workers.py show` (SKILL.md, "Commands"). For a matching worktree, reopen the worker with `references/reopen.md` and put the work in its new brief. For `[]`, try `start.py --replace --name <name>` with the new brief to reopen a directory worker. If it says `no tab named <name> is recorded`, ask which worker should receive the work.
 
 ## 2. Write the follow-up
 

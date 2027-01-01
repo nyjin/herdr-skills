@@ -15,7 +15,7 @@ from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, SUBAGENTS, TAIL
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 START = os.path.join(SCRIPTS, "start.py")
-RUNS = os.path.join(SCRIPTS, "runs.py")
+RUNS = os.path.join(SCRIPTS, "workers.py")
 BRIEF = "# [{name}] Task\n\n## Goal\nDo it.\n"
 
 
@@ -51,7 +51,7 @@ class StartFixture(unittest.TestCase):
             binary = os.path.join(self.tmp, "bin", agent)
             open(binary, "a").close()
             os.chmod(binary, 0o755)
-        subprocess.run([sys.executable, os.path.join(SCRIPTS, "hooks", "manage.py"), "on",
+        subprocess.run([sys.executable, os.path.join(SCRIPTS, "hooks.py"), "on",
                         "--skill-dir", SKILL_DIR], env=self.env, check=True, capture_output=True)
 
     def config(self, obj):

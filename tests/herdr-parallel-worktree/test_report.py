@@ -50,8 +50,8 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stderr)
         return result.stdout
 
-    def hook(self, agent, event, payload, script="entry.py", **env):
-        return self.run_script("hooks/" + script, "--agent", agent, event, payload=payload, **env)
+    def hook(self, agent, event, payload, **env):
+        return self.run_script("hook.py", "--agent", agent, event, payload=payload, **env)
 
     def declare(self, kind, *args, **env):
         return self.run_script("declare.py", "--kind", kind, *args, **env)
@@ -225,12 +225,6 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("stop", self.tokens())
         self.hook("agy", "stop", dict(event, terminationReason="MAX_STEPS", error="quota"))
         self.assertEqual(self.tokens()["stop"], "MAX_STEPS: quota")
-
-    def test_old_commands_still_dispatch(self):
-        self.worker()
-        self.hook("claude", "stop", fixture("claude-stop-background.json"), "report.py")
-        self.assertEqual(self.tokens()["background"], "1")
-        self.assertIn("deny", self.hook("claude", "ask", {"tool_name": "AskUserQuestion"}, "report.py"))
 
     def test_ask_is_denied_only_in_worker(self):
         self.worker()

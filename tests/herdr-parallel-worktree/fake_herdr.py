@@ -25,7 +25,7 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_STARTED_ONLY  set: `agent get` knows only the names `agent start` started (agent_not_found otherwise)
   FAKE_HERDR_AGENTS    a JSON list of agents ({name?, agent, agent_status, cwd, agent_session}): `agent list` lists
                        them and `agent get` finds one by name (agent_not_found otherwise)
-  FAKE_HERDR_SESSION_START  a session id: `agent start` runs the skill's entry.py session-start hook for the
+  FAKE_HERDR_SESSION_START  a session id: `agent start` runs the skill's hook.py session-start hook for the
                        agent, as the agent's own SessionStart hook would (HERDR_PW_WORKER = the agent's name)
   FAKE_HERDR_TURN_END  simulate a declaration at startup and after a prompt
   FAKE_HERDR_WAIT_TURN_END  simulate a declaration when agent wait settles
@@ -75,8 +75,8 @@ def calls(fake_dir):
 
 
 def report_hook(agent, name, pane, arg, event):
-    """Run the skill's entry.py hook as the worker's agent would."""
-    report = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
+    """Run the skill's hook.py hook as the worker's agent would."""
+    report = os.path.join(SKILL_DIR, "scripts", "hook.py")
     subprocess.run([sys.executable, "-S", report, "--agent", agent, arg], input=json.dumps(event), text=True,
                    env=dict(os.environ, HERDR_ENV="1", HERDR_PANE_ID=pane, HERDR_PW_WORKER=name,
                             HERDR_PW_AGENT=agent), check=False)

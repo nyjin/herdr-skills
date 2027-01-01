@@ -10,7 +10,7 @@ import fake_herdr
 from pure_support import worker_record
 from skill_paths import SKILL_DIR
 
-ENTRY = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
+ENTRY = os.path.join(SKILL_DIR, "scripts", "hook.py")
 
 
 class WaitNoteTest(unittest.TestCase):

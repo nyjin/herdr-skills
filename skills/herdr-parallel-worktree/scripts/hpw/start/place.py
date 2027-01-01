@@ -1,30 +1,15 @@
-#!/usr/bin/env python3
 """Place a worker under its repository's herdr space, or as a tab in this session's space.
-
-Usage:
-  place.py where --dir DIR
-  place.py worktree --root ROOT --name N --branch B (--base SHA | --existing) [--path P]
-  place.py reopen --root ROOT --name N --worktree WT
 
 The space comes from scripts/hpw/start/spaces.py; with none, the worker is a tab in $HERDR_WORKSPACE_ID. herdr never
 makes a new top-level space.
-- where: only decide, for a worker without a worktree in DIR.
-- worktree: decide and create the worktree: `herdr worktree create` for placement "workspace", else `git worktree
-  add` at --path or herdr's default path. A registered worktree whose directory is gone is pruned first.
-- reopen: give the existing worktree WT its workspace back (placement "workspace"); a tab has nothing to open.
-
-Prints JSON: {"placement": "workspace"|"tab", "space", "why", "root_tab", "root_pane"}, plus "workspace" (where the
-worker's tab goes), "worktree" and "since" (ms, just before herdr or git acted) for worktree and reopen.
-"root_tab"/"root_pane" name a workspace herdr just made, else null. Exits 1 with the reason on stderr, and nothing
-overwritten, on an existing branch with --base (a missing one with --existing), an occupied path, or a failed git
-or herdr call (including an untrusted repository). Exits 0 on success, 2 for invalid arguments.
+- where: decide where a worker without a worktree goes.
+- add: decide and create a worktree with herdr in a workspace or git for a tab.
+- reopen: give an existing worktree its workspace back. A tab has nothing to open.
 """
 from __future__ import annotations
 
-import argparse
 import json
 import os
-import sys
 import time
 
 from hpw.adapters import git_cli, herdr_cli
@@ -176,7 +161,7 @@ def reopen(root: str, name: str, worktree: str) -> dict:
     cur = current()
     root = repository(root)
     if not os.path.isdir(worktree):
-        raise PlaceError(f"{worktree} does not exist: recreate it instead (place.py worktree --existing)")
+        raise PlaceError(f"{worktree} does not exist: recreate it instead (start.py --existing)")
     placement, space, why = decide(root, cur)
     since = now_ms()
     workspace, root_tab, root_pane = cur, None, None
@@ -189,35 +174,3 @@ def reopen(root: str, name: str, worktree: str) -> dict:
         root_tab, root_pane = roots(opened, opened.get("already_open") is False)
     return {"placement": placement, "space": space, "workspace": workspace, "worktree": worktree,
             "since": since, "why": why, "root_tab": root_tab, "root_pane": root_pane}
-
-
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("where", help="decide where a worker without a worktree goes")
-    s.add_argument("--dir", required=True, help="the directory the worker works in")
-    s = sub.add_parser("worktree", help="decide where a worker goes and create its worktree")
-    s.add_argument("--root", required=True)
-    s.add_argument("--name", required=True, help="the worker's name: the workspace label")
-    s.add_argument("--branch", required=True)
-    how = s.add_mutually_exclusive_group(required=True)
-    how.add_argument("--base", help="create the branch from this commit")
-    how.add_argument("--existing", action="store_true", help="check out an existing branch (reopen)")
-    s.add_argument("--path", help="the worktree path from the repository's convention (relative: to ROOT)")
-    s = sub.add_parser("reopen", help="give an existing worktree back its place")
-    s.add_argument("--root", required=True)
-    s.add_argument("--name", required=True)
-    s.add_argument("--worktree", required=True)
-    a = p.parse_args()
-    try:
-        if a.cmd == "where":
-            result = where(a.dir)
-        elif a.cmd == "worktree":
-            result = add(a.root, a.name, a.branch, base=a.base, existing=a.existing, path=a.path)
-        else:
-            result = reopen(a.root, a.name, a.worktree)
-    except PlaceError as e:
-        print(e, file=sys.stderr)
-        return 1
-    print(json.dumps(result))
-    return 0

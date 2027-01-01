@@ -4,7 +4,7 @@ HOOK_PREFIX = 'python3 -S "'
 
 
 def hook(path: str, agent: str, event: str) -> str:
-    return f'{HOOK_PREFIX}{path}" --agent {agent} {event}'
+    return f'{HOOK_PREFIX}{path}" --agent {agent} {event} || exit 1'
 
 
 def declare(path: str, kind: str) -> str:

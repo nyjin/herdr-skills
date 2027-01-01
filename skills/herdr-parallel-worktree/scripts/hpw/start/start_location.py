@@ -56,7 +56,7 @@ def home_branch(home):
 
 def resolve_source(a):
     """(base commit, start point) for worktree mode, read from the checkout ROOT. The start point is ROOT's branch
-    by name when the base is its tip, so the new branch's reflog names it (runs.py reads it back), else the commit.
+    by name when the base is its tip, so the new branch's reflog names it (workers.py reads it back), else the commit.
     With --existing, base is the existing branch's tip and the start point is None."""
     if a.existing:   # the branch's tip: what the worker starts from
         rc, base, err = git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}"], cwd=a.root)
@@ -189,4 +189,4 @@ def place(a, start):
             return directory_place(a.dir)
         return placement.add(a.root, a.label or a.name, a.branch, base=start, existing=a.existing, path=a.path)
     except placement.PlaceError as e:
-        raise Failed(str(e).strip() or "place.py failed") from e
+        raise Failed(str(e).strip() or "worker placement failed") from e

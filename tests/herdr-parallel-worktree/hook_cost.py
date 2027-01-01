@@ -2,7 +2,7 @@
 """Measure the PreToolUse routing cost per call. Usage (repo root):
 python3 tests/herdr-parallel-worktree/hook_cost.py
 
-Runs the commands manage.py registers through `sh -c`, as Claude Code does, against a scratch
+Runs the commands hooks.py registers through `sh -c`, as Claude Code does, against a scratch
 repository with 3000 files and one linked worktree. Prints PASS/FAIL per line; exits 1 on any FAIL.
 """
 import json

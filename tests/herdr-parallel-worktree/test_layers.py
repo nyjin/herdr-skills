@@ -33,7 +33,7 @@ def imports(tree, module):
 class LayerTest(unittest.TestCase):
     def test_import_direction(self):
         self.assertTrue(PACKAGE.is_dir())
-        scripts = {path.stem for path in SCRIPTS.glob("*.py")} | {"hooks"}
+        scripts = {path.stem for folder in (SCRIPTS, SCRIPTS / "hooks") for path in folder.glob("*.py")}
         for path in PACKAGE.rglob("*.py"):
             module = path.relative_to(PACKAGE.parent).with_suffix("").parts
             source = path.read_text()

@@ -28,7 +28,7 @@ def agent_argv(agent, cfg, first_line, model=None, effort=None, args=None, setti
 
 def claude_settings():
     """Inline JSON for a claude worker's --settings."""
-    entry = os.path.join(paths.SCRIPTS, "hooks", "entry.py")
+    entry = os.path.join(paths.SCRIPTS, "hook.py")
     hook = lambda arg: {"hooks": [{"type": "command", "command": commands.hook(entry, "claude", arg)}]}
     settings = {"hooks": {"SessionStart": [hook("session-start")], "Stop": [hook("stop")],
                           "StopFailure": [hook("stop-failure")],
