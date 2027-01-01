@@ -60,7 +60,7 @@ If you installed the old Claude Code plugin (`herdr-skills@herdr-skills`), remov
 ### Turning the hooks on and off
 
 The hooks make sure the skill is used when it should be. They act only inside herdr.
-- At turn end, Claude reminds the orchestrator to resume waiting for active workers or unread reports when no background `wait.py` runs. Run `manage.py on` once after updating an existing installation.
+- At turn end, Claude reminds the orchestrator to resume waiting for active workers or unread reports when no background `wait.py` runs. If the hooks are already on, tell Claude "turn on the herdr hooks" again after updating the skill.
 
 - When the main session, in the repository's main checkout, first hands a task to a subagent, they stop that dispatch once and point it to the skill, so the task runs as a worker. A dispatch from a linked worktree is not stopped. They also stop a worktree-isolated subagent and a `git worktree add` that creates a branch. `EnterWorktree`, which moves this session itself into a worktree, is not stopped.
 - When the main session first runs an agent headless from Bash (`claude -p`, `codex exec`, `agy -p`), they stop it once per session and point it to the skill, so the work runs as a worker. A tool that wraps an agent CLI under another name is not stopped, nor is any run inside a worker.
@@ -125,7 +125,7 @@ Worker briefs collect in `briefs/` in the same folder. The cleanup list and reop
 
 Before updating, let running workers finish their work, or close them, and start new workers after the update. A worker started before the update, a replacement session included, keeps the old instructions and cannot report through herdr, so its results and questions never reach the main session.
 
-Update with `gh skill update`. If you installed with `npx skills`, run the install command again. After updating, say "turn on the herdr hooks" once more: that registers new hooks and removes ones that are gone.
+Update with `gh skill update`. If you installed with `npx skills`, run the install command again. If the hooks are already on, tell Claude "turn on the herdr hooks" again after updating. This registers new hooks and removes obsolete ones.
 
 Uninstall in this order. The registered hooks point at scripts in the skill folder, so remove the hooks first.
 

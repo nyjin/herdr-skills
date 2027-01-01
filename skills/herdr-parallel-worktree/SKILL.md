@@ -262,7 +262,7 @@ Cleanup keeps branches. Delete a branch only when the user asks, after merging.
 
 ## Hooks
 
-After updating an existing installation, run `manage.py on` once to refresh registrations. At turn end Claude names workers with unread reports or a working or blocked agent when no background `wait.py` runs. Resume step 4 unless you just asked whether to keep waiting or the user said to stop waiting.
+At turn end Claude names workers with unread reports or a working or blocked agent when no background `wait.py` runs. Resume step 4 unless you just asked whether to keep waiting or the user said to stop waiting.
 
 Installing the hooks was the user's decision: inside herdr, work handed to another agent runs as a visible worker. So when a hook routes something here or to `references/dispatch.md`, carry on with it; do not ask whether to bypass it, and do not suggest `! <command>` or turning the hooks off. A worktree for this session is `EnterWorktree`. Talk about turning the hooks off only when the user asks about the hooks themselves.
 
