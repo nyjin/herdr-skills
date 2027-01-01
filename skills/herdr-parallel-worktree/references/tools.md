@@ -6,7 +6,7 @@ The tools the skill or its scripts call at run time. When one is missing, instal
 |---|---|---|---|
 | `herdr` (the terminal app) | every step | anything in this skill | command below (https://herdr.dev/tui/) |
 | `git` | worktrees, branches, cleanup, reopening; 2.38 or later for the parallel-branch conflict check | worktree tasks, cleanup and reopening; with an older git, only that conflict check | the system's package manager (https://git-scm.com/downloads) |
-| `python3` | every script in `scripts/` | the scripts | the system's package manager (https://www.python.org/downloads/) |
+| `uv` | runs the scripts on Python 3.15 | the scripts | `curl -LsSf https://astral.sh/uv/install.sh \| sh` (https://docs.astral.sh/uv/) |
 | `jq` | commands you type for config changes | those commands | the system's package manager, e.g. `brew install jq` or `sudo apt install jq` (https://jqlang.org/download/) |
 | `claude` | workers on claude | claude workers | command below (https://code.claude.com/docs/en/setup) |
 | `codex` | workers on codex | codex workers | command below (https://github.com/openai/codex) |

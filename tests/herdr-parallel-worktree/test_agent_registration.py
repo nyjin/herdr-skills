@@ -3,11 +3,10 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR
 from test_registration import GUARD, manage
 
 
@@ -50,7 +49,7 @@ class AgentHooksTest(AgentSettings):
                 registration.agent_registered("codex", self.SKILL)
 
     def manage(self, *args):
-        r = subprocess.run([sys.executable, os.path.join(SKILL_DIR, "scripts", "hooks.py"), *args,
+        r = subprocess.run([*SCRIPT, os.path.join(SKILL_DIR, "scripts", "hooks.py"), *args,
                             "--skill-dir", self.SKILL], env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
@@ -60,8 +59,9 @@ class AgentHooksTest(AgentSettings):
             return json.load(f)
 
     def cmd(self, agent, arg):
-        return GUARD + (f'[ -n "$HERDR_PW_WORKER" ] || exit 0; python3 -S "{self.SKILL}/scripts/hook.py" '
-                f"--agent {agent} {arg} || exit 1")
+        return GUARD + ('[ -n "$HERDR_PW_WORKER" ] || exit 0; '
+                        f'uv run --quiet --offline --script "{self.SKILL}/scripts/hook.py" '
+                        f"--agent {agent} {arg} || exit 1")
 
     def test_on_removes_stale_skill_hook_and_keeps_unrelated_hooks(self):
         ours = {"matcher": "Skill", "hooks": [{"type": "command",

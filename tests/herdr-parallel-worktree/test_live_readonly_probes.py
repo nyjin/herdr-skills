@@ -17,6 +17,7 @@ from live_readonly_probes import (
     route_probe,
     worktree_snapshot,
 )
+from skill_paths import HOOK
 
 
 class WorktreeSnapshotTest(unittest.TestCase):
@@ -117,8 +118,9 @@ class HookProbeTest(unittest.TestCase):
             route_probe(env, reviewer, target, "")
             argv, = run.call_args.args
             kwargs = run.call_args.kwargs
-            self.assertTrue(argv[2].endswith("/scripts/hook.py"))
-            self.assertEqual(argv[3:], ["--agent", "codex", "pre-tool-use"])
+            self.assertEqual(argv[:len(HOOK)], HOOK)
+            self.assertTrue(argv[len(HOOK)].endswith("/scripts/hook.py"))
+            self.assertEqual(argv[len(HOOK) + 1:], ["--agent", "codex", "pre-tool-use"])
             self.assertEqual(kwargs["cwd"], reviewer["home"])
             self.assertEqual(kwargs["env"]["HERDR_PW_HOME"], "")
             self.assertEqual(json.loads(kwargs["input"])["session_id"], reviewer["session"])

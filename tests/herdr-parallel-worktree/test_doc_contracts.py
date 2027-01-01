@@ -41,6 +41,12 @@ def schema_keys():
 
 
 class DocContractsTest(unittest.TestCase):
+    def test_documented_script_runtime(self):
+        for path in doc_paths():
+            for line in read(path).splitlines():
+                if re.search(r'<skill directory>/scripts/[a-z]+\.py"', line):
+                    self.assertIn('uv run --quiet --script "<skill directory>/scripts/', line)
+
     def test_launch_facts_and_settings(self):
         self.assertIn("`--settings` with inline JSON", read(os.path.join(REFS, "hooks.md")))
         for fact in ("hpw_name", "hpw_launch", "hpw_orchestrator", "HERDR_PW_DIR", "HERDR_PW_AGENT",

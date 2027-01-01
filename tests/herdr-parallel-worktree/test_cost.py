@@ -8,18 +8,19 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
-from skill_paths import SKILL_DIR
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-COST_PY = os.path.join(SKILL_DIR, "scripts", "cost.py")
 import brief_files
 import fake_npx
 import session_stores
+from skill_paths import SCRIPT, SKILL_DIR, python_dir
+
+# isort: split
 from hpw import cost
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+COST_PY = os.path.join(SKILL_DIR, "scripts", "cost.py")
 
 VERSION = fake_npx.VERSION
 CALL = ["-y", f"ccusage@{VERSION}", "session", "--json", "--offline"]
@@ -55,7 +56,8 @@ class CostTest(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         fake_npx.install(self.bin)
         self.env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")}
-        self.env.update(HOME=self.home, HERDR_SKILLS_DATA_HOME=self.data, FAKE_CCUSAGE_DIR=self.ccusage,
+        self.env.update(UV_PYTHON_INSTALL_DIR=python_dir(),
+                        HOME=self.home, HERDR_SKILLS_DATA_HOME=self.data, FAKE_CCUSAGE_DIR=self.ccusage,
                         PATH=self.bin)   # no real npx can be found
 
     def listing(self, *rows, text=None, online=False):
@@ -79,7 +81,7 @@ class CostTest(unittest.TestCase):
         self.assertEqual(calls, list(pricing))
 
     def run_cost(self, *args, rc=0, stderr=None):
-        p = subprocess.run([sys.executable, COST_PY, *args], capture_output=True, text=True, env=self.env, check=False)
+        p = subprocess.run([*SCRIPT, COST_PY, *args], capture_output=True, text=True, env=self.env, check=False)
         self.assertEqual(p.returncode, rc, p.stderr)
         if stderr is not None:
             self.assertIn(stderr, p.stderr)
@@ -119,7 +121,7 @@ class CostTest(unittest.TestCase):
         return f"[{name}] Do the task. Read the brief at {brief} and follow it."
 
     def test_cutoff_is_seven_days_before_now_in_utc_to_the_second(self):
-        utc = datetime.timezone.utc
+        utc = datetime.UTC
         for now, expected in (
             (datetime.datetime(2026, 12, 20, 3, 4, 5, 999999, tzinfo=utc), "2026-12-13T03:04:05Z"),
             (datetime.datetime(2027, 1, 1, 8, 0, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=9))),

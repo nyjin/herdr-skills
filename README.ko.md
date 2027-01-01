@@ -29,7 +29,7 @@ herdr 안의 Claude 세션에 코딩 작업을 맡기면, 그 세션은 작업�
 
 - [herdr](https://herdr.dev/tui/)(터미널 앱): herdr 세션 안(`HERDR_ENV=1`)에서만 동작합니다.
 - `git`: worktree, 브랜치, 정리 및 다시 열기에 필요합니다. 2.38 이상은 병렬 브랜치의 충돌을 미리 확인할 때만 필요합니다.
-- `python3`: 스킬의 스크립트를 실행할 때 필요합니다.
+- `uv`: 스킬의 스크립트를 실행하고 필요하면 Python 3.15를 설치합니다.
 - `jq`: 메인 세션이 설정을 변경하는 명령에 필요합니다.
 - `claude`(Claude Code), `codex`, `agy`(Antigravity CLI): 각각 해당 에이전트로 작업자를 띄울 때만 필요합니다.
 - Node(`npx`): [ccusage](https://github.com/ryoppippi/ccusage)를 실행하는 비용 보고에만 필요합니다.

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """PreToolUse rules for hook.py.
 
 Rule A: the main session hands task work to a worker (deny_task_work). Rule B: a worker or subagent stays in its

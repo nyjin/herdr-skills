@@ -2,7 +2,6 @@
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -11,9 +10,11 @@ from unittest.mock import patch
 
 import fake_herdr
 from fake_herdr_state import pane_event, worker_state
-from hpw.state import locks, metadata
 from pure_support import worker_record
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR
+
+# isort: split
+from hpw.state import locks, metadata
 
 
 class WorkerRecordTest(unittest.TestCase):
@@ -21,7 +22,8 @@ class WorkerRecordTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         path = fake_herdr.install(os.path.join(folder.name, "bin"))
-        env = {"PATH": path + os.pathsep + os.environ["PATH"], "TMPDIR": folder.name, "FAKE_HERDR_DIR": folder.name}
+        env = {k: v for k, v in os.environ.items() if k.startswith("UV_")}
+        env.update(PATH=path + os.pathsep + os.environ["PATH"], TMPDIR=folder.name, FAKE_HERDR_DIR=folder.name)
         patcher = patch.dict(os.environ, env, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -119,7 +121,7 @@ class WorkerRecordTest(unittest.TestCase):
 
     def wait(self, **env):
         script = Path(SKILL_DIR, "scripts", "wait.py")
-        return subprocess.run([sys.executable, script, "--name", "w", "--timeout-ms", "0"],
+        return subprocess.run([*SCRIPT, script, "--name", "w", "--timeout-ms", "0"],
                               capture_output=True, text=True, check=False, env=dict(os.environ, **env))
 
     def test_gone_once_in_two_processes(self):

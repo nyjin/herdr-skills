@@ -1,6 +1,6 @@
 """Shell commands for registered hooks and worker declarations."""
 
-HOOK_PREFIX = 'python3 -S "'
+HOOK_PREFIX = 'uv run --quiet --offline --script "'
 
 
 def hook(path: str, agent: str, event: str) -> str:
@@ -8,4 +8,4 @@ def hook(path: str, agent: str, event: str) -> str:
 
 
 def declare(path: str, kind: str) -> str:
-    return f'python3 "{path}" --kind {kind}'
+    return f'uv run --quiet --offline --no-cache --script "{path}" --kind {kind}'

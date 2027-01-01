@@ -3,7 +3,7 @@
 Coding work in a repository always gets a worktree (SKILL.md steps 1–3). Some work still has to be visible in the sidebar but must not, or need not, have a worktree: the user or the repository's rules forbid a worktree or branch for it, or it changes no repository at all (an evaluation, or a research or review session that writes its findings to a work folder). Start it as a worker without a worktree, working in a directory `DIR` that is outside git or ignored by it. It changes no file git tracks and never commits.
 
 ```bash
-python3 "<skill directory>/scripts/start.py" --name <name> --summary '<one-line task summary>' --brief "<brief path>" --dir "<DIR>"
+uv run --quiet --script "<skill directory>/scripts/start.py" --name <name> --summary '<one-line task summary>' --brief "<brief path>" --dir "<DIR>"
 ```
 
 - `start.py --dir` (SKILL.md, "Commands") starts it as a tab, never a workspace, in the space `start.py` gives the repository `DIR` is in (this session's space when `DIR` is outside git), with `HERDR_PW_WORKER=<name>` so the hooks treat it as a worker. Never start such a session with a bare `herdr tab create`: without that variable it is taken for an orchestrator.

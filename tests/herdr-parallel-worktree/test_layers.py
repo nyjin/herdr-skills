@@ -2,11 +2,10 @@
 import ast
 import os
 import subprocess
-import sys
 import unittest
 from pathlib import Path
 
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR
 
 SCRIPTS = Path(SKILL_DIR) / "scripts"
 PACKAGE = SCRIPTS / "hpw"
@@ -36,9 +35,10 @@ def imports(tree, module):
 class LayerTest(unittest.TestCase):
     def test_commands_start_with_safe_path(self):
         env = dict(os.environ, PYTHONSAFEPATH="1", PYTHONPATH="")
+        env.pop("HERDR_PW_WORKER", None)
         for script in sorted(SCRIPTS.glob("*.py")):
             with self.subTest(script=script.name):
-                result = subprocess.run([sys.executable, script, "--help"], cwd=SCRIPTS.parent.parent,
+                result = subprocess.run([*SCRIPT, script, "--help"], cwd=SCRIPTS.parent.parent,
                                         env=env, text=True, capture_output=True, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr)
 

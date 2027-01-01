@@ -19,10 +19,10 @@ Never at any other time: not with a report in the middle of a task or plan, not 
 Scan the current repository: the repository this session works in, named by its main checkout, also when the session works in a linked worktree of it (SKILL.md step 0's `ROOT` when the user named no other repository); the working directory itself will do as `--root`. When `workers.py root` fails for it, there is no current repository, and the scan covers every repository:
 
 ```bash
-if python3 "<skill directory>/scripts/workers.py" root --path "<this session's working directory>" >/dev/null 2>&1; then
-  python3 "<skill directory>/scripts/workers.py" scan --root "<this session's working directory>"
+if uv run --quiet --script "<skill directory>/scripts/workers.py" root --path "<this session's working directory>" >/dev/null 2>&1; then
+  uv run --quiet --script "<skill directory>/scripts/workers.py" scan --root "<this session's working directory>"
 else
-  python3 "<skill directory>/scripts/workers.py" scan --all
+  uv run --quiet --script "<skill directory>/scripts/workers.py" scan --all
 fi
 ```
 
@@ -67,12 +67,12 @@ Then let the user pick, in the message's own text: one last line asking which nu
 Map the numbers to the entries of the table that was shown, and clean up each picked worker, one at a time. A `workers` entry goes by its `root` and `worktree` (a name can be `null`, passed as `--name ""` so `workers.py clean` matches by worktree and branch only, and an old worker's name can repeat across repositories):
 
 ```bash
-python3 "<skill directory>/scripts/workers.py" clean --root "<root from scan>" --worktree "<worktree from scan>" --name "<name from scan>" --branch "<branch from scan>"
+uv run --quiet --script "<skill directory>/scripts/workers.py" clean --root "<root from scan>" --worktree "<worktree from scan>" --name "<name from scan>" --branch "<branch from scan>"
 ```
 
 Result and errors: `workers.py clean` (Commands, below). Its `pre-cleanup` steps (the ones the user and the repository set for this moment, such as stopping containers the worker started) may run a command such as `docker compose down`, or wait for a prompt's turn: give the Bash call a timeout that covers them.
 
-For a `tab_workers` entry, scan that worker alone again right before closing: `python3 "<skill directory>/scripts/workers.py" scan --all --name "<name from scan>"`. Only when the entry is still `cleanable` there, run that scan's `close_command`: it closes the worker's tab and, for a target folder's owner, the tabs of its read-only workers the list left out.
+For a `tab_workers` entry, scan that worker alone again right before closing: `uv run --quiet --script "<skill directory>/scripts/workers.py" scan --all --name "<name from scan>"`. Only when the entry is still `cleanable` there, run that scan's `close_command`: it closes the worker's tab and, for a target folder's owner, the tabs of its read-only workers the list left out.
 
 ## 4. Report
 

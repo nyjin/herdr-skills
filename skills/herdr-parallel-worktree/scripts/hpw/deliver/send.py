@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Send work to a running worker.
 
 Usage:

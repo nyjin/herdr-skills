@@ -7,7 +7,7 @@ Reopening starts a fresh session on the worker's branch; it does not resume the 
 ## 1. Find the worker
 
 ```bash
-python3 "<skill directory>/scripts/workers.py" show --root "$ROOT" --name <name>
+uv run --quiet --script "<skill directory>/scripts/workers.py" show --root "$ROOT" --name <name>
 ```
 
 Result and errors: `workers.py show` (SKILL.md, "Commands"). Act on the entry:
@@ -25,7 +25,7 @@ Write a new brief (SKILL.md step 2) under its name. Its references name its late
 ## 3. Start it on its branch
 
 ```bash
-python3 "<skill directory>/scripts/start.py" --name <name> --summary '<one-line task summary>' --brief "<brief path>" --root "$CHECKOUT" --branch <branch> --existing --path "<worktree>" --outside "<worker folder>" "worker folder" --agent <agent> --model <model> --effort <effort>
+uv run --quiet --script "<skill directory>/scripts/start.py" --name <name> --summary '<one-line task summary>' --brief "<brief path>" --root "$CHECKOUT" --branch <branch> --existing --path "<worktree>" --outside "<worker folder>" "worker folder" --agent <agent> --model <model> --effort <effort>
 ```
 
 Result and errors: `start.py` (SKILL.md, "Commands").

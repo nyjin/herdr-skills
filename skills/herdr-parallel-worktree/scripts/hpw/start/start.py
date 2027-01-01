@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Start a worker of any agent (claude, codex, agy) in a tab of its own, in one call (SKILL.md steps 1-3).
 
 Usage:

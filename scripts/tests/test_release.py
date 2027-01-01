@@ -22,7 +22,7 @@ class ReleaseTest(unittest.TestCase):
         os.makedirs(bin_dir)
         self.gh_log = os.path.join(tmp, "gh.log")
         with open(os.path.join(bin_dir, "gh"), "w") as f:
-            f.write('#!/bin/sh\necho "$*" >> "%s"\n' % self.gh_log)
+            f.write(f'#!/bin/sh\necho "$*" >> "{self.gh_log}"\n')
         os.chmod(os.path.join(bin_dir, "gh"), 0o755)
         # Neither the caller's git config (signing, hooks, default branch) nor its GIT_* variables (a hook's
         # GIT_DIR) may reach the throwaway repository; CI runners have no git identity, so set one.

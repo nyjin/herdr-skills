@@ -7,17 +7,19 @@ import os
 import shlex
 import shutil
 import subprocess
-import sys
 import unittest
 from unittest.mock import patch
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 import brief_files
 import runs_fixture
-import skill_paths  # noqa: F401
+from skill_paths import SCRIPT
+
+# isort: split
 from hpw.state import agy_trust
 from hpw.workers import worktrees as runs
 from pure_support import PureCase
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 RUNS_PY = runs_fixture.RUNS_PY
 
@@ -347,7 +349,7 @@ class RunsTest(runs_fixture.RunsCase):
         self.assertIn("not a git repository", self.runs("show", "--root", gone, ok=False))
 
     def test_root_outside_git_returns_the_target_folder(self):
-        result = subprocess.run([sys.executable, RUNS_PY, "root", "--path", "bin"], cwd=self.tmp,
+        result = subprocess.run([*SCRIPT, RUNS_PY, "root", "--path", "bin"], cwd=self.tmp,
                                 env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertEqual(json.loads(result.stdout), {"target_folder": os.path.realpath(os.path.join(self.tmp, "bin"))})

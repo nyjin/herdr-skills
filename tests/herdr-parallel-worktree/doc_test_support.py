@@ -2,9 +2,8 @@
 import os
 import re
 import subprocess
-import sys
 
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR
 
 SKILL_MD = os.path.join(SKILL_DIR, "SKILL.md")
 REFS = os.path.join(SKILL_DIR, "references")
@@ -30,7 +29,7 @@ def doc_paths():
 def help_text(script, sub=None):
     env = dict(os.environ)
     env.pop("HERDR_PW_WORKER", None)   # start.py refuses inside a worker
-    r = subprocess.run([sys.executable, script, *([sub] if sub else []), "--help"], capture_output=True, text=True,
+    r = subprocess.run([*SCRIPT, script, *([sub] if sub else []), "--help"], capture_output=True, text=True,
                        env=env, check=False)
     assert r.returncode == 0, r.stderr
     return r.stdout

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Turn herdr-parallel-worktree's hooks on or off, or remove them.
 
 Usage: hooks.py <on|off|remove|status> --skill-dir <skill directory as installed> [--agent codex|agy]

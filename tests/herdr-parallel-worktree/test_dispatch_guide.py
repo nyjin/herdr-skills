@@ -7,12 +7,12 @@ import re
 import unittest
 
 from doc_test_support import help_text, markdown_parts
+from hpw.hooks import route
 from skill_paths import SKILL_DIR
 
 GUIDE = os.path.join(SKILL_DIR, "references", "dispatch.md")
 START = os.path.join(SKILL_DIR, "scripts", "start.py")
 
-from hpw.hooks import route
 
 # A line that runs `herdr agent prompt`: indentation, an inline-code backtick or a shell `$ ` may come first
 SEND = re.compile(r"^[\s`$]*herdr agent prompt\b")

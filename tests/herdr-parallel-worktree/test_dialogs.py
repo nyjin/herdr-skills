@@ -5,9 +5,12 @@ python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 import os
 import unittest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 import skill_paths  # noqa: F401
+
+# isort: split
 from hpw.state import dialogs
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 SCREENS = os.path.join(HERE, "fixtures", "screens")
 DIALOGS = {

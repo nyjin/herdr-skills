@@ -6,6 +6,9 @@ import unittest
 from pure_support import PureCase
 from skill_paths import SKILL_DIR
 
+# isort: split
+from hpw.state import finalize_brief as brief
+
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")
 # Old generated closings should be removed on a second pass.
@@ -39,9 +42,9 @@ OLD_TAIL = (   # the closing paragraph without the ## Question sentence
 )
 LAST = "Do not push or open a pull request."
 DECLARE = os.path.join(os.path.realpath(os.path.join(SKILL_DIR, "scripts")), "declare.py")
-REPORT = (f'When you finish the task, run `python3 "{DECLARE}" --kind result` as your last command, then end '
+REPORT = (f'When you finish the task, run `uv run --quiet --offline --no-cache --script "{DECLARE}" --kind result` as your last command, then end '
           'the turn with your result, including the change summary, test results and open issues. '
-          f'If you need a decision to proceed, run `python3 "{DECLARE}" --kind question` as your last command, '
+          f'If you need a decision to proceed, run `uv run --quiet --offline --no-cache --script "{DECLARE}" --kind question` as your last command, '
           'then end the turn with your question. '
           'Declare only one kind per turn. ' + LAST)
 TAIL = "Commit any changes you made to this branch when the work is done. " + REPORT
@@ -59,7 +62,6 @@ ENV_BLOCK = (
 )
 
 
-from hpw.state import finalize_brief as brief
 
 
 class StripDecisionTest(PureCase):
@@ -166,6 +168,13 @@ class FinalizeTest(unittest.TestCase):
         self.finalize(workdir="/d", name="t")
         self.assertIn("- Worker: `t`", self.read())
         self.assertIsNone(owners.read_brief(self.brief))
+
+    def test_refresh_python3_closing(self):
+        old = TAIL.replace("uv run --quiet --offline --no-cache --script", "python3")
+        self.write("brief.md", BRIEF + "\n" + old + "\n")
+        self.finalize(worktree="/w/a")
+        self.assertNotIn(old, self.read())
+        self.assertEqual(self.read().count("When you finish the task"), 1)
 
     def test_tail_declares_one_kind_and_keeps_its_last_sentence(self):
         self.write("brief.md", BRIEF + "\n" + OLD_TAIL + "\n")

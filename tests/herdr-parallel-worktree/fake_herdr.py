@@ -46,14 +46,14 @@ from fake_herdr_locations import (
     tab_closed,
     workspace_closed,
 )
-from fake_herdr_state import (  # noqa: E402
+from fake_herdr_state import (
     agent_get_error,
     answer_tabs,
     made_worktrees,
     remember_tab,
     tab_listing,
 )
-from skill_paths import SKILL_DIR  # noqa: E402
+from skill_paths import HOOK, SKILL_DIR
 
 
 def install(bin_dir):
@@ -77,7 +77,7 @@ def calls(fake_dir):
 def report_hook(agent, name, pane, arg, event):
     """Run the skill's hook.py hook as the worker's agent would."""
     report = os.path.join(SKILL_DIR, "scripts", "hook.py")
-    subprocess.run([sys.executable, "-S", report, "--agent", agent, arg], input=json.dumps(event), text=True,
+    subprocess.run([*HOOK, report, "--agent", agent, arg], input=json.dumps(event), text=True,
                    env=dict(os.environ, HERDR_ENV="1", HERDR_PANE_ID=pane, HERDR_PW_WORKER=name,
                             HERDR_PW_AGENT=agent), check=False)
 

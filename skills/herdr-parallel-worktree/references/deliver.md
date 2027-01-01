@@ -18,7 +18,7 @@ For a separate task, find the worker with step 1. For a running worker, check th
 For a worker with a branch, note the worktree's `HEAD` (`git -C <worktree> rev-parse HEAD`): it is the new task's `<base>` in SKILL.md step 5. A target folder's owner has no base to note: check its next report by its `reply`, the `file` it names and the files in the worker folder. Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
 
 ```bash
-python3 "<skill directory>/scripts/start.py" --replace --name <name> --summary '<one line: the new task>' --brief "<brief>"
+uv run --quiet --script "<skill directory>/scripts/start.py" --replace --name <name> --summary '<one line: the new task>' --brief "<brief>"
 ```
 
 Result and errors: `start.py --replace` (SKILL.md, "Commands"); then continue with SKILL.md steps 4 and 5.
@@ -40,7 +40,7 @@ Run `herdr agent get <name>` first. If it returns the worker, check its `cwd` an
 Only when herdr reports no such agent, look for the worker's worktree:
 
 ```bash
-python3 "<skill directory>/scripts/workers.py" show --root "$ROOT" --name <name>
+uv run --quiet --script "<skill directory>/scripts/workers.py" show --root "$ROOT" --name <name>
 ```
 
 `ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`); any checkout of it will do. A target folder's owner has no repository: skip this command and take it as `[]` below. Result and errors: `workers.py show` (SKILL.md, "Commands"). For a matching worktree, reopen the worker with `references/reopen.md` and put the work in its new brief. For `[]`, try `start.py --replace --name <name>` with the new brief to reopen a directory worker. If it says `no tab named <name> is recorded`, ask which worker should receive the work.
@@ -65,8 +65,8 @@ Check `herdr agent get <name>` again before sending. If the agent still runs in 
 ## 4. Send it
 
 ```bash
-python3 "<skill directory>/scripts/send.py" --name <name> --file "<follow-up>"
-python3 "<skill directory>/scripts/send.py" --name <name> --text '<the follow-up>'
+uv run --quiet --script "<skill directory>/scripts/send.py" --name <name> --file "<follow-up>"
+uv run --quiet --script "<skill directory>/scripts/send.py" --name <name> --text '<the follow-up>'
 ```
 
 Result and errors: `send.py --text`, `send.py --file` (SKILL.md, "Commands").

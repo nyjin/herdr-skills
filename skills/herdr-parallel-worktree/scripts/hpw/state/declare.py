@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Usage: declare.py --kind result|question [--file PATH]
 
 Declare the worker's result or question on its herdr pane as the last command, then end

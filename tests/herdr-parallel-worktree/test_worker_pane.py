@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from hpw.start import worker_pane as worker
 from pure_support import PureCase
 
 # Answers come from $FAKE/plan.json: {"logs": [[...], [...]], "ready": [false, true]}. Each `plugin log list`
@@ -82,7 +83,6 @@ print(json.dumps({"error": {"code": "unsupported"}}), file=sys.stderr); sys.exit
 '''
 
 
-from hpw.start import worker_pane as worker
 
 
 class PaneDecisionTest(PureCase):

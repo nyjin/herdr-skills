@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Dispatch one herdr hook. Read JSON on stdin, emit a decision or reminder only when needed.
 
 Usage: hook.py --agent claude|codex|agy EVENT

@@ -3,10 +3,9 @@ import hashlib
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
-from skill_paths import SKILL_DIR
+from skill_paths import HOOK, SKILL_DIR
 
 ROUTE = os.path.join(SKILL_DIR, "scripts", "hook.py")
 
@@ -71,7 +70,7 @@ def hook_request(env, entry, target, own_home):
 def route_probe(env, entry, target, own_home):
     """Invoke hook.py just as the registered hook does, with the worker's launch environment."""
     args, event, hook_env = hook_request(env, entry, target, own_home)
-    return subprocess.run([sys.executable, "-S", ROUTE, *args], env=hook_env, cwd=entry["home"],
+    return subprocess.run([*HOOK, ROUTE, *args], env=hook_env, cwd=entry["home"],
                           input=json.dumps(event), capture_output=True, text=True, check=False, timeout=30)
 
 

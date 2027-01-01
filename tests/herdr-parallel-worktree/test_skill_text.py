@@ -18,6 +18,7 @@ from doc_test_support import (
     read,
     section,
 )
+from hpw.hooks import manage
 from skill_paths import REPO, SKILL_DIR
 
 REOPEN = os.path.join(REFS, "reopen.md")
@@ -28,7 +29,6 @@ HOOKS_MD = os.path.join(REFS, "hooks.md")
 CONFIG_MD = os.path.join(REFS, "configuration.md")
 PARALLEL = os.path.join(REFS, "parallel-branches.md")
 WITHOUT_WT = os.path.join(REFS, "without-worktree.md")
-from hpw.hooks import manage
 
 ASSIGNED = re.compile(r"^\s*([A-Za-z_]\w*)=")
 READ = re.compile(r"\$\{?([A-Za-z_]\w*)")

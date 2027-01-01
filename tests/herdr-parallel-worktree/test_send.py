@@ -5,18 +5,17 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
-from session_stores import Stores
-from skill_paths import SKILL_DIR
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-SEND = os.path.join(SKILL_DIR, "scripts", "send.py")
 import fake_herdr
 from fake_herdr_state import worker_state
 from pure_support import worker_record
+from session_stores import Stores
+from skill_paths import SCRIPT, SKILL_DIR, python_dir
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SEND = os.path.join(SKILL_DIR, "scripts", "send.py")
 
 
 class SendTest(unittest.TestCase):
@@ -28,11 +27,12 @@ class SendTest(unittest.TestCase):
         self.data = os.path.join(self.tmp, "data", "herdr-parallel-worktree")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_"))}
         env.pop("CLAUDE_CONFIG_DIR", None)
-        self.env = dict(env, HOME=self.tmp, HERDR_SKILLS_DATA_HOME=os.path.dirname(self.data), FAKE_HERDR_DIR=self.fake,
+        self.env = dict(env, UV_PYTHON_INSTALL_DIR=python_dir(),
+                        HOME=self.tmp, HERDR_SKILLS_DATA_HOME=os.path.dirname(self.data), FAKE_HERDR_DIR=self.fake,
                         PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"])
 
     def send(self, *args, expect=0, **env):
-        r = subprocess.run([sys.executable, SEND, "--name", "w", *args], env=dict(self.env, **env),
+        r = subprocess.run([*SCRIPT, SEND, "--name", "w", *args], env=dict(self.env, **env),
                            capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, expect, r.stderr)
         return json.loads(r.stdout) if r.stdout.strip() else r.stderr

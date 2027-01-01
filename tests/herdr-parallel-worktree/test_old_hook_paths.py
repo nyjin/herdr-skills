@@ -4,14 +4,13 @@ import json
 import os
 import shlex
 import subprocess
-import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import test_agent_registration as agents
 from hpw.state import registration
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR
 
 SCRIPTS = Path(SKILL_DIR) / "scripts"
 
@@ -20,7 +19,8 @@ class OldPathsTest(unittest.TestCase):
     def test_stubs_use_python_3_0_syntax(self):
         for script in (SCRIPTS / "hooks").glob("*.py"):
             with self.subTest(script=script.name):
-                ast.parse(script.read_text(), filename=str(script), feature_version=(3, 0))
+                tree = ast.parse(script.read_text(), filename=str(script), feature_version=(3, 0))
+                self.assertFalse(any(isinstance(node, ast.JoinedStr) for node in ast.walk(tree)))
 
     def test_old_registration_lets_the_call_through(self):
         events = ("pre-tool-use", "pre-tool-use-write", "post-tool-use", "session-start", "stop", "stop-failure", "ask")
@@ -42,8 +42,8 @@ class OldPathsTest(unittest.TestCase):
                             message = json.loads(result.stdout)
                             self.assertEqual(set(message), {"systemMessage"})
                             self.assertEqual(message["systemMessage"], (
-                                f'To keep the hooks, run python3 "{SCRIPTS}/hooks.py" on --skill-dir "{SKILL_DIR}". '
-                                f'To turn them off and unregister all of them, run python3 "{SCRIPTS}/hooks.py" '
+                                f'To keep the hooks, use uv run --quiet --script "{SCRIPTS}/hooks.py" on --skill-dir "{SKILL_DIR}". '
+                                f'To turn them off and unregister all of them, use uv run --quiet --script "{SCRIPTS}/hooks.py" '
                                 f'remove --skill-dir "{SKILL_DIR}".'))
                         else:
                             self.assertEqual(result.stdout, "")
@@ -51,7 +51,7 @@ class OldPathsTest(unittest.TestCase):
 
 class MigrationTest(agents.AgentSettings):
     def manage(self, action):
-        result = subprocess.run([sys.executable, SCRIPTS / "hooks.py", action, "--skill-dir", SKILL_DIR],
+        result = subprocess.run([*SCRIPT, SCRIPTS / "hooks.py", action, "--skill-dir", SKILL_DIR],
                                 env=self.env, capture_output=True, check=True)
         return json.loads(result.stdout)
 

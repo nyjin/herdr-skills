@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Handle worker hook events."""
 import os
 

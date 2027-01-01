@@ -1,19 +1,17 @@
-# main runs on Python 3.9 until the 3.15 cutover sets this to "py315".
-target-version = "py39"
+target-version = "py315"
 
 [lint]
-extend-select = ["C901"]
-ignore = [
-    "UP",     # Wait for the Python 3.15 cutover.
-    "EXE001", # Scripts run through an interpreter.
-]
-# Keep the E402 suppressions until the cutover removes the sys.path edits.
-external = ["E402"]
+extend-select = ["C901", "UP", "E402", "TID251"]
+ignore = ["EXE001"]  # Scripts run through an interpreter.
+
+[lint.flake8-tidy-imports.banned-api]
+"subprocess".msg = "Run external commands through hpw.adapters."
 
 [lint.mccabe]
 max-complexity = 10
 
 [lint.per-file-ignores]
 # Complexity applies to production code. Tests deliberately share class fixtures.
-"tests/**" = ["C901", "RUF012"]
-"scripts/tests/**" = ["C901"]
+"tests/**" = ["C901", "RUF012", "TID251"]
+"scripts/tests/**" = ["C901", "TID251"]
+"skills/herdr-parallel-worktree/scripts/hpw/adapters/*.py" = ["TID251"]

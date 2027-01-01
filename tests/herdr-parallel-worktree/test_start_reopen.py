@@ -2,15 +2,16 @@
 import json
 import os
 import subprocess
-import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import skill_paths  # noqa: F401
-from hpw.start import start
+from skill_paths import SCRIPT
 from start_fixture import BRIEF, START, StartFixture
 from test_finalize import READ_ONLY_TAIL, TAIL
+
+# isort: split
+from hpw.start import start
 
 
 class ReopenTest(StartFixture):
@@ -177,7 +178,7 @@ fi
 exec "$0.fake" "$@"
 """)
         os.chmod(binary, 0o755)
-        result = subprocess.run([sys.executable, START, "--name", "renamed", "--summary", "again", "--replace",
+        result = subprocess.run([*SCRIPT, START, "--name", "renamed", "--summary", "again", "--replace",
                                  "--brief", self.brief("renamed")], env=self.env, text=True, capture_output=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(previous["pane"], result.stderr)
@@ -268,7 +269,7 @@ exec "$0.fake" "$@"
         with open(new_brief, "w") as f:
             f.write(BRIEF.format(name="reopen") + f"See {old_brief}.\n")
         env = self.start_env({"FAKE_HERDR_SESSION_START": "new", "FAKE_HERDR_TURN_END": "ok"})
-        result = subprocess.run([sys.executable, START, "--name", "reopen", "--summary", "Fresh task",
+        result = subprocess.run([*SCRIPT, START, "--name", "reopen", "--summary", "Fresh task",
                                  "--brief", new_brief, "--root", self.repo, "--branch", "b-reopen",
                                  "--existing", "--path", first["home"]], env=env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)

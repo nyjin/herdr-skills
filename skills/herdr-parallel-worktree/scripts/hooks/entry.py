@@ -14,9 +14,9 @@ def main():
     if args in (["--agent", "claude", "session-start"], ["--agent", "claude", "stop"]):
         scripts = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         skill = os.path.dirname(scripts)
-        message = (
-            'To keep the hooks, run python3 "{0}/hooks.py" on --skill-dir "{1}". '
-            'To turn them off and unregister all of them, run python3 "{0}/hooks.py" remove --skill-dir "{1}".'
+        message = (  # noqa: UP032 - the migration stub runs on Python 3.0
+            'To keep the hooks, use uv run --quiet --script "{0}/hooks.py" on --skill-dir "{1}". '
+            'To turn them off and unregister all of them, use uv run --quiet --script "{0}/hooks.py" remove --skill-dir "{1}".'
         ).format(scripts, skill)
         print(json.dumps({"systemMessage": message}))
 

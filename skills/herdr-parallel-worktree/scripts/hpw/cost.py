@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """What the workers in one directory cost: every agent session that ran there, per session and model, when asked.
 
 Usage:
@@ -196,7 +195,7 @@ def run_text(cmd):
 
 
 def cutoff(now):
-    return (now.astimezone(datetime.timezone.utc) - datetime.timedelta(days=MIN_AGE_DAYS)).isoformat(
+    return (now.astimezone(datetime.UTC) - datetime.timedelta(days=MIN_AGE_DAYS)).isoformat(
         timespec="seconds").replace("+00:00", "Z")
 
 
@@ -371,7 +370,7 @@ def online_prices(sessions_rows, version, agents):
     missing = unpriced_in(sessions_rows)
     if not missing:
         return sessions_rows, pricing
-    at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    at = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
     try:
         data = ccusage(version, offline=False)
     except Failed as e:
@@ -431,7 +430,7 @@ def table(result):
 
 
 def count(d):
-    version = resolve_version(datetime.datetime.now(datetime.timezone.utc))
+    version = resolve_version(datetime.datetime.now(datetime.UTC))
     found = found_sessions(d)
     agents = {f[0] for f in found}
     table = priced(ccusage(version), version, agents) if found else {}

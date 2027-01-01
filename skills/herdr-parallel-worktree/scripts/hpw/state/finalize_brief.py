@@ -76,7 +76,11 @@ TAIL = "Commit any changes you made to this branch when the work is done. " + RE
 NO_BRANCH_TAIL = "You have no branch of your own: do not commit, and change no file git tracks. " + REPORT
 READ_ONLY_TAIL = ("You are a read-only worker: do not commit, and write only in the owner's worker folder "
                   "your brief gives. " + REPORT)
-TAILS = (*LEGACY_TAILS, TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
+CURRENT_TAILS = (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
+PYTHON3_TAILS = tuple(tail.replace(commands.declare(DECLARE, "result"), f'python3 "{DECLARE}" --kind result')
+                      .replace(commands.declare(DECLARE, "question"), f'python3 "{DECLARE}" --kind question')
+                      for tail in CURRENT_TAILS)
+TAILS = (*LEGACY_TAILS, *PYTHON3_TAILS, *CURRENT_TAILS)
 ROLE = "## Worker role"
 OLD_RULES = ("Write only in the worktree or directory your brief gives you and the outside paths it lists. "
          "Return work elsewhere as a HERDR-HANDOFF block in `## Result`. Send nothing to the orchestrator's pane. "

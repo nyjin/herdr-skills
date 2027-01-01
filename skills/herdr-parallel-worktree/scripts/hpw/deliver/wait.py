@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Wait for the next report of an orchestrator's workers. Run it in the background: it ends with one report.
 
 Usage:

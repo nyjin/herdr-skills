@@ -5,17 +5,17 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 
 from runs_fixture import RUNS_PY, RunsCase
 from session_stores import Stores
+from skill_paths import SCRIPT
 
 
 class CleanTest(RunsCase):
     def clean(self, wt, expected=0, **env):
         name, branch = env.pop("name", "w"), env.pop("branch", "w")
         env = dict(self.env, TABS=json.dumps(self.tabs), OPEN_WS=json.dumps(self.open_ws), **env)
-        cmd = [sys.executable, RUNS_PY, "clean", "--root", self.repo, "--worktree", wt]
+        cmd = [*SCRIPT, RUNS_PY, "clean", "--root", self.repo, "--worktree", wt]
         result = subprocess.run(cmd + ["--name", name, "--branch", branch],
                                 env=env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, expected, result.stderr or result.stdout)

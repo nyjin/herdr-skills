@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The skill's config: one schema (references/config.schema.json) read from three layers and merged in this order:
 built-in (the skill's assets/config.json), user (DATA_DIR/config.json) and repository
 (DATA_DIR/repos/<key>/config.json, <key> the repository's main checkout path with every character outside

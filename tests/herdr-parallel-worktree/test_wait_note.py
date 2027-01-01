@@ -2,13 +2,12 @@
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 
 import fake_herdr
 from pure_support import worker_record
-from skill_paths import SKILL_DIR
+from skill_paths import HOOK, SKILL_DIR
 
 ENTRY = os.path.join(SKILL_DIR, "scripts", "hook.py")
 
@@ -43,7 +42,7 @@ class WaitNoteTest(unittest.TestCase):
 
     def stop(self, event=None, **env):
         # Exercise the same dispatcher that sees worker reports and pre-tool events.
-        cmd = [sys.executable, "-S", ENTRY, "--agent", "claude", "stop"]
+        cmd = [*HOOK, ENTRY, "--agent", "claude", "stop"]
         r = subprocess.run(cmd, env=dict(self.env, **env),
                            input=json.dumps({"background_tasks": []} if event is None else event),
                            capture_output=True, text=True, timeout=2, check=False)

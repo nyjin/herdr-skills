@@ -8,6 +8,8 @@ The hooks act only inside herdr (`HERDR_ENV=1`). Every entry runs one script, `s
 - each claude worker's own settings, attached by `start.py`: `SessionStart` (the start marker), `Stop` and `StopFailure` (turn-end facts), and `PreToolUse` on Claude Code's question tool (Turn-end facts).
 - codex's and agy's hook files (registered by `hooks.py`): `SessionStart` (the start marker), `Stop` (turn-end facts) and `PreToolUse` (rule B). These files apply to every session of that agent; the entries act in workers only (codex and agy workers).
 
+After this update, run `hooks.py on` again for enabled hooks and trust the changed entries once in codex with `/hooks`. Registration prepares Python 3.15. Hooks run offline through uv. If uv, Python, the script or the cache is unavailable, the command exits 1 so the call or turn can continue.
+
 ## Who is calling
 
 The caller decides the answer. A subagent's tool calls carry an `agent_id`; a herdr worker started by this skill has `HERDR_PW_WORKER=<name>` in its environment (`start.py` puts it into the tab's environment). Everything else is the main session.
@@ -50,7 +52,7 @@ These entries act in workers only (`HERDR_PW_WORKER` set), so they do nothing ou
 The hooks stay unregistered until the user asks for them. When the user asks to turn the hooks on or off, remove them, or check them ("turn off the herdr hooks", or the same in the user's language), run (result and errors: `hooks.py`, SKILL.md, "Commands"):
 
 ```bash
-python3 "<skill directory>/scripts/hooks.py" <on|off|remove|status> --skill-dir "<skill directory>"
+uv run --quiet --script "<skill directory>/scripts/hooks.py" <on|off|remove|status> --skill-dir "<skill directory>"
 ```
 
 - Before `on` or `remove`, tell the user it edits `~/.claude/settings.json` and the hook files of codex and agy (for `on`, of those installed); a backup is written first.

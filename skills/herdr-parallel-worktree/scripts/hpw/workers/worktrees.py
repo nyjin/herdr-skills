@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The workers herdr-parallel-worktree started, derived when asked: cleanup and reopening.
 
 Usage:
@@ -137,7 +136,7 @@ def norm_root(root, *, allow_target=False):
 
 
 def iso(seconds):
-    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
+    return datetime.datetime.fromtimestamp(seconds, datetime.UTC).astimezone().isoformat(timespec="seconds")
 
 
 CREATED = "branch: Created from "

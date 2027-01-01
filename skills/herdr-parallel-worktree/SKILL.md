@@ -11,7 +11,7 @@ Inside herdr, the main Claude session (this one) is the **orchestrator**: every 
 
 Talk to the user in their language. Briefs may also be written in the user's language.
 
-This skill assumes the official `herdr` skill for CLI basics (read sources, status meanings, error codes); if it is not loaded, read `herdr --skill`. Every run needs `herdr` (the terminal app), `git`, `python3` and the agent of each worker it starts; for any missing tool, those included, open `references/tools.md`.
+This skill assumes the official `herdr` skill for CLI basics (read sources, status meanings, error codes); if it is not loaded, read `herdr --skill`. Every run needs `herdr` (the terminal app), `git`, `uv` and the agent of each worker it starts; for any missing tool, those included, open `references/tools.md`.
 
 ## Workers
 
@@ -98,13 +98,13 @@ Cite a row by its part: "worker state `blocked`", "report `result`".
 ## 0. Preconditions
 
 ```bash
-test "${HERDR_ENV:-}" = 1 && python3 "<skill directory>/scripts/workers.py" root --path "<target path>"
+test "${HERDR_ENV:-}" = 1 && uv run --quiet --script "<skill directory>/scripts/workers.py" root --path "<target path>"
 ```
 
 Once, before anything else of the run; unless the user names a repository or folder, `<target path>` is this session's working directory. `HERDR_ENV` is not `1`: say that this is not inside herdr, and stop. Exit 3: `<target path>` is in no git repository, and `target_folder` is the **target folder** (Workers). The run goes on with one owner there (`start.py --dir`): follow `references/without-worktree.md`; `ROOT`, `CHECKOUT`, the uncommitted-changes check and the conventions below do not apply there. Check the config with `config.py show` without `--root`, which has no repository layer. Otherwise check the config:
 
 ```bash
-python3 "<skill directory>/scripts/config.py" show --root "$CHECKOUT"
+uv run --quiet --script "<skill directory>/scripts/config.py" show --root "$CHECKOUT"
 ```
 
 **Decide the target repository (`ROOT`) and the source checkout (`CHECKOUT`) once, here:**
@@ -176,7 +176,7 @@ Read `references/brief-filling.md` and `assets/brief-template.md`, and write the
 ## 3. Start the worker
 
 ```bash
-python3 "<skill directory>/scripts/start.py" --name <name> --summary '<one-line task summary>' --brief "<brief path>" --root "$CHECKOUT" --branch <branch> --base HEAD --path "<path from the convention>" --outside "<worker folder>" "worker folder" --agent <agent> --model <model> --effort <effort>
+uv run --quiet --script "<skill directory>/scripts/start.py" --name <name> --summary '<one-line task summary>' --brief "<brief path>" --root "$CHECKOUT" --branch <branch> --base HEAD --path "<path from the convention>" --outside "<worker folder>" "worker folder" --agent <agent> --model <model> --effort <effort>
 ```
 
 Result and errors: `start.py` (Commands).
@@ -191,7 +191,7 @@ Result and errors: `start.py` (Commands).
 Once all workers are started, start the wait first:
 
 ```bash
-python3 "<skill directory>/scripts/wait.py" --plain --timeout-ms 1800000
+uv run --quiet --script "<skill directory>/scripts/wait.py" --plain --timeout-ms 1800000
 ```
 
 Run it without names, for a single worker too (a named wait misses the other workers' reports), with the Bash tool's `run_in_background`, after starting workers and after handling each report, while any of this orchestrator's workers runs: you are notified when it ends and stay free for the user meanwhile. Act on its report by its row in States, Reports. Wait for a worker in no other way: no `sleep` before reading its state or its screen, no loop or script over herdr that watches it or ends the wait.
@@ -206,14 +206,14 @@ Then report in one message, the turn's last (Deciding and stopping). Report only
 To look at one worker between reports, whatever repository it is in:
 
 ```bash
-python3 "<skill directory>/scripts/workers.py" scan --all --name <name>
+uv run --quiet --script "<skill directory>/scripts/workers.py" scan --all --name <name>
 ```
 
 To a running worker you send an answer, a change of course, or the user's request to stop at a clean point or to carry on (more work for it, and whether text goes inline or as a file: `references/deliver.md`). A follow-up file is written like a brief (step 2), in the briefs folder at the path that reference gives, never in the worker's worktree or target folder:
 
 ```bash
-python3 "<skill directory>/scripts/send.py" --name <name> --text '<instructions>'
-python3 "<skill directory>/scripts/send.py" --name <name> --file "<path>"
+uv run --quiet --script "<skill directory>/scripts/send.py" --name <name> --text '<instructions>'
+uv run --quiet --script "<skill directory>/scripts/send.py" --name <name> --file "<path>"
 ```
 
 ## 5. Collect results
@@ -238,7 +238,7 @@ If a `result` reply contains `HERDR-HANDOFF` blocks, route them exactly as in st
 Start a read-only worker only when the user's request or standing instructions ask for one, or another skill's dispatch does (`references/dispatch.md`). They say what it does (a review, a final review, tests, anything else), when it starts, how often, and with which agent, model and effort (step 1); when they do not say when, start it after the owner's report `result` (a report `question` is answered first). Review steps, round limits and verdict formats are theirs too: follow them as given and add none. A review the user asked the owner to run itself is a step of the owner's brief, and no read-only worker runs it. A target folder's owner may have them too; a worker without a worktree inside a repository gets none.
 
 ```bash
-python3 "<skill directory>/scripts/start.py" --tab-of <name> --name <name>-<suffix> --summary '<what it does>' --brief "<brief>" --role "read-only worker beside <name>" --outside "<worker folder>" "worker folder" --agent <agent> --model <model> --effort <effort>
+uv run --quiet --script "<skill directory>/scripts/start.py" --tab-of <name> --name <name>-<suffix> --summary '<what it does>' --brief "<brief>" --role "read-only worker beside <name>" --outside "<worker folder>" "worker folder" --agent <agent> --model <model> --effort <effort>
 ```
 
 It runs as another tab in `<name>`'s worktree or target folder, and `start.py` ends its brief with a read-only closing paragraph (no commit, write only in the owner's worker folder). Its brief (step 2) says what to look at (for an owner with a branch, the commit range, from step 3's `base` or the `HEAD` noted before a replace; the owner's brief as the goal), which checks to run, and the file to write in the worker folder. Step 4's wait without names covers it.
@@ -255,7 +255,7 @@ The default is to **leave everything in place**: the user decides on push, PR an
 - **What a worker cost**, only when the user asks:
 
 ```bash
-python3 "<skill directory>/scripts/cost.py" --table --name <name>
+uv run --quiet --script "<skill directory>/scripts/cost.py" --table --name <name>
 ```
 
 Cleanup keeps branches. Delete a branch only when the user asks, after merging.

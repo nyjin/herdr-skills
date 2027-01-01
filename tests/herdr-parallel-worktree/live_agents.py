@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Hand-run acceptance check with real claude, codex and agy workers.
 
 It starts real agents in the real herdr, so it never runs in scripts/check.sh: run it by hand from a session inside
@@ -40,7 +39,7 @@ worktrees and their agy trust entries, and deletes the data folder and the repos
 (the next run makes the repository again). An agy trust entry an interrupted run left for the repository's agy
 worktree is taken out before the run. Exits 1 on any FAIL.
 
-Usage (repo root): python3 tests/herdr-parallel-worktree/live_agents.py [--agent claude|codex|agy]... [--keep]
+Usage (repo root): uv run --no-project --python 3.15 python tests/herdr-parallel-worktree/live_agents.py [--agent claude|codex|agy]... [--keep]
 """
 import argparse
 import json
@@ -72,7 +71,7 @@ from live_worker_lifecycle import (
     reopen_cleaned,
     start_owner,
 )
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR
 
 AGENTS = ("claude", "codex", "agy")
 CHEAP = {"claude": {"model": "haiku", "effort": "low"}, "codex": {"effort": "low"},
@@ -198,7 +197,7 @@ def main():
     print(f"repo: {repo}\ndata: {data}", flush=True)
 
     manage = os.path.join(SCRIPTS, "hooks.py")
-    _, status, _ = run([sys.executable, manage, "status", "--skill-dir", SKILL_DIR], env)
+    _, status, _ = run([*SCRIPT, manage, "status", "--skill-dir", SKILL_DIR], env)
     registered = json.loads(status or "{}")
     registered["guards"] = registered.get("registered_in_settings", False)
 

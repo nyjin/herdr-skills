@@ -4,19 +4,20 @@ python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 import json as _json
 import os
 import subprocess
-import sys as _sys
 import tempfile
 import unittest
 from unittest import mock
 
 import fake_herdr
 from pure_support import PureCase
-from skill_paths import SKILL_DIR
+from skill_paths import HOOK, SKILL_DIR
+
+# isort: split
+from hpw.hooks import route
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENTRY = os.path.join(SKILL_DIR, "scripts", "hook.py")
 
-from hpw.hooks import route
 
 owners = route.owners
 
@@ -766,7 +767,7 @@ class EntryPointTest(unittest.TestCase):
                if k not in ("HERDR_ENV", "HERDR_PW_WORKER", "HERDR_WORKSPACE_ID")}
         env.update(env_extra)
         env["HERDR_SKILLS_DATA_HOME"] = data_home
-        r = subprocess.run([_sys.executable, ENTRY, "--agent", "claude", arg], input=payload, capture_output=True,
+        r = subprocess.run([*HOOK, ENTRY, "--agent", "claude", arg], input=payload, capture_output=True,
                            text=True, env=env, timeout=10, check=False)
         self.assertEqual(r.returncode, 0)
         return r.stdout
@@ -847,13 +848,13 @@ class EntryPointTest(unittest.TestCase):
         env.update(HERDR_ENV="1", HERDR_PW_WORKER="w1", HERDR_SKILLS_DATA_HOME=self.data, HERDR_PANE_ID="p",
                    HERDR_PW_AGENT="agy", HERDR_PW_HOME=home, HERDR_PW_DIR=home,
                    PATH=fake_herdr.install(self.data) + os.pathsep + os.environ["PATH"], FAKE_HERDR_DIR=self.data)
-        r = subprocess.run([_sys.executable, ENTRY, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
+        r = subprocess.run([*HOOK, ENTRY, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
                            capture_output=True, text=True, env=env, timeout=10, check=False)
         self.assertEqual(r.returncode, 0)
         self.assertEqual(_json.loads(r.stdout)["decision"], "deny")
         self.assertEqual(fake_herdr.calls(self.data), [["pane", "get", "p"]])
         env["HERDR_PW_AGENT"] = "claude"
-        r = subprocess.run([_sys.executable, ENTRY, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
+        r = subprocess.run([*HOOK, ENTRY, "--agent", "agy", "pre-tool-use"], input=_json.dumps(e),
                            capture_output=True, text=True, env=env, timeout=10, check=False)
         self.assertEqual(r.stdout, "")
 
@@ -1099,7 +1100,7 @@ class EntryInputTest(unittest.TestCase):
 
     def run_entry(self, payload):
         env = dict(os.environ, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=NO_DATA, HERDR_PW_WORKER="")
-        cmd = [_sys.executable, "-S", ENTRY, "--agent", "claude", "pre-tool-use"]
+        cmd = [*HOOK, ENTRY, "--agent", "claude", "pre-tool-use"]
         r = subprocess.run(cmd, input=payload, capture_output=True, text=True, env=env, timeout=30, check=False)
         self.assertEqual(r.returncode, 0)
         return r.stdout
@@ -1123,7 +1124,7 @@ class RemovedArgsTest(unittest.TestCase):
                                                     "prompt": "/superpowers:subagent-driven-development"})}
         for arg, payload in cases.items():
             with self.subTest(arg=arg):
-                r = subprocess.run([_sys.executable, "-S", ENTRY, "--agent", "claude", arg],
+                r = subprocess.run([*HOOK, ENTRY, "--agent", "claude", arg],
                                    input=payload,
                                    capture_output=True, text=True, timeout=10,
                                    env=dict({k: v for k, v in os.environ.items() if k != "HERDR_PW_WORKER"},

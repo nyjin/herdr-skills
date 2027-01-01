@@ -14,14 +14,16 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
-from skill_paths import SKILL_DIR
+import fake_herdr
+from skill_paths import SCRIPT, SKILL_DIR
 from start_fixture import START, StartFixture
 from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, TAIL
 
+# isort: split
+from hpw.start import agents, start
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-import fake_herdr
-from hpw.start import agents, start
 
 
 class GitLaunchFailureTests(unittest.TestCase):
@@ -153,7 +155,7 @@ exec "$0.fake" "$@"
     def test_herdr_repository_trust_refusal_is_reported(self):
         brief = self.brief("untrusted")
         env = dict(self.env, FAKE_HERDR_CREATE_ERROR="repository ownership is untrusted")
-        result = subprocess.run([sys.executable, START, "--name", "untrusted", "--summary", "Task",
+        result = subprocess.run([*SCRIPT, START, "--name", "untrusted", "--summary", "Task",
                                  "--brief", brief, "--root", self.repo, "--branch", "b-untrusted",
                                  "--base", "HEAD"], env=env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 1)
@@ -189,7 +191,7 @@ exec "$0.fake" "$@"
         self.assertEqual(out["steps"]["pre-start"], [{"name": "deps", "kind": "run", "result": "ok"}])
 
     def refused(self, name, *where):
-        result = subprocess.run([sys.executable, START, "--name", name, "--summary", "retry",
+        result = subprocess.run([*SCRIPT, START, "--name", name, "--summary", "retry",
                                  "--brief", self.brief(name), *where],
                                 env=dict(self.env, FAKE_HERDR_AGENT_START="refused"), capture_output=True,
                                 text=True, check=False)
@@ -241,7 +243,7 @@ exec "$0.fake" "$@"
     def test_failing_pre_start_starts_no_agent_and_names_what_is_left(self):
         self.config({"events": {"pre-start": [{"name": "deps", "run": "exit 4"}]}})
         brief = self.brief("f")
-        r = subprocess.run([sys.executable, START, "--name", "f", "--summary", "s", "--brief", brief, "--root",
+        r = subprocess.run([*SCRIPT, START, "--name", "f", "--summary", "s", "--brief", brief, "--root",
                             self.repo, "--branch", "b-f", "--base", "HEAD", "--path", ".worktrees/f"], env=self.env,
                            capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
@@ -310,7 +312,7 @@ exec "$0.fake" "$@"
         hooks = json.loads(settings)["hooks"]
         # These four commands come from --settings even on a fresh install with no user hooks.
         entry = os.path.join(SCRIPTS, "hook.py")
-        cmd = lambda arg: f'python3 -S "{entry}" --agent claude {arg} || exit 1'
+        cmd = lambda arg: f'uv run --quiet --offline --script "{entry}" --agent claude {arg} || exit 1'
         self.assertEqual({e: [(g.get("matcher"), [h["command"] for h in g["hooks"]]) for g in groups]
                           for e, groups in hooks.items()},
                          {"SessionStart": [(None, [cmd("session-start")])], "Stop": [(None, [cmd("stop")])],
@@ -397,7 +399,7 @@ exec "$0.fake" "$@"
         subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", "-b", "side", co], env=self.env, check=True)
         subprocess.run(["git", "-C", co, "commit", "-q", "--allow-empty", "-m", "side"], env=self.env, check=True)
         brief = self.brief("z")
-        r = subprocess.run([sys.executable, START, "--name", "z", "--summary", "s", "--brief", brief, "--root", co,
+        r = subprocess.run([*SCRIPT, START, "--name", "z", "--summary", "s", "--brief", brief, "--root", co,
                             "--branch", "b-z", "--base", "HEAD", "--path", ".worktrees/z"], env=self.env,
                            capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -492,7 +494,7 @@ exec "$0.fake" "$@"
 
     def test_a_failed_rename_is_a_failure(self):
         # an agent herdr could not name is out of reach of send.py and the hooks: say so, do not record it
-        r = subprocess.run([sys.executable, START, "--name", "n", "--summary", "s", "--brief", self.brief("n"),
+        r = subprocess.run([*SCRIPT, START, "--name", "n", "--summary", "s", "--brief", self.brief("n"),
                             "--root", self.repo, "--branch", "b-n", "--base", "HEAD"],
                            env=dict(self.env, FAKE_HERDR_AGENT_START="timeout", FAKE_HERDR_RENAME="name_taken"),
                            capture_output=True, text=True, check=False)
@@ -540,7 +542,7 @@ fi
 exec "$0.original" "$@"
 """)
             herdr.chmod(0o755)
-        args = [sys.executable, START, "--name", name, "--summary", "s", "--brief", self.brief(name),
+        args = [*SCRIPT, START, "--name", name, "--summary", "s", "--brief", self.brief(name),
                 "--agent", "agy", "--root", self.repo, "--branch", "b-" + name, "--base", "HEAD"]
         with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
             try:
@@ -586,7 +588,7 @@ exec "$0.original" "$@"
     def test_interrupted_start_takes_back_agy_trust(self):
         import time
         self.config({"agents": {"agy": {}}})
-        p = subprocess.Popen([sys.executable, START, "--name", "i", "--summary", "s", "--brief", self.brief("i"),
+        p = subprocess.Popen([*SCRIPT, START, "--name", "i", "--summary", "s", "--brief", self.brief("i"),
                               "--agent", "agy", "--root", self.repo, "--branch", "b-i", "--base", "HEAD"],
                              env=dict(self.env, FAKE_HERDR_AGENT_START_SLEEP="5"), stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
@@ -629,7 +631,7 @@ exec "$0.original" "$@"
         self.assertEqual(self.calls("agent", "rename"), [])
 
     def test_refuses_inside_a_worker(self):
-        r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
+        r = subprocess.run([*SCRIPT, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
                             "--root", self.repo, "--branch", "x", "--base", "HEAD"],
                            env=dict(self.env, HERDR_PW_WORKER="w1"), capture_output=True, text=True, check=False)
         self.assertEqual((r.returncode, r.stdout), (1, ""))
@@ -639,10 +641,10 @@ exec "$0.original" "$@"
 
     def test_usage_error_is_not_the_dialog_code(self):
         # Exit 2 means "a dialog is open, the worker is running"; a mistyped call must not read that way
-        r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
+        r = subprocess.run([*SCRIPT, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
                             "--root", self.repo, "--branch", "b"], env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1, r.stderr)
-        r = subprocess.run([sys.executable, START, "--name", "x", "--arg", "--yolo"], env=self.env,
+        r = subprocess.run([*SCRIPT, START, "--name", "x", "--arg", "--yolo"], env=self.env,
                            capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1, r.stderr)
 
@@ -659,7 +661,7 @@ fi
 exec "$0.original" "$@"
 """)
         os.chmod(herdr, 0o755)
-        result = subprocess.run([sys.executable, START, "--name", "bad", "--summary", "s", "--brief", self.brief("bad"),
+        result = subprocess.run([*SCRIPT, START, "--name", "bad", "--summary", "s", "--brief", self.brief("bad"),
                                  "--agent", "agy", "--root", self.repo, "--branch", "b-bad", "--base", "HEAD"],
                                 env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 1, result.stderr)
@@ -710,7 +712,7 @@ sys.exit(start.main())
         self.config({"agents": {"agy": {}}})
         name = "marker"
         home = os.path.join(self.repo, ".worktrees", name)
-        result = subprocess.run([sys.executable, START, "--name", name, "--summary", "s", "--brief", self.brief(name),
+        result = subprocess.run([*SCRIPT, START, "--name", name, "--summary", "s", "--brief", self.brief(name),
                                  "--agent", "agy", "--root", self.repo, "--branch", "b-marker", "--base", "HEAD",
                                  "--path", ".worktrees/marker"], env=dict(self.env, HERDR_PW_MARKER_MS="bad"),
                                 capture_output=True, text=True, check=False)
@@ -896,7 +898,7 @@ sys.exit(start.main())
         brief = self.brief("title")
         with open(brief, "w") as f:
             f.write("<!-- guidance -->\n\n# [{{name}}] {{summary}}\n\n## Goal\nDo it.\n")
-        r = subprocess.run([sys.executable, START, "--name", "title", "--summary", summary, "--brief", brief,
+        r = subprocess.run([*SCRIPT, START, "--name", "title", "--summary", summary, "--brief", brief,
                             "--dir", self.repo], env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(brief) as f:
@@ -905,7 +907,7 @@ sys.exit(start.main())
     def test_nothing_is_made_when_a_check_fails(self):
         with open(os.path.join(self.briefs, "bad.md"), "w") as f:
             f.write("# [x] Task\n\n## Goal\n{{goal}}\n")
-        r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief",
+        r = subprocess.run([*SCRIPT, START, "--name", "x", "--summary", "s", "--brief",
                             os.path.join(self.briefs, "bad.md"), "--root", self.repo, "--branch", "b-x",
                             "--base", "HEAD"], env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
@@ -969,11 +971,11 @@ sys.exit(start.main())
         work = os.path.join(self.tmp, "work")
         os.makedirs(work)
         _, _ = self.start("busy", "--dir", work, worktree=False, expect=1, env={"FAKE_HERDR_STARTED_ONLY": ""})
-        r = subprocess.run([sys.executable, START, "--name", "busy", "--summary", "s", "--brief", self.brief("busy"),
+        r = subprocess.run([*SCRIPT, START, "--name", "busy", "--summary", "s", "--brief", self.brief("busy"),
                             "--dir", work], env=dict(self.env, FAKE_HERDR_STARTED_ONLY=""), capture_output=True,
                            text=True, check=False)
         self.assertIn("a herdr agent named busy is running (idle): pick another name", r.stderr)
-        r = subprocess.run([sys.executable, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
+        r = subprocess.run([*SCRIPT, START, "--name", "x", "--summary", "s", "--brief", self.brief("x"),
                             "--dir", work], env=dict(self.env, FAKE_HERDR_AGENT_GET="server_unavailable", FAKE_HERDR_STARTED_ONLY=""),
                            capture_output=True, text=True, check=False)
         self.assertIn("cannot tell whether a herdr agent is named x", r.stderr)
@@ -987,13 +989,13 @@ sys.exit(start.main())
             json.dump(state, f)
         old = os.path.join(self.briefs, "kept-old.md")
         os.rename(os.path.join(self.briefs, "kept-1.md"), old)
-        r = subprocess.run([sys.executable, START, "--name", "kept", "--summary", "s", "--brief", self.brief("kept"),
+        r = subprocess.run([*SCRIPT, START, "--name", "kept", "--summary", "s", "--brief", self.brief("kept"),
                             "--root", self.repo, "--branch", "b-kept2", "--base", "HEAD"], env=self.env,
                            capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn(f"worker kept still has its worktree {out['home']}", r.stderr)
         subprocess.run(["git", "-C", self.repo, "worktree", "remove", out["home"]], env=self.env, check=True)
-        r = subprocess.run([sys.executable, START, "--name", "kept", "--summary", "s", "--brief", self.brief("kept"),
+        r = subprocess.run([*SCRIPT, START, "--name", "kept", "--summary", "s", "--brief", self.brief("kept"),
                             "--root", self.repo, "--branch", "b-kept2", "--base", "HEAD"], env=self.env,
                            capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)                    # the old worker is cleaned: the name is free
@@ -1189,7 +1191,7 @@ sys.exit(start.main())
                 old, _ = self.start(name)
                 if env.pop("background", None):
                     self.publish(old["pane"], background="1")
-                r = subprocess.run([sys.executable, START, "--name", name, "--summary", "s", "--brief",
+                r = subprocess.run([*SCRIPT, START, "--name", name, "--summary", "s", "--brief",
                                     self.brief(name), "--replace"], env=dict(self.env, **env), capture_output=True,
                                    text=True, check=False)
                 self.assertEqual(r.returncode, 1)
@@ -1230,7 +1232,7 @@ sys.exit(start.main())
 
     def test_a_replace_that_fails_says_the_old_tab_is_closed(self):
         old, _ = self.start("gone")
-        r = subprocess.run([sys.executable, START, "--name", "gone", "--summary", "s", "--brief", self.brief("gone"),
+        r = subprocess.run([*SCRIPT, START, "--name", "gone", "--summary", "s", "--brief", self.brief("gone"),
                             "--replace"], env=dict(self.env, FAKE_HERDR_AGENT_START="timeout",
                                                    FAKE_HERDR_RENAME="name_taken"), capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
@@ -1239,7 +1241,7 @@ sys.exit(start.main())
         bad = self.brief("gone")   # a brief that fails before anything is placed
         with open(bad, "a") as f:
             f.write("{{left}}\n")
-        r = subprocess.run([sys.executable, START, "--name", "gone", "--summary", "s", "--brief", bad, "--replace"],
+        r = subprocess.run([*SCRIPT, START, "--name", "gone", "--summary", "s", "--brief", bad, "--replace"],
                            env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn("its tab was already closed", r.stderr)

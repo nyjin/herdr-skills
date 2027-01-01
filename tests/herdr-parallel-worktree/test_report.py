@@ -3,13 +3,15 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import fake_herdr
-from skill_paths import SKILL_DIR
+from skill_paths import DECLARE, HOOK, SKILL_DIR, UV
+
+# isort: split
+from hpw import commands
 
 SCRIPTS = Path(SKILL_DIR) / "scripts"
 FIXTURES = Path(__file__).parent / "fixtures" / "hook-inputs"
@@ -30,6 +32,7 @@ class ReportTest(unittest.TestCase):
         self.env = dict(env, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=tmp.name, HERDR_PW_WORKER="w",
                         HERDR_PANE_ID=PANE, TMPDIR=tmp.name, FAKE_HERDR_DIR=tmp.name,
                         PATH=fake_herdr.install(tmp.name))
+        (self.root / "uv").symlink_to(UV)
 
     def worker(self, agent="claude"):
         data = self.root / "herdr-parallel-worktree"
@@ -44,17 +47,17 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(self.hook("codex", event, payload), "")
         self.assertFalse(fake_herdr.calls(self.root))
 
-    def run_script(self, script, *args, payload=None, code=0, **env):
-        result = subprocess.run([sys.executable, "-S", SCRIPTS / script, *args], input=json.dumps(payload),
+    def run_script(self, runtime, script, *args, payload=None, code=0, **env):
+        result = subprocess.run([*runtime, SCRIPTS / script, *args], input=json.dumps(payload),
                                 env=dict(self.env, **env), capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, code, result.stderr)
         return result.stdout
 
     def hook(self, agent, event, payload, **env):
-        return self.run_script("hook.py", "--agent", agent, event, payload=payload, **env)
+        return self.run_script(HOOK, "hook.py", "--agent", agent, event, payload=payload, **env)
 
     def declare(self, kind, *args, **env):
-        return self.run_script("declare.py", "--kind", kind, *args, **env)
+        return self.run_script(DECLARE, "declare.py", "--kind", kind, *args, **env)
 
     def pane(self):
         return json.loads((self.root / "state.json").read_text())["panes"][PANE]
@@ -62,6 +65,12 @@ class ReportTest(unittest.TestCase):
     def tokens(self):
         return {re.sub(r"^hpw_(?:[0-9]+_)?", "", key) if key not in ("hpw_live", "hpw_ack") else key: value
                 for key, value in self.pane()["tokens"].items()}
+
+    def test_declare_runs_without_a_writable_uv_cache(self):
+        cmd = commands.declare(SCRIPTS / "declare.py", "result")
+        env = dict(self.env, UV_CACHE_DIR="/dev/null/uv")
+        result = subprocess.run(cmd, shell=True, env=env, capture_output=True, text=True, check=False)
+        self.assertEqual((result.returncode, result.stdout), (0, "delivered\n"), result.stderr)
 
     def test_declaration_replaces_pending_and_drops_old_file(self):
         self.assertIn("delivered", self.declare("result", "--file", "/work/a b"))
