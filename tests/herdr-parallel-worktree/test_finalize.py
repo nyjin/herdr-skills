@@ -169,6 +169,15 @@ class FinalizeTest(unittest.TestCase):
         self.assertIn("- Worker: `t`", self.read())
         self.assertIsNone(owners.read_brief(self.brief))
 
+    def test_finalized_workdir_round_trips(self):
+        from hpw.state import owners
+
+        for path in ("/tmp/proj", "/tmp/proj`local"):
+            with self.subTest(path=path):
+                self.write("brief.md", BRIEF)
+                self.finalize(workdir=path, name="t")
+                self.assertEqual(owners.read_brief(self.brief, include_tabs=True)["workdir"], path)
+
     def test_refresh_python3_closing(self):
         old = TAIL.replace("uv run --quiet --offline --no-cache --script", "python3")
         self.write("brief.md", BRIEF + "\n" + old + "\n")

@@ -11,7 +11,7 @@ class RegistrationError(ValueError):
 
 SKILL = "herdr-parallel-worktree"
 SETTINGS = os.environ.get("HERDR_PW_CLAUDE_SETTINGS") or os.path.expanduser("~/.claude/settings.json")
-CURRENT = f"/{SKILL}/scripts/hook.py"
+CURRENT = f'/{SKILL}/scripts/hook.py"'
 OURS = (CURRENT, f"/{SKILL}/scripts/hooks/")
 GROUP = SKILL                      # agy's named group
 AGENT_FILES = {"codex": ("HERDR_PW_CODEX_HOOKS", "~/.codex/hooks.json"),

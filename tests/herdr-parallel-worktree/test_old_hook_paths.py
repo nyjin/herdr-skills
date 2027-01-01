@@ -89,6 +89,16 @@ class MigrationTest(agents.AgentSettings):
 
     foreign = {"type": "command", "command": "other"}
 
+    def test_on_keeps_a_longer_script_name_when_replacing_our_hooks(self):
+        current = registration.command(SKILL_DIR, "claude", "stop")
+        local = dict(current, command=current["command"].replace("/hook.py", "/hook.py.local"))
+        group = {"hooks": [local, current, self.old_entry("claude", "stop")]}
+        Path(self.claude).write_text(json.dumps({"hooks": {"Stop": [group]}}))
+        self.manage("on")
+        expected = registration.hook_entries(SKILL_DIR)
+        expected["Stop"].insert(0, {"hooks": [local]})
+        self.assertEqual(json.loads(Path(self.claude).read_text())["hooks"], expected)
+
     def test_on_keeps_skill_with_a_longer_directory_name(self):
         for script in ("hook.py", "hooks/entry.py"):
             with self.subTest(script=script):
