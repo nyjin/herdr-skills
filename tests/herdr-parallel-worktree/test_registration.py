@@ -24,6 +24,7 @@ class RegistrationTest(unittest.TestCase):
             hook, = group["hooks"]
             self.assertTrue(hook["command"].startswith(GUARD))
             self.assertTrue(hook["command"].endswith(f'/hooks/entry.py" --agent claude {arg}'))
+        self.assertNotIn("if", self.hooks["PreToolUse"][0]["hooks"][0])
         self.assertEqual(self.hooks["PreToolUse"][0]["matcher"],
                          "Bash|EnterWorktree|Agent|Task|Write|Edit|MultiEdit|NotebookEdit")
         self.assertIn('[ -z "$HERDR_PW_WORKER" ]', self.hooks["Stop"][0]["hooks"][0]["command"])

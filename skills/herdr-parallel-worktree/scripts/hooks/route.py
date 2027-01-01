@@ -160,38 +160,47 @@ def after_options(words, i, flags, value_options):
     return i
 
 
+# Wrapper options without and with a value.
+WRAPPERS = {
+    "nohup": (set(), set()),
+    "env": ({"-", "-i", "--ignore-environment", "-v", "--debug"},
+            {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}),
+    "time": ({"-p"}, set()),
+    "timeout": ({"--foreground", "--preserve-status", "-v", "--verbose"},
+                {"-s", "--signal", "-k", "--kill-after"}),
+}
+
+
 def program_at(words):
     """Rule C: find the program after assignments and wrappers with valid options and durations."""
     i = 0
     while i < len(words):
         word = words[i]
-        if re.match(r"^[A-Za-z_]\w*=", word) or word == "nohup":
+        if re.match(r"^[A-Za-z_]\w*=", word):
             i += 1
-        elif word == "env":
-            i = after_options(words, i + 1, {"-", "-i", "--ignore-environment", "-v", "--debug"},
-                              {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"})
-        elif word == "time":
-            i = after_options(words, i + 1, {"-p"}, set())
-        elif word == "timeout":
-            i = after_options(words, i + 1, {"--foreground", "--preserve-status", "-v", "--verbose"},
-                              {"-s", "--signal", "-k", "--kill-after"})
+            continue
+        if word not in WRAPPERS:
+            break
+        i = after_options(words, i + 1, *WRAPPERS[word])
+        if word == "timeout":
             if i >= len(words) or not re.fullmatch(r"(?:\d+\.?\d*|\.\d+)[smhd]?", words[i]):
                 return None
             i += 1
-        else:
-            break
     return i if i < len(words) else None
+
+
+# Each row gives headless options anywhere in the arguments and subcommands in first position.
+HEADLESS = {
+    "claude": (("-p", "--print"), ()),
+    "codex": ((), ("exec", "e")),
+    "agy": (("-p", "--print", "--prompt"), ()),
+}
 
 
 def headless_args(program, args):
     """Rule C: match each agent's non-interactive invocation."""
-    if program == "codex":
-        return args[:1] in (["exec"], ["e"])
-    if program == "claude":
-        return any(arg in ("-p", "--print") for arg in args)
-    if program == "agy":
-        return any(arg in ("-p", "--print", "--prompt") for arg in args)
-    return False
+    options, subcommands = HEADLESS.get(program, ((), ()))
+    return any(arg in options for arg in args) or bool(args and args[0] in subcommands)
 
 
 def headless_program(words):

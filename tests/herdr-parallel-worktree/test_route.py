@@ -109,13 +109,11 @@ class RouteDecisionTest(PureCase):
                 self.assertEqual(route.program_at(words.split()), index)
 
     def test_headless_args(self):
-        for agent, flags in (("codex", ("exec", "e")), ("claude", ("-p", "--print")),
-                             ("agy", ("-p", "--print", "--prompt"))):
-            for flag in flags:
+        for agent, (options, subcommands) in route.HEADLESS.items():
+            for flag in (*options, *subcommands):
                 self.assertTrue(route.headless_args(agent, [flag]))
+                self.assertEqual(route.headless_args(agent, ["help", flag]), flag in options)
             self.assertFalse(route.headless_args(agent, []))
-        self.assertFalse(route.headless_args("codex", ["help", "exec"]))
-        self.assertFalse(route.headless_args("claude", ["--prompt"]))
         self.assertFalse(route.headless_args("other", ["-p"]))
 
     def test_branch_option(self):
