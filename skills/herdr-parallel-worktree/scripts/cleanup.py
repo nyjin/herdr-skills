@@ -1,11 +1,11 @@
 """Clean an owner's selected worktree using runs.py's scan and agent facts."""
 import os
-import subprocess
 
 import agy_trust
 import config
 import herdr_cli
 import metadata
+import proc
 import sessions
 import steps
 
@@ -89,11 +89,12 @@ def cleanup_blocked(w, classify, *, after_steps=False):
 
 def remove_worker(w, command, out):
     """Run the scan's removal command, then take back trust if the directory is gone."""
-    try:
-        p = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=120, check=False)
-        error = (p.stderr or p.stdout).strip() or f"exit {p.returncode}" if p.returncode else None
-    except (OSError, subprocess.TimeoutExpired) as e:
-        error = str(e)
+    code, stdout, stderr = proc.run(command, timeout=120)
+    error = None
+    if code is None:
+        error = stderr
+    elif code:
+        error = (stderr or stdout).strip() or f"exit {code}"
     out["removed"] = not os.path.lexists(w["worktree"])
     if error or not out["removed"]:
         out["failures"].append({"stage": "remove", "error": error or "worktree still exists"})

@@ -1,16 +1,36 @@
 """Tests for where a worker's work stands in runs.py scan (`work`), against the branch it came from.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
+import io
+import json
 import os
 import subprocess
 import sys
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import runs_fixture  # noqa: E402
 from pure_support import PureCase, load  # noqa: E402
 
 runs = load("runs.py")
+
+
+class ScanTest(unittest.TestCase):
+    @patch.object(runs, "repositories", return_value=["/r"])
+    @patch.object(runs.owners, "worktree_briefs", return_value=[])
+    @patch.object(runs, "scan_tabs", return_value=([], None))
+    @patch.object(runs, "scan_entry", side_effect=lambda worker: worker)
+    @patch.object(runs, "open_workers")
+    def test_scan_sorts_and_filters(self, opened, entry, tabs, briefs, repositories):
+        workers = [{"created_at": n, "name": str(n), "names": [str(n)]} for n in (3, 1, 2)]
+        workers[2]["names"].append("alias")
+        opened.return_value = workers, []
+        for name, expected in ((None, [workers[1], workers[2], workers[0]]), ("alias", [workers[2]])):
+            with self.subTest(name=name), patch("sys.stdout", new_callable=io.StringIO) as output:
+                runs.cmd_scan(SimpleNamespace(all=True, fetch=False, name=name))
+                self.assertEqual(json.loads(output.getvalue())["workers"], expected)
 
 
 class WorkStateTest(runs_fixture.RunsCase):

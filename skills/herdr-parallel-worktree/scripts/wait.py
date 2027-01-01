@@ -75,9 +75,6 @@ def advance(tab, cursor, event=None, clear=None):
     return event
 
 
-ACTIONS = ("deliver", "advance", "report", "approval", "unmarked")
-
-
 def delivered(cursor, values):
     """Record the delivered declaration and keep the furthest stop mark."""
     cursor = cursor.copy()

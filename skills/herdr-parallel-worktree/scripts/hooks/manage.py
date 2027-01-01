@@ -33,6 +33,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import commands  # noqa: E402
 import tabs  # noqa: E402
 
 SKILL = "herdr-parallel-worktree"
@@ -95,7 +96,7 @@ def command(skill_dir, agent, event):
     guard = NOTE_GUARD if (agent, event) == ("claude", "stop") else GUARD
     if agent != "claude":
         guard += '[ -n "$HERDR_PW_WORKER" ] || exit 0; '
-    return {"type": "command", "command": f'{guard}python3 -S "{path}" --agent {agent} {event}'}
+    return {"type": "command", "command": guard + commands.hook(path, agent, event)}
 
 
 def hook_entries(skill_dir):
@@ -189,8 +190,8 @@ def same_report_command(entry, expected):
     command_text = entry.get("command")
     if not isinstance(command_text, str):
         return False
-    path = command_text.partition('python3 -S "')[2].partition('"')[0]
-    wanted = expected["command"].partition('python3 -S "')[2].partition('"')[0]
+    path = command_text.partition(commands.HOOK_PREFIX)[2].partition('"')[0]
+    wanted = expected["command"].partition(commands.HOOK_PREFIX)[2].partition('"')[0]
     if not os.path.isabs(path) or command_text.replace(f'"{path}"', f'"{wanted}"', 1) != expected["command"]:
         return False
     try:

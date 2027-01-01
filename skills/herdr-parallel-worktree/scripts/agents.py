@@ -24,6 +24,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import commands  # noqa: E402
 import config  # noqa: E402
 import tabs  # noqa: E402
 
@@ -53,7 +54,7 @@ def agent_argv(agent, cfg, first_line, model=None, effort=None, args=None, setti
 def claude_settings(name):
     """Write DATA_DIR/settings/<name>.json, a claude worker's report hooks for --settings, and return its path."""
     entry = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks", "entry.py")
-    hook = lambda arg: {"hooks": [{"type": "command", "command": f'python3 -S "{entry}" --agent claude {arg}'}]}
+    hook = lambda arg: {"hooks": [{"type": "command", "command": commands.hook(entry, "claude", arg)}]}
     settings = {"hooks": {"SessionStart": [hook("session-start")], "Stop": [hook("stop")],
                           "StopFailure": [hook("stop-failure")],
                           "PreToolUse": [dict(matcher="AskUserQuestion", **hook("pre-tool-use"))]}}

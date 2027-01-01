@@ -74,7 +74,6 @@ import re
 import shlex
 import shutil
 import signal
-import subprocess
 import sys
 import tempfile
 import time
@@ -156,14 +155,8 @@ def hooks_registered(agent):
 def integration(agent):
     """Show how to install the selected agent's integration when herdr reports a problem."""
     target = "antigravity-cli" if agent == "agy" else agent
-    try:
-        result = subprocess.run(["herdr", "integration", "status"], capture_output=True, text=True,
-                                timeout=5, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode:
-        return None
-    return install_guide(target, result.stdout)
+    output = herdr_cli.integration_status()
+    return install_guide(target, output) if output is not None else None
 
 
 def install_guide(target, output):

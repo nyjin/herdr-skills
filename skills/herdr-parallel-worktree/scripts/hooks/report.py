@@ -6,12 +6,13 @@ import sys
 SCRIPTS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SCRIPTS)
 
+import commands
 import declare
 import metadata
 import replies
 import tabs
 
-ASK_DENY = (f'Run python3 "{os.path.join(SCRIPTS, "declare.py")}" --kind question as your last command, '
+ASK_DENY = (f'Run {commands.declare(os.path.join(SCRIPTS, "declare.py"), "question")} as your last command, '
             'then end your turn with the question for the orchestrator.')
 
 

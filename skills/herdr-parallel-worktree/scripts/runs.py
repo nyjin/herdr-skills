@@ -382,9 +382,6 @@ def size_text(n):
         n /= 1024
 
 
-IGNORED_KINDS = ("cache", "file", "dir")
-
-
 def ignored_entries(porcelain):
     """Tag ignored paths in git order, giving cache parts priority over directory markers."""
     entries = []
@@ -692,11 +689,6 @@ def scan_tabs(workers, name, briefs):
     return tab_workers.entries(states, by_pane, tokens, summaries, name, workers), None
 
 
-def selected(workers, name):
-    """List workers oldest first, matching any of their names."""
-    return [w for w in sorted(workers, key=lambda w: w["created_at"]) if name is None or name in w["names"]]
-
-
 def cmd_scan(a):
     records = owners.worktree_briefs(include_tabs=bool(os.environ.get("HERDR_PANE_ID")))
     briefs = [b for b in records if b["worktree"]]
@@ -708,7 +700,9 @@ def cmd_scan(a):
         if a.fetch:
             git_cli.run(["fetch", "--quiet", "--all", "--prune"], cwd=root, timeout=60)
         workers, untracked = open_workers(root, briefs)
-        out["workers"] += [scan_entry(w) for w in selected(workers, a.name)]
+        for worker in sorted(workers, key=lambda w: w["created_at"]):
+            if a.name is None or a.name in worker["names"]:
+                out["workers"].append(scan_entry(worker))
         untracked_paths.extend(untracked)
     if a.name is None:
         elsewhere = sum(len(open_workers(r, briefs)[0]) for r in known if r not in roots)

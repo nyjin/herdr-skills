@@ -8,12 +8,12 @@ the first step runs.
 import collections
 import contextlib
 import os
-import subprocess
 import time
 
 import dialogs
 import herdr_cli
 import metadata
+import proc
 import tabs
 import wait
 
@@ -182,14 +182,12 @@ def step_env(worker):
 
 
 def run_command(worker, command):
-    try:
-        p = subprocess.run(["sh", "-c", command], cwd=worker.dir, env=step_env(worker), capture_output=True,
-                           text=True, check=False)
-    except OSError as e:   # the worker's directory is gone
-        return str(e)
-    if p.returncode != 0:
-        tail = (p.stderr.strip() or p.stdout.strip())[-500:]
-        return f"exit {p.returncode}" + (f": {tail}" if tail else "")
+    code, stdout, stderr = proc.run(command, cwd=worker.dir, env=step_env(worker))
+    if code is None:
+        return stderr
+    if code:
+        tail = (stderr.strip() or stdout.strip())[-500:]
+        return f"exit {code}" + (f": {tail}" if tail else "")
     return None
 
 

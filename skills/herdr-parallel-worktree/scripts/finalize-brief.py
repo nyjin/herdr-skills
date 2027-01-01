@@ -28,6 +28,8 @@ import os
 import re
 import sys
 
+import commands
+
 # Recognize old generated paragraphs only to remove them when refreshing an existing brief.
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")
@@ -55,9 +57,9 @@ SUBAGENTS = ("Use subagents for your own task as you need (searches, helpers), b
 LEGACY_TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
                      for q in ("", QUESTION) for e in ("", ONE, EXACT))
 DECLARE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "declare.py")
-REPORT = (f'When you finish the task, run `python3 "{DECLARE}" --kind result` as your last command, then end '
+REPORT = (f'When you finish the task, run `{commands.declare(DECLARE, "result")}` as your last command, then end '
           'the turn with your result, including the change summary, test results and open issues. '
-          f'If you need a decision to proceed, run `python3 "{DECLARE}" --kind question` as your last command, '
+          f'If you need a decision to proceed, run `{commands.declare(DECLARE, "question")}` as your last command, '
           'then end the turn with your question. '
           'Declare only one kind per turn. ' + LAST)
 TAIL = "Commit any changes you made to this branch when the work is done. " + REPORT

@@ -191,9 +191,6 @@ def rename_tab(a, pane, ready):
     return pane, "rename-failed", ready
 
 
-UNDO_CHOICES = ("lost", "keep", "close")
-
-
 def undo_choice(new_exists, root_remains):
     """Keep the new pane if closing it would leave the tab empty."""
     if not new_exists:

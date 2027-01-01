@@ -68,6 +68,16 @@ def call(*args, timeout=60):
         return None, e.call_code
 
 
+def integration_status() -> str | None:
+    """Return the plain integration listing when herdr succeeds."""
+    try:
+        result = subprocess.run(["herdr", "integration", "status"], capture_output=True, text=True,
+                                timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
 def pane_text(pane, source="visible", lines=40, timeout=60):
     """What the pane shows (`herdr pane read` prints plain text), or "" when it cannot be read."""
     try:

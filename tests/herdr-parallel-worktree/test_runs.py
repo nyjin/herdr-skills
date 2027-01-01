@@ -578,12 +578,6 @@ class ScanDecisionTest(PureCase):
         self.assertEqual(blockers, ["named is working in its worktree", "label is working in its worktree"])
         self.assertEqual(calls, ["b"])
 
-    def test_selected_sorts_and_filters(self):
-        workers = [{"created_at": n, "name": str(n), "names": [str(n)]} for n in (3, 1, 2)]
-        workers[2]["names"].append("alias")
-        self.assertEqual(runs.selected(workers, None), [workers[1], workers[2], workers[0]])
-        self.assertEqual(runs.selected(workers, "alias"), [workers[2]])
-
 
 if __name__ == "__main__":
     unittest.main()

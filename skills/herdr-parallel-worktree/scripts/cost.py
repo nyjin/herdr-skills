@@ -38,13 +38,13 @@ import os
 import re
 import shutil
 import sqlite3
-import subprocess
 import sys
 import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hooks"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import owners  # noqa: E402
+import proc  # noqa: E402
 import sessions  # noqa: E402
 
 MIN_AGE_DAYS = 7
@@ -206,13 +206,12 @@ def found_sessions(d):
 
 def run_text(cmd):
     """The command's stdout; Failed if it cannot run or exits non-zero (its stderr)."""
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise Failed(f"{' '.join(cmd)} failed: {e}") from e
-    if p.returncode != 0:
-        raise Failed(f"{' '.join(cmd)} exited {p.returncode}:\n{p.stderr.strip()}")
-    return p.stdout
+    code, stdout, stderr = proc.run(cmd, timeout=600)
+    if code is None:
+        raise Failed(f"{' '.join(cmd)} failed: {stderr}")
+    if code:
+        raise Failed(f"{' '.join(cmd)} exited {code}:\n{stderr.strip()}")
+    return stdout
 
 
 def cutoff(now):
