@@ -80,6 +80,20 @@ class BriefTest(unittest.TestCase):
         brief = owners.read_brief(path, include_tabs=True)
         self.assertEqual((brief["mode"], brief["agent"], brief["workdir"]), ("tab-of", "agy", "/d"))
 
+    def test_latest_skips_a_newer_title_without_a_home(self):
+        from unittest.mock import patch
+        brief = brief_files.write_brief(self.data, "w", "/shared", "topic")
+        with open(brief, "a") as f:
+            f.write("You are a read-only worker.\n")
+        os.utime(brief, (1, 1))
+        ticket = os.path.join(brief_files.briefs_dir(self.data), "ticket.md")
+        with open(ticket, "w") as f:
+            f.write("# [w] Ticket\n")
+        os.utime(ticket, (2, 2))
+        with patch.dict(os.environ, self.env):
+            latest = owners.latest("w")
+            self.assertEqual((latest["home"], latest["mode"]), ("/shared", "tab-of"))
+
     def test_latest_by_worker(self):
         from unittest.mock import patch
         brief_files.write_brief(self.data, "w", "/old", "a", mtime=1)

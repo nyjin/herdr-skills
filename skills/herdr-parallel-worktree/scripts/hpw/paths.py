@@ -12,4 +12,5 @@ def data_dir(env=None):
 
 
 def temp_dir():
-    return os.path.join(os.environ.get("TMPDIR") or "/tmp", "herdr-pw")
+    base = os.environ.get("TMPDIR")
+    return os.path.join(base, "herdr-pw") if base else f"/tmp/herdr-pw-{os.getuid()}"

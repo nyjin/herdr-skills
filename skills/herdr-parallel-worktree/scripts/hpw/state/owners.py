@@ -105,10 +105,11 @@ def worktree_briefs(env=None, mention="", *, include_tabs=False):
 
 
 def latest(name: str) -> dict | None:
-    """Newest brief naming this worker, including workers outside git."""
+    """Newest brief naming this worker and its worktree or working directory."""
     for brief in reversed(worktree_briefs(mention=name, include_tabs=True)):
-        if brief["name"] == name:
-            return dict(brief, home=brief["worktree"] or brief["workdir"])
+        home = brief["worktree"] or brief["workdir"]
+        if brief["name"] == name and home:
+            return dict(brief, home=home)
     return None
 
 

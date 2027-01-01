@@ -11,6 +11,12 @@ from hpw.state import locks
 
 
 class TurnTest(unittest.TestCase):
+    def test_temp_dir(self):
+        with patch.dict(os.environ, TMPDIR="/custom"):
+            self.assertEqual(paths.temp_dir(), "/custom/herdr-pw")
+            del os.environ["TMPDIR"]
+            self.assertEqual(paths.temp_dir(), f"/tmp/herdr-pw-{os.getuid()}")
+
     def test_turn(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, TMPDIR=folder):
             with locks.turn("w", step=True), locks.turn("w") as available:
