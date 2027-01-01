@@ -79,6 +79,7 @@ class WaitNoteTest(unittest.TestCase):
         task["status"] = "completed"
         self.assertIn("Workers: a.", self.stop(event))
         for command in ('uv run --quiet --script "/x/other.py" wait.py', "echo wait.py",
+                        "uv run check_cli.py --script scripts/wait.py",
                         "uv run ruff check scripts/wait.py", "python3 -m mypy scripts/wait.py"):
             with self.subTest(command=command):
                 task.update(status="running", command=command)

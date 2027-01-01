@@ -12,17 +12,15 @@ def is_wait(segment):
         return False
     program = os.path.basename(segment[i])
     args = segment[i + 1:]
-    if program.startswith("python"):
+    if program == "uv" and args[:1] == ["run"]:
+        args = args[1:]
+    if program.startswith("python") or program == "uv":
         program = os.path.basename(next((arg for arg in args if not arg.startswith("-")), ""))
-    elif program == "uv":
-        if "--script" not in args[:-1]:
-            return False
-        program = os.path.basename(args[args.index("--script") + 1])
     return program == "wait.py"
 
 
 def runs_wait(command):
-    """Recognize wait.py as the command or the script passed to Python or uv --script."""
+    """Recognize wait.py as the command or the script passed to Python or uv."""
     segment = []
     for word in (shell_tokens(command) or []) + [";"]:
         if not CONTROL.match(word):
