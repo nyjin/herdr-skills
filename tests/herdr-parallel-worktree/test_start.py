@@ -536,6 +536,23 @@ exec "$0.original" "$@"
         with open(self.agy) as settings:
             self.assertEqual(json.load(settings)["trustedWorkspaces"], [], result.stderr)
 
+    def test_unexpected_marker_error_keeps_started_agy_worker(self):
+        self.config({"agents": {"agy": {}}})
+        name = "marker"
+        home = os.path.join(self.repo, ".worktrees", name)
+        result = subprocess.run([sys.executable, START, "--name", name, "--summary", "s", "--brief", self.brief(name),
+                                 "--agent", "agy", "--root", self.repo, "--branch", "b-marker", "--base", "HEAD",
+                                 "--path", ".worktrees/marker"], env=dict(self.env, HERDR_PW_MARKER_MS="bad"),
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("ValueError", result.stderr)
+        self.assertEqual(len(self.calls("agent", "start")), 1)
+        self.assertIn(name, self.registry(), result.stderr)
+        self.assertEqual(self.registry()[name]["home"], home)
+        with open(self.agy) as settings:
+            self.assertIn(home, json.load(settings)["trustedWorkspaces"])
+        self.assertNotIn("Remove them", result.stderr)
+
     def test_agy_trust_is_taken_back_when_the_start_fails(self):
         self.config({"agents": {"agy": {}}})
         self.start("v", "--agent", "agy", expect=1,

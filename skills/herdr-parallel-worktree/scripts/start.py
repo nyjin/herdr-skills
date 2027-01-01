@@ -793,7 +793,7 @@ def main(argv=None):
     # made: what exists once a later step fails
     s = SimpleNamespace(made=[], trusted=False, tab_recorded=False, home=None, old_entry=None, replaced_closed=False,
                         steps={"pre-start": [], "post-start": []}, task_sent=True, failed_step=None, notice=None,
-                        recorded=None, first_in_argv=False)
+                        recorded=None, sent_at=None, first_in_argv=False)
     try:
         start(a, s)
     except Failed as e:
@@ -801,7 +801,7 @@ def main(argv=None):
             return report_stop(a, s, e)
         roll_back(a, s, e)
     except Exception:
-        if s.recorded:
+        if s.sent_at is not None:   # the agent may already be running while we wait for its start marker
             raise
         roll_back(a, s, traceback.format_exc().rstrip())
     else:
