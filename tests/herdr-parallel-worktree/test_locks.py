@@ -6,22 +6,24 @@ import unittest
 from unittest.mock import patch
 
 import skill_paths  # noqa: F401
-from hpw import paths
 from hpw.state import locks
 
 
 class TurnTest(unittest.TestCase):
-    def test_temp_dir(self):
-        with patch.dict(os.environ, TMPDIR="/custom"):
-            self.assertEqual(paths.temp_dir(), "/custom/herdr-pw")
+    def test_default_turn_path(self):
+        expected = f"/tmp/herdr-pw-{os.getuid()}-turn-w.lock"
+        with patch.dict(os.environ, TMPDIR="/tmp"):
+            self.assertEqual(locks.lock_path("turn", "w"), expected)
             del os.environ["TMPDIR"]
-            self.assertEqual(paths.temp_dir(), f"/tmp/herdr-pw-{os.getuid()}")
+            self.assertEqual(locks.lock_path("turn", "w"), expected)
+            os.environ["TMPDIR"] = ""
+            self.assertEqual(locks.lock_path("turn", "w"), expected)
 
     def test_turn(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, TMPDIR=folder):
             with locks.turn("w", step=True), locks.turn("w") as available:
                 self.assertFalse(available)
-                path = os.path.join(paths.temp_dir(), "turn-w.lock")
+                path = os.path.join(folder, f"herdr-pw-{os.getuid()}-turn-w.lock")
                 self.assertTrue(os.path.isfile(path))
                 with locks.turn("other") as other:
                     self.assertTrue(other)

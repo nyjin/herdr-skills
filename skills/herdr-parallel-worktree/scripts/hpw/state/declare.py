@@ -6,8 +6,7 @@ the turn with the reply. Use one kind per turn. herdr-pw tokens: kind, seq (mono
 file (optional), replaces (number of earlier pending reports replaced). The turn-end hook sends
 queued declarations, facts and marks in order from the same pane.
 Exit 0 when delivered or queued for the turn-end hook, 1 on storage failure, 2 on invalid usage
-or outside a worker. Print delivered or queued on success. Queued declarations are keyed by pane
-under $TMPDIR/herdr-pw, or /tmp/herdr-pw-<uid> when TMPDIR is unset or empty.
+or outside a worker. Print delivered or queued on success. A queued declaration is under $TMPDIR/herdr-pw, keyed by pane.
 """
 import argparse
 import json
