@@ -290,11 +290,9 @@ def check_worktree_mode(a, cfg):
         except agy_trust.AgyTrustError as e:
             raise Failed(f"cannot trust an agy worktree: {e}") from e
     try:
-        a.repository = owners.repository_root(a.root, allow_target=True)
+        a.repository = owners.repository_root(a.root)
     except owners.RootError as e:
         raise Failed(str(e)) from e
-    if a.repository is None:
-        raise Failed("")
     if git_cli.run(["rev-parse", "--show-toplevel"], cwd=a.root, timeout=60)[0] != 0:
         raise Failed(f"not inside a checkout: {a.root}")
     if a.path and not os.path.isabs(os.path.expanduser(a.path)):

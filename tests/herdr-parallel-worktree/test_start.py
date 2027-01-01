@@ -47,6 +47,11 @@ class GitLaunchFailureTests(unittest.TestCase):
 
 
 class StartTest(StartFixture):
+    def test_root_outside_git_names_the_directory(self):
+        directory = os.path.join(self.tmp, "outside git")
+        os.mkdir(directory)
+        self.start("plain", "--root", directory, expect=1, error=f"not a git repository: {directory}")
+
     def test_preflight_writes_nothing(self):
         from pathlib import Path
 
