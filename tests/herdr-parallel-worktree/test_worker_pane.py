@@ -84,7 +84,7 @@ print(json.dumps({"error": {"code": "unsupported"}}), file=sys.stderr); sys.exit
 '''
 
 
-worker = load("worker-pane.py")
+worker = load("worker_pane.py")
 
 
 class PaneDecisionTest(PureCase):

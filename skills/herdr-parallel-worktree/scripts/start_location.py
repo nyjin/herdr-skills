@@ -1,17 +1,14 @@
 """Find and place worker sessions for start.py, including existing worktrees whose tabs were closed."""
-import json
 import os
-import subprocess
-import sys
 import time
 
 import git_cli
 import herdr_cli
 import metadata
+import place as placement
 import tabs
 from hooks import owners
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 MISSING_LOCATION = ("pane_not_found", "tab_not_found", "workspace_not_found")
 
 
@@ -21,15 +18,6 @@ class Failed(Exception):
 
 def now_ms():
     return int(time.time() * 1000)
-
-
-def script(name):
-    return os.path.join(HERE, name)
-
-
-def run(cmd, env=None):
-    p = subprocess.run(cmd, capture_output=True, text=True, env=env, check=False)
-    return p.returncode, p.stdout.strip(), p.stderr.strip()
 
 
 def location_of(kind, identifier):
@@ -115,13 +103,12 @@ def in_a_worktree(entry):
 def reopen_place(a, entry):
     """Place a replacement on the same existing worktree or directory under the caller's current space."""
     if a.dir:
-        args = ["where", "--dir", a.dir]
+        placed = directory_place(a.dir)
     else:
         root = entry.get("root") or entry["home"]
         if not os.path.isdir(root):
             root = entry["home"]
-        args = ["reopen", "--root", root, "--name", a.name, "--worktree", entry["home"]]
-    placed = call_place(args)
+        placed = placement.reopen(root, a.name, entry["home"])
     return dict(placed, worktree=entry["home"], root=entry.get("root"), mode=entry.get("mode"))
 
 
@@ -184,28 +171,18 @@ def place_beside(a):
             "worktree": entry["home"], "root": entry.get("root"), "mode": entry.get("mode")}
 
 
-def place_args(a, start):
-    if a.dir:
-        return ["where", "--dir", a.dir]
-    args = ["worktree", "--root", a.root, "--name", a.label or a.name, "--branch", a.branch]
-    args += ["--existing"] if a.existing else ["--base", start]
-    args += ["--path", a.path] if a.path else []
-    return args
-
-
-def call_place(args):
-    """Get a placement from place.py, preserving its error and placement timestamp."""
+def directory_place(directory):
     since = now_ms()
-    rc, out, err = run([sys.executable, script("place.py"), *args])
-    if rc != 0:
-        raise Failed(err or "place.py failed")
-    placed = json.loads(out)
-    placed.setdefault("since", since)
-    placed.setdefault("workspace", placed.get("space"))
-    return placed
+    placed = placement.where(directory)
+    return dict(placed, since=since, workspace=placed["space"])
 
 
 def place(a, start):
-    if a.tab_of or a.replace:
-        return place_beside(a)
-    return call_place(place_args(a, start))
+    try:
+        if a.tab_of or a.replace:
+            return place_beside(a)
+        if a.dir:
+            return directory_place(a.dir)
+        return placement.add(a.root, a.label or a.name, a.branch, base=start, existing=a.existing, path=a.path)
+    except placement.PlaceError as e:
+        raise Failed(str(e).strip() or "place.py failed") from e

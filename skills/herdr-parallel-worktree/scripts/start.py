@@ -92,6 +92,7 @@ import owners
 import registration
 import steps
 import tabs
+import worker_pane
 from start_location import (
     Failed,
     checked_out_base,
@@ -101,8 +102,6 @@ from start_location import (
     place,
     recorded_tab,
     resolve_source,
-    run,
-    script,
 )
 
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -436,23 +435,18 @@ def own_worktree(a, s):
     return "" if "tab-of" in (s.mode, s.placed.get("mode")) else s.home
 
 
-def home_args(a, s):
-    home = own_worktree(a, s)
-    return [] if home is None else ["--home", home]
-
-
 def open_tab(a, s, reuse_root):
-    placed, home = s.placed, s.home
-    args = [sys.executable, script("worker-pane.py"), "--workspace", placed["workspace"], "--worktree", home,
-            "--name", a.name, "--since", str(placed["since"])] + home_args(a, s)
-    if reuse_root and placed.get("root_tab") and placed.get("root_pane"):
-        args += ["--root-tab", placed["root_tab"], "--root-pane", placed["root_pane"]]
-    if os.environ.get("HERDR_PW_QUIET_MS"):
-        args += ["--quiet-ms", os.environ["HERDR_PW_QUIET_MS"]]
-    rc, out, err = run(args)
-    if rc != 0:
-        raise Failed(f"the worker's tab could not be created: {err}")
-    pane = json.loads(out)
+    placed = s.placed
+    try:
+        spec = worker_pane.Spec(
+            workspace=placed["workspace"], worktree=s.home, name=a.name, since=placed["since"], home=own_worktree(a, s),
+            root_tab=placed.get("root_tab") if reuse_root else None,
+            root_pane=placed.get("root_pane") if reuse_root else None,
+            quiet_ms=worker_pane.quiet_ms(os.environ.get("HERDR_PW_QUIET_MS")),
+        )
+        pane = worker_pane.open_tab(spec)
+    except worker_pane.PaneError as e:
+        raise Failed(f"the worker's tab could not be created: {str(e).strip()}") from e
     if not pane.get("shell_ready"):
         raise Failed(f"the shell in the worker's tab {pane.get('tab')} did not reach its prompt; it shows:\n"
                      + herdr_cli.pane_text(pane["pane"], lines=20))

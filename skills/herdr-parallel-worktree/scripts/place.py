@@ -35,15 +35,14 @@ import owners  # noqa: E402
 import spaces  # noqa: E402
 
 
-def die(msg):
-    print(msg, file=sys.stderr)
-    sys.exit(1)
+class PlaceError(Exception):
+    """Placement failed before the worker could start."""
 
 
 def toplevel(path):
     rc, out, err = git_cli.run(["rev-parse", "--show-toplevel"], cwd=path)
     if rc is None:
-        die(err)
+        raise PlaceError(err)
     return out.strip() if rc == 0 else None
 
 
@@ -54,7 +53,7 @@ def now_ms():
 def current():
     ws = os.environ.get("HERDR_WORKSPACE_ID")
     if not ws:
-        die("HERDR_WORKSPACE_ID is not set: this is not a session inside a herdr workspace")
+        raise PlaceError("HERDR_WORKSPACE_ID is not set: this is not a session inside a herdr workspace")
     return ws
 
 
@@ -62,7 +61,7 @@ def decide(root, cur):
     """(placement, space, why) for a worktree of the repository at root."""
     space, why = spaces.repo_space(root, cur, lambda args: herdr_cli.reply(args)[0])
     if why == "herdr-error":
-        die(f"herdr could not tell which space {root} belongs under (herdr worktree list / workspace get failed)")
+        raise PlaceError(f"herdr could not tell which space {root} belongs under (herdr worktree list / workspace get failed)")
     return ("workspace", space, why) if space else ("tab", cur, why)
 
 
@@ -90,7 +89,7 @@ def prune_if_stale(root, path):
     rc, listed, _ = git_cli.run(["worktree", "list", "--porcelain"], cwd=root)
     registered = {norm(l[len("worktree "):]) for l in listed.strip().splitlines() if l.startswith("worktree ")}
     if rc == 0 and norm(path) in registered:
-        git_cli.run(["worktree", "prune"], cwd=root)
+        git_cli.run(["worktree", "prune"], cwd=root, finish_on_interrupt=True)
 
 
 def roots(result, fresh):
@@ -99,92 +98,100 @@ def roots(result, fresh):
     return (tab, pane) if tab and pane else (None, None)
 
 
-def cmd_where(a):
+def where(directory: str) -> dict:
     cur = current()
-    if not os.path.isdir(a.dir):
-        die(f"{a.dir} is not a directory: the worker's directory must exist before its tab opens there")
-    root = toplevel(a.dir)
-    if root is None:
-        print(json.dumps({"placement": "tab", "space": cur, "why": "outside git", "root_tab": None,
-                          "root_pane": None}))
-        return
-    placement, space, why = decide(root, cur)
-    print(json.dumps({"placement": placement, "space": space, "why": why, "root_tab": None, "root_pane": None}))
+    if not os.path.isdir(directory):
+        raise PlaceError(f"{directory} is not a directory: the worker's directory must exist before its tab opens there")
+    root = toplevel(directory)
+    placement, space, why = decide(root, cur) if root else ("tab", cur, "outside git")
+    return {"placement": placement, "space": space, "why": why, "root_tab": None, "root_pane": None}
+
+
+def repository(root):
+    top = toplevel(root)
+    if not top:
+        raise PlaceError(f"not a git repository: {root}")
+    return top
+
+
+def herdr_worktree(action, args):
+    try:
+        result = herdr_cli.result("worktree", action, *args)
+    except herdr_cli.HerdrError as e:
+        message = f"herdr worktree {action} failed: {e.code or 'no answer'} {e.reported_message}"
+        raise PlaceError(message.rstrip()) from e
+    if not isinstance(result, dict):
+        raise PlaceError(f"herdr worktree {action} failed: no answer")
+    return result, (result.get("workspace") or {}).get("workspace_id")
 
 
 def add_worktree(root: str, add: list[str]) -> tuple[int | None, str, str]:
-    return git_cli.run(["worktree", "add", *add], cwd=root, timeout=None)
+    return git_cli.run(["worktree", "add", *add], cwd=root, timeout=None, finish_on_interrupt=True)
 
 
-def cmd_worktree(a):
-    cur = current()
-    root = toplevel(a.root) or die(f"not a git repository: {a.root}")
-    path = os.path.normpath(os.path.join(root, os.path.expanduser(a.path))) if a.path else None
+def check_branch(root, branch, base, existing):
     # herdr would check an existing branch out: a new worker must not start on its commits
-    rc, _, err = git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/heads/{a.branch}"], cwd=root)
+    rc, _, err = git_cli.run(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=root)
     if rc is None:
-        die(err)
+        raise PlaceError(err)
     exists = rc == 0
-    if a.base and exists:
-        die(f"branch {a.branch} already exists: nothing was created (reopen its worker, or pick another branch)")
-    if a.existing and not exists:
-        die(f"branch {a.branch} does not exist: nothing was created")
+    if base and exists:
+        raise PlaceError(f"branch {branch} already exists: nothing was created (reopen its worker, or pick another branch)")
+    if existing and not exists:
+        raise PlaceError(f"branch {branch} does not exist: nothing was created")
+
+
+def add(root: str, name: str, branch: str, *, base: str | None = None, existing: bool = False,
+        path: str | None = None) -> dict:
+    cur = current()
+    root = repository(root)
+    path = os.path.normpath(os.path.join(root, os.path.expanduser(path))) if path else None
+    check_branch(root, branch, base, existing)
     placement, space, why = decide(root, cur)
-    prune_if_stale(root, path or default_path(root, a.branch))
+    prune_if_stale(root, path or default_path(root, branch))
     if placement == "workspace":
-        args = ["worktree", "create", "--workspace", space, "--branch", a.branch]
-        args += ["--base", a.base] if a.base else []
+        args = ["--workspace", space, "--branch", branch]
+        args += ["--base", base] if base else []
         args += ["--path", path] if path else []
-        args += ["--label", a.name, "--no-focus"]
+        args += ["--label", name, "--no-focus"]
         since = now_ms()
-        try:
-            made = herdr_cli.result(*args)
-        except herdr_cli.HerdrError as e:
-            die(f"herdr worktree create failed: {e.code or 'no answer'} {e.reported_message}".rstrip())
-        if not isinstance(made, dict):
-            die("herdr worktree create failed: no answer")
-        workspace = (made.get("workspace") or {}).get("workspace_id")
+        made, workspace = herdr_worktree("create", args)
         path = (made.get("worktree") or {}).get("path") or path
         if not workspace or not path:
-            die(f"herdr worktree create gave no workspace or path: {json.dumps(made)[:300]}")
+            raise PlaceError(f"herdr worktree create gave no workspace or path: {json.dumps(made)[:300]}")
         root_tab, root_pane = roots(made, True)
     else:
-        path = path or default_path(root, a.branch)
+        path = path or default_path(root, branch)
         if os.path.exists(path) and (not os.path.isdir(path) or os.listdir(path)):
-            die(f"{path} already exists and is not empty: nothing was created")
-        add = ["-b", a.branch, path, a.base] if a.base else [path, a.branch]
+            raise PlaceError(f"{path} already exists and is not empty: nothing was created")
+        args = ["-b", branch, path, base] if base else [path, branch]
         since = now_ms()
-        rc, _, err = add_worktree(root, add)
+        rc, _, err = add_worktree(root, args)
         if rc != 0:
-            die(f"git worktree add failed: {err.strip()}")
+            raise PlaceError(f"git worktree add failed: {err.strip()}")
         workspace = cur
         root_tab, root_pane = None, None
-    print(json.dumps({"placement": placement, "space": space, "workspace": workspace, "worktree": path,
-                      "since": since, "why": why, "root_tab": root_tab, "root_pane": root_pane}))
+    return {"placement": placement, "space": space, "workspace": workspace, "worktree": path,
+            "since": since, "why": why, "root_tab": root_tab, "root_pane": root_pane}
 
 
-def cmd_reopen(a):
+def reopen(root: str, name: str, worktree: str) -> dict:
     cur = current()
-    root = toplevel(a.root) or die(f"not a git repository: {a.root}")
-    if not os.path.isdir(a.worktree):
-        die(f"{a.worktree} does not exist: recreate it instead (place.py worktree --existing)")
+    root = repository(root)
+    if not os.path.isdir(worktree):
+        raise PlaceError(f"{worktree} does not exist: recreate it instead (place.py worktree --existing)")
     placement, space, why = decide(root, cur)
     since = now_ms()
     workspace, root_tab, root_pane = cur, None, None
     if placement == "workspace":
-        args = ["worktree", "open", "--workspace", space, "--path", a.worktree, "--label", a.name, "--no-focus"]
-        try:
-            opened = herdr_cli.result(*args)
-        except herdr_cli.HerdrError as e:
-            die(f"herdr worktree open failed: {e.code or 'no answer'} {e.reported_message}".rstrip())
-        if not isinstance(opened, dict):
-            die("herdr worktree open failed: no answer")
-        workspace = (opened.get("workspace") or {}).get("workspace_id") or die(
-            f"herdr worktree open gave no workspace: {json.dumps(opened)[:300]}")
+        args = ["--workspace", space, "--path", worktree, "--label", name, "--no-focus"]
+        opened, workspace = herdr_worktree("open", args)
+        if not workspace:
+            raise PlaceError(f"herdr worktree open gave no workspace: {json.dumps(opened)[:300]}")
         # only an explicit "already_open": false says herdr made this workspace now
         root_tab, root_pane = roots(opened, opened.get("already_open") is False)
-    print(json.dumps({"placement": placement, "space": space, "workspace": workspace, "worktree": a.worktree,
-                      "since": since, "why": why, "root_tab": root_tab, "root_pane": root_pane}))
+    return {"placement": placement, "space": space, "workspace": workspace, "worktree": worktree,
+            "since": since, "why": why, "root_tab": root_tab, "root_pane": root_pane}
 
 
 def main():
@@ -205,8 +212,19 @@ def main():
     s.add_argument("--name", required=True)
     s.add_argument("--worktree", required=True)
     a = p.parse_args()
-    {"where": cmd_where, "worktree": cmd_worktree, "reopen": cmd_reopen}[a.cmd](a)
+    try:
+        if a.cmd == "where":
+            result = where(a.dir)
+        elif a.cmd == "worktree":
+            result = add(a.root, a.name, a.branch, base=a.base, existing=a.existing, path=a.path)
+        else:
+            result = reopen(a.root, a.name, a.worktree)
+    except PlaceError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(json.dumps(result))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

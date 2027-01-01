@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import unittest
@@ -373,6 +374,88 @@ class StartTest(StartFixture):
         self.assertIn("name_taken", r.stderr)
         self.assertIn("Left in place: worktree", r.stderr)
         self.assertNotIn("n", self.registry())
+
+    def interrupt_placement(self, name, signum, git):
+        import time
+        from pathlib import Path
+
+        self.config({"agents": {"agy": {}}})
+        binary = Path(self.tmp, "bin", "git" if git else "herdr")
+        original = shutil.which("git") if git else str(binary.with_suffix(".original"))
+        if not git:
+            binary.rename(original)
+        marker = Path(self.tmp, name)
+        pattern = "*' worktree add '*" if git else "' tab create '*"
+        binary.write_text(f"""#!/bin/sh
+case " $* " in
+  {pattern})
+    touch "$MARKER.started"
+    for attempt in $(seq 1 300); do
+        [ -f "$MARKER.release" ] && break
+        sleep 0.05
+    done
+    echo done >&2
+    touch "$MARKER.finished"
+    exit 1;;
+esac
+exec {shlex.quote(original)} "$@"
+""")
+        binary.chmod(0o755)
+        env = dict(self.env, MARKER=str(marker))
+        if git:
+            # An unbound current workspace selects the git worktree add path.
+            herdr = binary.with_name("herdr")
+            herdr.rename(herdr.with_suffix(".original"))
+            herdr.write_text("""#!/bin/sh
+if [ "$1 $2" = "workspace get" ]; then
+    echo '{"result":{"workspace":{}}}'
+    exit 0
+fi
+exec "$0.original" "$@"
+""")
+            herdr.chmod(0o755)
+        args = [sys.executable, START, "--name", name, "--summary", "s", "--brief", self.brief(name),
+                "--agent", "agy", "--root", self.repo, "--branch", "b-" + name, "--base", "HEAD"]
+        with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+            try:
+                deadline = time.monotonic() + 20
+                while not marker.with_suffix(".started").exists() and time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        self.fail(proc.communicate())
+                    time.sleep(0.02)
+                self.assertTrue(marker.with_suffix(".started").exists())
+                if not git:
+                    with open(self.agy) as settings:
+                        self.assertEqual(len(json.load(settings)["trustedWorkspaces"]), 1)
+                proc.send_signal(signum)
+                out, err = proc.communicate(timeout=5)
+                self.assertEqual((proc.returncode, out), (1, ""))
+                self.assertEqual(err.splitlines()[0], f"start.py was interrupted (signal {signum})")
+            finally:
+                marker.with_suffix(".release").touch()
+                if proc.poll() is None:
+                    proc.kill()
+        if git:
+            self.assertFalse(os.path.exists(self.agy))
+            deadline = time.monotonic() + 5
+            while not marker.with_suffix(".finished").exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(marker.with_suffix(".finished").exists())
+        else:
+            with open(self.agy) as settings:
+                self.assertEqual(json.load(settings)["trustedWorkspaces"], [], err)
+
+    def test_interrupt_leaves_git_running(self):
+        self.interrupt_placement("git-term", signal.SIGTERM, True)
+
+    def test_interrupt_leaves_git_running_on_sigint(self):
+        self.interrupt_placement("git-int", signal.SIGINT, True)
+
+    def test_interrupt_opening_tab_restores_trust(self):
+        self.interrupt_placement("tab-term", signal.SIGTERM, False)
+
+    def test_interrupt_opening_tab_restores_trust_on_sigint(self):
+        self.interrupt_placement("tab-int", signal.SIGINT, False)
 
     def test_interrupted_start_takes_back_agy_trust(self):
         import signal

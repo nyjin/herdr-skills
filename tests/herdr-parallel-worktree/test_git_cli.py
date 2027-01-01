@@ -1,10 +1,8 @@
 """Git command construction, output and failure handling."""
-import io
 import os
 import subprocess
 import sys
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 from skill_paths import SKILL_DIR
@@ -63,7 +61,8 @@ class GitCliTests(unittest.TestCase):
     def test_worktree_add_has_no_timeout(self):
         with mock.patch.object(place.git_cli, "run") as run:
             place.add_worktree("/r", ["-b", "b1", "/w/b1", "HEAD"])
-            run.assert_called_once_with(["worktree", "add", "-b", "b1", "/w/b1", "HEAD"], cwd="/r", timeout=None)
+            run.assert_called_once_with(["worktree", "add", "-b", "b1", "/w/b1", "HEAD"], cwd="/r",
+                                        timeout=None, finish_on_interrupt=True)
 
 
 class PlaceLaunchFailureTests(unittest.TestCase):
@@ -74,14 +73,11 @@ class PlaceLaunchFailureTests(unittest.TestCase):
     @mock.patch("place.git_cli.run")
     def test_branch_query_failure_stops_before_creation(self, run, create, prune, decide, current):
         run.side_effect = [(0, "/repo\n", ""), (None, "", "cannot launch git")]
-        args = SimpleNamespace(root="/repo", path="job", branch="job", base="HEAD", existing=False, name="job")
-        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, self.assertRaises(SystemExit):
-            place.cmd_worktree(args)
+        with self.assertRaisesRegex(place.PlaceError, "cannot launch git"):
+            place.add("/repo", "job", "job", base="HEAD", path="job")
         create.assert_not_called()
-        self.assertIn("cannot launch git", stderr.getvalue())
 
     @mock.patch("place.git_cli.run", return_value=(None, "", "cannot launch git"))
     def test_toplevel_failure_stops_placement(self, run):
-        with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, self.assertRaises(SystemExit):
+        with self.assertRaisesRegex(place.PlaceError, "cannot launch git"):
             place.toplevel("/repo")
-        self.assertIn("cannot launch git", stderr.getvalue())
