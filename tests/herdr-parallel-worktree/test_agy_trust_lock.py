@@ -25,7 +25,7 @@ class AgyTrustLockTest(unittest.TestCase):
         env = dict(os.environ, HERDR_PW_AGY_SETTINGS=settings, PYTHONPATH=SCRIPTS)
         with open(settings + ".herdr-pw.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            p = subprocess.Popen([sys.executable, "-c", "import agy_trust; agy_trust.add('/w')"], env=env)
+            p = subprocess.Popen([sys.executable, "-c", "from hpw.state import agy_trust; agy_trust.add('/w')"], env=env)
             time.sleep(0.5)
             with open(settings) as f:
                 self.assertEqual(json.load(f), {"model": "m"})

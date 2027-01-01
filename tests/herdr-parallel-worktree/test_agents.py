@@ -12,9 +12,8 @@ import unittest
 from skill_paths import SKILL_DIR
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-sys.path.insert(0, SCRIPTS)
-import agents  # noqa: E402
-import config  # noqa: E402
+from hpw.start import agents
+from hpw.state import config
 
 
 class AgentsTest(unittest.TestCase):

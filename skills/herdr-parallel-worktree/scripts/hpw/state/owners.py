@@ -15,11 +15,9 @@ import collections
 import json
 import os
 import re
-import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import git_cli  # noqa: E402
-import tabs  # noqa: E402
+from hpw.adapters import git_cli
+from hpw.state import tabs
 
 Checkout = collections.namedtuple("Checkout", "git_dir common_dir top")   # absolute, as git prints them
 

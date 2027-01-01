@@ -4,19 +4,12 @@ python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 import json
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 
-from skill_paths import SKILL_DIR
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-HOOKS = os.path.join(SKILL_DIR, "scripts", "hooks")
-sys.path.insert(0, HOOKS)
-import owners  # noqa: E402
-
-sys.path.insert(0, HERE)
-import brief_files  # noqa: E402
+import brief_files
+import skill_paths  # noqa: F401
+from hpw.state import owners
 
 # A fake layout: repo R (main checkout /r, linked worktrees /w/a /w/b /w/ab), repo S (main /s, linked /x/s1).
 PROBE = {top: owners.Checkout(*info) for top, info in {

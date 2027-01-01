@@ -2,7 +2,7 @@
 import json
 import os
 
-import commands
+from hpw import commands
 
 
 class RegistrationError(ValueError):

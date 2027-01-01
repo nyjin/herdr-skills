@@ -64,7 +64,7 @@ ENV_BLOCK = (
 )
 
 
-import finalize_brief as brief  # noqa: E402
+from hpw.state import finalize_brief as brief
 
 
 class StripDecisionTest(PureCase):
@@ -148,8 +148,7 @@ class FinalizeTest(unittest.TestCase):
                          + RULES + "\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
 
     def test_worker_line_beside_the_worktree_is_what_the_skill_reads_back(self):
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
-        import owners
+        from hpw.state import owners
         self.write("brief.md", BRIEF)
         r = self.run_script("--worktree", "/w/a", "--branch", "b", "--name", "t-impl", "--repository", "/r")
         self.assertEqual(r.returncode, 0, r.stderr)

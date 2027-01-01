@@ -3,19 +3,15 @@ import io
 import json
 import os
 import socket
-import sys
 import tempfile
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
+import skill_paths  # noqa: F401
+from hpw.deliver import wait
+from hpw.state import metadata, tabs
 from pure_support import PureCase
-from skill_paths import SKILL_DIR
-
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import metadata
-import tabs
-import wait
 
 
 def declaration(seq=10, **fields):

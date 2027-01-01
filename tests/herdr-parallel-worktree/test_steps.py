@@ -3,18 +3,14 @@ import contextlib
 import io
 import json
 import os
-import sys
 from unittest.mock import patch
 
-from start_fixture import SCRIPTS, StartFixture
-
-sys.path.insert(0, SCRIPTS)
-import cleanup
-import metadata
-import start
-import steps
-import tabs
-import wait
+import skill_paths  # noqa: F401
+from hpw.deliver import steps, wait
+from hpw.start import start
+from hpw.state import metadata, tabs
+from hpw.workers import cleanup
+from start_fixture import StartFixture
 
 
 class PromptTurnTest(StartFixture):

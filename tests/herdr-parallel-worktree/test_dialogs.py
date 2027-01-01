@@ -3,14 +3,11 @@ in fixtures/screens/. Run from the repo root:
 python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
 import os
-import sys
 import unittest
 
-from skill_paths import SKILL_DIR
-
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import dialogs  # noqa: E402
+import skill_paths  # noqa: F401
+from hpw.state import dialogs
 
 SCREENS = os.path.join(HERE, "fixtures", "screens")
 DIALOGS = {

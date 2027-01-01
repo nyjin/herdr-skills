@@ -1,7 +1,6 @@
 """Unit tests for scripts/hooks/route.py. Run from the repo root:
 python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
-import importlib.util
 import json as _json
 import os
 import subprocess
@@ -18,9 +17,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ENTRY = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
 ROUTE_PATH = os.path.join(SKILL_DIR, "scripts", "hooks", "route.py")
 
-spec = importlib.util.spec_from_file_location("route", ROUTE_PATH)
-route = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(route)
+from hpw.hooks import route
+
 owners = route.owners
 
 # HERDR_SKILLS_DATA_HOME points nowhere, so decide() never reads the real briefs or agents.json

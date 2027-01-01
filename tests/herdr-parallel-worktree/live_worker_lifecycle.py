@@ -2,10 +2,10 @@
 import json
 import os
 import secrets
-import sys
 
+import skill_paths  # noqa: F401
+from hpw.state import agy_trust
 from live_agent_support import (
-    SCRIPTS,
     answered_by_user,
     brief,
     check,
@@ -17,9 +17,6 @@ from live_agent_support import (
     send,
     wait,
 )
-
-sys.path.insert(0, SCRIPTS)
-import agy_trust
 
 
 def agy_trusted(path):

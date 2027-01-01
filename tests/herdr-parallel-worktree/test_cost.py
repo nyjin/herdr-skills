@@ -16,12 +16,10 @@ from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COST_PY = os.path.join(SKILL_DIR, "scripts", "cost.py")
-sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import brief_files  # noqa: E402
-import cost  # noqa: E402
-import fake_npx  # noqa: E402
-import session_stores  # noqa: E402
+import brief_files
+import fake_npx
+import session_stores
+from hpw import cost
 
 VERSION = fake_npx.VERSION
 CALL = ["-y", f"ccusage@{VERSION}", "session", "--json", "--offline"]

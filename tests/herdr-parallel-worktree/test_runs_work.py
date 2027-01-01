@@ -5,16 +5,14 @@ import io
 import json
 import os
 import subprocess
-import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import runs_fixture  # noqa: E402
-from pure_support import PureCase, load  # noqa: E402
-
-runs = load("runs.py")
+import runs_fixture
+import skill_paths  # noqa: F401
+from hpw.workers import worktrees as runs
+from pure_support import PureCase
 
 
 class ScanTest(unittest.TestCase):

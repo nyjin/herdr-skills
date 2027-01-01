@@ -1,14 +1,12 @@
 """Placement and pane errors belong to the caller."""
 import os
-import sys
 import unittest
 from unittest.mock import patch
 
 from skill_paths import SKILL_DIR
 
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import place  # noqa: E402
-import worker_pane  # noqa: E402
+# isort: split
+from hpw.start import place, worker_pane
 
 
 @patch.dict(os.environ, HERDR_WORKSPACE_ID="w0")
@@ -31,7 +29,7 @@ class PlacementFunctions(unittest.TestCase):
         self.assertEqual(worker_pane.quiet_ms("0"), 0)
         self.assertEqual(worker_pane.quiet_ms(""), worker_pane.Spec.quiet_ms)
 
-    @patch("worker_pane.herdr_cli.result", side_effect=[{}, RuntimeError("create failed")])
+    @patch("hpw.start.worker_pane.herdr_cli.result", side_effect=[{}, RuntimeError("create failed")])
     def test_failed_tab_creation(self, result):
         spec = worker_pane.Spec("w0", "/repo", "worker", 0, quiet_ms=0)
         with self.assertRaisesRegex(worker_pane.PaneError, "create failed"):
@@ -46,7 +44,7 @@ class PaneInterrupts(unittest.TestCase):
                 self.check_interrupt(spec, command)
 
     def check_interrupt(self, spec, command):
-        import start
+        from hpw.start import start
 
         calls = []
 

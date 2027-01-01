@@ -6,13 +6,10 @@ Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-wor
 """
 import os
 import re
-import sys
 import unittest
 
 from skill_paths import SKILL_DIR
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_skill_text import SKILL_MD, read, section  # noqa: E402
+from test_skill_text import SKILL_MD, read, section
 
 PAUSE = re.compile(r"confirmation question|step-0 confirmation|confirms once|confirming with the user|"
                    r"get the user's confirmation|before asking for confirmation|AskUserQuestion")

@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from pure_support import PureCase, load
+from pure_support import PureCase
 from skill_paths import SKILL_DIR
 
 SCRIPT = os.path.join(SKILL_DIR, "scripts", "worker-pane.py")
@@ -84,7 +84,7 @@ print(json.dumps({"error": {"code": "unsupported"}}), file=sys.stderr); sys.exit
 '''
 
 
-worker = load("worker_pane.py")
+from hpw.start import worker_pane as worker
 
 
 class PaneDecisionTest(PureCase):

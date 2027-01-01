@@ -12,8 +12,7 @@ from unittest import mock
 from skill_paths import SKILL_DIR
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-sys.path.insert(0, SCRIPTS)
-import tabs  # noqa: E402
+from hpw.state import tabs
 
 
 def entry(name, **over):
@@ -43,7 +42,7 @@ class TabsTest(unittest.TestCase):
         self.assertEqual(tabs.registry_path(), os.path.join(self.tmp, "herdr-parallel-worktree", "agents.json"))
 
     def test_concurrent_records_keep_both(self):
-        code = ("import sys; sys.path.insert(0, sys.argv[1]); import tabs\n"
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from hpw.state import tabs\n"
                 "for i in range(40): tabs.record({'name': sys.argv[2] + str(i)})")
         procs = [subprocess.Popen([sys.executable, "-c", code, SCRIPTS, prefix]) for prefix in ("x", "y")]
         for p in procs:

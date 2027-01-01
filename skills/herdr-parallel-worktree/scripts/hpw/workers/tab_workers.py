@@ -1,8 +1,8 @@
 """Decide which running tabs the caller can close together from one scan's facts."""
 import shlex
 
-import herdr_cli
-import metadata
+from hpw.adapters import herdr_cli
+from hpw.state import metadata
 
 LIVE = herdr_cli.LIVE
 

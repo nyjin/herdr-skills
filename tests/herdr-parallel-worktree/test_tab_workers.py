@@ -1,11 +1,8 @@
 """Tab selection and cleanup from registry and herdr facts."""
-import sys
 import unittest
 
-import runs_fixture
-
-sys.path.insert(0, runs_fixture.SCRIPTS)
-import tab_workers as tw  # noqa: E402
+import skill_paths  # noqa: F401
+from hpw.workers import tab_workers as tw
 
 
 def record(name, mode="dir", caller="here", home="/job"):

@@ -9,8 +9,7 @@ import live_readonly as readonly
 from skill_paths import SKILL_DIR
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-sys.path.insert(0, SCRIPTS)
-import dialogs
+from hpw.state import dialogs
 
 TURN_MS = 600000
 DIALOG_S = 600    # how long the user has to answer a dialog

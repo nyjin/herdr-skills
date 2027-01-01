@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import sys
 import unittest
 
 from doc_test_support import (
@@ -44,8 +43,7 @@ def schema_keys():
 class DocContractsTest(unittest.TestCase):
     def test_config_keys_match_the_schema(self):
         # config.py show is the configuration contract; its layers accept exactly the keys in the schema.
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-        import config
+        from hpw.state import config
         self.assertIn('config.py" show', section(read(SKILL_MD), "0. Preconditions"))
         self.assertIn("`config.py show`", section(read(CONFIG_MD), "Configuration"))
         self.assertEqual({k for keys in config.LAYER_KEYS.values() for k in keys}, schema_keys())
@@ -54,8 +52,7 @@ class DocContractsTest(unittest.TestCase):
         self.assertEqual(set(config.EVENTS), set(props["events"]["properties"]))
 
     def test_config_tables_list_every_key_and_event(self):
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-        import config
+        from hpw.state import config
         for heading, expected in (("Configuration", schema_keys()), ("Events", set(config.EVENTS))):
             with self.subTest(heading=heading):
                 rows = re.findall(r"^\| `([\w-]+)` \|", section(read(CONFIG_MD), heading), re.MULTILINE)
@@ -136,8 +133,7 @@ class DocContractsTest(unittest.TestCase):
         self.assertIn("before the worktree is removed", section(read(CONFIG_MD), "Events"))
 
     def test_cleanup_documents_every_work_state(self):
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-        import runs
+        from hpw.workers import worktrees as runs
         text = help_text(RUNS)
         work_state = text.split("Work state describes integration, never blocks cleanup:", 1)[1].split("work.into", 1)[0]
         documented = re.findall(r"^    ([a-z_]+):", work_state, re.MULTILINE)
@@ -145,8 +141,7 @@ class DocContractsTest(unittest.TestCase):
         self.assertIn("its fields: `runs.py --help`", section(read(CLEANUP), "1. Scan"))
 
     def test_cleanup_names_every_cache_the_scan_leaves_uncounted(self):
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-        import runs
+        from hpw.workers import worktrees as runs
         text = help_text(RUNS)
         caches = re.search(r"Cache names: (.*?);\s+suffixes (.*?)\. Build outputs are counted", text, re.DOTALL)
         self.assertIsNotNone(caches)

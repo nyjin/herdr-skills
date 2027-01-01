@@ -12,8 +12,7 @@ import unittest
 from skill_paths import SKILL_DIR
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-sys.path.insert(0, SCRIPTS)
-import config  # noqa: E402
+from hpw.state import config
 
 # a user config holding every built-in agent value: it works as the user layer as it is
 DEFAULTS_AS_USER_CONFIG = {"agents": {"claude": {"args": ["--permission-mode", "auto"]},

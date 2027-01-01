@@ -10,12 +10,9 @@ import contextlib
 import os
 import time
 
-import dialogs
-import herdr_cli
-import metadata
-import proc
-import tabs
-import wait
+from hpw.adapters import herdr_cli, proc
+from hpw.deliver import wait
+from hpw.state import dialogs, metadata, tabs
 
 RUNNING = ("working", "idle", "done", "blocked")
 POLL_S = 0.5

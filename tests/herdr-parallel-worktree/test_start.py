@@ -19,11 +19,8 @@ from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, TAIL
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-sys.path.insert(0, HERE)
-sys.path.insert(0, SCRIPTS)
-import agents  # noqa: E402
-import fake_herdr  # noqa: E402
-import start  # noqa: E402
+import fake_herdr
+from hpw.start import agents, start
 
 
 class GitLaunchFailureTests(unittest.TestCase):
@@ -566,7 +563,7 @@ exec "$0.original" "$@"
         self.assertEqual(len(self.calls("worktree", "create")), 1)
 
     def test_closing_paragraph_ends_with_the_line_start_waits_for(self):
-        import finalize_brief as finalize
+        from hpw.state import finalize_brief as finalize
 
         for tail in (finalize.TAIL, finalize.NO_BRANCH_TAIL, finalize.READ_ONLY_TAIL):
             self.assertTrue(tail.endswith(start.LAST_LINE), tail)
@@ -776,7 +773,7 @@ exec "$0.original" "$@"
         # a reopen moves the worker (agents.py argv --worker --pane): the new tab goes where its pane now is, and a
         # tab id that no longer carries the worker's label is never closed
         self.start("p-impl")
-        import tabs
+        from hpw.state import tabs
         os.environ["HERDR_SKILLS_DATA_HOME"] = self.data
         self.addCleanup(os.environ.pop, "HERDR_SKILLS_DATA_HOME")
         tabs.update("p-impl", pane="wNEW:p9", workspace="wOLD")
@@ -879,7 +876,7 @@ exec "$0.original" "$@"
         for status in ("working", "blocked", "done", "idle"):
             latest = {"agent_status": status, "focused": False}
             with (self.subTest(status=status), patch.object(start.tabs, "get", return_value=entry),
-                  patch("start_location.location_of", side_effect=[first, latest]) as read,
+                  patch("hpw.start.start_location.location_of", side_effect=[first, latest]) as read,
                   patch.object(start, "replacement_status", return_value="done")):
                 if status in ("working", "blocked"):
                     with self.assertRaisesRegex(start.Failed, f"its agent is {status}"):
@@ -966,7 +963,7 @@ exec "$0.original" "$@"
                 args = SimpleNamespace(name="busy", replace=True, old_tab={"tab": "old"})
                 state = SimpleNamespace(pane={"tab": "new"}, replaced_closed=False)
                 tab = {"label": label, "agent_status": "working", "focused": True}
-                with patch("start_location.herdr_cli.call", return_value=({"tab": tab}, None)) as query:
+                with patch("hpw.start.start_location.herdr_cli.call", return_value=({"tab": tab}, None)) as query:
                     start.close_replaced(args, state)
                     expected = [call("tab", "get", "old", timeout=120)]
                     if label == args.name:
@@ -977,7 +974,7 @@ exec "$0.original" "$@"
     def test_replace_blockers_boundaries(self):
         # the rule references/deliver.md gives: a worker is not replaced while its agent's turn runs or waits on a
         # dialog, while its own background task runs, or while the user looks at its tab
-        import start as start_py
+        from hpw.start import start as start_py
         for status in ("working", "blocked", "idle", "done", None):
             for background in (True, False):
                 for focused in (True, False):

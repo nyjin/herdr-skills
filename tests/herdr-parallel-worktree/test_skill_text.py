@@ -5,7 +5,6 @@ import glob
 import json
 import os
 import re
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -31,8 +30,7 @@ HOOKS_MD = os.path.join(REFS, "hooks.md")
 CONFIG_MD = os.path.join(REFS, "configuration.md")
 PARALLEL = os.path.join(REFS, "parallel-branches.md")
 WITHOUT_WT = os.path.join(REFS, "without-worktree.md")
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
-import manage  # noqa: E402
+from hpw.hooks import manage
 
 ASSIGNED = re.compile(r"^\s*([A-Za-z_]\w*)=")
 READ = re.compile(r"\$\{?([A-Za-z_]\w*)")
@@ -135,8 +133,7 @@ class SkillTextTest(unittest.TestCase):
                 self.assertNotIn(old, text)
 
     def test_agent_hook_events_are_documented(self):
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-        import agents
+        from hpw.start import agents
         hooks_md = read(HOOKS_MD)
         for agent in ("codex", "agy"):
             with self.subTest(agent=agent):

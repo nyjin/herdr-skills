@@ -2,7 +2,6 @@
 worker-folder rules as SKILL.md. It routes follow-ups through deliver.md and documents the start.py options.
 Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
 """
-import importlib.util
 import os
 import re
 import unittest
@@ -12,11 +11,8 @@ from skill_paths import SKILL_DIR
 
 GUIDE = os.path.join(SKILL_DIR, "references", "dispatch.md")
 START = os.path.join(SKILL_DIR, "scripts", "start.py")
-ROUTE_PATH = os.path.join(SKILL_DIR, "scripts", "hooks", "route.py")
 
-spec = importlib.util.spec_from_file_location("route", ROUTE_PATH)
-route = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(route)
+from hpw.hooks import route
 
 # A line that runs `herdr agent prompt`: indentation, an inline-code backtick or a shell `$ ` may come first
 SEND = re.compile(r"^[\s`$]*herdr agent prompt\b")

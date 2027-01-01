@@ -2,13 +2,9 @@
 import importlib
 import json
 import os
-import sys
 
-from skill_paths import SKILL_DIR
-
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-
-READ_ONLY_TAIL = importlib.import_module("finalize-brief").READ_ONLY_TAIL
+import skill_paths  # noqa: F401
+from hpw.state.finalize_brief import READ_ONLY_TAIL
 
 
 def read_only_tail(text):
@@ -38,7 +34,7 @@ def session_records(worker, event):
     session = event.get("session")
     if not session:
         return []
-    sessions = importlib.import_module("sessions")  # only live checks need the agent session stores
+    sessions = importlib.import_module("hpw.state.sessions")  # only live checks need the agent session stores
     for entry in sessions.SESSIONS[worker["agent"]](worker["home"]):
         if entry["id"] == session:
             return list(sessions.records(entry["path"]))

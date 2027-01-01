@@ -2,7 +2,7 @@
 import re
 import time
 
-import herdr_cli
+from hpw.adapters import herdr_cli
 
 SOURCE = "herdr-pw"
 PENDING = ("kind", "seq", "file", "replaces", "stop", "stop_seq", "reply_ref", "path")

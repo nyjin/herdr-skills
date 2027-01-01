@@ -2,12 +2,9 @@
 import os
 import time
 
-import git_cli
-import herdr_cli
-import metadata
-import place as placement
-import tabs
-from hooks import owners
+from hpw.adapters import git_cli, herdr_cli
+from hpw.start import place as placement
+from hpw.state import metadata, owners, tabs
 
 MISSING_LOCATION = ("pane_not_found", "tab_not_found", "workspace_not_found")
 

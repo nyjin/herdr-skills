@@ -15,8 +15,8 @@ import time
 
 from skill_paths import SKILL_DIR
 
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
-import manage  # noqa: E402
+# isort: split
+from hpw.hooks import manage
 
 HOOKS = manage.hook_entries(SKILL_DIR)
 

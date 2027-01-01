@@ -1,14 +1,9 @@
 """manage.py registers the guarded entry hooks with their event-specific arguments."""
-import importlib.util
 import json
-import os
 import unittest
 
-from skill_paths import SKILL_DIR
-
-spec = importlib.util.spec_from_file_location("manage", os.path.join(SKILL_DIR, "scripts", "hooks", "manage.py"))
-manage = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(manage)
+import skill_paths  # noqa: F401
+from hpw.hooks import manage
 
 GUARD = '[ "$HERDR_ENV" = 1 ] || exit 0; '
 

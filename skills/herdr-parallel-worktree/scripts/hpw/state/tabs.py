@@ -15,13 +15,8 @@ import json
 import os
 import tempfile
 
-import herdr_cli
-
-
-def data_dir(env=None):
-    env = os.environ if env is None else env
-    base = env.get("HERDR_SKILLS_DATA_HOME") or os.path.expanduser("~/.local/share/herdr-skills")
-    return os.path.join(base, "herdr-parallel-worktree")
+from hpw.adapters import herdr_cli
+from hpw.paths import data_dir
 
 
 def registry_path(env=None):

@@ -13,8 +13,7 @@ from skill_paths import SKILL_DIR
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 RUNS_PY = os.path.join(SCRIPTS, "runs.py")
-sys.path.insert(0, HERE)
-import brief_files  # noqa: E402
+import brief_files
 
 # A fake herdr: logs every call to $CALLS. `worktree list --cwd R` lists R's real linked worktrees, open as the
 # workspace $OPEN_WS ({path: workspace}) names. $TABS ([{"tab_id", "label", "cwd", "agent_status", "focused"}], pane

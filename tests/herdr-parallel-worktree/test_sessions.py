@@ -14,10 +14,9 @@ from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SESSIONS_PY = os.path.join(SKILL_DIR, "scripts", "sessions.py")
-sys.path.insert(0, HERE)
-import brief_files  # noqa: E402
-import fake_herdr  # noqa: E402
-import session_stores  # noqa: E402
+import brief_files
+import fake_herdr
+import session_stores
 
 
 class SessionsTest(unittest.TestCase):
@@ -113,8 +112,7 @@ class SessionsTest(unittest.TestCase):
         self.assertEqual((e["dir"], e["session"]["id"]), (self.dir + "-tab", "t"))
 
     def test_settings_come_from_the_newest_session(self):
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-        import sessions
+        from hpw.state import sessions
         self.stores.claude_session(self.dir, "a", 1000, [
             {"type": "user"}, {"type": "assistant", "requestedModel": "opus", "effort": "high"},
             {"type": "assistant", "requestedModel": "opus", "effort": "medium"}])

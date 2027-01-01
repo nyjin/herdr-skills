@@ -11,12 +11,11 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-import brief_files  # noqa: E402
-import runs_fixture  # noqa: E402
-from pure_support import PureCase, load  # noqa: E402
-
-runs = load("runs.py")
+import brief_files
+import runs_fixture
+import skill_paths  # noqa: F401
+from hpw.workers import worktrees as runs
+from pure_support import PureCase
 
 SCRIPTS, RUNS_PY = runs_fixture.SCRIPTS, runs_fixture.RUNS_PY
 

@@ -2,7 +2,7 @@
 import os
 import time
 
-import sessions
+from hpw.state import sessions
 
 
 def text_content(content):

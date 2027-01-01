@@ -1,12 +1,9 @@
 """Remind a Claude orchestrator to resume waiting at turn end."""
 import os
-import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import herdr_cli
-import metadata
-import tabs
-from route import CONTROL, enabled, program_at, shell_tokens
+from hpw.adapters import herdr_cli
+from hpw.hooks.route import CONTROL, enabled, program_at, shell_tokens
+from hpw.state import metadata, tabs
 
 
 def is_wait(segment):

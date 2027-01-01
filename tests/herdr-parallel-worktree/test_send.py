@@ -14,9 +14,7 @@ from skill_paths import SKILL_DIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEND = os.path.join(SKILL_DIR, "scripts", "send.py")
-sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import fake_herdr  # noqa: E402
+import fake_herdr
 
 
 class SendTest(unittest.TestCase):

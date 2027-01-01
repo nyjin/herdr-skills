@@ -1,11 +1,36 @@
-"""Validate and finish worker briefs."""
+"""Finalize a filled worker brief.
+
+Usage: finalize-brief.py BRIEF [--role TEXT] [--worktree PATH] [--branch NAME] [--repository PATH] [--name NAME] [--summary TEXT]
+                         [--workdir PATH] [--outside PATH REASON]... [--agent claude|codex|agy]
+                         [--read-only] [--mode MODE]
+
+Strips HTML comments outside code blocks (the filling guidance in assets/brief-template.md) and writes the
+sections its options give.
+Rejects remaining {{...}} placeholders, [NEEDS CLARIFICATION markers and empty sections, naming the lines to fix.
+Every closing includes write limits, HERDR-HANDOFF, pane and nesting rules.
+Codex worktree owners get git escalation guidance.
+Ends the brief with the instruction on subagents (no review, verification or
+evaluation subagents unless the brief asks for that review), and one closing paragraph: commit work on the branch,
+declare a result or question with declare.py as the last command before the final message, and do not push or open a pull request.
+For --workdir the closing paragraph forbids commits and changes to git-tracked files; for --read-only it forbids commits
+and limits writes to the owner's worker folder.
+
+--mode worktree|tab-of|dir selects the closing paragraph directly, without rewriting the Environment section.
+It is used for follow-ups by send.py.
+
+Exit 0: rewrites the file, prints its path on stdout.
+Exit 1: stderr explains the failure; validation failures leave the file unchanged.
+Exit 2: invalid CLI arguments.
+"""
 from __future__ import annotations
 
+import argparse
 import os
 import re
+import sys
 from dataclasses import dataclass
 
-import commands
+from hpw import commands, paths
 
 
 @dataclass(frozen=True)
@@ -49,7 +74,7 @@ SUBAGENTS = ("Use subagents for your own task as you need (searches, helpers), b
 # every closing paragraph a rerun replaces, including earlier versions of the heading instructions
 LEGACY_TAILS = tuple(t.replace(q, "").replace(e, "") for t in (TAIL, NO_BRANCH_TAIL, READ_ONLY_TAIL)
                      for q in ("", QUESTION) for e in ("", ONE, EXACT))
-DECLARE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "declare.py")
+DECLARE = os.path.join(os.path.realpath(paths.SCRIPTS), "declare.py")
 REPORT = (f'When you finish the task, run `{commands.declare(DECLARE, "result")}` as your last command, then end '
           'the turn with your result, including the change summary, test results and open issues. '
           f'If you need a decision to proceed, run `{commands.declare(DECLARE, "question")}` as your last command, '
@@ -308,3 +333,40 @@ def finalize_file(path: str, options: Options) -> None:
     validate_options(options, path)
     text = read_text(path, "brief")
     write_brief(path, finalized(text, options, path))
+
+
+def parse_args():
+    ap = argparse.ArgumentParser(prog="finalize-brief.py", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("brief", metavar="BRIEF", help="the filled brief file (rewritten in place)")
+    ap.add_argument("--role", help="the worker's role, written to the Environment section")
+    ap.add_argument("--worktree", metavar="PATH", help="the worker's worktree path")
+    ap.add_argument("--branch", metavar="NAME", help="the worker's branch, written after the worktree path")
+    ap.add_argument("--repository", metavar="PATH",
+                    help="the main checkout of the worktree's repository, written below the worktree path")
+    ap.add_argument("--summary", help="fills {{summary}} in the title")
+    ap.add_argument("--name", metavar="NAME", help="fills {{name}} in the title and records the worker below the worktree path")
+    ap.add_argument("--workdir", metavar="PATH",
+                    help="for a worker without a worktree: the directory it works in; the closing paragraph then "
+                         "tells it not to commit (kept on later runs)")
+    ap.add_argument("--outside", nargs=2, action="append", metavar=("PATH", "REASON"),
+                    help="an absolute path outside the worktree the worker may use, and why (repeatable)")
+    ap.add_argument("--agent", choices=("claude", "codex", "agy"),
+                    help="codex worktree owners get commit permission instructions")
+    ap.add_argument("--read-only", action="store_true",
+                    help="for a read-only worker beside an owner: the closing paragraph tells it not to commit and "
+                         "to write only in the owner's folder (pass it again on later runs)")
+    ap.add_argument("--mode", choices=("worktree", "tab-of", "dir"), help="select the closing paragraph")
+    return ap.parse_args()
+
+
+def main():
+    args = vars(parse_args())
+    path = args.pop("brief")
+    try:
+        finalize_file(path, Options(**args))
+    except BriefError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(path)
+    return 0

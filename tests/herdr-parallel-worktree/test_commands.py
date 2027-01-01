@@ -1,12 +1,8 @@
 """Shell text in hook registrations and briefs."""
-import os
-import sys
 
+import skill_paths  # noqa: F401
+from hpw import commands
 from pure_support import PureCase
-from skill_paths import SKILL_DIR
-
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import commands  # noqa: E402
 
 
 class CommandsTest(PureCase):

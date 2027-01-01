@@ -9,8 +9,6 @@ import unittest
 import fake_herdr
 from skill_paths import SKILL_DIR
 
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
-
 ENTRY = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
 
 
@@ -52,7 +50,7 @@ class WaitNoteTest(unittest.TestCase):
     def test_skip_before_reading_registry(self):
         from unittest.mock import patch
 
-        import wait_note
+        from hpw.hooks import wait_note
         with patch.dict(os.environ, self.env), patch.object(wait_note.tabs, "read_all") as read:
             for event in ({}, {"stop_hook_active": True, "background_tasks": []},
                           {"background_tasks": [{"status": "running", "command": 'python3 "/a b/wait.py"'}]}):
@@ -76,7 +74,7 @@ class WaitNoteTest(unittest.TestCase):
         self.assertIn("No wait.py", self.stop(event))
 
     def test_live_workers_without_tokens(self):
-        import wait_note
+        from hpw.hooks import wait_note
         for status in (*wait_note.herdr_cli.LIVE, "idle", "done"):
             with open(self.path, "w") as stream:
                 json.dump({"panes": {"wf1:p1": {"agent_status": status}}}, stream)

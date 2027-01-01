@@ -1,12 +1,9 @@
 """Shell commands and direct program execution."""
 import os
-import sys
 import unittest
 
-from skill_paths import SKILL_DIR
-
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import proc  # noqa: E402
+import skill_paths  # noqa: F401
+from hpw.adapters import proc
 
 
 class ProcTest(unittest.TestCase):
