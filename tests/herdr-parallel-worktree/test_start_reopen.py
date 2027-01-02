@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -12,6 +13,7 @@ from test_finalize import READ_ONLY_TAIL, TAIL
 
 # isort: split
 from hpw.start import start
+from hpw.state import owners
 
 
 class ReopenTest(StartFixture):
@@ -35,6 +37,44 @@ class ReopenTest(StartFixture):
         with open(path) as f:
             self.assertEqual(f.read(), "keep this work")
         return old, new
+
+    def remove_mode(self, brief, mode):
+        path = Path(brief)
+        original = path.read_text()
+        line = f"- Mode: `{owners.BRIEF_MODES[mode]}`\n"
+        self.assertIn(line, original)
+        path.write_text(original.replace(line, ""))
+        return original
+
+    def assert_mode_required(self, brief, name, *args):
+        before = self.read_state()
+        self.start(name, *args, worktree=False, expect=1, error=f"{brief}: add - Mode: `{owners.BRIEF_MODES['worktree']}`")
+        self.assertEqual(self.read_state(), before)
+
+    def test_closed_worker_needs_a_mode_for_replace_and_tab_of(self):
+        old, brief = self.start("writer")
+        original = self.remove_mode(brief, "worktree")
+        subprocess.run(["herdr", "tab", "close", old["tab"]], env=self.env, check=True, capture_output=True)
+        self.assert_mode_required(brief, "writer", "--replace")
+        self.assert_mode_required(brief, "reader", "--tab-of", "writer")
+        Path(brief).write_text(original)
+        reader, _ = self.start("reader", "--tab-of", "writer", worktree=False)
+        writer, _ = self.start("writer", "--replace", worktree=False)
+        self.assertEqual((reader["mode"], writer["mode"]), ("tab-of", "worktree"))
+        self.assertEqual((reader["home"], writer["home"]), (old["home"], old["home"]))
+
+    def test_agent_exit_switches_from_launch_tokens_to_the_brief_mode(self):
+        old, brief = self.start("folder", "--dir", self.tmp, worktree=False)
+        original = self.remove_mode(brief, "dir")
+        with patch.dict(os.environ, self.env, clear=True):
+            self.assertEqual(start.recorded_tab("folder")["mode"], "dir")
+        state = self.read_state()
+        state["panes"][old["pane"]].pop("agent")
+        self.write_state(state)
+        self.assert_mode_required(brief, "folder", "--replace")
+        Path(brief).write_text(original)
+        new, _ = self.start("folder", "--replace", worktree=False)
+        self.assertEqual(new["mode"], "dir")
 
     def test_replace_after_close_reads_the_brief(self):
         owner, _ = self.start("writer")
@@ -261,7 +301,8 @@ exec "$0.fake" "$@"
         tip = self.tip(first["home"])
         self.assertNotEqual(tip, first["base"])
         subprocess.run(["git", "-C", self.repo, "worktree", "remove", first["home"]], env=self.env, check=True)
-        # The old name disappears from herdr, while its brief remains.
+        # A cleaned branch can reopen from an older brief with no mode.
+        self.remove_mode(old_brief, "worktree")
         os.remove(os.path.join(self.fake, "state.json"))
         self.config({"events": {"pre-start": [{"run": "test \"$HERDR_PW_BRANCH\" = b-reopen"}],
                                 "post-start": [{"prompt": "Prepare the worktree."}]}})

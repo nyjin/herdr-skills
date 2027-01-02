@@ -23,16 +23,24 @@ def current_workers():
         raise Failed(f"cannot list worker panes: herdr: {e}") from e
 
 
+def launch_brief(name):
+    brief = owners.latest(name)
+    if brief and brief["mode"] is None:
+        choices = " or ".join(f"- Mode: `{label}`" for label in owners.BRIEF_MODES.values())
+        raise Failed(f"{brief['path']}: add {choices} under ## Environment and run again")
+    return brief
+
+
 def recorded_tab(name):
     """A surviving shell may have changed directories since the launch."""
     if entry := current_workers().get(name):
-        if not entry["running"] and (brief := owners.latest(name)):
+        if not entry["running"] and (brief := launch_brief(name)):
             entry = dict(entry, home=brief["home"], mode=brief["mode"], repository=brief["repository"])
         return dict(entry, pane_missing=False)
     _, error = herdr_cli.call("agent", "get", name, timeout=120)
     if error and error != "agent_not_found":
         raise Failed(f"cannot tell whether a herdr agent is named {name} (herdr: {error})")
-    if error and (brief := owners.latest(name)):
+    if error and (brief := launch_brief(name)):
         return dict(brief, tab=None, pane_missing=True, tab_missing=True, focused=False)
     raise Failed(f"no tab named {name} is recorded")
 
@@ -96,7 +104,7 @@ def in_a_worktree(entry):
 
 
 def reopen_place(a, entry):
-    """Place a replacement on the same existing worktree or directory under the caller's current space."""
+    """Place a worker on the recorded worktree or directory under the caller's current space."""
     if a.dir:
         placed = directory_place(a.dir)
     else:
@@ -165,7 +173,7 @@ def place_beside(a):
     """The place of the recorded tab a new tab joins (--tab-of) or replaces (--replace)."""
     entry = a.old_tab
     select_home(a, entry)
-    if a.replace and entry.get("pane_missing"):
+    if entry.get("pane_missing"):
         return reopen_place(a, entry)
     if not entry.get("workspace"):
         raise Failed(f"cannot tell the workspace of {entry['name']}: its pane {entry.get('pane')} is gone")

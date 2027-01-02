@@ -62,15 +62,11 @@ def brief_worker(lines):
     return worker or next((m[1] for m in map(TITLE.match, lines) if m), None)
 
 
-def launch_fields(env, text):
+def launch_fields(env):
     workdir = next((m[1] for m in map(WORKDIR_LINE.match, env) if m), None)
     agent = next((m[1] for m in map(AGENT_LINE.match, env) if m), None)
     label = next((m[1] for m in map(MODE_LINE.match, env) if m), None)
     mode = next((key for key, value in BRIEF_MODES.items() if label == value), None)
-    if not mode:
-        mode = "dir" if workdir else "worktree"
-        if "You are a read-only worker" in text:
-            mode = "tab-of"
     return {"mode": mode, "agent": agent, "workdir": workdir}
 
 
@@ -91,7 +87,7 @@ def read_brief(path, mention="", *, include_tabs=False):
     title = next((m for m in map(TITLE.match, lines) if m), None)
     return {"path": path, "name": brief_worker(lines), "summary": (title[2] or None) if title else None,
             "worktree": found[1] if found else None, "branch": found[2] if found else None,
-            "repository": repository, "mtime": mtime, **launch_fields(env, text)}
+            "repository": repository, "mtime": mtime, **launch_fields(env)}
 
 
 def worktree_briefs(env=None, mention="", *, include_tabs=False):
@@ -122,7 +118,9 @@ def naming(briefs, worktree, branch, realpath=os.path.realpath):
 
 
 def main_name(briefs, env=None):
-    """Use each name's latest mode, preferring an owner over a newer companion."""
+    """Prefer an owner over a newer companion, using each name's latest brief.
+    Only an explicit read-only mode marks a companion. A missing mode counts as an owner.
+    """
     newest = {}
     for brief in reversed(briefs):
         if brief["name"]:
