@@ -4,7 +4,7 @@
 # Usage: scripts/check.sh [check ...]     no argument runs every check, in order
 #        scripts/check.sh --list          print the check names
 #
-# Checks: skill-spec names readme language lint finalize-brief hooks runs release unit
+# Checks: skill-spec names readme language lint finalize-brief hooks workers release unit
 # Errors are printed as GitHub annotations (::error ...), which read fine in a terminal too.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.." || exit 1
 # HERDR_PW_WORKER would make every simulated caller a worker; drop it, its home and the tab's workspace with it.
 unset HERDR_PW_WORKER HERDR_PW_HOME HERDR_WORKSPACE_ID
 
-CHECKS=(skill-spec names readme language lint finalize-brief hooks runs release unit)
+CHECKS=(skill-spec names readme language lint finalize-brief hooks workers release unit)
 TMP="${RUNNER_TEMP:-$(mktemp -d)}"
 SKILL=skills/herdr-parallel-worktree
 
@@ -80,7 +80,7 @@ check_readme() {
 # tests (patterns that match Korean model replies, sample content), and in a README's language switcher link.
 # Characters are written as escapes so this check does not trip over itself.
 check_language() {
-  python3 - <<'PY'
+  uv run --no-project --python 3.15 python - <<'PY'
 import os, re, subprocess, sys
 HANGUL = re.compile("[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
 SWITCHER = re.compile(r"\[\ud55c\uad6d\uc5b4\]\([^)]*README\.ko\.md\)")
@@ -103,67 +103,72 @@ PY
 }
 
 check_lint() {
-  if ! command -v uvx >/dev/null 2>&1; then
-    echo "::error::uv is not installed (scripts/check.sh lint runs ruff through uvx): https://docs.astral.sh/uv/"
-    return 1
-  fi
   uvx ruff@0.17.8 check --no-cache .
 }
 
 # An unfilled template must be rejected; a filled brief gets the closing paragraph appended.
 check_finalize_brief() {
-  local s="$SKILL/scripts/finalize-brief.py" t
+  local t
+  finalize() {
+    PYTHONPATH="$SKILL/scripts" uv run --no-project --python 3.15 python - "$@" <<'PYTHON'
+import sys
+from hpw.state import finalize_brief
+
+options = finalize_brief.Options(outside=[("/o/data", "shared output")] if len(sys.argv) > 2 else None)
+finalize_brief.finalize_file(sys.argv[1], options)
+PYTHON
+  }
   t=$(mktemp); cp "$SKILL/assets/brief-template.md" "$t"
-  if python3 "$s" "$t" >/dev/null 2>&1; then echo "::error::an unfilled template should fail"; return 1; fi
+  if finalize "$t" >/dev/null 2>&1; then echo "::error::an unfilled template should fail"; return 1; fi
   printf '# [t] x\n\n## Goal\ndone\n' > "$t"
-  python3 "$s" "$t" >/dev/null || { echo "::error::a filled brief should pass"; return 1; }
+  finalize "$t" >/dev/null || { echo "::error::a filled brief should pass"; return 1; }
   tail -1 "$t" | grep -q 'Do not push or open a pull request.' || { echo "::error::closing paragraph missing"; return 1; }
   tail -1 "$t" | grep -q 'declare.py" --kind question' || { echo "::error::the closing paragraph should require a question declaration"; return 1; }
   printf '# [t] x\n\n## Goal\ndone\n' > "$t"
-  python3 "$s" "$t" --outside /o/data "shared output" >/dev/null && grep -q '^## Environment$' "$t" \
-    || { echo "::error::--outside should create the Environment section"; return 1; }
+  finalize "$t" outside >/dev/null && grep -q '^## Environment$' "$t" \
+    || { echo "::error::outside paths should create the Environment section"; return 1; }
 }
 
-# The entry.py hook as Claude Code calls it: silent outside herdr, denies a branch `git worktree add` inside it,
+# The hook.py hook as Claude Code calls it: silent outside herdr, denies a branch `git worktree add` inside it,
 # lets a detached checkout and the main session's EnterWorktree through, leaves look-alikes alone, exits
 # silently for the main session's Write and SessionStart.
 check_hooks() {
-  local r="$SKILL/scripts/hooks/entry.py" data ev
+  local r="$SKILL/scripts/hook.py" data ev
   data=$(mktemp -d)
   pre() { printf '{"hook_event_name":"PreToolUse","cwd":"%s","tool_name":"Bash","tool_input":{"command":%s}}' "$PWD" "$1"; }
   ev=$(pre '"git worktree add ../x -b x"')
-  [ -z "$(echo "$ev" | env -u HERDR_ENV python3 "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py printed output outside herdr"; return 1; }
-  echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use \
+  [ -z "$(echo "$ev" | env -u HERDR_ENV uv run --quiet --offline --script "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::hook.py printed output outside herdr"; return 1; }
+  echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" uv run --quiet --offline --script "$r" --agent claude pre-tool-use \
     | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null \
-    || { echo "::error::entry.py did not deny git worktree add inside herdr"; return 1; }
-  [ -z "$(pre '"git status"' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py reacted to git status"; return 1; }
-  [ -z "$(pre '"git commit -m \"explain git worktree add\""' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py read a quoted phrase as a command"; return 1; }
-  [ -z "$(pre '"git worktree add --detach ../base"' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py denied a detached checkout"; return 1; }
+    || { echo "::error::hook.py did not deny git worktree add inside herdr"; return 1; }
+  [ -z "$(pre '"git status"' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" uv run --quiet --offline --script "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::hook.py reacted to git status"; return 1; }
+  [ -z "$(pre '"git commit -m \"explain git worktree add\""' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" uv run --quiet --offline --script "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::hook.py read a quoted phrase as a command"; return 1; }
+  [ -z "$(pre '"git worktree add --detach ../base"' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" uv run --quiet --offline --script "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::hook.py denied a detached checkout"; return 1; }
   ev='{"hook_event_name":"PreToolUse","cwd":"'"$PWD"'","tool_name":"EnterWorktree","tool_input":{"name":"beta"}}'
-  [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py denied the main session's EnterWorktree"; return 1; }
+  [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" uv run --quiet --offline --script "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::hook.py denied the main session's EnterWorktree"; return 1; }
   ev='{"hook_event_name":"PreToolUse","cwd":"'"$PWD"'","tool_name":"Write","tool_input":{"file_path":"/tmp/x","content":""}}'
-  [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 -S "$r" --agent claude pre-tool-use)" ] \
-    || { echo "::error::entry.py did not exit early for the main session's Write"; return 1; }
-  [ -z "$(echo '{}' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" python3 -S "$r" --agent claude session-start)" ] \
-    || { echo "::error::entry.py emitted session context"; return 1; }
+  [ -z "$(echo "$ev" | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" uv run --quiet --offline --script "$r" --agent claude pre-tool-use)" ] \
+    || { echo "::error::hook.py did not exit early for the main session's Write"; return 1; }
+  [ -z "$(echo '{}' | HERDR_ENV=1 HERDR_SKILLS_DATA_HOME="$data" uv run --quiet --offline --script "$r" --agent claude session-start)" ] \
+    || { echo "::error::hook.py emitted session context"; return 1; }
 }
 
-check_runs() {
-  local r="$SKILL/scripts/runs.py" data
+check_workers() {
+  local r="$SKILL/scripts/workers.py" data
   data=$(mktemp -d)
-  python3 "$r" --help >/dev/null || { echo "::error::runs.py --help failed"; return 1; }
-  HERDR_SKILLS_DATA_HOME="$data" python3 "$r" show --root . | jq -e 'length == 0' >/dev/null \
-    || { echo "::error::runs.py show with no briefs should print []"; return 1; }
+  uv run --quiet --script "$r" --help >/dev/null || { echo "::error::workers.py --help failed"; return 1; }
+  HERDR_SKILLS_DATA_HOME="$data" uv run --quiet --script "$r" show --root . | jq -e 'length == 0' >/dev/null \
+    || { echo "::error::workers.py show with no briefs should print []"; return 1; }
 }
 
 # scripts/release.sh's version decision, against throwaway git repositories with a fake gh that records its calls.
 check_release() {
-  python3 -m unittest discover -s scripts/tests || { echo "::error::scripts/release.sh tests failed"; return 1; }
+  uv run --no-project --python 3.15 python -m unittest discover -s scripts/tests || { echo "::error::scripts/release.sh tests failed"; return 1; }
 }
 
 # Unit tests (test_*.py) of every skill and herdr plugin. A skill's tests live in tests/<skill name>/ at the
@@ -188,7 +193,7 @@ check_unit() {
       *) tests="$PWD/${unit}tests" ;;
     esac
     compgen -G "${tests}/*.py" >/dev/null || continue
-    (cd "$unit" && python3 -m unittest discover -s "$tests") || { echo "::error::${unit} unit tests failed"; fail=1; }
+    (cd "$unit" && uv run --no-project --python 3.15 python -m unittest discover -s "$tests") || { echo "::error::${unit} unit tests failed"; fail=1; }
   done
   return "$fail"
 }
@@ -196,6 +201,13 @@ check_unit() {
 run_check() {
   local fn="check_${1//-/_}"
   if ! declare -F "$fn" >/dev/null; then echo "unknown check: $1 (known: ${CHECKS[*]})" >&2; return 2; fi
+  case "$1" in
+    language|lint|finalize-brief|hooks|workers|release|unit)
+      if ! command -v uv >/dev/null 2>&1; then
+        echo "::error::uv is not installed: https://docs.astral.sh/uv/"
+        return 1
+      fi ;;
+  esac
   echo "== $1"
   "$fn"
 }

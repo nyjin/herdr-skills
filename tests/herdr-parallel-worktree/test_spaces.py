@@ -1,14 +1,10 @@
-"""Tests for scripts/hooks/spaces.py: which herdr space a worktree of a repository belongs under.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+"""Tests for scripts/hpw/start/spaces.py: which herdr space a worktree of a repository belongs under.
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
-import os
-import sys
 import unittest
 
-from skill_paths import SKILL_DIR
-
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
-import spaces  # noqa: E402
+import skill_paths  # noqa: F401
+from hpw.start import spaces
 
 KEY = "/r/.git"
 

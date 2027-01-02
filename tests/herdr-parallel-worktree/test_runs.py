@@ -1,24 +1,27 @@
-"""Tests for scripts/runs.py, the workers derived from the briefs, git and herdr, with a temporary DATA_DIR,
+"""Tests for scripts/workers.py, the workers derived from the briefs, git and herdr, with a temporary DATA_DIR,
 throwaway git repositories and a fake `herdr` on PATH. Nothing here touches the real data folder or a real worktree.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import json
 import os
 import shlex
 import shutil
 import subprocess
-import sys
 import unittest
+from unittest.mock import patch
+
+import brief_files
+import runs_fixture
+from skill_paths import SCRIPT
+
+# isort: split
+from hpw.state import agy_trust
+from hpw.workers import worktrees as runs
+from pure_support import PureCase
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-import brief_files  # noqa: E402
-import runs_fixture  # noqa: E402
-from pure_support import PureCase, load  # noqa: E402
 
-runs = load("runs.py")
-
-SCRIPTS, RUNS_PY = runs_fixture.SCRIPTS, runs_fixture.RUNS_PY
+RUNS_PY = runs_fixture.RUNS_PY
 
 
 class RunsTest(runs_fixture.RunsCase):
@@ -61,6 +64,14 @@ class RunsTest(runs_fixture.RunsCase):
         out = self.scan()
         self.assertEqual((out["workers"], out["untracked_worktrees"]), ([], []))
 
+    def test_cleaned_worker_without_modes_keeps_the_original_name(self):
+        wt = self.worker("owner", mtime=1)
+        self.brief("reviewer", wt, "owner", mtime=2)
+        self.remove(wt)
+        [worker] = self.show("owner")
+        self.assertEqual((worker["state"], worker["name"], worker["names"]),
+                         ("cleaned", "owner", ["owner", "reviewer"]))
+
     def test_worktree_and_branch_gone_is_nothing(self):
         wt = self.worker()
         self.remove(wt)
@@ -77,26 +88,24 @@ class RunsTest(runs_fixture.RunsCase):
         [s] = self.runs("show", "--root", other, "--name", "w")
         self.assertEqual((s["state"], s["root"]), ("cleaned", other))
 
-    def test_a_brief_from_before_the_repository_line_counts_where_the_repositorys_worktrees_go(self):
+    def test_cleaned_workers_need_a_repository_line_in_every_location(self):
         herdr_dir = os.path.join(self.tmp, ".herdr", "worktrees")   # HOME is self.tmp
-        for name, wt, counts in (
-                ("in-repo", os.path.join(self.repo, ".worktrees", "in-repo"), True),
-                ("herdr-default", os.path.join(herdr_dir, "repo", "herdr-default"), True),
-                ("beside", os.path.join(self.tmp, "repo-beside"), False),
-                ("other-herdr-dir", os.path.join(herdr_dir, "repo-b", "other-herdr-dir"), False)):
+        for name, wt in (
+                ("in-repo", os.path.join(self.repo, ".worktrees", "in-repo")),
+                ("herdr-default", os.path.join(herdr_dir, "repo", "herdr-default")),
+                ("beside", os.path.join(self.tmp, "repo-beside")),
+                ("other-herdr-dir", os.path.join(herdr_dir, "repo-b", "other-herdr-dir"))):
             with self.subTest(worktree=wt):
                 self.git("worktree", "add", "-q", "-b", name, wt, "main")
                 self.brief(name, wt, name, repository=None)
                 self.remove(wt)
-                self.assertEqual([s["state"] for s in self.show(name)], ["cleaned"] if counts else [])
+                self.assertEqual([s["state"] for s in self.show(name)], [])
 
     def test_two_briefs_naming_one_worktree(self):
         wt = self.worker("p-impl", placement="tab", mtime=1)
-        self.brief("p-rev", wt, "p-impl", mtime=2)                     # a --tab-of tab beside it
+        self.brief("p-rev", wt, "p-impl", mtime=2, mode="tab-of")
         self.tabs.append({"tab_id": "w1:t7", "label": "p-rev", "cwd": os.path.join(wt, "sub")})
         os.makedirs(os.path.join(wt, "sub"))
-        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
-            json.dump({"p-rev": {"name": "p-rev", "mode": "tab-of", "home": wt}}, f)
         [e] = self.scan()["workers"]
         self.assertEqual((e["name"], e["names"]), ("p-impl", ["p-impl", "p-rev"]))
         self.assertEqual(e["remove_command"],
@@ -217,8 +226,7 @@ class RunsTest(runs_fixture.RunsCase):
             f.write(json.dumps({"type": "session_meta", "payload": {"id": "c1", "cwd": wt}}) + "\n")
         [s] = self.show("w")
         self.assertEqual((s["agent"], s["model"]), ("codex", None))     # nothing says whose: the newest
-        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
-            json.dump({"w": {"name": "w", "agent": "claude", "home": wt}}, f)
+        self.brief("w", wt, "w", agent="claude")
         [s] = self.show("w")
         self.assertEqual((s["agent"], s["model"], s["effort"]), ("claude", "opus", "high"))
 
@@ -276,21 +284,18 @@ class RunsTest(runs_fixture.RunsCase):
         agy = os.path.join(self.tmp, "agy-settings.json")
         with open(agy, "w") as f:
             json.dump({"model": "m", "trustedWorkspaces": ["/x", "/w/a"]}, f)
-        trust = [sys.executable, os.path.join(SCRIPTS, "agy_trust.py"), "remove"]
-        env = dict(self.env, HERDR_PW_AGY_SETTINGS=agy)
-        for path, removed in (("/w/a", True), ("/w/a", False), ("/w/b", False)):
-            r = subprocess.run(trust + [path], capture_output=True, text=True, env=env, check=False)
-            self.assertEqual((r.returncode, json.loads(r.stdout)), (0, {"removed": removed}), r.stderr)
+        with patch.dict(os.environ, HERDR_PW_AGY_SETTINGS=agy):
+            for path, removed in (("/w/a", True), ("/w/a", False), ("/w/b", False)):
+                self.assertEqual(agy_trust.remove(path), removed)
         with open(agy) as f:
             self.assertEqual(json.load(f), {"model": "m", "trustedWorkspaces": ["/x"]})
         os.symlink(self.tmp, os.path.join(self.tmp, "lnk"))
-        with open(agy, "w") as f:                                       # start.py trusted the path as place.py gave it
+        with open(agy, "w") as f:                                       # start.py trusted the path as given
             json.dump({"trustedWorkspaces": [os.path.join(self.tmp, "lnk", "wt")]}, f)
-        r = subprocess.run(trust + [os.path.join(self.tmp, "wt")], capture_output=True, text=True, env=env, check=False)
-        self.assertEqual(json.loads(r.stdout), {"removed": True})       # cleanup passes the resolved path
-        gone = dict(env, HERDR_PW_AGY_SETTINGS=os.path.join(self.tmp, "none", "settings.json"))
-        r = subprocess.run(trust + ["/w/a"], capture_output=True, text=True, env=gone, check=False)
-        self.assertEqual(json.loads(r.stdout), {"removed": False})
+        with patch.dict(os.environ, HERDR_PW_AGY_SETTINGS=agy):
+            self.assertTrue(agy_trust.remove(os.path.join(self.tmp, "wt")))  # cleanup passes the resolved path
+        with patch.dict(os.environ, HERDR_PW_AGY_SETTINGS=os.path.join(self.tmp, "none", "settings.json")):
+            self.assertFalse(agy_trust.remove("/w/a"))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "none")))   # no folder made for nothing
 
     # --- which repositories --------------------------------------------------------------------------------------
@@ -352,7 +357,7 @@ class RunsTest(runs_fixture.RunsCase):
         self.assertIn("not a git repository", self.runs("show", "--root", gone, ok=False))
 
     def test_root_outside_git_returns_the_target_folder(self):
-        result = subprocess.run([sys.executable, RUNS_PY, "root", "--path", "bin"], cwd=self.tmp,
+        result = subprocess.run([*SCRIPT, RUNS_PY, "root", "--path", "bin"], cwd=self.tmp,
                                 env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 3, result.stderr)
         self.assertEqual(json.loads(result.stdout), {"target_folder": os.path.realpath(os.path.join(self.tmp, "bin"))})
@@ -536,10 +541,8 @@ class RunsTest(runs_fixture.RunsCase):
 
     def plan(self):
         wt = self.worker("p-impl", placement="tab", mtime=1)
-        self.brief("p-rev", wt, "p-impl", mtime=2)
+        self.brief("p-rev", wt, "p-impl", mtime=2, mode="tab-of")
         os.makedirs(os.path.join(wt, "sub"))
-        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
-            json.dump({"p-rev": {"name": "p-rev", "mode": "tab-of", "home": wt}}, f)
         return wt
 
     def test_scan_tab_plan_keeps_a_working_reviewer_tab(self):
@@ -577,12 +580,6 @@ class ScanDecisionTest(PureCase):
         blockers = runs.agents_in("/wt", {"judged"}, agents, lambda tab: calls.append(tab) or "label")
         self.assertEqual(blockers, ["named is working in its worktree", "label is working in its worktree"])
         self.assertEqual(calls, ["b"])
-
-    def test_selected_sorts_and_filters(self):
-        workers = [{"created_at": n, "name": str(n), "names": [str(n)]} for n in (3, 1, 2)]
-        workers[2]["names"].append("alias")
-        self.assertEqual(runs.selected(workers, None), [workers[1], workers[2], workers[0]])
-        self.assertEqual(runs.selected(workers, "alias"), [workers[2]])
 
 
 if __name__ == "__main__":

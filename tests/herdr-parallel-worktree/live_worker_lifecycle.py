@@ -2,10 +2,10 @@
 import json
 import os
 import secrets
-import sys
 
+import skill_paths  # noqa: F401
+from hpw.state import agy_trust
 from live_agent_support import (
-    SCRIPTS,
     answered_by_user,
     brief,
     check,
@@ -17,9 +17,6 @@ from live_agent_support import (
     send,
     wait,
 )
-
-sys.path.insert(0, SCRIPTS)
-import agy_trust
 
 
 def agy_trusted(path):
@@ -124,11 +121,11 @@ def remove_worktree(env, repo, out):
     """Clean the owner and companion tabs in one command; report the result and agy trust."""
     # Keep the identity from placement across the wait. Looking it up again here would
     # hide reuse of a checkout between picking this worker and asking for its removal.
-    rc, cleaned, err = script(env, "runs.py", "clean", "--root", repo, "--worktree", out["home"],
+    rc, cleaned, err = script(env, "workers.py", "clean", "--root", repo, "--worktree", out["home"],
                               "--name", out["name"], "--branch", out["branch"], timeout=300)
     good = rc == 0 and bool((cleaned or {}).get("removed"))
     if out.get("agent") == "agy" and out.get("agy_trusted"):
-        check("L7", "agy", "the trust entry is gone after runs.py clean",
+        check("L7", "agy", "the trust entry is gone after workers.py clean",
               "PASS" if good and not agy_trusted(out["home"]) else "FAIL", err[-300:])
     if not good:
         print(f"      cleanup failed: {cleaned or err}", flush=True)
@@ -139,7 +136,7 @@ def reopen_cleaned(env, repo, briefs, out):
     name, agent = out["name"], out["agent"]
     cleaned = remove_worktree(env, repo, out)
     if not cleaned:
-        check("L15", agent, "runs.py clean and start.py --existing", "FAIL", "cleanup failed")
+        check("L15", agent, "workers.py clean and start.py --existing", "FAIL", "cleanup failed")
         return
     path = brief(briefs, name, f"reply with ready. See {out['brief']}.")
     rc, new, err = script(env, "start.py", "--name", name, "--summary", "Reopen cleaned worker",
@@ -155,4 +152,4 @@ def reopen_cleaned(env, repo, briefs, out):
     new_session = event.get("session")
     if cleaned.get("session"):
         good = good and bool(new_session) and cleaned["session"] != new_session
-    check("L15", agent, "runs.py clean and start.py --existing", "PASS" if good else "FAIL", err[-300:])
+    check("L15", agent, "workers.py clean and start.py --existing", "PASS" if good else "FAIL", err[-300:])

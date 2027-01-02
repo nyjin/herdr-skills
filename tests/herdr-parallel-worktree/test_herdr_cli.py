@@ -1,13 +1,9 @@
 """Result and error handling for herdr's JSON replies."""
-import os
-import sys
 import unittest
 from unittest.mock import patch
 
-from skill_paths import SKILL_DIR
-
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import herdr_cli  # noqa: E402
+import skill_paths  # noqa: F401
+from hpw.adapters import herdr_cli
 
 SUCCESS = ({"result": {"x": 1}}, 0, "…")
 ERROR = ({"error": {"code": "pane_not_found", "message": "no pane"}}, 1, "…")

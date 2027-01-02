@@ -119,12 +119,12 @@ class CommandPlacementTest(unittest.TestCase):
         self.assertEqual(placement_errors(documents), {})
 
     def test_reference_row_cannot_be_used_in_a_second_document(self):
-        docs = {"references/cleanup.md": "| `runs.py clean` | cleans one worker |\n"
-                "```bash\npython3 \"<skill>/scripts/runs.py\" clean --root ROOT --worktree WT\n```"}
+        docs = {"references/cleanup.md": "| `workers.py clean` | cleans one worker |\n"
+                "```bash\npython3 \"<skill>/scripts/workers.py\" clean --root ROOT --worktree WT\n```"}
         self.assertEqual(placement_errors(docs), {})
-        docs["assets/brief-template.md"] = "Run `runs.py clean --root ROOT --worktree WT`."
-        self.assertEqual(placement_errors(docs), {"runs.py clean": ["assets/brief-template.md", "references/cleanup.md"]})
-        docs[SKILL] = "| `runs.py clean` | cleans one worker |"
+        docs["assets/brief-template.md"] = "Run `workers.py clean --root ROOT --worktree WT`."
+        self.assertEqual(placement_errors(docs), {"workers.py clean": ["assets/brief-template.md", "references/cleanup.md"]})
+        docs[SKILL] = "| `workers.py clean` | cleans one worker |"
         docs["references/cleanup.md"] = docs["references/cleanup.md"].split("\n", 1)[1]
         self.assertEqual(placement_errors(docs), {})
 

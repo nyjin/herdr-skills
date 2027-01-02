@@ -1,26 +1,10 @@
 """Load skill scripts and guard decision tests against external calls."""
-import importlib.util
 import subprocess
-import sys
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from skill_paths import SKILL_DIR
-
-SCRIPTS = Path(SKILL_DIR) / "scripts"
-sys.path.insert(0, str(SCRIPTS))
-import git_cli  # noqa: E402
-import herdr_cli  # noqa: E402
-
-
-def load(script):
-    """Load a script by filename, including names with hyphens."""
-    path = SCRIPTS / script
-    spec = importlib.util.spec_from_file_location(path.stem, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+import skill_paths  # noqa: F401
+from hpw.adapters import git_cli, herdr_cli
 
 
 class PureCase(unittest.TestCase):
@@ -36,3 +20,13 @@ class PureCase(unittest.TestCase):
             patcher = patch.object(module, name, side_effect=AssertionError(f"{name} called from a decision"))
             patcher.start()
             self.addCleanup(patcher.stop)
+
+
+def worker_record(name: str, **fields) -> dict:
+    """One herdr pane or agent record carrying a worker launch."""
+    mode = fields.pop("mode", "worktree")
+    agent = fields.get("agent", "claude")
+    caller = fields.pop("orchestrator_pane", "owner")
+    tokens = {"hpw_name": name, "hpw_launch": f"{mode} {agent} - -", "hpw_orchestrator": caller or "-"}
+    tokens.update(fields.pop("tokens", {}))
+    return {"name": name, "pane_id": "wf1:p1", "agent": agent, "tokens": tokens, **fields}

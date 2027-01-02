@@ -1,22 +1,21 @@
 """Tests for scripts/send.py against fake_herdr.py, with a temporary DATA_DIR. Nothing reaches a real herdr.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
+import fake_herdr
+from fake_herdr_state import worker_state
+from pure_support import worker_record
 from session_stores import Stores
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR, python_dir
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEND = os.path.join(SKILL_DIR, "scripts", "send.py")
-sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import fake_herdr  # noqa: E402
 
 
 class SendTest(unittest.TestCase):
@@ -28,11 +27,12 @@ class SendTest(unittest.TestCase):
         self.data = os.path.join(self.tmp, "data", "herdr-parallel-worktree")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "FAKE_HERDR_"))}
         env.pop("CLAUDE_CONFIG_DIR", None)
-        self.env = dict(env, HOME=self.tmp, HERDR_SKILLS_DATA_HOME=os.path.dirname(self.data), FAKE_HERDR_DIR=self.fake,
+        self.env = dict(env, UV_PYTHON_INSTALL_DIR=python_dir(),
+                        HOME=self.tmp, HERDR_SKILLS_DATA_HOME=os.path.dirname(self.data), FAKE_HERDR_DIR=self.fake,
                         PATH=fake_herdr.install(os.path.join(self.tmp, "bin")) + os.pathsep + os.environ["PATH"])
 
     def send(self, *args, expect=0, **env):
-        r = subprocess.run([sys.executable, SEND, "--name", "w", *args], env=dict(self.env, **env),
+        r = subprocess.run([*SCRIPT, SEND, "--name", "w", *args], env=dict(self.env, **env),
                            capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, expect, r.stderr)
         return json.loads(r.stdout) if r.stdout.strip() else r.stderr
@@ -83,13 +83,20 @@ class SendTest(unittest.TestCase):
         self.assertEqual(out["arrives_as"], "plain")
 
     def worker(self, **entry):
-        """Record worker w at home in a fresh git repository,  returns its home."""
+        """Launch worker w at home in a fresh git repository,  returns its home."""
         home = os.path.join(self.tmp, "repo")
         if not os.path.isdir(home):
             subprocess.run(["git", "init", "-q", "-b", "feat", home], check=True)
-        self.put(os.path.join(self.data, "agents.json"), json.dumps({"w": dict(
-            {"name": "w", "agent": "claude", "home": home}, **entry)}))
+        state = worker_state([worker_record("w", cwd=home, **entry)])
+        self.put(os.path.join(self.fake, "state.json"), json.dumps(state))
         return home
+
+    def test_running_worker_without_launch_tokens(self):
+        path = os.path.join(self.tmp, "followup.md")
+        self.put(path, "Task")
+        self.env["FAKE_HERDR_AGENTS"] = json.dumps([{"name": "w", "pane_id": "p", "agent": "claude"}])
+        self.assertIn("no worker mode", self.send("--file", path, expect=1))
+        self.assertTrue(self.send("--text", "continue")["sent"])
 
     def test_file_finalizes_for_each_worker_mode(self):
         """Even a follow-up sent while the marker is pending must stay inside the recorded write limits.
@@ -102,7 +109,7 @@ class SendTest(unittest.TestCase):
         path = os.path.join(self.tmp, "followup.md")
         for mode, tail in (("worktree", TAIL), ("tab-of", READ_ONLY_TAIL), ("dir", NO_BRANCH_TAIL)):
             with self.subTest(mode=mode):
-                # A fresh follow-up has no earlier ending to copy. The registry gives both agent and mode.
+                # A fresh follow-up has no earlier ending to copy. The launch gives both agent and mode.
                 self.worker(mode=mode, agent="codex")
                 self.put(path, "## Goal\n<!-- comment -->\nContinue.\n")
                 self.assertTrue(self.send("--file", path)["sent"])

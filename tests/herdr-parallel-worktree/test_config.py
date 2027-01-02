@@ -1,19 +1,19 @@
 """Tests for scripts/config.py: the three layers (built-in, user, repository) and how they merge, one test per rule.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR
+
+# isort: split
+from hpw.state import config
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-sys.path.insert(0, SCRIPTS)
-import config  # noqa: E402
 
 # a user config holding every built-in agent value: it works as the user layer as it is
 DEFAULTS_AS_USER_CONFIG = {"agents": {"claude": {"args": ["--permission-mode", "auto"]},
@@ -29,7 +29,7 @@ class ConfigTest(unittest.TestCase):
         os.makedirs(self.repo)
         subprocess.run(["git", "-C", self.repo, "init", "-q"], check=True)
         self.env = dict(os.environ, HERDR_SKILLS_DATA_HOME=self.tmp)
-        self.data = config.tabs.data_dir(self.env)
+        self.data = config.data_dir(self.env)
         self.old = os.environ.get("HERDR_SKILLS_DATA_HOME")
         os.environ["HERDR_SKILLS_DATA_HOME"] = self.tmp
         self.addCleanup(self.restore_env)
@@ -158,12 +158,12 @@ class ConfigTest(unittest.TestCase):
 
     def test_show_prints_the_merged_config(self):
         self.repository({"defaultAgent": "agy"})
-        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "config.py"), "show", "--root", self.repo],
+        r = subprocess.run([*SCRIPT, os.path.join(SCRIPTS, "config.py"), "show", "--root", self.repo],
                            env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["defaultAgent"], "agy")
         self.user({"agents": 1})
-        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "config.py"), "show"], env=self.env,
+        r = subprocess.run([*SCRIPT, os.path.join(SCRIPTS, "config.py"), "show"], env=self.env,
                            capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn(os.path.join(self.data, "config.json"), r.stderr)

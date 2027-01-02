@@ -182,7 +182,7 @@
           "items": {
             "$ref": "#/definitions/step"
           },
-          "description": "runs.py clean, before the worktree is removed. A prompt step is skipped while the worker's agent does not run; a failing step keeps the worktree."
+          "description": "workers.py clean, before the worktree is removed. A prompt step is skipped while the worker's agent does not run; a failing step keeps the worktree."
         }
       },
       "additionalProperties": false

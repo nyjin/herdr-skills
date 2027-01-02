@@ -20,7 +20,7 @@ class ReadOnlyEvidenceTest(unittest.TestCase):
         self.assertFalse(read_only_tail(brief + NO_BRANCH_TAIL))
         self.assertFalse(read_only_tail(brief + READ_ONLY_TAIL + "\n\nMore work"))
 
-    def test_registry_mode(self):
+    def test_launch_mode(self):
         entries = {"owner": {"mode": "worktree"}, "owner-rev": {"mode": "tab-of"}}
         self.assertEqual(entry_mode(entries, "owner-rev"), "tab-of")
         self.assertEqual(entry_mode(entries, "owner"), "worktree")

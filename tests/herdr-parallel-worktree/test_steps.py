@@ -3,18 +3,14 @@ import contextlib
 import io
 import json
 import os
-import sys
 from unittest.mock import patch
 
-from start_fixture import SCRIPTS, StartFixture
-
-sys.path.insert(0, SCRIPTS)
-import cleanup
-import metadata
-import start
-import steps
-import tabs
-import wait
+import skill_paths  # noqa: F401
+from hpw.deliver import steps, wait
+from hpw.start import start
+from hpw.state import metadata
+from hpw.workers import cleanup
+from start_fixture import StartFixture
 
 
 class PromptTurnTest(StartFixture):
@@ -41,8 +37,10 @@ class PromptTurnTest(StartFixture):
 
     def test_pre_cleanup_question_belongs_to_the_step(self):
         name, pane = "w", "wf1:p1"
-        tabs.record({"name": name, "pane": pane, "agent": "claude", "orchestrator_pane": "caller"})
-        tabs.update(name, cursor={"pane": pane, "settling": True})
+        self.write_state({"panes": {pane: {"agent": "claude", "agent_status": "idle"}}})
+        metadata.mark_worker(pane, name=name, agent="claude", mode="worktree", model=None, effort=None,
+                             orchestrator="caller")
+        metadata.update(pane, {"hpw_cursor": "t0"})
         worker = {"name": name, "root": self.repo, "worktree": self.repo, "branch": "feature"}
         out = {"agent": "claude", "steps": [], "failures": []}
         self.config({"events": {"pre-cleanup": [{"prompt": "Stop service?"}]}})
@@ -58,7 +56,7 @@ class PromptTurnTest(StartFixture):
             cleanup.checked_cleanup(worker, out, 1000, None)
         remove.assert_not_called()
         self.assertIn("question", out["failures"][0]["error"])
-        self.assertFalse(tabs.get(name)["cursor"].get("settling"))
+        self.assertNotIn("settled", metadata.live()[name]["cursor"])
         self.assert_released(name, pane)
 
     def test_first_post_start_prompt_is_reserved_before_launch(self):

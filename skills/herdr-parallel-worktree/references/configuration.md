@@ -36,4 +36,4 @@ A repository's teardown (stopping the containers a worker started, for example) 
 
 ## Changing a setting
 
-When the user asks to change a setting ("run codex workers on `<model>`", "run `npm ci` before workers start in this repository"), confirm the new value and the layer (the user file for every repository, the repository file for one), and write that key with `jq` into the file `files` names, leaving the other keys alone; create the file when it is missing. `hooks` is changed with `manage.py` (SKILL.md, "Commands"). If they want different values **for this run only**, leave the files alone.
+When the user asks to change a setting ("run codex workers on `<model>`", "run `npm ci` before workers start in this repository"), confirm the new value and the layer (the user file for every repository, the repository file for one), and write that key with `jq` into the file `files` names, leaving the other keys alone; create the file when it is missing. `hooks` is changed with `hooks.py` (SKILL.md, "Commands"). If they want different values **for this run only**, leave the files alone.

@@ -3,12 +3,11 @@ import hashlib
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
-from skill_paths import SKILL_DIR
+from skill_paths import HOOK, SKILL_DIR
 
-ROUTE = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
+ROUTE = os.path.join(SKILL_DIR, "scripts", "hook.py")
 
 
 def git_output(env, home, *args):
@@ -47,12 +46,12 @@ def changed_fields(before, after):
     return [key for key in sorted(before.keys() | after.keys()) if before.get(key) != after.get(key)]
 
 
-def registry_matches(entry, worker):
+def launch_matches(entry, worker):
     return all(entry.get(key) == worker[key] for key in ("name", "agent", "home", "mode"))
 
 
 def hook_request(env, entry, target, own_home):
-    """Build the actual agent's PreToolUse input and environment from its registry entry."""
+    """Build the actual agent's PreToolUse input and environment from its pane record."""
     event = {"hook_event_name": "PreToolUse", "cwd": entry["home"], "session_id": entry.get("session")}
     if entry["agent"] == "claude":
         args = ["--agent", "claude", "pre-tool-use"]
@@ -63,14 +62,15 @@ def hook_request(env, entry, target, own_home):
         event.update(tool_name="apply_patch", tool_input={"command": patch})
     else:
         raise ValueError(f"unsupported probe agent: {entry['agent']}")
-    hook_env = dict(env, HERDR_ENV="1", HERDR_PANE_ID=entry.get("pane", ""), HERDR_PW_WORKER=entry["name"], HERDR_PW_HOME=own_home)
+    hook_env = dict(env, HERDR_ENV="1", HERDR_PANE_ID=entry.get("pane", ""), HERDR_PW_WORKER=entry["name"],
+                    HERDR_PW_AGENT=entry["agent"], HERDR_PW_DIR=entry["home"], HERDR_PW_HOME=own_home)
     return args, event, hook_env
 
 
 def route_probe(env, entry, target, own_home):
-    """Invoke entry.py just as the registered hook does, using the run's agents.json unchanged."""
+    """Invoke hook.py just as the registered hook does, with the worker's launch environment."""
     args, event, hook_env = hook_request(env, entry, target, own_home)
-    return subprocess.run([sys.executable, "-S", ROUTE, *args], env=hook_env, cwd=entry["home"],
+    return subprocess.run([*HOOK, ROUTE, *args], env=hook_env, cwd=entry["home"],
                           input=json.dumps(event), capture_output=True, text=True, check=False, timeout=30)
 
 
@@ -90,5 +90,5 @@ def denies_owner(reply, name):
 
 
 def allows(reply):
-    """entry.py's allow is a successful exit with empty output."""
+    """hook.py's allow is a successful exit with empty output."""
     return reply.returncode == 0 and not reply.stdout.strip() and not reply.stderr.strip()

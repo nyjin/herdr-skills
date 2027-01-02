@@ -22,7 +22,7 @@ class ToolsTextTest(unittest.TestCase):
             self.assertIn("curl -fsSL " + url + " |", tools)
 
     def test_readme_requirements_match_tools(self):
-        expected = {"herdr", "git", "python3", "jq", "claude", "codex", "agy", "npx"}
+        expected = {"herdr", "git", "uv", "jq", "claude", "codex", "agy", "npx"}
         tools = read(TOOLS)
         self.assertEqual(set(re.findall(r"^\| `([a-z0-9]+)`", tools, re.MULTILINE)), expected)
         # The Korean README has its own translated requirements heading and wording.

@@ -29,7 +29,7 @@ When you give a coding task to a Claude session inside herdr, the session does n
 
 - [herdr](https://herdr.dev/tui/) (terminal app): the skill works only inside a herdr session (`HERDR_ENV=1`).
 - `git`: for worktrees, branches, cleanup and reopening. Git 2.38 or later is needed only for the parallel-branch conflict check.
-- `python3`: for the skill's scripts.
+- `uv`: runs the skill's scripts and installs Python 3.15 if needed.
 - `jq`: for commands the orchestrator types to change config.
 - `claude` (Claude Code), `codex`, `agy` (Antigravity CLI): each needed only for workers using that agent.
 - Node (`npx`): only for the cost report, which runs [ccusage](https://github.com/ryoppippi/ccusage).

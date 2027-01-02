@@ -1,16 +1,14 @@
-"""Tests for scripts/finalize-brief.py, run as a subprocess. Run from the repo root:
-python3 -m unittest discover -s tests/herdr-parallel-worktree -v
-"""
+"""Test brief finalization in memory and on disk."""
 import os
-import subprocess
-import sys
 import tempfile
 import unittest
 
-from pure_support import PureCase, load
+from pure_support import PureCase
 from skill_paths import SKILL_DIR
 
-SCRIPT = os.path.join(SKILL_DIR, "scripts", "finalize-brief.py")
+# isort: split
+from hpw.state import finalize_brief as brief
+
 QUESTION = ("If you need a decision before you can go on, end your turn with a `## Question` heading that says what "
             "you need, instead of asking in this pane. ")
 # Old generated closings should be removed on a second pass.
@@ -43,10 +41,10 @@ OLD_TAIL = (   # the closing paragraph without the ## Question sentence
     "Do not push or open a pull request."
 )
 LAST = "Do not push or open a pull request."
-DECLARE = os.path.join(os.path.dirname(os.path.realpath(SCRIPT)), "declare.py")
-REPORT = (f'When you finish the task, run `python3 "{DECLARE}" --kind result` as your last command, then end '
+DECLARE = os.path.join(os.path.realpath(os.path.join(SKILL_DIR, "scripts")), "declare.py")
+REPORT = (f'When you finish the task, run `uv run --quiet --offline --no-cache --script "{DECLARE}" --kind result` as your last command, then end '
           'the turn with your result, including the change summary, test results and open issues. '
-          f'If you need a decision to proceed, run `python3 "{DECLARE}" --kind question` as your last command, '
+          f'If you need a decision to proceed, run `uv run --quiet --offline --no-cache --script "{DECLARE}" --kind question` as your last command, '
           'then end the turn with your question. '
           'Declare only one kind per turn. ' + LAST)
 TAIL = "Commit any changes you made to this branch when the work is done. " + REPORT
@@ -55,7 +53,7 @@ READ_ONLY_TAIL = ("You are a read-only worker: do not commit, and write only in 
                   "your brief gives. " + REPORT)
 RULES = RULES.replace("in `## Result`", "in your result reply")
 BRIEF = "# [t] x\n\n## Goal\ndone\n"
-ENV_ARGS = ["--role", "reviewer", "--worktree", "/w/a", "--branch", "b", "--outside", "/o/data", "shared output"]
+ENV_ARGS = {"role": "reviewer", "worktree": "/w/a", "branch": "b", "outside": [("/o/data", "shared output")]}
 ENV_BLOCK = (
     "## Environment\n\n"
     "- Role: reviewer\n"
@@ -64,10 +62,13 @@ ENV_BLOCK = (
 )
 
 
-brief = load("finalize-brief.py")
 
 
 class StripDecisionTest(PureCase):
+    def test_finalized_names_the_given_path(self):
+        with self.assertRaisesRegex(brief.BriefError, r"^/b/x\.md: not finalized"):
+            brief.finalized("# [x] {{goal}}\n\n## Goal\nx\n", brief.Options(), "/b/x.md")
+
     def test_fence_update_opens_and_closes(self):
         self.assertEqual(brief.fence_update("```", False, ""), (True, "```"))
         self.assertEqual(brief.fence_update("````", True, "```"), (False, "```"))
@@ -115,15 +116,14 @@ class FinalizeTest(unittest.TestCase):
         with open(path or self.brief, encoding="utf-8") as f:
             return f.read()
 
-    def run_script(self, *args):
-        return subprocess.run([sys.executable, SCRIPT, self.brief, *args], capture_output=True, text=True, check=False)
+    def finalize(self, **kwargs):
+        brief.finalize_file(self.brief, brief.Options(**kwargs))
 
     def test_title_with_one_placeholder(self):
         for title in ("# [{{name}}] Task", "# [t] {{summary}}"):
             with self.subTest(title=title):
                 self.write("brief.md", title + "\n\n## Goal\ndone\n")
-                r = self.run_script("--name", "t", "--summary", "Task")
-                self.assertEqual(r.returncode, 0, r.stderr)
+                self.finalize(name="t", summary="Task")
                 self.assertTrue(self.read().startswith("# [t] Task\n"))
 
     def test_only_title_placeholders_are_filled(self):
@@ -131,51 +131,72 @@ class FinalizeTest(unittest.TestCase):
                                 ("# Title\n\n## Goal\n{{name}} and {{summary}}", "{{name}} and {{summary}}")):
             with self.subTest(text=text):
                 self.write("brief.md", text)
-                r = self.run_script("--name", "t", "--summary", "Task")
-                self.assertNotEqual(r.returncode, 0)
-                self.assertIn("unfilled placeholder", r.stderr)
-                self.assertIn(remaining, r.stderr)
+                with self.assertRaises(brief.BriefError) as error:
+                    self.finalize(name="t", summary="Task")
+                self.assertIn("unfilled placeholder", str(error.exception))
+                self.assertIn(remaining, str(error.exception))
+
+    def test_launch_lines(self):
+        for args, mode in (({"worktree": "/wt"}, "owner"), ({"workdir": "/d"}, "dir"),
+                           ({"worktree": "/wt", "read_only": True}, "read-only"),
+                           ({"workdir": "/d", "read_only": True}, "read-only")):
+            with self.subTest(args=args):
+                self.write("brief.md", BRIEF)
+                self.finalize(**args, agent="codex", name="w")
+                self.assertIn(f"- Worker: `w`\n- Mode: `{mode}`\n- Agent: `codex`", self.read())
 
     def test_environment_follows_the_title(self):
         self.write("brief.md", BRIEF)
-        r = self.run_script(*ENV_ARGS)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.finalize(**ENV_ARGS)
         self.assertEqual(self.read(), "# [t] x\n\n" + ENV_BLOCK + "\n## Goal\ndone\n\n"
                          + RULES + "\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
 
     def test_worker_line_beside_the_worktree_is_what_the_skill_reads_back(self):
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
-        import owners
+        from hpw.state import owners
         self.write("brief.md", BRIEF)
-        r = self.run_script("--worktree", "/w/a", "--branch", "b", "--name", "t-impl", "--repository", "/r")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.finalize(worktree="/w/a", branch="b", name="t-impl", repository="/r")
         self.assertIn("- Worktree: `/w/a` (branch `b`)\n- Repository: `/r`\n- Worker: `t-impl`\n", self.read())
         got = owners.read_brief(self.brief)
         self.assertEqual((got["name"], got["worktree"], got["branch"], got["repository"], got["summary"]),
                          ("t-impl", "/w/a", "b", "/r", "x"))
         # a brief from before the Repository line
         self.write("brief.md", BRIEF)
-        self.run_script("--worktree", "/w/a", "--branch", "b")
+        self.finalize(worktree="/w/a", branch="b")
         self.assertIsNone(owners.read_brief(self.brief)["repository"])
-        # a --workdir worker has no worktree, so no Worker line either
+        # A directory worker has a name even without a worktree.
         self.write("brief.md", BRIEF)
-        self.run_script("--workdir", "/d", "--name", "t")
-        self.assertNotIn("- Worker:", self.read())
+        self.finalize(workdir="/d", name="t")
+        self.assertIn("- Worker: `t`", self.read())
         self.assertIsNone(owners.read_brief(self.brief))
+
+    def test_finalized_workdir_round_trips(self):
+        from hpw.state import owners
+
+        for path in ("/tmp/proj", "/tmp/proj`local"):
+            with self.subTest(path=path):
+                self.write("brief.md", BRIEF)
+                self.finalize(workdir=path, name="t")
+                self.assertEqual(owners.read_brief(self.brief, include_tabs=True)["workdir"], path)
+
+    def test_refresh_python3_closing(self):
+        old = TAIL.replace("uv run --quiet --offline --no-cache --script", "python3")
+        self.write("brief.md", BRIEF + "\n" + old + "\n")
+        self.finalize(worktree="/w/a")
+        self.assertNotIn(old, self.read())
+        self.assertEqual(self.read().count("When you finish the task"), 1)
 
     def test_tail_declares_one_kind_and_keeps_its_last_sentence(self):
         self.write("brief.md", BRIEF + "\n" + OLD_TAIL + "\n")
-        r = self.run_script("--worktree", "/w/a")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.finalize(worktree="/w/a")
         text = self.read()
         self.assertTrue(text.endswith(TAIL + "\n"), text)
         self.assertNotIn(OLD_TAIL, text)
         # The last version specified the exact heading but still let workers include both.
         self.write("brief.md", BRIEF + "\n" + PREVIOUS_TAIL.replace(ONE, "") + "\n")
-        self.run_script("--worktree", "/w/a")
+        self.finalize(worktree="/w/a")
         self.assertEqual(self.read().count("Do not push"), 1)
         self.write("brief.md", BRIEF + "\n" + PREVIOUS_TAIL + "\n")
-        self.run_script("--worktree", "/w/a")
+        self.finalize(worktree="/w/a")
         self.assertEqual(self.read().count("Do not push"), 1)   # a brief finalized before is replaced, not doubled
         self.assertTrue(NO_BRANCH_TAIL.endswith("Do not push or open a pull request."))
 
@@ -184,8 +205,7 @@ class FinalizeTest(unittest.TestCase):
         for agent in ("claude", "agy", "codex"):
             self.write("brief.md", BRIEF + "\n## Worker role\nOld context.\n")
             for _ in range(2):
-                r = self.run_script("--worktree", "/w/a", "--agent", agent)
-                self.assertEqual(r.returncode, 0, r.stderr)
+                self.finalize(worktree="/w/a", agent=agent)
             text = self.read()
             self.assertEqual(text.count("HERDR-HANDOFF"), 1)
             self.assertIn("orchestrator's pane", text)
@@ -199,20 +219,18 @@ class FinalizeTest(unittest.TestCase):
         # A directory worker also lacks a branch, even when that directory is a git checkout.
         for mode in ("dir", "tab-of"):
             self.write("brief.md", BRIEF)
-            r = self.run_script("--mode", mode, "--agent", "codex")
-            self.assertEqual(r.returncode, 0, r.stderr)
+            self.finalize(mode=mode, agent="codex")
             self.assertIn(RULES, self.read())
             self.assertNotIn("require_escalated", self.read())
 
     def test_removed_output_option_is_rejected(self):
         """A stale caller must learn that it cannot grant an extra write to a read-only worker.
 
-        Use a path that does not exist and check the original brief too. Argument parsing should
-        fail before any of the generated closing lines reach disk.
+        Building the options should fail before any of the generated closing lines reach disk.
         """
         self.write("brief.md", BRIEF)
-        result = self.run_script("--read-only", "--result-path", "/tmp/obsolete.md")
-        self.assertIn("--result-path", result.stderr)
+        with self.assertRaisesRegex(TypeError, "result_path"):
+            self.finalize(read_only=True, result_path="/tmp/obsolete.md")
         self.assertEqual(self.read(), BRIEF)
 
     def test_examples_do_not_authorize_writes(self):
@@ -225,7 +243,7 @@ class FinalizeTest(unittest.TestCase):
         sample = BRIEF + "\n~~~text\n" + example + "\n~~~\n\n" + example + "\n"
         self.write("brief.md", sample)
         for _ in range(2):
-            self.assertEqual(self.run_script("--mode", "tab-of").returncode, 0)
+            self.finalize(mode="tab-of")
             text = self.read()
             self.assertEqual(text.count(example), 2)
             self.assertIn("~~~text\n" + example + "\n~~~", text)
@@ -235,40 +253,42 @@ class FinalizeTest(unittest.TestCase):
     def test_rerun_replaces_sections(self):
         self.write("brief.md", BRIEF)
         for _ in range(2):
-            r = self.run_script(*ENV_ARGS)
-            self.assertEqual(r.returncode, 0, r.stderr)
+            self.finalize(**ENV_ARGS)
         text = self.read()
         self.assertEqual(text.count("## Environment"), 1)
         self.assertEqual(text.count(TAIL), 1)
 
+    def test_unencodable_outside_path_preserves_brief(self):
+        from pathlib import Path
+
+        path = Path(self.brief)
+        original = BRIEF.encode("utf-8")
+        path.write_bytes(original)
+        options = brief.Options(outside=[("/tmp/\udcff", "data")])
+        with self.assertRaises(brief.BriefError) as error:
+            brief.finalize_file(self.brief, options)
+        self.assertIn(self.brief, str(error.exception))
+        self.assertEqual(path.read_bytes(), original)
+
     def test_relative_outside_path_fails(self):
         self.write("brief.md", BRIEF)
-        r = self.run_script("--outside", "rel", "x")
-        self.assertEqual(r.returncode, 1)
+        with self.assertRaises(brief.BriefError):
+            self.finalize(outside=[("rel", "x")])
         self.assertEqual(self.read(), BRIEF)
 
     def test_no_options_upgrades_existing_ending(self):
         # Bare reruns have no agent option. They must still replace the old fixed lines exactly once.
         self.write("brief.md", BRIEF + SUBAGENTS + "\n\n" + TAIL + "\n")
-        r = self.run_script()
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout, self.brief + "\n")
+        self.finalize()
         self.assertEqual(self.read(), BRIEF + "\n" + RULES + "\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
-
-    def test_help_lists_every_option(self):
-        r = subprocess.run([sys.executable, SCRIPT, "--help"], capture_output=True, text=True, check=False)
-        self.assertEqual(r.returncode, 0)
-        for opt in ("--role", "--worktree", "--branch", "--workdir", "--outside", "--mode", "--read-only"):
-            self.assertIn(opt, r.stdout)
 
     def test_all_closing_lines_are_unique_on_rerun_and_mode_change(self):
         self.write("brief.md", BRIEF)
-        for args, tail in ((("--worktree", "/w/a", "--branch", "b"), TAIL),
-                           (("--read-only", "--outside", "/o/owner", "worker folder"), READ_ONLY_TAIL),
-                           (("--workdir", "/w/eval"), NO_BRANCH_TAIL)):
+        for args, tail in (({"worktree": "/w/a", "branch": "b"}, TAIL),
+                           ({"read_only": True, "outside": [("/o/owner", "worker folder")]}, READ_ONLY_TAIL),
+                           ({"workdir": "/w/eval"}, NO_BRANCH_TAIL)):
             for _ in range(2):
-                r = self.run_script(*args)
-                self.assertEqual(r.returncode, 0, r.stderr)
+                self.finalize(**args)
                 text = self.read()
                 self.assertTrue(text.endswith(SUBAGENTS + "\n\n" + tail + "\n"), text)
                 self.assertEqual(text.count(SUBAGENTS), 1)
@@ -277,8 +297,7 @@ class FinalizeTest(unittest.TestCase):
 
     def test_workdir_writes_the_line_and_the_no_commit_tail(self):
         self.write("brief.md", BRIEF)
-        r = self.run_script("--role", "evaluator", "--workdir", "/w/eval")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.finalize(role="evaluator", workdir="/w/eval")
         self.assertEqual(self.read(), "# [t] x\n\n## Environment\n\n- Role: evaluator\n"
                          "- Working directory: `/w/eval` (no worktree or branch of its own)\n\n## Goal\ndone\n\n"
                          + RULES + "\n\n" + SUBAGENTS + "\n\n" + NO_BRANCH_TAIL + "\n")
@@ -286,9 +305,8 @@ class FinalizeTest(unittest.TestCase):
 
     def test_rerun_keeps_one_no_commit_tail(self):
         self.write("brief.md", BRIEF)
-        self.assertEqual(self.run_script("--workdir", "/w/eval").returncode, 0)
-        r = self.run_script()
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.finalize(workdir="/w/eval")
+        self.finalize()
         text = self.read()
         self.assertEqual(text.count(NO_BRANCH_TAIL), 1)
         self.assertNotIn(TAIL, text)
@@ -296,11 +314,10 @@ class FinalizeTest(unittest.TestCase):
     def test_rerun_with_other_options_keeps_the_workdir(self):
         # dispatch.md adds outside paths on a rerun; the Environment is rewritten, the working directory stays
         self.write("brief.md", BRIEF)
-        self.assertEqual(self.run_script("--workdir", "/w/eval").returncode, 0)
-        for extra in (["--outside", "/o/x", "shared"], ["--role", "reviewer"]):
+        self.finalize(workdir="/w/eval")
+        for extra in ({"outside": [("/o/x", "shared")]}, {"role": "reviewer"}):
             with self.subTest(extra=extra):
-                r = self.run_script(*extra)
-                self.assertEqual(r.returncode, 0, r.stderr)
+                self.finalize(**extra)
                 text = self.read()
                 self.assertIn("- Working directory: `/w/eval`", text)
                 self.assertEqual(text.count(NO_BRANCH_TAIL), 1)
@@ -308,37 +325,35 @@ class FinalizeTest(unittest.TestCase):
 
     def test_only_the_environment_section_marks_a_workdir_brief(self):
         self.write("brief.md", "# [t] x\n\n## Goal\ndone\n\n## Notes\n- Working directory: `/elsewhere` is mentioned\n")
-        r = self.run_script("--worktree", "/w/a", "--branch", "b")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.finalize(worktree="/w/a", branch="b")
         self.assertTrue(self.read().endswith(TAIL + "\n"))
 
     def test_a_branch_tail_gives_way_to_workdir(self):
         self.write("brief.md", BRIEF + "\n" + TAIL + "\n")
-        self.assertEqual(self.run_script("--workdir", "/w/eval").returncode, 0)
+        self.finalize(workdir="/w/eval")
         self.assertNotIn(TAIL, self.read())
         self.assertEqual(self.read().count(NO_BRANCH_TAIL), 1)
 
     def test_workdir_with_worktree_is_refused(self):
         self.write("brief.md", BRIEF)
-        for extra in (["--worktree", "/w/a"], ["--branch", "b"]):
+        for extra in ({"worktree": "/w/a"}, {"branch": "b"}):
             with self.subTest(extra=extra):
-                r = self.run_script("--workdir", "/w/eval", *extra)
-                self.assertNotEqual(r.returncode, 0)
+                with self.assertRaises(brief.BriefError):
+                    self.finalize(workdir="/w/eval", **extra)
                 self.assertEqual(self.read(), BRIEF)
 
     def test_repository_without_worktree_is_refused(self):
         # the Repository line says which repository the worktree belongs to: without one it says nothing
         self.write("brief.md", BRIEF)
-        for extra in ([], ["--workdir", "/w/eval"]):
+        for extra in ({}, {"workdir": "/w/eval"}):
             with self.subTest(extra=extra):
-                r = self.run_script("--repository", "/r", *extra)
-                self.assertNotEqual(r.returncode, 0)
+                with self.assertRaises(brief.BriefError):
+                    self.finalize(repository="/r", **extra)
                 self.assertEqual(self.read(), BRIEF)
 
     def test_replacement_keeps_the_next_section(self):
         self.write("brief.md", "# [t] x\n\n## Environment\n\n- Role: old\n\n## Goal\ndone\n\n## Notes\nn\n")
-        r = self.run_script("--role", "new")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.finalize(role="new")
         self.assertEqual(self.read(), "# [t] x\n\n## Environment\n\n- Role: new\n\n## Goal\ndone\n\n"
                          "## Notes\nn\n\n" + RULES + "\n\n" + SUBAGENTS + "\n\n" + TAIL + "\n")
 

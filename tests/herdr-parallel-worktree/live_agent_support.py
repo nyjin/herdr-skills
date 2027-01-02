@@ -2,15 +2,16 @@
 import json
 import os
 import subprocess
-import sys
 import time
 
 import live_readonly as readonly
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR
+
+# isort: split
+from hpw import commands
+from hpw.state import dialogs
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-sys.path.insert(0, SCRIPTS)
-import dialogs
 
 TURN_MS = 600000
 DIALOG_S = 600    # how long the user has to answer a dialog
@@ -31,7 +32,7 @@ def run(cmd, env, timeout=None):
 
 
 def script(env, name, *args, timeout=None):
-    rc, out, err = run([sys.executable, os.path.join(SCRIPTS, name), *args], env, timeout)
+    rc, out, err = run([*SCRIPT, os.path.join(SCRIPTS, name), *args], env, timeout)
     try:
         data = json.loads(out) if out else None
     except ValueError:
@@ -45,7 +46,7 @@ def visible(env, pane):
 
 
 def dialog_open(env, worker):
-    """Whether herdr shows the worker `blocked` or scripts/dialogs.py finds a dialog on its screen."""
+    """Whether herdr shows the worker `blocked` or scripts/hpw/state/dialogs.py finds a dialog on its screen."""
     _, out, _ = run(["herdr", "agent", "get", worker["name"]], env)
     try:
         status = ((json.loads(out).get("result") or {}).get("agent") or {}).get("agent_status")
@@ -113,7 +114,7 @@ def reports_unavailable(rc, out, err):
     if its hook never ran. The caller records it before consulting this function.
     """
     if rc == 1:
-        return "manage.py on" in err
+        return "hooks.py on" in err
     return rc == 0 and not (out or {}).get("hooks_live")
 
 
@@ -129,7 +130,7 @@ def marker_after_dialog(env, name, timeout_s=MARKER_S):
     """hooks_live from pane metadata once the agent started behind the dialog: start.py's output had none."""
     deadline = time.time() + timeout_s
     while True:
-        entry = readonly.worker_entry(readonly.read_registry(env), name)
+        entry = readonly.worker_entry(readonly.read_workers(), name)
         live = entry.get("pane") and session_marker(env, entry)
         if live or time.time() >= deadline:
             return bool(live)
@@ -141,4 +142,5 @@ def result_text(event):
 
 
 def declaration(kind):
-    return f'run `python3 "{SCRIPTS}/declare.py" --kind {kind}` as your last command and then reply'
+    command = commands.declare(os.path.join(SCRIPTS, "declare.py"), kind)
+    return f'run `{command}` as your last command and then reply'

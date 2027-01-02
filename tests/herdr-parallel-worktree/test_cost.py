@@ -1,27 +1,26 @@
 """Tests for scripts/cost.py with a temporary home holding the agents' session stores and fake_npx.py as npx, which
 answers with a version and canned JSON in the shape `ccusage session --json` prints. The tests use only fake
 stores and ccusage output.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import datetime
 import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
-from skill_paths import SKILL_DIR
+import brief_files
+import fake_npx
+import session_stores
+from skill_paths import SCRIPT, SKILL_DIR, python_dir
+
+# isort: split
+from hpw import cost
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COST_PY = os.path.join(SKILL_DIR, "scripts", "cost.py")
-sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import brief_files  # noqa: E402
-import cost  # noqa: E402
-import fake_npx  # noqa: E402
-import session_stores  # noqa: E402
 
 VERSION = fake_npx.VERSION
 CALL = ["-y", f"ccusage@{VERSION}", "session", "--json", "--offline"]
@@ -57,7 +56,8 @@ class CostTest(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         fake_npx.install(self.bin)
         self.env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")}
-        self.env.update(HOME=self.home, HERDR_SKILLS_DATA_HOME=self.data, FAKE_CCUSAGE_DIR=self.ccusage,
+        self.env.update(UV_PYTHON_INSTALL_DIR=python_dir(),
+                        HOME=self.home, HERDR_SKILLS_DATA_HOME=self.data, FAKE_CCUSAGE_DIR=self.ccusage,
                         PATH=self.bin)   # no real npx can be found
 
     def listing(self, *rows, text=None, online=False):
@@ -81,7 +81,7 @@ class CostTest(unittest.TestCase):
         self.assertEqual(calls, list(pricing))
 
     def run_cost(self, *args, rc=0, stderr=None):
-        p = subprocess.run([sys.executable, COST_PY, *args], capture_output=True, text=True, env=self.env, check=False)
+        p = subprocess.run([*SCRIPT, COST_PY, *args], capture_output=True, text=True, env=self.env, check=False)
         self.assertEqual(p.returncode, rc, p.stderr)
         if stderr is not None:
             self.assertIn(stderr, p.stderr)
@@ -121,7 +121,7 @@ class CostTest(unittest.TestCase):
         return f"[{name}] Do the task. Read the brief at {brief} and follow it."
 
     def test_cutoff_is_seven_days_before_now_in_utc_to_the_second(self):
-        utc = datetime.timezone.utc
+        utc = datetime.UTC
         for now, expected in (
             (datetime.datetime(2026, 12, 20, 3, 4, 5, 999999, tzinfo=utc), "2026-12-13T03:04:05Z"),
             (datetime.datetime(2027, 1, 1, 8, 0, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=9))),
@@ -131,10 +131,10 @@ class CostTest(unittest.TestCase):
                 self.assertEqual(cost.cutoff(now), expected)
 
     def test_version_call_fails(self):
-        self.env["FAKE_CCUSAGE_FAIL_VERSION"] = "registry unavailable"
+        self.env["FAKE_CCUSAGE_FAIL_VERSION"] = "price listing unavailable"
         err = self.run_cost("--dir", self.dir, rc=1)
         self.assertIn("exited 3", err)
-        self.assertIn("registry unavailable", err)
+        self.assertIn("price listing unavailable", err)
         self.assert_calls()
 
     def test_version_call_prints_no_version(self):
@@ -494,7 +494,7 @@ class CostTest(unittest.TestCase):
         self.assert_calls()
 
     def test_cleaned_worker_by_name(self):
-        # no agents.json entry and no worktree left: the newest brief naming the worker gives the directory
+        # no worktree left: the newest brief naming the worker gives the directory
         brief_files.write_brief(self.data, "w1", "/elsewhere", "w1", mtime=1, file="w1-old.md")
         brief_files.write_brief(self.data, "w1", self.dir, "w1", mtime=2)
         self.stores.claude_session(self.dir, S1, 1000)

@@ -13,10 +13,11 @@ from live_readonly_probes import (
     changed_fields,
     denies_owner,
     hook_request,
-    registry_matches,
+    launch_matches,
     route_probe,
     worktree_snapshot,
 )
+from skill_paths import HOOK
 
 
 class WorktreeSnapshotTest(unittest.TestCase):
@@ -90,6 +91,8 @@ class HookProbeTest(unittest.TestCase):
                 self.assertEqual(event["hook_event_name"], "PreToolUse")
                 self.assertEqual(hook_env["HERDR_PW_WORKER"], reviewer["name"])
                 self.assertEqual(hook_env["HERDR_PW_HOME"], "")
+                self.assertEqual(hook_env["HERDR_PW_AGENT"], agent)
+                self.assertEqual(hook_env["HERDR_PW_DIR"], reviewer["home"])
                 self.assertEqual(hook_env["HERDR_ENV"], "1")
                 self.assertEqual(hook_env["HERDR_SKILLS_DATA_HOME"], "/data")
                 self.assertEqual(owner_env["HERDR_PW_WORKER"], owner["name"])
@@ -107,7 +110,7 @@ class HookProbeTest(unittest.TestCase):
         self.assertEqual(event["tool_input"]["command"],
                          f"*** Begin Patch\n*** Add File: {target}\n+x\n*** End Patch")
 
-    def test_route_probe_passes_event_on_stdin_without_editing_registry(self):
+    def test_route_probe_passes_event_on_stdin_using_worker_environment(self):
         reviewer = entry("codex", "owner-rev", "tab-of")
         target = "/w/owner/new.txt"
         env = {"HERDR_SKILLS_DATA_HOME": "/data"}
@@ -115,18 +118,19 @@ class HookProbeTest(unittest.TestCase):
             route_probe(env, reviewer, target, "")
             argv, = run.call_args.args
             kwargs = run.call_args.kwargs
-            self.assertTrue(argv[2].endswith("/scripts/hooks/entry.py"))
-            self.assertEqual(argv[3:], ["--agent", "codex", "pre-tool-use"])
+            self.assertEqual(argv[:len(HOOK)], HOOK)
+            self.assertTrue(argv[len(HOOK)].endswith("/scripts/hook.py"))
+            self.assertEqual(argv[len(HOOK) + 1:], ["--agent", "codex", "pre-tool-use"])
             self.assertEqual(kwargs["cwd"], reviewer["home"])
             self.assertEqual(kwargs["env"]["HERDR_PW_HOME"], "")
             self.assertEqual(json.loads(kwargs["input"])["session_id"], reviewer["session"])
 
-    def test_registry_identity_has_to_match_worker(self):
+    def test_launch_identity_has_to_match_worker(self):
         reviewer = entry("codex", "owner-rev", "tab-of")
-        self.assertTrue(registry_matches(reviewer, reviewer))
-        self.assertFalse(registry_matches({}, reviewer))
-        self.assertFalse(registry_matches(dict(reviewer, agent="claude"), reviewer))
-        self.assertFalse(registry_matches(dict(reviewer, mode="worktree"), reviewer))
+        self.assertTrue(launch_matches(reviewer, reviewer))
+        self.assertFalse(launch_matches({}, reviewer))
+        self.assertFalse(launch_matches(dict(reviewer, agent="claude"), reviewer))
+        self.assertFalse(launch_matches(dict(reviewer, mode="worktree"), reviewer))
 
     def test_deny_requires_decision_and_owner_and_allow_is_silent(self):
         data = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",

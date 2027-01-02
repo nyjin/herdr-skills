@@ -3,19 +3,14 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR
 from test_registration import GUARD, manage
 
 
-class AgentHooksTest(unittest.TestCase):
-    """manage.py on registers codex's and agy's report hooks and guards in their user-level files."""
-
-    SKILL = "/home/u/.claude/skills/herdr-parallel-worktree"
-
+class AgentSettings(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -36,8 +31,25 @@ class AgentHooksTest(unittest.TestCase):
                 open(path, "a").close()
                 os.chmod(path, 0o755)
 
+class AgentHooksTest(AgentSettings):
+    """hooks.py on registers codex's and agy's report hooks and guards in their user-level files."""
+
+    SKILL = "/home/u/.claude/skills/herdr-parallel-worktree"
+
+    def test_invalid_report_event_raises_registration_error(self):
+        from unittest.mock import patch
+
+        registration = manage.registration
+        with patch.dict(os.environ, self.env):
+            self.assertFalse(registration.agent_registered("codex", self.SKILL))
+            os.makedirs(os.path.dirname(self.codex))
+            with open(self.codex, "w") as f:
+                json.dump({"hooks": {"Stop": {}}}, f)
+            with self.assertRaisesRegex(registration.RegistrationError, "hooks.Stop must be a list"):
+                registration.agent_registered("codex", self.SKILL)
+
     def manage(self, *args):
-        r = subprocess.run([sys.executable, os.path.join(SKILL_DIR, "scripts", "hooks", "manage.py"), *args,
+        r = subprocess.run([*SCRIPT, os.path.join(SKILL_DIR, "scripts", "hooks.py"), *args,
                             "--skill-dir", self.SKILL], env=self.env, capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
@@ -46,9 +58,10 @@ class AgentHooksTest(unittest.TestCase):
         with open(path) as f:
             return json.load(f)
 
-    def cmd(self, script, agent, arg):
-        return GUARD + (f'[ -n "$HERDR_PW_WORKER" ] || exit 0; python3 -S "{self.SKILL}/scripts/hooks/{script}" '
-                f"--agent {agent} {arg}")
+    def cmd(self, agent, arg):
+        return GUARD + ('[ -n "$HERDR_PW_WORKER" ] || exit 0; '
+                        f'uv run --quiet --offline --script "{self.SKILL}/scripts/hook.py" '
+                        f"--agent {agent} {arg} || exit 1")
 
     def test_on_removes_stale_skill_hook_and_keeps_unrelated_hooks(self):
         ours = {"matcher": "Skill", "hooks": [{"type": "command",
@@ -117,10 +130,10 @@ class AgentHooksTest(unittest.TestCase):
         data = self.load(self.codex)
         c = lambda *a: {"type": "command", "command": self.cmd(*a)}
         self.assertEqual(data, {"x": 1, "hooks": {
-            "Stop": [{"hooks": [{"type": "command", "command": "other"}]}, {"hooks": [c("entry.py", "codex", "stop")]}],
-            "SessionStart": [{"hooks": [c("entry.py", "codex", "session-start")]}],
+            "Stop": [{"hooks": [{"type": "command", "command": "other"}]}, {"hooks": [c("codex", "stop")]}],
+            "SessionStart": [{"hooks": [c("codex", "session-start")]}],
             "UserPromptSubmit": [other_prompt],
-            "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [c("entry.py", "codex", "pre-tool-use")]}]}})
+            "PreToolUse": [{"matcher": "Bash|apply_patch", "hooks": [c("codex", "pre-tool-use")]}]}})
         self.assertTrue(os.path.exists(self.codex + ".herdr-pw.bak"))
         self.assertEqual(self.load(self.codex + ".herdr-pw.bak")["x"], 1)
 
@@ -137,9 +150,9 @@ class AgentHooksTest(unittest.TestCase):
         data = self.load(self.agy)
         c = lambda *a: {"type": "command", "command": self.cmd(*a)}
         self.assertEqual(data, dict(other, **{"herdr-parallel-worktree": {
-            "SessionStart": [c("entry.py", "agy", "session-start")],
-            "Stop": [c("entry.py", "agy", "stop")],
-            "PreToolUse": [{"matcher": "*", "hooks": [c("entry.py", "agy", "pre-tool-use")]}]}}))
+            "SessionStart": [c("agy", "session-start")],
+            "Stop": [c("agy", "stop")],
+            "PreToolUse": [{"matcher": "*", "hooks": [c("agy", "pre-tool-use")]}]}}))
         # the backup is the file before the skill's first change, written once
         self.assertEqual(self.load(self.agy + ".herdr-pw.bak"), before)
         self.manage("remove")

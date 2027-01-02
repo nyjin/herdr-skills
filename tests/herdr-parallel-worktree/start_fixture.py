@@ -3,18 +3,18 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import fake_herdr
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR
 from test_finalize import NO_BRANCH_TAIL, READ_ONLY_TAIL, SUBAGENTS, TAIL
 
 SCRIPTS = os.path.join(SKILL_DIR, "scripts")
 START = os.path.join(SCRIPTS, "start.py")
-RUNS = os.path.join(SCRIPTS, "runs.py")
+RUNS = os.path.join(SCRIPTS, "workers.py")
 BRIEF = "# [{name}] Task\n\n## Goal\nDo it.\n"
 
 
@@ -50,7 +50,7 @@ class StartFixture(unittest.TestCase):
             binary = os.path.join(self.tmp, "bin", agent)
             open(binary, "a").close()
             os.chmod(binary, 0o755)
-        subprocess.run([sys.executable, os.path.join(SCRIPTS, "hooks", "manage.py"), "on",
+        subprocess.run([*SCRIPT, os.path.join(SCRIPTS, "hooks.py"), "on",
                         "--skill-dir", SKILL_DIR], env=self.env, check=True, capture_output=True)
 
     def config(self, obj):
@@ -77,7 +77,7 @@ class StartFixture(unittest.TestCase):
         brief = self.brief(name)
         where = (["--root", self.repo, "--branch", f"b-{name}", "--base", "HEAD", "--path", f".worktrees/{name}"]
                  if worktree else [])
-        r = subprocess.run([sys.executable, START, "--name", name, "--summary", f"Task {name}", "--brief", brief,
+        r = subprocess.run([*SCRIPT, START, "--name", name, "--summary", f"Task {name}", "--brief", brief,
                             *where, *extra], env=self.start_env(env), capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, expect, r.stderr)
         if error:
@@ -88,16 +88,23 @@ class StartFixture(unittest.TestCase):
         return [c for c in fake_herdr.calls(self.fake) if c[:len(prefix)] == list(prefix)]
 
     def runs(self, name):
-        r = subprocess.run([sys.executable, RUNS, "show", "--root", self.repo, "--name", name], env=self.env,
+        r = subprocess.run([*SCRIPT, RUNS, "show", "--root", self.repo, "--name", name], env=self.env,
                            capture_output=True, text=True, check=True)
         return json.loads(r.stdout)
 
-    def registry(self):
-        path = os.path.join(self.data, "herdr-parallel-worktree", "agents.json")
-        if not os.path.exists(path):
-            return {}
-        with open(path) as f:
+    def read_state(self):
+        with open(os.path.join(self.fake, "state.json")) as f:
             return json.load(f)
+
+    def write_state(self, state):
+        with open(os.path.join(self.fake, "state.json"), "w") as f:
+            json.dump(state, f)
+
+    def workers(self):
+        from hpw.state import metadata
+
+        with patch.dict(os.environ, self.env, clear=True):
+            return metadata.live()
 
     def assert_closing(self, brief, tail):
         with open(brief) as f:

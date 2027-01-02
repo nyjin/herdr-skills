@@ -13,8 +13,8 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_SOURCE_WS the space `worktree list` says herdr knows for the repository (unset: none)
   FAKE_HERDR_REPO      the repository `worktree create` uses when called without --cwd (e.g. with --workspace)
   FAKE_HERDR_AGENT_START  how `agent start` answers: unset `working`; `idle`, `done` or `blocked` as its status;
-                       `timeout`, `agent_name_not_found`, `agent_not_ready` or `agent_pane_busy` as herdr's error code
-  FAKE_HERDR_PANE_STATUS  the agent_status `pane get` reports (default working)
+                       `refused`, `timeout`, `agent_name_not_found`, `agent_not_ready` or `agent_pane_busy` as herdr's error code
+  FAKE_HERDR_PANE_STATUS  the status of a started agent in `pane get`; empty means only a shell remains
   FAKE_HERDR_AGENT_STATUS the agent_status `agent get` reports (default idle)
   FAKE_HERDR_PROMPT    set to a herdr error code (agent_blocked, ...) for `agent prompt` to answer with
   FAKE_HERDR_SCREEN    a file whose text `pane read` prints (a dialog screen from fixtures/screens/)
@@ -25,7 +25,7 @@ and fails, which is enough to see that it was attempted.
   FAKE_HERDR_STARTED_ONLY  set: `agent get` knows only the names `agent start` started (agent_not_found otherwise)
   FAKE_HERDR_AGENTS    a JSON list of agents ({name?, agent, agent_status, cwd, agent_session}): `agent list` lists
                        them and `agent get` finds one by name (agent_not_found otherwise)
-  FAKE_HERDR_SESSION_START  a session id: `agent start` runs the skill's entry.py session-start hook for the
+  FAKE_HERDR_SESSION_START  a session id: `agent start` runs the skill's hook.py session-start hook for the
                        agent, as the agent's own SessionStart hook would (HERDR_PW_WORKER = the agent's name)
   FAKE_HERDR_TURN_END  simulate a declaration at startup and after a prompt
   FAKE_HERDR_WAIT_TURN_END  simulate a declaration when agent wait settles
@@ -46,8 +46,14 @@ from fake_herdr_locations import (
     tab_closed,
     workspace_closed,
 )
-from fake_herdr_state import agent_get_error, answer_tabs, made_worktrees, remember_tab  # noqa: E402
-from skill_paths import SKILL_DIR  # noqa: E402
+from fake_herdr_state import (
+    agent_get_error,
+    answer_tabs,
+    made_worktrees,
+    remember_tab,
+    tab_listing,
+)
+from skill_paths import HOOK, SKILL_DIR
 
 
 def install(bin_dir):
@@ -69,10 +75,11 @@ def calls(fake_dir):
 
 
 def report_hook(agent, name, pane, arg, event):
-    """Run the skill's entry.py hook as the worker's agent would."""
-    report = os.path.join(SKILL_DIR, "scripts", "hooks", "entry.py")
-    subprocess.run([sys.executable, "-S", report, "--agent", agent, arg], input=json.dumps(event), text=True,
-                   env=dict(os.environ, HERDR_ENV="1", HERDR_PANE_ID=pane, HERDR_PW_WORKER=name), check=False)
+    """Run the skill's hook.py hook as the worker's agent would."""
+    report = os.path.join(SKILL_DIR, "scripts", "hook.py")
+    subprocess.run([*HOOK, report, "--agent", agent, arg], input=json.dumps(event), text=True,
+                   env=dict(os.environ, HERDR_ENV="1", HERDR_PANE_ID=pane, HERDR_PW_WORKER=name,
+                            HERDR_PW_AGENT=agent), check=False)
 
 
 TURN_ENDS = {"prompt": "FAKE_HERDR_TURN_END", "wait": "FAKE_HERDR_WAIT_TURN_END"}
@@ -109,7 +116,13 @@ def report_metadata(state, args):
 def start_agent(name, opt, state, state_path, save, reply):
     if os.environ.get("FAKE_HERDR_AGENT_START_SLEEP"):
         time.sleep(float(os.environ["FAKE_HERDR_AGENT_START_SLEEP"]))
-    state.setdefault("started_panes", {})[name] = opt("--pane")
+    how = os.environ.get("FAKE_HERDR_AGENT_START", "working")
+    if how in ("refused", "agent_pane_busy"):
+        reply({"error": {"code": how, "message": f"fake herdr: {how}"}}, 1)
+    pane = opt("--pane")
+    if os.environ.get("FAKE_HERDR_PANE_STATUS") != "":
+        state.setdefault("started_panes", {})[name] = pane
+        state.setdefault("panes", {}).setdefault(pane, {})["agent"] = opt("--kind")
     save()
     if session := os.environ.get("FAKE_HERDR_SESSION_START"):
         report_hook(opt("--kind"), name, opt("--pane"), "session-start", {"session_id": session})
@@ -118,8 +131,7 @@ def start_agent(name, opt, state, state_path, save, reply):
             with open(state_path) as f:
                 state.update(json.load(f))
         turn_end(state, save, opt("--pane"))
-    how = os.environ.get("FAKE_HERDR_AGENT_START", "working")
-    if how in ("timeout", "agent_name_not_found", "agent_not_ready", "agent_pane_busy"):
+    if how in ("timeout", "agent_name_not_found", "agent_not_ready"):
         reply({"error": {"code": how, "message": f"fake herdr: {how}"}}, 1)
     reply({"result": {"type": "agent_started", "status": how}})
 
@@ -224,8 +236,10 @@ def main():
     if args[:2] == ["agent", "get"] and len(args) > 2:
         if code := agent_get_error(args, state):
             reply({"error": {"code": code, "message": "fake herdr"}}, 1)
+        pane = state.get("started_panes", {}).get(args[2], "wf1:p1")
+        info = next((p for p in tab_listing(["pane", "list"], state)["panes"] if p["pane_id"] == pane), {})
         reply({"result": {"agent": {"name": args[2], "agent_status": os.environ.get("FAKE_HERDR_AGENT_STATUS", "idle"),
-                                    "tab_id": "wf1:t1", "pane_id": state.get("started_panes", {}).get(args[2], "wf1:p1")}}})
+                                    "tab_id": pane.replace(":p", ":t"), "pane_id": pane, **info}}})
     if args[:2] == ["agent", "prompt"] and os.environ.get("FAKE_HERDR_PROMPT"):
         reply({"error": {"code": os.environ["FAKE_HERDR_PROMPT"], "message": "fake herdr"}}, 1)
     if args[:2] in (["agent", "prompt"], ["agent", "wait"]):   # the turn sent, or the one waited for, ends

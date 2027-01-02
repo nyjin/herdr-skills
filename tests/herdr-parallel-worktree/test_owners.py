@@ -1,22 +1,14 @@
-"""Unit tests for scripts/hooks/owners.py. Run from the repo root:
-python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+"""Unit tests for scripts/hpw/state/owners.py. Run from the repo root:
+uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
-import json
 import os
 import subprocess
-import sys
 import tempfile
 import unittest
 
-from skill_paths import SKILL_DIR
-
-HERE = os.path.dirname(os.path.abspath(__file__))
-HOOKS = os.path.join(SKILL_DIR, "scripts", "hooks")
-sys.path.insert(0, HOOKS)
-import owners  # noqa: E402
-
-sys.path.insert(0, HERE)
-import brief_files  # noqa: E402
+import brief_files
+import skill_paths  # noqa: F401
+from hpw.state import owners
 
 # A fake layout: repo R (main checkout /r, linked worktrees /w/a /w/b /w/ab), repo S (main /s, linked /x/s1).
 PROBE = {top: owners.Checkout(*info) for top, info in {
@@ -70,6 +62,61 @@ class BriefTest(unittest.TestCase):
     def tearDown(self):
         subprocess.run(["rm", "-rf", self.data], check=False)
 
+    def test_legacy_modes_and_latest_home(self):
+        for line in ("- Worktree: `/w`", "- Working directory: `/d`"):
+            for tail in ("", "You are a read-only worker", "- Mode: `unknown`"):
+                with self.subTest(line=line, tail=tail):
+                    path = os.path.join(self.data, "w.md")
+                    with open(path, "w") as f:
+                        f.write(f"# [w] Task\n## Environment\n{line}\n\n{tail}")
+                    brief = owners.read_brief(path, include_tabs=True)
+                    self.assertEqual((brief["mode"], brief["agent"]), (None, None))
+        with open(path, "w") as f:
+            f.write("# [w] Task\n## Environment\n- Working directory: `/d` (no branch)\n"
+                    "- Mode: `read-only`\n- Agent: `agy`")
+        brief = owners.read_brief(path, include_tabs=True)
+        self.assertEqual((brief["mode"], brief["agent"], brief["workdir"]), ("tab-of", "agy", "/d"))
+
+    def test_latest_skips_a_newer_title_without_a_home(self):
+        from unittest.mock import patch
+        brief = brief_files.write_brief(self.data, "w", "/shared", "topic")
+        with open(brief, "a") as f:
+            f.write("You are a read-only worker.\n")
+        os.utime(brief, (1, 1))
+        ticket = os.path.join(brief_files.briefs_dir(self.data), "ticket.md")
+        with open(ticket, "w") as f:
+            f.write("# [w] Ticket\n")
+        os.utime(ticket, (2, 2))
+        with patch.dict(os.environ, self.env):
+            latest = owners.latest("w")
+            self.assertEqual((latest["home"], latest["mode"]), ("/shared", None))
+
+    def test_latest_ignores_dispatch_drafts(self):
+        from unittest.mock import patch
+
+        from hpw.hooks import route
+
+        for name in ("api", "dispatch", "dispatch-api"):
+            with self.subTest(name=name), patch.dict(os.environ, self.env):
+                home = f"/assigned/{name}"
+                brief_files.write_brief(self.data, name, home, "topic", mtime=1)
+                prompt = f"# [{name}] Task\n## Environment\n- Worktree: `/other`"
+                draft = route.save_draft(self.env, name, {"prompt": prompt})
+                self.assertTrue(draft)
+                self.assertTrue(owners.named(home, self.env))
+                self.assertEqual(owners.latest(name)["home"], home)
+                self.assertIsNone(owners.read_brief(draft, include_tabs=True))
+
+    def test_latest_by_worker(self):
+        from unittest.mock import patch
+        brief_files.write_brief(self.data, "w", "/old", "a", mtime=1)
+        brief_files.write_brief(self.data, "w", workdir="/new", file="later.md", mtime=2)
+        brief_files.write_brief(self.data, "ww", "/other", "b", mtime=3)
+        with patch.dict(os.environ, self.env):
+            self.assertEqual(owners.latest("w")["home"], "/new")
+            self.assertEqual(owners.latest("ww")["home"], "/other")
+            self.assertIsNone(owners.latest("missing"))
+
     def test_worker_overrides_title(self):
         lines = ["# [old] Task", "## Environment", "- Worker: `new`"]
         self.assertEqual(owners.brief_worker(lines), "new")
@@ -107,15 +154,27 @@ class BriefTest(unittest.TestCase):
         self.assertEqual([b["name"] for b in owners.naming(found, "/w/a", "a", lambda p: p)], ["a"])
         self.assertEqual(owners.naming(found, "/w/a", None, lambda p: p), [])        # detached
 
-    def test_main_name_skips_a_tab_beside_the_worker(self):
-        for n, t in (("p-impl", 1), ("p-rev", 2)):
-            brief_files.write_brief(self.data, n, "/w/a", "p", mtime=t)
-        found = owners.worktree_briefs(self.env)
-        self.assertEqual(owners.main_name(found, self.env), "p-rev")           # nothing says p-rev is a tab
-        with open(os.path.join(self.data, "herdr-parallel-worktree", "agents.json"), "w") as f:
-            json.dump({"p-rev": {"name": "p-rev", "mode": "tab-of"}}, f)
-        self.assertEqual(owners.main_name(found, self.env), "p-impl")
-        self.assertIsNone(owners.main_name([], self.env))
+    def test_main_name_prefers_explicit_owners_then_the_oldest_unmarked_worker(self):
+        for first, second, expected in ((None, None, "impl"), (None, "worktree", "rev"), (None, "dir", "rev"),
+                                        (None, "tab-of", "impl"), ("tab-of", "tab-of", "rev"),
+                                        ("worktree", None, "impl"), ("worktree", "worktree", "rev")):
+            with self.subTest(first=first, second=second):
+                briefs = [{"name": "impl", "mode": first}, {"name": "rev", "mode": second}]
+                self.assertEqual(owners.main_name(briefs), expected)
+        self.assertIsNone(owners.main_name([]))
+
+    def test_unmarked_names_use_their_first_brief_for_seniority(self):
+        briefs = [{"name": "a", "mode": None}, {"name": "b", "mode": None}, {"name": "a", "mode": None}]
+        self.assertEqual(owners.main_name(briefs), "a")
+        briefs[-1]["mode"] = "tab-of"
+        self.assertEqual(owners.main_name(briefs), "b")
+
+    def test_newest_mode_of_each_name(self):
+        briefs = [{"name": "a", "mode": "worktree"}, {"name": "b", "mode": "worktree"},
+                  {"name": "a", "mode": "tab-of"}]
+        self.assertEqual(owners.main_name(briefs), "b")
+        briefs[1]["mode"] = "tab-of"
+        self.assertEqual(owners.main_name(briefs), "a")
 
 
 class WorktreeListTest(unittest.TestCase):
@@ -169,6 +228,12 @@ class RealGitTest(unittest.TestCase):
     def real(self, p):
         return os.path.realpath(p)
 
+    def test_repository_root_boundary(self):
+        self.assertIsNone(owners.repository_root(self.tmp, allow_target=True))
+        with self.assertRaises(owners.RootError):
+            owners.repository_root(self.tmp)
+        self.assertEqual(owners.repository_root(self.wt), self.real(self.repo))
+
     def test_main_checkout_of_plain_repo_from_either_checkout(self):
         self.assertEqual(owners.main_checkout_of(self.repo, owners.git), self.real(self.repo))
         self.assertEqual(owners.main_checkout_of(os.path.join(self.wt, "x.py"), owners.git), self.real(self.repo))
@@ -205,7 +270,7 @@ class RealGitTest(unittest.TestCase):
         brief_files.write_brief(data, "w", self.wt, "w", mtime=2)          # unresolved path, branch checked out
         self.assertEqual(owners.owner_name(self.real(self.wt), env), "w")
 
-        brief_files.write_brief(data, "other", self.wt, "other", mtime=3)
+        brief_files.write_brief(data, "other", self.wt, "other", mtime=3, mode="worktree")
         self.assertEqual(owners.owner_name(self.wt, env), "w")
         for branch in (None, "unrelated"):
             with self.subTest(branch=branch):

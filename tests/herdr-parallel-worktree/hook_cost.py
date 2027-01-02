@@ -1,8 +1,7 @@
-#!/usr/bin/env python3
 """Measure the PreToolUse routing cost per call. Usage (repo root):
-python3 tests/herdr-parallel-worktree/hook_cost.py
+uv run --no-project --python 3.15 python tests/herdr-parallel-worktree/hook_cost.py
 
-Runs the commands manage.py registers through `sh -c`, as Claude Code does, against a scratch
+Runs the commands hooks.py registers through `sh -c`, as Claude Code does, against a scratch
 repository with 3000 files and one linked worktree. Prints PASS/FAIL per line; exits 1 on any FAIL.
 """
 import json
@@ -15,8 +14,8 @@ import time
 
 from skill_paths import SKILL_DIR
 
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
-import manage  # noqa: E402
+# isort: split
+from hpw.hooks import manage
 
 HOOKS = manage.hook_entries(SKILL_DIR)
 

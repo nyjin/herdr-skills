@@ -1,21 +1,18 @@
-"""Herdr events, snapshots and records with an isolated worker registry."""
+"""Herdr events, snapshots and records with simulated worker panes."""
 import io
 import json
 import os
 import socket
-import sys
 import tempfile
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-from pure_support import PureCase
-from skill_paths import SKILL_DIR
-
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import metadata
-import tabs
-import wait
+import skill_paths  # noqa: F401
+from fake_herdr_state import pane_event
+from hpw.deliver import wait
+from hpw.state import metadata
+from pure_support import PureCase, worker_record
 
 
 def declaration(seq=10, **fields):
@@ -31,7 +28,8 @@ def raw(values):
 
 
 class WaitDecisionTest(PureCase):
-    extra = ((tabs, "update"), (tabs, "get"), (metadata, "consume"), (metadata, "pane"), (wait.replies, "lookup"))
+    extra = ((metadata, "save_cursor"), (metadata, "live"), (metadata, "consume"), (metadata, "pane"),
+             (wait.replies, "lookup"))
 
     def observe(self, cursor, status="idle", seq=4, **tokens):
         agent = {"agent_status": status, "state_change_seq": seq}
@@ -69,7 +67,7 @@ class WaitDecisionTest(PureCase):
         for pane, pending, expected in [
             ({"exited": False}, {}, ({}, None, None)),
             ({"exited": True}, declaration(), ({}, "deliver", declaration(ref=""))),
-            ({}, {}, ({"gone": True}, "report", {"kind": "gone"})),
+            ({}, {}, ({}, None, None)),
         ]:
             with self.subTest(pane=pane):
                 self.assertEqual(wait.observe_step({}, pane, {}, pending), expected)
@@ -140,7 +138,7 @@ class WaitShellTest(unittest.TestCase):
         ]:
             with (
                 self.subTest(status=status, focused=focused),
-                patch.object(tabs, "update"),
+                patch.object(metadata, "save_cursor"),
                 patch.object(wait.herdr_cli, "pane_text", return_value="Ready") as screen,
             ):
                 wait.observe(
@@ -155,7 +153,7 @@ class WaitShellTest(unittest.TestCase):
     def test_observe_saves_before_it_clears(self):
         calls = []
         with (
-            patch.object(tabs, "update", side_effect=lambda *a, **kw: calls.append("save") or True),
+            patch.object(metadata, "save_cursor", side_effect=lambda *a, **kw: calls.append("save") or True),
             patch.object(metadata, "consume", side_effect=lambda *a: calls.append("clear")),
             patch.object(wait.replies, "lookup", return_value={}),
         ):
@@ -189,9 +187,12 @@ class WaitTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         env = {"HERDR_SKILLS_DATA_HOME": tmp.name, "HERDR_PANE_ID": "owner", "HOME": tmp.name}
         self.use(patch.dict(os.environ, env, clear=True))
+        self.workers = {}
         self.register()
+        self.use(patch.object(metadata, "live", side_effect=lambda: deepcopy(self.workers)))
+        self.save = self.use(patch.object(metadata, "save_cursor", side_effect=self.save_cursor))
         self.agent = {"pane_id": "p", "name": "a", "agent_status": "done", "state_change_seq": 2}
-        self.pane = {"agent_status": "done", "tokens": {}}
+        self.pane = {"agent": "claude", "agent_status": "done", "tokens": {}}
         self.command = self.use(patch.object(wait.herdr_cli, "call", side_effect=self.herdr))
         self.screen = self.use(patch.object(wait.herdr_cli, "pane_text", return_value="Ready"))
         self.read = self.use(patch.object(metadata, "pane", side_effect=lambda _: self.pane))
@@ -204,7 +205,14 @@ class WaitTest(unittest.TestCase):
         return mock.start()
 
     def register(self, name="a", pane="p", owner="owner"):
-        tabs.record({"name": name, "agent": "claude", "pane": pane, "orchestrator_pane": owner})
+        self.workers[name] = metadata.worker(worker_record(name, pane_id=pane, orchestrator_pane=owner))
+
+    def save_cursor(self, tab, cursor):
+        current = self.workers[tab["name"]]
+        if current["pane"] != tab["pane"] or current["cursor"] != tab["cursor"]:
+            return False
+        current["cursor"] = cursor.copy()
+        return True
 
     def herdr(self, *args):
         if args[:2] == ("agent", "get"):
@@ -220,6 +228,63 @@ class WaitTest(unittest.TestCase):
     def status(self, status, seq):
         self.agent.update(agent_status=status, state_change_seq=seq)
         self.pane.update(agent_status=status)
+
+    def test_second_poll_reads_the_saved_cursor(self):
+        self.assertEqual(self.poll(marked())["seq"], 10)
+        self.assertIsNone(self.poll(marked()))
+        self.clear.assert_called_once()
+
+    def test_one_failed_listing_keeps_watched_workers(self):
+        args = wait.argparse.Namespace(name=None)
+        workers = wait.watched(None)
+        stream = unittest.mock.Mock()
+        with patch.object(metadata, "live", side_effect=RuntimeError("offline")):
+            self.assertEqual(wait.refreshed(args, workers, stream), (workers, stream))
+        stream.close.assert_not_called()
+
+    def test_refresh_reconnects_only_for_a_new_pane(self):
+        args = wait.argparse.Namespace(name=None)
+        workers = wait.watched(None)
+        stream = unittest.mock.Mock()
+        self.workers["a"]["agent_status"] = "idle"
+        with patch.object(wait, "connect") as connect:
+            fresh, active = wait.refreshed(args, workers, stream)
+            self.assertEqual(fresh["a"]["agent_status"], "idle")
+            self.assertIs(active, stream)
+            connect.assert_not_called()
+            self.register(pane="new")
+            newer, active = wait.refreshed(args, fresh, active)
+            connect.assert_called_once_with(newer)
+            stream.close.assert_called_once()
+
+    def test_shell_update_does_not_identify_an_agent(self):
+        record = worker_record("a", pane_id="p", tokens=raw(marked()))
+        del record["agent"]
+        state = {"panes": {"p": record}}
+        event = pane_event(state, "pane_updated", "p")
+        with patch.object(wait.select, "select", return_value=([True], [], [])):
+            update = wait.receive(io.StringIO(json.dumps(event)), 0)
+        self.pane = update["pane"]
+        self.assertEqual(self.pane["agent_status"], "unknown")
+        self.assertNotIn("agent", self.pane)
+        self.agent = {}
+        shell = self.workers["a"] = metadata.worker(self.pane)
+        with patch.object(wait, "observe_worker", wraps=wait.observe_worker) as observe:
+            self.assertIsNone(self.poll(data=update))
+        observe.assert_called_once_with(shell, self.timers, 0, update)
+        self.assertFalse(shell["running"])
+        self.assertEqual(self.poll(marked(), data=pane_event(state, "pane_exited", "p")["data"])["seq"], 10)
+        self.assertEqual(self.poll(data=pane_event(state, "pane_exited", "p")["data"])["kind"], "gone")
+
+    def test_closed_pane_drains_report_without_cursor_or_gone(self):
+        data = pane_event({}, "pane_closed", "p")["data"]
+        self.assertIsNone(self.poll(data=data))
+        self.workers["a"]["tokens"] = marked()
+        self.assertEqual(self.poll(data=data)["seq"], 10)
+        self.save.assert_not_called()
+        self.clear.assert_not_called()
+        self.command.assert_not_called()
+        self.read.assert_not_called()
 
     def test_mark_uses_settled_agent_despite_working_event(self):
         self.status("working", 1)
@@ -302,7 +367,7 @@ class WaitTest(unittest.TestCase):
                         self.clear.assert_not_called()
                     else:
                         self.assertEqual(out["reason"], "no report")
-                    cursor = tabs.get("a")["cursor"]
+                    cursor = self.workers["a"]["cursor"]
                     self.assertEqual((cursor["mark"], cursor["seq"]), (11, 1))
                     self.pane["focused"] = False
                     self.status("done", 2)
@@ -359,7 +424,7 @@ class WaitTest(unittest.TestCase):
                     self.pane["focused"] = focused
                     opened.return_value = dialog
                     self.assertIsNone(self.poll(marker))
-                    self.assertNotIn("seq", tabs.get("a")["cursor"])
+                    self.assertNotIn("seq", self.workers["a"]["cursor"])
                     self.pane["focused"] = False
                     opened.return_value = False
                     reason = "no report" if marker else "report hooks are not live"
@@ -383,7 +448,7 @@ class WaitTest(unittest.TestCase):
         self.assertEqual(self.poll()["kind"], "gone")
         self.register()
         with patch.object(metadata, "pane", side_effect=RuntimeError("pane_not_found")):
-            self.assertEqual(self.poll()["kind"], "gone")
+            self.assertIsNone(self.poll())
         self.register()
         self.agent = live
         self.assertEqual(self.poll(marked())["kind"], "question")
@@ -391,7 +456,7 @@ class WaitTest(unittest.TestCase):
     def test_old_mark_leaves_current_approval_for_next_wait(self):
         self.status("blocked", 4)
         self.assertEqual(self.poll(marked())["kind"], "question")
-        self.assertNotIn("seq", tabs.get("a")["cursor"])
+        self.assertNotIn("seq", self.workers["a"]["cursor"])
         self.assertEqual(self.poll()["kind"], "approval")
         self.assertEqual(self.poll(marked(20, background="1"))["seq"], 20)
         self.assertIsNone(self.poll())
@@ -401,10 +466,10 @@ class WaitTest(unittest.TestCase):
 
     def test_report_before_exit_and_gone_once_even_if_tab_changed(self):
         self.agent = {}
-        tabs.update("a", tab="closed")
+        self.workers["a"]["tab"] = "closed"
         for values in (declaration(), {"stop": "error", "stop_seq": "8", "mark": "8"}):
             self.register()
-            tabs.update("a", cursor={"pane": "p", "seen": True})
+            self.workers["a"]["cursor"] = {"seen": True}
             self.assertEqual(self.poll(values)["kind"], values.get("kind", "stopped"))
             self.assertEqual(self.poll()["kind"], "gone")
             self.assertIsNone(self.poll())
@@ -414,14 +479,14 @@ class WaitTest(unittest.TestCase):
         self.command.side_effect = [(None, "agent_not_found"), ({"agents": [self.agent]}, None)]
         self.assertEqual(self.poll(marked())["kind"], "question")
         self.command.side_effect = [(None, "agent_not_found"), ({"agents": [dict(self.agent, name="b")]}, None)]
-        self.assertEqual(self.poll(marked(20))["kind"], "gone")
+        self.assertIsNone(self.poll(marked(20)))
         self.assertEqual(self.clear.call_count, 1)
 
     def test_transient_failures_and_overlap(self):
         with patch.object(wait.herdr_cli, "call", return_value=(None, "unavailable")):
             self.assertIsNone(self.poll(marked()))
         workers = wait.watched(None)
-        with patch.object(tabs, "save", side_effect=OSError("full")):
+        with patch.object(metadata, "save_cursor", side_effect=RuntimeError("full")):
             self.assertIsNone(self.poll())
         self.clear.assert_not_called()
         with patch.object(metadata, "consume", side_effect=RuntimeError("lost reply")), patch("sys.stderr"):
@@ -429,7 +494,7 @@ class WaitTest(unittest.TestCase):
         self.assertIsNone(wait.poll(workers, {}, 0))
         self.assertIsNone(self.poll())
 
-    def test_named_scope_and_registry_replacement(self):
+    def test_named_scope_and_pane_replacement(self):
         self.register("b", "other", "other-owner")
         self.assertEqual(list(wait.watched(None)), ["a"])
         self.assertEqual(list(wait.watched(["b", "unknown"])), ["b"])
@@ -443,8 +508,8 @@ class WaitTest(unittest.TestCase):
         client, server = socket.socketpair()
         self.addCleanup(server.close)
         self.addCleanup(client.close)
-        pane = {"pane_id": "p", "tokens": raw(marked())}
-        for row in ({"result": {"type": "subscription_started"}}, {"event": "pane_updated", "data": {"pane": pane}}):
+        state = {"panes": {"p": {"agent": "codex", "tokens": raw(marked())}}}
+        for row in ({"result": {"type": "subscription_started"}}, pane_event(state, "pane_updated", "p")):
             server.sendall((json.dumps(row) + "\n").encode())
         with patch.dict(os.environ, HERDR_SOCKET_PATH="mock"), patch.object(wait.herdr_cli.socket, "socket") as connect:
             stream = connect.return_value.__enter__.return_value
@@ -456,7 +521,7 @@ class WaitTest(unittest.TestCase):
         self.assertIn({"type": "pane.agent_status_changed", "pane_id": "p"}, request["params"]["subscriptions"])
 
     def test_retired_pane_event_drains_stop_even_when_name_is_still_visible(self):
-        data = {"type": "pane_exited", "pane_id": "p"}
+        data = pane_event({}, "pane_exited", "p")["data"]
         stop = {"stop": "quota", "stop_seq": "7"}
         self.assertEqual(self.poll(stop, data=data)["reason"], "quota")
         self.assertEqual(self.poll(data=data)["kind"], "gone")
@@ -539,7 +604,7 @@ class WaitTest(unittest.TestCase):
 
     def test_approval_settles_without_a_stop(self):
         self.after_approval({"type": "pane_agent_status_changed", "pane_id": "p", "agent_status": "working"})
-        cursor = tabs.get("a")["cursor"]
+        cursor = self.workers["a"]["cursor"]
         self.assertEqual((cursor["seq"], cursor["settled"]), (2, 24))
         self.assertIsNone(self.poll())
         self.status("idle", 25)
@@ -583,11 +648,11 @@ class WaitTest(unittest.TestCase):
         self.status("working", 1)
         self.assertEqual(self.poll(marked())["kind"], "question")
         self.assertIsNone(self.poll())
-        self.assertEqual(tabs.get("a")["cursor"]["settled"], 0)
+        self.assertEqual(self.workers["a"]["cursor"]["settled"], 0)
         self.status("working", 23)
         self.pane["agent_status"] = "done"
         self.assertIsNone(self.poll())
-        self.assertNotIn("settled", tabs.get("a")["cursor"])
+        self.assertNotIn("settled", self.workers["a"]["cursor"])
         self.status("done", 24)
         with patch.object(wait.time, "monotonic") as clock:
             clock.return_value = 1

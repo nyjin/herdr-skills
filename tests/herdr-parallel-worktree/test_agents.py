@@ -1,20 +1,17 @@
-"""Tests for scripts/agents.py: the command each agent is started with, from the merged config.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+"""Tests for worker arguments: the command each agent is started with, from the merged config.
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import json
 import os
 import shutil
-import subprocess
-import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
-from skill_paths import SKILL_DIR
-
-SCRIPTS = os.path.join(SKILL_DIR, "scripts")
-sys.path.insert(0, SCRIPTS)
-import agents  # noqa: E402
-import config  # noqa: E402
+import skill_paths  # noqa: F401
+from hpw.start import agents, start
+from hpw.state import config
 
 
 class AgentsTest(unittest.TestCase):
@@ -68,42 +65,18 @@ class AgentsTest(unittest.TestCase):
                                            args=["--dangerously-skip-permissions"]),
                          ["--dangerously-skip-permissions", "--model", "fable", "--effort", "xhigh", "--", "L"])
 
-    def test_reopened_worker_gets_report_hooks_and_a_fresh_marker(self):
-        # reopen.md builds the command with `agents.py argv --worker N --pane P`
-        env = dict(os.environ, HERDR_SKILLS_DATA_HOME=self.tmp)
-        data = os.path.join(self.tmp, "herdr-parallel-worktree")
-        os.makedirs(data)
-        with open(os.path.join(data, "agents.json"), "w") as f:
-            json.dump({"w": {"name": "w", "agent": "claude", "pane": "old", "session": "s0", "hooks_live": True,
-                             "marker_until": 1, "starting": True, "hooks_told": True, "start_dialog": True, "reported": True, "quiet": True,
-                             "cursor": {"pane": "old", "gone": True}, "result_path": "/old.md", "result_seen": 1,
-                             "placement": "tab", "orchestrator_pane": "p0"}}, f)
-        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "claude",
-                            "--worker", "w", "--pane", "w9:p1"], env=env, capture_output=True, text=True, check=False)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        argv = json.loads(r.stdout)
-        settings = os.path.join(data, "settings", "w.json")
-        self.assertEqual(argv[argv.index("--settings") + 1], settings)
-        with open(settings) as f:
-            self.assertEqual(set(json.load(f)["hooks"]), {"SessionStart", "Stop", "StopFailure", "PreToolUse"})
-        with open(os.path.join(data, "agents.json")) as f:
-            entry = json.load(f)["w"]
-        self.assertEqual(entry["pane"], "w9:p1")
-        for old in ("session", "hooks_live", "background"):
-            self.assertNotIn(old, entry)
-        self.assertEqual(entry["cursor"], {})
-        for old in ("marker_until", "starting", "hooks_told", "start_dialog", "reported", "quiet"):
-            self.assertNotIn(old, entry)
-        self.assertNotIn("result_path", entry)
-        self.assertNotIn("result_seen", entry)
-        self.assertEqual((entry["placement"], entry["orchestrator_pane"]), ("tab", "p0"))
+    def test_worker_gets_report_hooks(self):
+        cfg = self.cfg({})
+        args = start.parse(["--name", "w", "--brief", "brief.md", "--summary", "Task", "--dir", self.tmp])
+        state = SimpleNamespace(cfg=cfg, agent="claude", model=None, effort=None)
+        with patch.dict(os.environ, HERDR_SKILLS_DATA_HOME=self.tmp):
+            argv = start.agent_command(args, state)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "herdr-parallel-worktree", "settings")))
+        settings = json.loads(argv[argv.index("--settings") + 1])
+        self.assertEqual(set(settings["hooks"]), {"SessionStart", "Stop", "StopFailure", "PreToolUse"})
         # codex and agy also start with a fresh session, without --settings
-        r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "agents.py"), "argv", "--agent", "codex",
-                            "--worker", "x", "--pane", "w9:p2"], env=env, capture_output=True, text=True, check=False)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("--settings", json.loads(r.stdout))
-        with open(os.path.join(data, "agents.json")) as f:
-            self.assertEqual(json.load(f)["x"]["agent"], "codex")
+        for state.agent in ("codex", "agy"):
+            self.assertNotIn("--settings", start.agent_command(args, state))
 
 
 if __name__ == "__main__":

@@ -1,16 +1,13 @@
 """Turn selection in temporary agent stores. No real agent or herdr is contacted."""
 import json
 import os
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import skill_paths  # noqa: F401
+from hpw.state import replies
 from session_stores import Stores
-from skill_paths import SKILL_DIR
-
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-import replies
 
 
 class ReplyTest(unittest.TestCase):

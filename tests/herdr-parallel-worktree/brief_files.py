@@ -1,5 +1,5 @@
-"""Briefs as finalize-brief.py leaves them, for tests that need the skill's record of a worker: the brief's
-`- Worktree:`, `- Repository:` and `- Worker:` lines in `## Environment` (scripts/hooks/owners.py reads them)."""
+"""Briefs as finalize_brief leaves them, for tests that need the skill's record of a worker: the brief's
+`- Worktree:`, `- Repository:` and `- Worker:` lines in `## Environment` (scripts/hpw/state/owners.py reads them)."""
 import os
 
 
@@ -30,6 +30,11 @@ def write_brief(data_home, name, *where, **opts):
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, opts.get("file") or f"{name}-20261215-000000.md")
     env = environment(name, where, opts)
+    if "mode" in opts:
+        from hpw.state import owners
+        env.append(f"- Mode: `{owners.BRIEF_MODES[opts['mode']]}`")
+    if "agent" in opts:
+        env.append(f"- Agent: `{opts['agent']}`")
     head = [f"# [{name}] {opts.get('summary', 'Do the task')}", ""] if opts.get("title", True) else ["# A task", ""]
     text = head + (["## Environment", ""] + env + [""] if env else []) + ["## Goal", "", "The goal.", ""]
     with open(path, "w", encoding="utf-8") as f:

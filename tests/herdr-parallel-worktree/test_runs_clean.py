@@ -5,16 +5,17 @@ import re
 import shlex
 import shutil
 import subprocess
-import sys
 
 from runs_fixture import RUNS_PY, RunsCase
+from session_stores import Stores
+from skill_paths import SCRIPT
 
 
 class CleanTest(RunsCase):
     def clean(self, wt, expected=0, **env):
         name, branch = env.pop("name", "w"), env.pop("branch", "w")
         env = dict(self.env, TABS=json.dumps(self.tabs), OPEN_WS=json.dumps(self.open_ws), **env)
-        cmd = [sys.executable, RUNS_PY, "clean", "--root", self.repo, "--worktree", wt]
+        cmd = [*SCRIPT, RUNS_PY, "clean", "--root", self.repo, "--worktree", wt]
         result = subprocess.run(cmd + ["--name", name, "--branch", branch],
                                 env=env, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, expected, result.stderr or result.stdout)
@@ -100,7 +101,8 @@ exec {shlex.quote(real_git)} "$@"
 
     def test_failure_in_step_keeps_worktree_and_clues(self):
         wt = self.worker()
-        self.data_file("agents.json", {"w": {"mode": "worktree", "home": wt, "agent": "codex", "session": "s1"}})
+        self.brief("w", wt, "w", agent="codex")
+        Stores(self.tmp).codex_rollout("s1", wt, 1000)
         self.events([{"name": "first", "run": "echo failed >&2; exit 9"}, {"run": "touch forbidden"}])
         out = self.clean(wt, expected=1)
         self.assertEqual((out["agent"], out["session"], out["resume"]), ("codex", "s1", "codex resume s1"))
@@ -227,8 +229,7 @@ exec {shlex.quote(real_git)} "$@"
 
     def test_companion_tabs_go_with_owner(self):
         wt = self.worker(placement="tab")
-        self.brief("reviewer", wt, "w")
-        self.data_file("agents.json", {"w": {"mode": "worktree"}, "reviewer": {"mode": "tab-of"}})
+        self.brief("reviewer", wt, "w", mode="tab-of")
         self.place("reviewer", wt, "tab", tab="w1:t6")
         out = self.clean(wt)
         self.assertEqual(out["name"], "w")

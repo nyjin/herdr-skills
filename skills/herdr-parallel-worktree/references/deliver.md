@@ -13,17 +13,17 @@ The session rule is in SKILL.md, "Workers". Beyond it:
 
 When unsure, continue in the same session.
 
-For a separate task, find the worker with step 1. Replace it only when the entry is `state: open` with `pane` set (its tab is there); otherwise go to step 3. A worker without a worktree (step 1 gives `[]` and `herdr agent get` finds it) is replaced the same way, also once its tab is gone: `start.py --replace` places it again. For a worker with a worktree, run `git -C <worktree> status --porcelain` first: changes it lists reach the fresh session without their story. Name them in the new brief, or ask the user whether they go first.
+For a separate task, find the worker with step 1. For a running worker, check the launch tokens before replacing it. A worker without a worktree (its launch mode is `dir`) is replaced the same way, also once its tab is gone: `start.py --replace` places it again. For a worker with a worktree, run `git -C <worktree> status --porcelain` first: changes it lists reach the fresh session without their story. Name them in the new brief, or ask the user whether they go first.
 
 For a worker with a branch, note the worktree's `HEAD` (`git -C <worktree> rev-parse HEAD`): it is the new task's `<base>` in SKILL.md step 5. A target folder's owner has no base to note: check its next report by its `reply`, the `file` it names and the files in the worker folder. Write the new task as a brief (SKILL.md step 2) and start it in place of the old session:
 
 ```bash
-python3 "<skill directory>/scripts/start.py" --replace --name <name> --summary '<one line: the new task>' --brief "<brief>"
+uv run --quiet --script "<skill directory>/scripts/start.py" --replace --name <name> --summary '<one line: the new task>' --brief "<brief>"
 ```
 
 Result and errors: `start.py --replace` (SKILL.md, "Commands"); then continue with SKILL.md steps 4 and 5.
 
-- Pass `--agent`, `--model`, `--effort`, `--role` and `--outside` as for a new worker (SKILL.md step 3). Left out, the agent, model and effort are the config's defaults, not what the worker ran before: to keep them, pass the `agent`, `model` and `effort` of its `agents.json` entry.
+- Pass `--agent`, `--model`, `--effort`, `--role` and `--outside` as for a new worker (SKILL.md step 3). Left out, the agent, model and effort are the config's defaults, not what the worker ran before: to keep them, read the pane's `hpw_launch` token with `herdr agent get <name>`. The fields are mode, agent, effort and model, in order. A dash means the option was omitted. After the pane closes, the brief gives the agent and the session store may give its last model and effort.
 - `--force-replace` only once the user agreed to replace it anyway.
 
 ## Inline or a file
@@ -35,11 +35,15 @@ What drives the cost is the receiver's context at that moment, not the text's si
 
 ## 1. Find the worker
 
+Run `herdr agent get <name>` first. If it returns the worker, check its `cwd` and `hpw_launch` token. For a continuation go to step 2. For a separate task use the replacement procedure above. An agent without launch tokens can receive `--text` only. If herdr cannot answer, report the error and retry.
+
+Only when herdr reports no such agent, look for the worker's worktree:
+
 ```bash
-python3 "<skill directory>/scripts/runs.py" show --root "$ROOT" --name <name>
+uv run --quiet --script "<skill directory>/scripts/workers.py" show --root "$ROOT" --name <name>
 ```
 
-`ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`); any checkout of it will do. A target folder's owner has no repository: skip this command and take it as `[]` below. Result and errors: `runs.py show` (SKILL.md, "Commands"). `[]`: if `herdr agent get <name>` finds a worker without a worktree that this skill started, it has none by design: skip step 3. If it finds no agent, it may be a worker without a worktree whose tab is closed: write the work as a brief and start a fresh session for it with `start.py --replace --name <name>` ("For a separate task" above), which places it again. If that fails with `no tab named <name> is recorded`, no record exists: tell the user that `<name>` is not a worker this skill started, and handle the block as `owner: none` only if they agree.
+`ROOT` is the repository the worker belongs to (for a handoff, the block's `repo:`); any checkout of it will do. A target folder's owner has no repository: skip this command and take it as `[]` below. Result and errors: `workers.py show` (SKILL.md, "Commands"). For a matching worktree, reopen the worker with `references/reopen.md` and put the work in its new brief. For `[]`, try `start.py --replace --name <name>` with the new brief to reopen a directory worker. If it says `no tab named <name> is recorded`, ask which worker should receive the work.
 
 ## 2. Write the follow-up
 
@@ -56,13 +60,13 @@ Workers started by this skill can read `BRIEFS` without asking (claude in auto m
 
 ## 3. Make sure its agent is running there
 
-Its `runs.py show` entry is `state: open` and `herdr agent get <name>` shows the agent: it is running; go to step 4. Anything else (the session ended, its tab was closed, `state: cleaned`): its session no longer runs, so the work, findings on its current work included, goes into the fresh session a reopen starts. Reopen the worker with `references/reopen.md`, with the work's goal, steps and `done:` in its brief, instead of sending it.
+Check `herdr agent get <name>` again before sending. If the agent still runs in the intended directory, go to step 4. If it has exited, return to step 1.
 
 ## 4. Send it
 
 ```bash
-python3 "<skill directory>/scripts/send.py" --name <name> --file "<follow-up>"
-python3 "<skill directory>/scripts/send.py" --name <name> --text '<the follow-up>'
+uv run --quiet --script "<skill directory>/scripts/send.py" --name <name> --file "<follow-up>"
+uv run --quiet --script "<skill directory>/scripts/send.py" --name <name> --text '<the follow-up>'
 ```
 
 Result and errors: `send.py --text`, `send.py --file` (SKILL.md, "Commands").

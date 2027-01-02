@@ -2,7 +2,14 @@
 started and the worktrees `worktree create` made."""
 import os
 
-from fake_herdr_locations import close_tab, tab_closed
+from fake_herdr_locations import close_tab, pane_info, tab_closed
+
+
+def worker_state(records):
+    """Seed pane list, pane get and agent get from the same launch records."""
+    panes = {r["pane_id"]: r for r in records}
+    running = {r["name"]: r["pane_id"] for r in records if r.get("name") and r.get("agent")}
+    return {"panes": panes, "started_panes": running, "started": list(running)}
 
 
 def state_change(args, state):
@@ -11,9 +18,24 @@ def state_change(args, state):
         close_tab(state, args[2])
         return True
     if args[:2] == ["agent", "start"]:
+        result = os.environ.get("FAKE_HERDR_AGENT_START")
+        if result in ("refused", "agent_pane_busy"):
+            return False
+        if result in ("timeout", "agent_name_not_found") and (os.environ.get("FAKE_HERDR_RENAME")
+                                                            or os.environ.get("FAKE_HERDR_PANE_STATUS") == ""):
+            return False
         state.setdefault("started", []).append(args[2])
         return True
     return False
+
+
+def pane_event(state, kind, pane):
+    """Build a socket notification. Closing a tab emits no pane notification."""
+    if kind == "pane_updated":
+        data = {"pane": pane_info(state, pane)}
+    else:
+        data = {"type": kind, "pane_id": pane, "workspace_id": pane.split(":")[0]}
+    return {"event": kind, "data": data}
 
 
 def tab_listing(args, state):
@@ -22,12 +44,10 @@ def tab_listing(args, state):
     if args[:2] == ["tab", "list"]:
         return {"tabs": [{"tab_id": t, "label": label} for t, label in state.get("labels", {}).items()]}
     if args[:2] == ["pane", "list"]:
-        panes = {t.replace(":t", ":p"): {"cwd": cwd} for t, cwd in state.get("cwds", {}).items()}
-        for pane, info in state.get("panes", {}).items():
-            if not tab_closed(state, pane.replace(":p", ":t")):
-                panes.setdefault(pane, {}).update(info)
-        return {"panes": [{"pane_id": pane, "tab_id": pane.replace(":p", ":t"),
-                           "workspace_id": pane.split(":")[0], **info} for pane, info in panes.items()]}
+        ids = dict.fromkeys(t.replace(":t", ":p") for t in state.get("cwds", {}))
+        ids.update(state.get("panes", {}))
+        panes = {p: pane_info(state, p) for p in ids if not tab_closed(state, p.replace(":p", ":t"))}
+        return {"panes": list(panes.values())}
     if args[:2] == ["pane", "process-info"]:
         return {"process_info": {"shell_pid": 1, "foreground_process_group_id": 1}}
     return None
@@ -56,6 +76,8 @@ def made_worktrees(state):
 def agent_get_error(args, state):
     """The error `agent get` answers with: agent_not_found for a name never started under FAKE_HERDR_STARTED_ONLY,
     else FAKE_HERDR_AGENT_GET (None: it answers)."""
+    if os.environ.get("FAKE_HERDR_AGENTS") == "[]":
+        return "agent_not_found"
     if os.environ.get("FAKE_HERDR_STARTED_ONLY") and args[2] not in state.get("started", []):
         return "agent_not_found"
     return os.environ.get("FAKE_HERDR_AGENT_GET")

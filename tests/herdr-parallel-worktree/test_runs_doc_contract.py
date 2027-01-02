@@ -1,4 +1,4 @@
-"""The cleanup procedure reads fields supplied by the scan and documented in runs.py --help."""
+"""The cleanup procedure reads fields supplied by the scan and documented in workers.py --help."""
 import os
 import re
 import unittest
@@ -33,7 +33,7 @@ class RunsDocContractTest(runs_fixture.RunsCase):
             self.assertLessEqual(set(used), subfields[field])
         used = set(re.findall(r"`([a-z_]+)`", text))
         self.assertLessEqual({"workers", "open_elsewhere", "untracked_worktrees"}, set(out) & used)
-        self.assertIn("its fields: `runs.py --help`", text)
+        self.assertIn("its fields: `workers.py --help`", text)
 
 
 if __name__ == "__main__":

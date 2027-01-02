@@ -1,22 +1,18 @@
 """The dispatch guide maps another skill's agents to owners and read-only workers, with the same session and
 worker-folder rules as SKILL.md. It routes follow-ups through deliver.md and documents the start.py options.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
-import importlib.util
 import os
 import re
 import unittest
 
 from doc_test_support import help_text, markdown_parts
+from hpw.hooks import route
 from skill_paths import SKILL_DIR
 
 GUIDE = os.path.join(SKILL_DIR, "references", "dispatch.md")
 START = os.path.join(SKILL_DIR, "scripts", "start.py")
-ROUTE_PATH = os.path.join(SKILL_DIR, "scripts", "hooks", "route.py")
 
-spec = importlib.util.spec_from_file_location("route", ROUTE_PATH)
-route = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(route)
 
 # A line that runs `herdr agent prompt`: indentation, an inline-code backtick or a shell `$ ` may come first
 SEND = re.compile(r"^[\s`$]*herdr agent prompt\b")

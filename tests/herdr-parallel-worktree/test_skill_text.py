@@ -1,26 +1,24 @@
 """Pin the skill's workflow, ownership, cleanup and handoff rules.
-Run from the repo root: python3 -m unittest discover -s tests/herdr-parallel-worktree -v
+Run from the repo root: uv run --no-project --python 3.15 python -m unittest discover -s tests/herdr-parallel-worktree
 """
 import glob
 import json
 import os
 import re
-import sys
-import tempfile
 import unittest
-from unittest.mock import patch
 
 from doc_test_support import (
     BRIEF_TEMPLATE,
     REFS,
-    RUNS_CALL,
     SKILL_MD,
     START_CALL,
+    WORKERS_CALL,
     doc_paths,
     markdown_parts,
     read,
     section,
 )
+from hpw.hooks import manage
 from skill_paths import REPO, SKILL_DIR
 
 REOPEN = os.path.join(REFS, "reopen.md")
@@ -31,8 +29,6 @@ HOOKS_MD = os.path.join(REFS, "hooks.md")
 CONFIG_MD = os.path.join(REFS, "configuration.md")
 PARALLEL = os.path.join(REFS, "parallel-branches.md")
 WITHOUT_WT = os.path.join(REFS, "without-worktree.md")
-sys.path.insert(0, os.path.join(SKILL_DIR, "scripts", "hooks"))
-import manage  # noqa: E402
 
 ASSIGNED = re.compile(r"^\s*([A-Za-z_]\w*)=")
 READ = re.compile(r"\$\{?([A-Za-z_]\w*)")
@@ -105,7 +101,7 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("do not open it from herdr's worktree view while the worker runs there", step)
 
     def test_no_doc_lets_herdr_make_a_space(self):
-        # `--cwd` lets herdr make a new top-level space for the repository; place.py decides the space instead
+        # `--cwd` lets herdr make a new top-level space for the repository; start.py decides the space instead
         for path in doc_paths():
             text = read(path)
             for bad in ("worktree create --cwd", "worktree open --cwd", "LOC=("):
@@ -113,8 +109,8 @@ class SkillTextTest(unittest.TestCase):
                     self.assertNotIn(bad, text)
 
     def test_no_doc_records_a_worker(self):
-        # workers are derived from their briefs, git and herdr: no registry file, no marking step
-        gone = re.compile(r"runs\.json|mark-cleaned|mark-open|relocate|runs\.py\"? add|--from-branch")
+        # workers are derived from their briefs, git and herdr: no worker index, no marking step
+        gone = re.compile(r"(?:runs|agents)\.json|mark-cleaned|mark-open|relocate|workers\.py\"? add|--from-branch")
         for path in list(doc_paths()) + glob.glob(os.path.join(SKILL_DIR, "scripts", "**", "*.py"), recursive=True):
             with self.subTest(doc=os.path.relpath(path, SKILL_DIR)):
                 self.assertEqual(gone.findall(read(path)), [])
@@ -135,8 +131,7 @@ class SkillTextTest(unittest.TestCase):
                 self.assertNotIn(old, text)
 
     def test_agent_hook_events_are_documented(self):
-        sys.path.insert(0, os.path.join(SKILL_DIR, "scripts"))
-        import agents
+        from hpw.start import agents
         hooks_md = read(HOOKS_MD)
         for agent in ("codex", "agy"):
             with self.subTest(agent=agent):
@@ -144,9 +139,7 @@ class SkillTextTest(unittest.TestCase):
                 self.assertIsNotNone(registration)
                 events = set(re.findall(r"`([A-Z][A-Za-z]+)`", registration[1]))
                 self.assertEqual(events, set(manage.agent_hook_entries(agent, SKILL_DIR)))
-        with (tempfile.TemporaryDirectory() as d, patch.dict(os.environ, HERDR_SKILLS_DATA_HOME=d),
-              open(agents.claude_settings("x")) as f):
-            events = set(json.load(f)["hooks"])
+        events = set(json.loads(agents.claude_settings())["hooks"])
         for event in sorted(events):
             with self.subTest(event=event):
                 self.assertIn(f"`{event}`", hooks_md)
@@ -169,7 +162,7 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("`start.py --replace` places it again", section(read(REOPEN), "1. Find the worker"))
 
     def test_cleanup_scans_the_current_repository_or_all(self):
-        scans = [rest for sub, rest in RUNS_CALL.findall(read(CLEANUP)) if sub == "scan"]
+        scans = [rest for sub, rest in WORKERS_CALL.findall(read(CLEANUP)) if sub == "scan"]
         self.assertTrue(any("--root" in r for r in scans), scans)
         self.assertTrue(any("--all" in r for r in scans), scans)
 
@@ -178,7 +171,7 @@ class SkillTextTest(unittest.TestCase):
         # relative conventions); BASE, FROM_BRANCH and the uncommitted-changes check come from CHECKOUT
         text = read(SKILL_MD)
         pre = section(text, "0. Preconditions")
-        self.assertIn('runs.py" root --path "<target path>"', pre)
+        self.assertIn('workers.py" root --path "<target path>"', pre)
         self.assertIn("the repository's main checkout, also when this session works in a linked worktree", pre)
         self.assertIn("remember `ROOT`, `CHECKOUT` and", pre)
         self.assertNotIn("--show-toplevel)", text)
@@ -212,7 +205,7 @@ class SkillTextTest(unittest.TestCase):
 
     def test_list_shows_status_first_in_the_scans_order(self):
         # user decision: status is the leftmost column, then the number to pick by; rows keep the scan's order,
-        # which runs.py sorts by status (done, working, idle, then any other)
+        # which workers.py sorts by status (done, working, idle, then any other)
         show = section(read(CLEANUP), "2. Show and ask")
         header = next((l for l in show.splitlines() if l.startswith("| ") and "Name" in l), "")
         self.assertTrue(header.startswith("| Status | # | Name |"), header)
@@ -251,7 +244,7 @@ class SkillTextTest(unittest.TestCase):
     def test_wait_is_the_only_way_to_wait_for_a_worker(self):
         step = section(read(SKILL_MD), "4. Wait and watch")
         self.assertIn("no `sleep` before reading its state or its screen, no loop or script over herdr", step)
-        self.assertIn('runs.py" scan --all --name <name>', step)
+        self.assertIn('workers.py" scan --all --name <name>', step)
 
     def test_merge_message_needs_no_file(self):
         # `git merge -F -` fails: git merge reads no message from standard input
@@ -282,9 +275,12 @@ class SkillTextTest(unittest.TestCase):
         self.assertIn("When unsure, continue in the same session.", choice)
         self.assertRegex(choice, r'start\.py" --replace --name <name> ')
         self.assertIn("git -C <worktree> status --porcelain", choice)
-        self.assertIn("Replace it only when the entry is `state: open` with `pane` set", choice)
-        self.assertIn("otherwise go to step 3", choice)
-        self.assertIn("Reopen the worker with `references/reopen.md`", section(read(DELIVER), "3. Make sure"))
+        self.assertIn("check the launch tokens before replacing it", choice)
+        lookup = section(read(DELIVER), "1. Find the worker")
+        self.assertLess(lookup.index("herdr agent get <name>"), lookup.index("workers.py"))
+        self.assertIn("Only when herdr reports no such agent", lookup)
+        self.assertIn("reopen the worker with `references/reopen.md`", lookup.lower())
+        self.assertIn("If it has exited, return to step 1", section(read(DELIVER), "3. Make sure"))
         self.assertLess(read(DELIVER).index("## Same session or a fresh one"), read(DELIVER).index("## 1. "))
         self.assertIn("a separate task into a fresh one (`start.py --replace`)", read(SKILL_MD))
 

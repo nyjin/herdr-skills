@@ -1,15 +1,17 @@
-"""Worker CLI and hook commands against a temporary registry and simulated herdr."""
+"""Worker CLI and hook commands against a temporary launch environment and simulated herdr."""
 import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import fake_herdr
-from skill_paths import SKILL_DIR
+from skill_paths import DECLARE, HOOK, SKILL_DIR, UV
+
+# isort: split
+from hpw import commands
 
 SCRIPTS = Path(SKILL_DIR) / "scripts"
 FIXTURES = Path(__file__).parent / "fixtures" / "hook-inputs"
@@ -30,24 +32,32 @@ class ReportTest(unittest.TestCase):
         self.env = dict(env, HERDR_ENV="1", HERDR_SKILLS_DATA_HOME=tmp.name, HERDR_PW_WORKER="w",
                         HERDR_PANE_ID=PANE, TMPDIR=tmp.name, FAKE_HERDR_DIR=tmp.name,
                         PATH=fake_herdr.install(tmp.name))
+        (self.root / "uv").symlink_to(UV)
 
     def worker(self, agent="claude"):
         data = self.root / "herdr-parallel-worktree"
         data.mkdir(exist_ok=True)
-        record = {"name": "w", "agent": agent, "pane": PANE}
-        (data / "agents.json").write_text(json.dumps({"w": record}))
+        self.env["HERDR_PW_AGENT"] = agent
 
-    def run_script(self, script, *args, payload=None, code=0, **env):
-        result = subprocess.run([sys.executable, "-S", SCRIPTS / script, *args], input=json.dumps(payload),
+    def test_nested_agent_of_another_kind_is_silent(self):
+        self.worker("claude")
+        for event in ("stop", "session-start", "pre-tool-use"):
+            payload = {"tool_name": "Bash", "hook_event_name": "PreToolUse", "session_id": "nested",
+                       "tool_input": {"command": "git worktree add ../x -b x"}}
+            self.assertEqual(self.hook("codex", event, payload), "")
+        self.assertFalse(fake_herdr.calls(self.root))
+
+    def run_script(self, runtime, script, *args, payload=None, code=0, **env):
+        result = subprocess.run([*runtime, SCRIPTS / script, *args], input=json.dumps(payload),
                                 env=dict(self.env, **env), capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, code, result.stderr)
         return result.stdout
 
-    def hook(self, agent, event, payload, script="entry.py", **env):
-        return self.run_script("hooks/" + script, "--agent", agent, event, payload=payload, **env)
+    def hook(self, agent, event, payload, **env):
+        return self.run_script(HOOK, "hook.py", "--agent", agent, event, payload=payload, **env)
 
     def declare(self, kind, *args, **env):
-        return self.run_script("declare.py", "--kind", kind, *args, **env)
+        return self.run_script(DECLARE, "declare.py", "--kind", kind, *args, **env)
 
     def pane(self):
         return json.loads((self.root / "state.json").read_text())["panes"][PANE]
@@ -55,6 +65,12 @@ class ReportTest(unittest.TestCase):
     def tokens(self):
         return {re.sub(r"^hpw_(?:[0-9]+_)?", "", key) if key not in ("hpw_live", "hpw_ack") else key: value
                 for key, value in self.pane()["tokens"].items()}
+
+    def test_declare_runs_without_a_writable_uv_cache(self):
+        cmd = commands.declare(SCRIPTS / "declare.py", "result")
+        env = dict(self.env, UV_CACHE_DIR="/dev/null/uv")
+        result = subprocess.run(cmd, shell=True, env=env, capture_output=True, text=True, check=False)
+        self.assertEqual((result.returncode, result.stdout), (0, "delivered\n"), result.stderr)
 
     def test_declaration_replaces_pending_and_drops_old_file(self):
         self.assertIn("delivered", self.declare("result", "--file", "/work/a b"))
@@ -78,14 +94,14 @@ class ReportTest(unittest.TestCase):
         self.assertFalse(fake_herdr.calls(self.root))
         self.assertFalse(self.queue.exists())
 
-    def test_retry_only_own_pane_and_only_delete_on_success(self):
+    def test_retry_only_with_a_pane_and_only_delete_on_success(self):
         self.worker("codex")
         stop = fixture("codex-stop-result.json")
         self.assertIn("queued", self.declare("result", PATH=""))
         self.declare("question", "--file", "/work/a", PATH="")
         queued = json.loads(self.queue.read_text())
         self.assertEqual([item["kind"] for item in queued], ["result", "question"])
-        self.hook("codex", "stop", stop, HERDR_PANE_ID="wf1:p2")
+        self.hook("codex", "stop", stop, HERDR_PANE_ID="")
         self.hook("codex", "stop", stop, PATH="")
         self.assertEqual(json.loads(self.queue.read_text())[:2], queued)
         self.assertEqual(json.loads(self.hook("codex", "stop", stop)), {})
@@ -219,12 +235,6 @@ class ReportTest(unittest.TestCase):
         self.hook("agy", "stop", dict(event, terminationReason="MAX_STEPS", error="quota"))
         self.assertEqual(self.tokens()["stop"], "MAX_STEPS: quota")
 
-    def test_old_commands_still_dispatch(self):
-        self.worker()
-        self.hook("claude", "stop", fixture("claude-stop-background.json"), "report.py")
-        self.assertEqual(self.tokens()["background"], "1")
-        self.assertIn("deny", self.hook("claude", "ask", {"tool_name": "AskUserQuestion"}, "report.py"))
-
     def test_ask_is_denied_only_in_worker(self):
         self.worker()
         event = {"tool_name": "AskUserQuestion", "session_id": "s"}
@@ -238,7 +248,8 @@ class ReportTest(unittest.TestCase):
         event = fixture("claude-stop-background.json")
         for env in ({"HERDR_ENV": ""}, {"HERDR_PW_WORKER": ""}):
             self.hook("claude", "stop", event, **env)
-        self.assertFalse(fake_herdr.calls(self.root))
+        # With no worker name, this is the orchestrator's stop hook.
+        self.assertEqual(fake_herdr.calls(self.root), [["pane", "list"]])
         data = self.root / "herdr-parallel-worktree"
         (data / "config.json").write_text('{"hooks":"off"}')
         self.hook("claude", "stop", event)

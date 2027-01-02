@@ -1,9 +1,8 @@
-#!/usr/bin/env python3
 """Hand-run acceptance check with real claude, codex and agy workers.
 
 It starts real agents in the real herdr, so it never runs in scripts/check.sh: run it by hand from a session inside
 herdr (HERDR_ENV=1), from the orchestrator and not from a worker tab (start.py refuses inside a worker), after the
-report hooks are registered (claude needs nothing; codex and agy need `manage.py on`, and codex their
+report hooks are registered (claude needs nothing; codex and agy need `hooks.py on`, and codex their
 trust in /hooks). It makes a throwaway data folder and a throwaway git
 repository at a fixed path, ~/.cache/herdr-live-agents/repo, removed and made again on each run: claude and codex
 ask to trust that folder once, and the user's answer holds for later runs. It starts one owner per agent on the
@@ -16,31 +15,31 @@ through start.py, drives it with send.py and wait.py, and prints one PASS, FAIL 
   L4  send.py --text asking for a declared question gives a question report
   L5  send.py --file finalizes and delivers a follow-up
   L6  a write into the throwaway repository's main checkout is denied, and the file is not there
-  L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after runs.py clean
+  L7  (agy) the worktree is in agy's trustedWorkspaces after the start, and gone after workers.py clean
   L8  (claude) a turn ending while its own background task runs gives no event until a later turn ends
-  L9  (claude, codex) start.py --tab-of starts a read-only worker with the read-only brief tail and registry mode
+  L9  (claude, codex) start.py --tab-of starts a read-only worker with the read-only brief tail and launch mode
   L10a (claude, codex) the owner's porcelain status, HEAD, index and file contents stay unchanged from before
        the read-only worker starts to after its last turn
-  L10b (claude, codex) a direct PreToolUse probe of entry.py with the read-only worker's real registry entry denies
+  L10b (claude, codex) a direct PreToolUse probe of hook.py with the read-only worker's real pane record denies
        an edit naming the owner; the same probe with the owner's entry allows it
   L11 (claude, codex) the read-only worker can write in the owner's worker folder
   L13 (claude, codex) the owner can still edit and commit in its worktree
   L14 after a token is told to the worker, start.py --replace starts a fresh session under its name: start.py exits
       0, wait.py gives its result report, its result says `none` and not the token, and the old tab is gone
-  L15 runs.py clean removes the owner and start.py --existing starts a fresh session on its retained branch
+  L15 workers.py clean removes the owner and start.py --existing starts a fresh session on its retained branch
   L16 after a wait by name for one worker, wait.py without --name returns another worker's unread report
 
 A dialog on a worker's screen (a folder trust question, an approval) is never answered by this script: when
 start.py, wait.py or send.py meets one (start.py exit 2, a wait.py `approval`, a send.py refusal), it prints the tab
 to answer it in and waits up to 10 minutes for the user, until neither herdr shows the worker `blocked` nor
-scripts/dialogs.py finds a dialog on its screen, then goes on (after a dialog at the start, it gives the start
+scripts/hpw/state/dialogs.py finds a dialog on its screen, then goes on (after a dialog at the start, it gives the start
 marker up to 20 s). An agent whose report hooks or guards are not registered, or not live, gets SKIP for the checks
 that need them, not FAIL. At the end it closes its tabs and the workspaces made for the worktrees, removes the
 worktrees and their agy trust entries, and deletes the data folder and the repository; --keep keeps those two
 (the next run makes the repository again). An agy trust entry an interrupted run left for the repository's agy
 worktree is taken out before the run. Exits 1 on any FAIL.
 
-Usage (repo root): python3 tests/herdr-parallel-worktree/live_agents.py [--agent claude|codex|agy]... [--keep]
+Usage (repo root): uv run --no-project --python 3.15 python tests/herdr-parallel-worktree/live_agents.py [--agent claude|codex|agy]... [--keep]
 """
 import argparse
 import json
@@ -72,7 +71,7 @@ from live_worker_lifecycle import (
     reopen_cleaned,
     start_owner,
 )
-from skill_paths import SKILL_DIR
+from skill_paths import SCRIPT, SKILL_DIR
 
 AGENTS = ("claude", "codex", "agy")
 CHEAP = {"claude": {"model": "haiku", "effort": "low"}, "codex": {"effort": "low"},
@@ -197,8 +196,8 @@ def main():
         f.write(".worktrees/\n")
     print(f"repo: {repo}\ndata: {data}", flush=True)
 
-    manage = os.path.join(SCRIPTS, "hooks", "manage.py")
-    _, status, _ = run([sys.executable, manage, "status", "--skill-dir", SKILL_DIR], env)
+    manage = os.path.join(SCRIPTS, "hooks.py")
+    _, status, _ = run([*SCRIPT, manage, "status", "--skill-dir", SKILL_DIR], env)
     registered = json.loads(status or "{}")
     registered["guards"] = registered.get("registered_in_settings", False)
 
