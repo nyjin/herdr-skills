@@ -51,17 +51,20 @@ class ReopenTest(StartFixture):
         self.start(name, *args, worktree=False, expect=1, error=f"{brief}: add - Mode: `{owners.BRIEF_MODES['worktree']}`")
         self.assertEqual(self.read_state(), before)
 
-    def test_closed_worker_needs_a_mode_for_replace_and_tab_of(self):
+    def test_closed_tab_refuses_a_companion_even_without_a_mode(self):
         old, brief = self.start("writer")
-        original = self.remove_mode(brief, "worktree")
         subprocess.run(["herdr", "tab", "close", old["tab"]], env=self.env, check=True, capture_output=True)
+        original = self.remove_mode(brief, "worktree")
         self.assert_mode_required(brief, "writer", "--replace")
-        self.assert_mode_required(brief, "reader", "--tab-of", "writer")
-        Path(brief).write_text(original)
-        reader, _ = self.start("reader", "--tab-of", "writer", worktree=False)
+        before = self.read_state()
+        for text in (Path(brief).read_text(), original):
+            with self.subTest(mode="- Mode:" in text):
+                Path(brief).write_text(text)
+                self.start("reader", "--tab-of", "writer", worktree=False, expect=1,
+                           error="cannot tell the workspace of writer")
+                self.assertEqual(self.read_state(), before)
         writer, _ = self.start("writer", "--replace", worktree=False)
-        self.assertEqual((reader["mode"], writer["mode"]), ("tab-of", "worktree"))
-        self.assertEqual((reader["home"], writer["home"]), (old["home"], old["home"]))
+        self.assertEqual((writer["mode"], writer["home"]), ("worktree", old["home"]))
 
     def test_agent_exit_switches_from_launch_tokens_to_the_brief_mode(self):
         old, brief = self.start("folder", "--dir", self.tmp, worktree=False)
@@ -72,6 +75,7 @@ class ReopenTest(StartFixture):
         state["panes"][old["pane"]].pop("agent")
         self.write_state(state)
         self.assert_mode_required(brief, "folder", "--replace")
+        self.assert_mode_required(brief, "reader", "--tab-of", "folder")
         Path(brief).write_text(original)
         new, _ = self.start("folder", "--replace", worktree=False)
         self.assertEqual(new["mode"], "dir")

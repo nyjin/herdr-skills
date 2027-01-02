@@ -64,6 +64,14 @@ class RunsTest(runs_fixture.RunsCase):
         out = self.scan()
         self.assertEqual((out["workers"], out["untracked_worktrees"]), ([], []))
 
+    def test_cleaned_worker_without_modes_keeps_the_original_name(self):
+        wt = self.worker("owner", mtime=1)
+        self.brief("reviewer", wt, "owner", mtime=2)
+        self.remove(wt)
+        [worker] = self.show("owner")
+        self.assertEqual((worker["state"], worker["name"], worker["names"]),
+                         ("cleaned", "owner", ["owner", "reviewer"]))
+
     def test_worktree_and_branch_gone_is_nothing(self):
         wt = self.worker()
         self.remove(wt)

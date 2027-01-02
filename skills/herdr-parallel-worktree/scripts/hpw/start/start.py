@@ -30,8 +30,9 @@ or for a running agent without launch tokens, --replace fails with "no tab named
 If a start failed after creating a worktree or tab, follow the message on stderr before retrying.
 
 The brief's Environment lists - Worker:, - Mode: (owner, read-only or dir) and - Agent: (claude, codex or agy).
-For --replace and --tab-of, a running worker's pane supplies the mode. After the agent exits or the tab closes,
-the latest finalized brief must give a valid - Mode: line under ## Environment when used for placement.
+A running worker's pane supplies the mode. After the agent exits, --replace and --tab-of need a valid
+- Mode: line under ## Environment in the latest finalized brief. If the tab is closed, only --replace
+can reopen it and still needs that line. --tab-of requires an open tab.
 The pane carries hpw_name, hpw_launch (mode agent effort model, - for missing values), hpw_orchestrator
 (the caller pane, or - if unknown) and hpw_cursor (- until the first delivery update). A metadata_token_limit refusal exits 1 before agent start.
 HERDR_PW_WORKER and HERDR_PW_AGENT identify the worker. HERDR_PW_DIR is its starting directory.
@@ -226,7 +227,7 @@ def config_root(a):
     """A path in the repository whose config layer applies: the checkout, the directory or the recorded worktree."""
     if a.root or a.dir:
         return a.root or a.dir
-    a.old_tab = recorded_tab(a.tab_of or a.name)
+    a.old_tab = recorded_tab(a.tab_of or a.name, tab_of=bool(a.tab_of))
     return a.old_tab["home"]
 
 

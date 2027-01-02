@@ -154,15 +154,20 @@ class BriefTest(unittest.TestCase):
         self.assertEqual([b["name"] for b in owners.naming(found, "/w/a", "a", lambda p: p)], ["a"])
         self.assertEqual(owners.naming(found, "/w/a", None, lambda p: p), [])        # detached
 
-    def test_main_name_skips_a_tab_beside_the_worker(self):
-        for n, t in (("p-impl", 1), ("p-rev", 2)):
-            brief_files.write_brief(self.data, n, "/w/a", "p", mtime=t)
-        found = owners.worktree_briefs(self.env)
-        self.assertEqual(owners.main_name(found, self.env), "p-rev")           # nothing says p-rev is a tab
-        found[-1]["mode"] = "tab-of"
-        self.assertEqual(owners.main_name(found, self.env), "p-impl")
-        self.assertEqual(owners.main_name(found[-1:]), "p-rev")
-        self.assertIsNone(owners.main_name([], self.env))
+    def test_main_name_prefers_explicit_owners_then_the_oldest_unmarked_worker(self):
+        for first, second, expected in ((None, None, "impl"), (None, "worktree", "rev"), (None, "dir", "rev"),
+                                        (None, "tab-of", "impl"), ("tab-of", "tab-of", "rev"),
+                                        ("worktree", None, "impl"), ("worktree", "worktree", "rev")):
+            with self.subTest(first=first, second=second):
+                briefs = [{"name": "impl", "mode": first}, {"name": "rev", "mode": second}]
+                self.assertEqual(owners.main_name(briefs), expected)
+        self.assertIsNone(owners.main_name([]))
+
+    def test_unmarked_names_use_their_first_brief_for_seniority(self):
+        briefs = [{"name": "a", "mode": None}, {"name": "b", "mode": None}, {"name": "a", "mode": None}]
+        self.assertEqual(owners.main_name(briefs), "a")
+        briefs[-1]["mode"] = "tab-of"
+        self.assertEqual(owners.main_name(briefs), "b")
 
     def test_newest_mode_of_each_name(self):
         briefs = [{"name": "a", "mode": "worktree"}, {"name": "b", "mode": "worktree"},
@@ -265,7 +270,7 @@ class RealGitTest(unittest.TestCase):
         brief_files.write_brief(data, "w", self.wt, "w", mtime=2)          # unresolved path, branch checked out
         self.assertEqual(owners.owner_name(self.real(self.wt), env), "w")
 
-        brief_files.write_brief(data, "other", self.wt, "other", mtime=3)
+        brief_files.write_brief(data, "other", self.wt, "other", mtime=3, mode="worktree")
         self.assertEqual(owners.owner_name(self.wt, env), "w")
         for branch in (None, "unrelated"):
             with self.subTest(branch=branch):

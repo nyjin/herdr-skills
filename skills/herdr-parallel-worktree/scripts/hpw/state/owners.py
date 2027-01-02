@@ -117,15 +117,22 @@ def naming(briefs, worktree, branch, realpath=os.path.realpath):
     return [b for b in briefs if branch and b["branch"] == branch and realpath(b["worktree"]) == worktree]
 
 
-def main_name(briefs, env=None):
-    """Prefer an owner over a newer companion, using each name's latest brief.
-    Only an explicit read-only mode marks a companion. A missing mode counts as an owner.
+def main_name(briefs):
+    """Prefer the newest explicit owner, using each name's latest mode.
+    Before modes were recorded, the owner had to start before any companion.
+    If all names are read-only, use the newest name.
     """
-    newest = {}
+    latest = {}
     for brief in reversed(briefs):
         if brief["name"]:
-            newest.setdefault(brief["name"], brief["mode"])
-    return next((name for name, mode in newest.items() if mode != "tab-of"), next(iter(newest), None))
+            latest.setdefault(brief["name"], brief["mode"])
+    for name, mode in latest.items():
+        if mode in ("worktree", "dir"):
+            return name
+    for brief in briefs:
+        if (name := brief["name"]) and latest[name] is None:
+            return name
+    return next(iter(latest), None)
 
 
 def herdr_worktrees(repo_name):
@@ -292,4 +299,4 @@ def owner_name(top, env=None, git=git, realpath=os.path.realpath):
     briefs = [b for b in worktree_briefs(env, os.path.basename(top)) if realpath(b["worktree"]) == top]
     if not briefs:
         return None
-    return main_name(naming(briefs, top, current_branch(top, git), realpath), env) or main_name(briefs, env)
+    return main_name(naming(briefs, top, current_branch(top, git), realpath)) or main_name(briefs)
