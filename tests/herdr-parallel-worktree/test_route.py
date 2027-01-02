@@ -1171,7 +1171,7 @@ class NestedWorktreeTest(unittest.TestCase):
                     brief_files.write_brief(data, "owner", self.wb, "b", mtime=1)
                 if form == "reused-tab-name":
                     # The new worker owns a directory, even though its old brief still names this checkout.
-                    brief_files.write_brief(data, "reviewer", self.wb, "b", mtime=2)
+                    brief_files.write_brief(data, "reviewer", self.wb, "b", mtime=2, mode="worktree")
                 with mock.patch.dict(os.environ, env), mock.patch.object(route.metadata, "tokens", return_value={}):
                     lookup = mock.Mock(wraps=owners.owner_name)
                     edit = event("Edit", cwd=folder, file_path="result.md")
